@@ -64,11 +64,19 @@ def check_resisted_polymorph(game, player, after, foe, initial_charges, second_a
     assert player.choose(final)[1] != "polymorph_threat"
 
 
+def leave_footwork_out():
+    """Make the planner abstain in this process, so a live script exercises the rules that then decide."""
+    from rogue_player import Adventurer
+
+    Adventurer.engagement = lambda self, turn: None
+
+
 def check_wand_encounter(address, *, wand, contact, resists, blocked_ray, second_attacker, unknown=False):
     from contextlib import ExitStack
     from rogue_player import Adventurer
     from tor_client_bot import AbilityOutcome, Outcome, Session, Wait, Zap
 
+    leave_footwork_out()
     token = os.environ["TOR_SERVER_TOKEN"]
     with ExitStack() as sessions:
         game = sessions.enter_context(Session.connect(address, token, 1))
@@ -738,10 +746,12 @@ with Session.connect(sys.argv[1], token, 1) as game, Session.connect(sys.argv[1]
     def test_bundled_seed_47_replays_the_bots_decisions_and_projectile_receipts(self):
         self.install_bot_extension()
         output = self.directory / "cohort"
+        # Seed 47's first volley comes at action 129: monsters that keep to
+        # their home ranges no longer cross open ground into a shot sooner.
         result = subprocess.run(
             [sys.executable, str(ROOT / "scripts/rogue_o_matic_cohort.py"),
              "--server", str(self.bin / ("tor-server" + self.suffix)),
-             "--output", str(output), "--budget", "110", "--record-decisions", "47"],
+             "--output", str(output), "--budget", "160", "--record-decisions", "47"],
             cwd=self.directory, env={**os.environ, "PYTHONPATH": str(self.directory)},
             text=True, capture_output=True, timeout=100,
         )
@@ -918,6 +928,9 @@ from contextlib import ExitStack
 import os, sys
 from rogue_player import Adventurer
 from tor_client_bot import Direction, Move, Outcome, Session, Wait
+from test_rogue_bot_process import leave_footwork_out
+
+leave_footwork_out()
 
 with ExitStack() as stack:
     game, emu, hobgoblin = [stack.enter_context(Session.connect(sys.argv[1], os.environ["TOR_SERVER_TOKEN"], i))
@@ -997,7 +1010,7 @@ with Session.connect(sys.argv[1], token, 1) as game, Session.connect(sys.argv[1]
     step, reason = player.choose(turn)
     if sys.argv[2] == "explore":
         assert turn.hostiles[0].distance == 4
-        assert isinstance(step, Move) and reason == "explore", (step, reason)
+        assert isinstance(step, Move) and reason == "search", (step, reason)
         destination = turn.cell_at(step.direction.offset).key
         assert turn.submit(step).status is Outcome.CONFIRMED
         assert enemy.wait_for_decision().submit(Wait()).status is Outcome.CONFIRMED
@@ -1117,6 +1130,8 @@ with Session.connect(sys.argv[1], os.environ["TOR_SERVER_TOKEN"], 1) as game:
         manifest["stair_pairs"] = {"escape": {"upper": "2/down", "lower": "1/start"}}
         region, = contents["regions"]
         region.update(anchors={"start": [4, 2, 0]}, doors=[{"id": 1, "at": [3, 2, 0], "height": 2, "open": False}],
+                      # Wall off both corners beside the door, so that no diagonal goes around it.
+                      walls=[[3, y, z] for y in (1, 3) for z in range(2)],
                       actors=[{"archetype": "rogue.orc" if carrying else "rogue.griffin", "id": 3, "at": [1, 2, 0],
                                "turn_ticks": 1000000, "controller": "external"}])
         contents["regions"].append({"id": 2, "name": "Upper", "size": [5, 5, 2], "chamber": True,
@@ -1127,6 +1142,9 @@ with Session.connect(sys.argv[1], os.environ["TOR_SERVER_TOKEN"], 1) as game:
 import os, sys
 from rogue_player import Adventurer
 from tor_client_bot import Direction, Move, OpenDoor, Outcome, Session, Wait
+from test_rogue_bot_process import leave_footwork_out
+
+leave_footwork_out()
 token = os.environ["TOR_SERVER_TOKEN"]
 with Session.connect(sys.argv[1], token, 1) as game, Session.connect(sys.argv[1], token, 3) as guard:
     turn = game.wait_for_decision()
@@ -1136,7 +1154,8 @@ with Session.connect(sys.argv[1], token, 1) as game, Session.connect(sys.argv[1]
     assert turn.cell.stairs_up
     player.observe(turn)
     # Map a route around the closed door to the other side without opening it.
-    for index, direction in enumerate([Direction.NORTH, Direction.WEST, Direction.WEST, Direction.SOUTH]):
+    for index, direction in enumerate([Direction.NORTH, Direction.NORTH, Direction.WEST, Direction.WEST,
+                                       Direction.SOUTH, Direction.SOUTH]):
         result = turn.submit(Move(direction))
         assert result.status is Outcome.CONFIRMED
         if index == 0:
@@ -1212,7 +1231,7 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
     turn = game.wait_for_decision()
     player.observe(turn)
     assert turn.inventory[0].quantity == 1
-    assert player.choose(turn)[1] == "explore"
+    assert player.choose(turn)[1] == "search"
 """)
 
     def test_bot_explores_away_from_a_measured_threat_when_another_frontier_is_open(self):
@@ -1230,7 +1249,7 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
         self.check_policy_scenario(contents, "explore-around-threat", """
 import os
 from rogue_player import Adventurer
-from tor_client_bot import Direction, Move, Outcome, Session, Wait
+from tor_client_bot import Direction, FloorMap, Move, Outcome, Session, Wait
 
 address, token = os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKEN"]
 with (Session.connect(address, token, 1) as game, Session.connect(address, token, 3) as east_guard,
@@ -1243,7 +1262,8 @@ with (Session.connect(address, token, 1) as game, Session.connect(address, token
     east = turn.cell_at((1, 0, 0)).key
     west = turn.cell_at((-3, 0, 0)).key
     south = turn.cell_at((0, 4, 0)).key
-    memory.visited.update(memory.cells.keys() - {east, west, south})
+    # A lit room shows every square at once, so stage the frontier this policy routes toward.
+    FloorMap.frontier = property(lambda self: {east, west, south} - self.visited)
     # V2: the troll species prior already steers exploration away from it.
     got = player.choose(turn)
     assert got == (Move(Direction.SOUTH), "explore"), got
@@ -1311,6 +1331,9 @@ import os
 import time
 from rogue_player import Adventurer
 from tor_client_bot import Direction, Move, Outcome, Session, Wait
+from test_rogue_bot_process import leave_footwork_out
+
+leave_footwork_out()
 from tor_client_bot._native import Session as Transport
 
 address, token = os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKEN"]
@@ -1600,12 +1623,14 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
         code = """
 import os, sys
 from rogue_player import Adventurer
-from tor_client_bot import Move, Outcome, Session
+from tor_client_bot import FloorMap, Move, Outcome, Session
 
 with Session.connect(sys.argv[1], os.environ["TOR_SERVER_TOKEN"], 1) as game:
     turn = game.wait_for_decision()
     player = Adventurer(26, "item.amulet.amulet-of-yendor")
     player.observe(turn)
+    # A lit room shows every square at once, so stage the frontier this policy routes toward.
+    FloorMap.frontier = property(lambda self: {key for key, cell in self.cells.items() if not cell.wall} - self.visited)
     ordinary, reason = player.choose(turn)
     assert isinstance(ordinary, Move) and reason == "explore", (ordinary, reason)
     dangerous = turn.cell_at(ordinary.direction.offset).key
@@ -1642,6 +1667,9 @@ with Session.connect(sys.argv[1], os.environ["TOR_SERVER_TOKEN"], 1) as game:
 import os
 from rogue_player import Adventurer
 from tor_client_bot import Direction, Move, Outcome, Session, Wait
+from test_rogue_bot_process import leave_footwork_out
+
+leave_footwork_out()
 
 address, token = os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKEN"]
 with Session.connect(address, token, 1) as game, Session.connect(address, token, 3) as wraith:
@@ -1687,6 +1715,7 @@ with Session.connect(address, token, 1) as game, Session.connect(address, token,
         self.install_bot_extension()
         code = """
 import os
+import rogue_player
 from rogue_player import Adventurer
 from tor_client_bot import Direction, Move, Outcome, Session, UseAbility
 
@@ -1704,6 +1733,8 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
     assert len(walls(east)) == 2 and len(walls(west)) == 1
     # Earlier searches from elsewhere already covered these walls.
     player.search_history.wall_searches.update({key: 2 for key in walls(east) | walls(west)})
+    # Rank the sites on their own merits, without the floor plan pointing at one wall.
+    rogue_player.hidden_doorway_walls = lambda memory, component: frozenset()
     # V2: sites whose wall faces are still unmapped are swept before better-covered sites.
     step, reason = player.choose(turn)
     assert (step, reason) == (Move(Direction.WEST), "search"), (step, reason)
@@ -2103,8 +2134,8 @@ with campaign(server, scenario, 47, database) as (game, _, _):
         later = run_study("search-pairs", "later", "--at-tick", str(pair["tick"] + 1))
         self.assertEqual(later["pairs"], [])
         self.assertEqual(later["requested_tick"], pair["tick"] + 1)
-        # This sealed room produces another approach after one search and one move.
-        next_approach = pair["tick"] + 200
+        # The chosen wall is two steps away, so the next move is another approach.
+        next_approach = pair["tick"] + 100
         targeted = run_study("search-pairs", "targeted", "--at-tick", str(next_approach))
         self.assertEqual(targeted["pairs"][0]["tick"], next_approach)
         revisit = run_study("revisit", "replayed", "--positions", str(self.directory / "targeted"))
@@ -3357,7 +3388,7 @@ with Session.connect(sys.argv[1], os.environ["TOR_SERVER_TOKEN"], 1) as session:
         server.stop(save=False)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         first, terminal = (json.loads(line) for line in result.stdout.splitlines())
-        self.assertEqual((first["action"]["type"], first["reason"]), ("move", "explore"), first)
+        self.assertEqual((first["action"]["type"], first["reason"]), ("move", "search"), first)
         self.assertEqual(first["result"]["status"], "confirmed")
         self.assertGreater(terminal["tick"], first["tick"])
 
@@ -3487,7 +3518,7 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
         assert player.search_history.completed_end_searches[end] == completed
     assert turn.hunger == "nourished"
     memory.visited.update(memory.cells)
-    player.search_history.wall_searches.update({c.key: 3 for c in memory.cells.values() if c.wall})
+    player.search_history.wall_searches.update({c.key: 6 for c in memory.cells.values() if c.wall})
     # Once every wall has its search budget, there is no free first search of a covered wall:
     # the bot falls back to the unknown scroll.
     action, reason = player.choose(turn)
@@ -3719,6 +3750,9 @@ import time
 from contextlib import ExitStack
 from rogue_player import Adventurer
 from tor_client_bot import Direction, Move, Outcome, Session, Wait
+from test_rogue_bot_process import leave_footwork_out
+
+leave_footwork_out()
 
 with ExitStack() as stack:
     game, east, north = [stack.enter_context(Session.connect(os.environ["BOT_TEST_ADDRESS"],
@@ -3868,6 +3902,9 @@ import os
 from contextlib import ExitStack
 from rogue_player import Adventurer
 from tor_client_bot import ActivityPhase, Direction, ItemUse, Move, Outcome, Session, UseItem, Wait
+from test_rogue_bot_process import leave_footwork_out
+
+leave_footwork_out()
 
 with ExitStack() as clients:
     game, west, east = [clients.enter_context(Session.connect(os.environ["BOT_TEST_ADDRESS"],
@@ -3953,17 +3990,17 @@ with ExitStack() as clients:
     def test_bot_breaks_contact_toward_the_open_corridor(self):
         self.check_escape_from_learned_threat(
             walls=((1, 1), (1, 2), (1, 3), (2, 0), (3, 1), (3, 3)),
-            foe_at=(3, 2), direction="south", reason="retreat")
+            foe_at=(3, 2), direction="south", reason="break_contact")
 
     def test_bot_avoids_a_disclosed_trap_when_both_steps_break_contact(self):
         self.check_escape_from_learned_threat(
-            walls=((1, 1), (1, 2), (1, 3), (2, 0), (3, 1), (3, 3)), foe_at=(3, 2),
-            direction="north", reason="retreat", trap_at=(2, 3))
+            walls=((1, 1), (1, 2), (1, 3), (3, 1), (3, 3)), foe_at=(3, 2),
+            direction="north", reason="break_contact", trap_at=(2, 3))
 
     def test_bot_selects_the_corridor_with_a_clear_second_step(self):
         self.check_escape_from_learned_threat(
             walls=((1, 0), (1, 1), (1, 2), (1, 3), (1, 4), (3, 0), (3, 1), (3, 3), (3, 4)),
-            foe_at=(3, 2), direction="south", reason="retreat", trap_at=(2, 0))
+            foe_at=(3, 2), direction="south", reason="break_contact", trap_at=(2, 0))
 
     def check_escape_from_learned_threat(self, *, walls, foe_at, direction, reason, trap_at=None):
         from discovery_package import write_package
@@ -3985,6 +4022,9 @@ with ExitStack() as clients:
 import os, sys
 from rogue_player import Adventurer
 from tor_client_bot import Direction, Move, Outcome, Session, Wait
+from test_rogue_bot_process import leave_footwork_out
+
+leave_footwork_out()
 
 address, token = os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKEN"]
 with Session.connect(address, token, 1) as game, Session.connect(address, token, 3) as enemy:
@@ -4018,7 +4058,10 @@ with Session.connect(address, token, 1) as game, Session.connect(address, token,
         server.stop(save=False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_bot_moves_when_an_invisible_enemy_attacks(self):
+    def test_injured_bot_moves_when_an_invisible_enemy_attacks(self):
+        self.check_unseen_attack(injured=True)
+
+    def test_healthy_bot_strikes_back_at_an_invisible_enemy(self):
         self.check_unseen_attack()
 
     def test_bot_reveals_an_invisible_attacker_with_a_known_potion(self):
@@ -4030,7 +4073,7 @@ with Session.connect(address, token, 1) as game, Session.connect(address, token,
     def test_cohort_attributes_a_live_unseen_attack_as_the_cause_of_death(self):
         self.check_unseen_attack(let_die=True)
 
-    def check_unseen_attack(self, *, sight="", let_die=False):
+    def check_unseen_attack(self, *, sight="", injured=False, let_die=False):
         from discovery_package import write_package
         from utility_potions_package import fixture
 
@@ -4039,6 +4082,9 @@ with Session.connect(address, token, 1) as game, Session.connect(address, token,
         region["actors"][0].update(at=[2, 2, 0], turn_ticks=100)
         character = contents["manifest"]["characters"][0]
         character["loadout"] = []
+        if injured:
+            add_injury_potion(contents["manifest"], damage=8)
+            character["loadout"].append({"archetype": "injury", "quantity": 1})
         if sight:
             character["loadout"].append({"archetype": "rogue.see_invisible", "quantity": 1})
             character["known_identities"].append("item.potion.see-invisible")
@@ -4052,7 +4098,7 @@ import os
 import time
 from rogue_player import Adventurer
 from rogue_o_matic_cohort import death_cause
-from tor_client_bot import CombatJournal, Equip, Move, Outcome, Session, UseItem, Wait
+from tor_client_bot import CombatJournal, Equip, ItemUse, Move, Outcome, Session, UseAbility, UseItem, Wait
 
 address, token = os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKEN"]
 with Session.connect(address, token, 1) as player, Session.connect(address, token, 3) as phantom:
@@ -4074,10 +4120,13 @@ with Session.connect(address, token, 1) as player, Session.connect(address, toke
             victim = next(c for c in enemy.creatures if c.name == "Warrior")
             attack = enemy.attack(victim)
             assert attack is not None, victim
-            result = enemy.submit(attack)
+            # A blow would interrupt the drink.
+            injury = next((i for i in turn.inventory if i.name == "injury potion"), None)
+            result = enemy.submit(Wait() if injury else attack)
             assert result.status is Outcome.CONFIRMED, result
         if turn.can_act:
-            result = turn.submit(Wait())
+            injury = next((i for i in turn.inventory if i.name == "injury potion"), None)
+            result = turn.submit(UseItem(injury, ItemUse.DRINK) if injury else Wait())
             assert result.status in {Outcome.CONFIRMED, Outcome.STALE} or result.code == "stale_context", result
         time.sleep(0.02)
     else:
@@ -4091,8 +4140,13 @@ with Session.connect(address, token, 1) as player, Session.connect(address, toke
         assert isinstance(step, Equip) and step.item.identity == "item.ring.ring-see-invisible", (step, reason)
     elif sight:
         assert isinstance(step, UseItem) and reason == "reveal_attacker", (step, reason)
+    elif os.environ["BOT_TEST_INJURED"] == "1":
+        assert isinstance(step, Move) and reason == "evade_unseen_attack", (step, reason, turn.health)
     else:
-        assert isinstance(step, Move) and reason == "evade_unseen_attack", (step, reason)
+        assert isinstance(step, UseAbility) and reason == "strike_unseen", (step, reason, turn.health)
+        assert not step.target.name and turn.in_contact(step.target), step
+        assert turn.submit(step).status is Outcome.CONFIRMED
+        raise SystemExit(0)
     assert turn.submit(step).status is Outcome.CONFIRMED
     policy.admitted(turn, step)
     for _ in range(150):
@@ -4124,7 +4178,7 @@ with Session.connect(address, token, 1) as player, Session.connect(address, toke
             [sys.executable, "-c", code], cwd=self.directory,
             env={**os.environ, "PYTHONPATH": str(ROOT / "scripts"), "TOR_SERVER_TOKEN": TOKEN,
                  "BOT_TEST_ADDRESS": self.address, "BOT_TEST_SIGHT": sight,
-                 "BOT_TEST_UNSEEN_DEATH": str(int(let_die))},
+                 "BOT_TEST_UNSEEN_DEATH": str(int(let_die)), "BOT_TEST_INJURED": str(int(injured))},
             text=True, capture_output=True, timeout=55,
         )
         server.stop(save=False)
@@ -4203,7 +4257,7 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
         before = turn.recovery.elapsed_ticks
         origin = turn.cell.key
         if limited:
-            assert isinstance(action, Move) and reason == "explore", (action, reason)
+            assert isinstance(action, Move) and reason == "search", (action, reason)
         else:
             assert (action, reason) == (Wait(), "recover")
         after = submit(turn, action)
@@ -4414,6 +4468,9 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
 import os
 from rogue_player import Adventurer
 from tor_client_bot import Direction, ItemUse, Outcome, Session, UseAbility, UseItem, Wait
+from test_rogue_bot_process import leave_footwork_out
+
+leave_footwork_out()
 
 address, token = os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKEN"]
 with Session.connect(address, token, 1) as player, Session.connect(address, token, 3) as enemy:
@@ -5120,13 +5177,15 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
         self.install_bot_extension()
         code = """
 import os
+import rogue_player
 from rogue_player import Adventurer
 from tor_client_bot import Direction, ItemUse, Move, Outcome, Session, UseItem
 
 with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKEN"], 1) as game:
     carrying = os.environ["BOT_TEST_CARRYING"] == "1"
     scouting = os.environ["BOT_TEST_SCOUTING"] == "1"
-    player = Adventurer(int(os.environ["BOT_TEST_RETRIEVAL_DEPTH"]), "item.amulet.amulet-of-yendor", depth=3)
+    player = Adventurer(int(os.environ["BOT_TEST_RETRIEVAL_DEPTH"]), "item.amulet.amulet-of-yendor", depth=3,
+                        scouts_for_food=scouting)
     turn = game.wait_for_decision()
     player.observe(turn)
 
@@ -5153,6 +5212,8 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
         for _ in range(2):
             turn = advance(turn, Move(Direction.WEST))
     assert not turn.ground_items and turn.hunger == "nourished"
+    if scouting:  # This contract starts once the rest of the floor no longer attracts the player.
+        player.map_grew_at = player.map_grew_at[0], turn.tick - rogue_player.FRUITLESS_EXPLORATION_TICKS - 1
     direction = Direction.UP if carrying else Direction.DOWN
     assert player.choose(turn)[0] == Move(direction)
     player.travel_times.ascent[2] = (turn.nutrition.reserve + 1) * turn.nutrition.ticks_per_unit
@@ -5234,7 +5295,7 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
         code = """
 import os
 from rogue_player import Adventurer
-from tor_client_bot import Direction, Move, Outcome, Session, Wait
+from tor_client_bot import Direction, FloorMap, Move, Outcome, Session, Wait
 
 with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKEN"], 1) as game:
     turn = game.wait_for_decision()
@@ -5243,8 +5304,8 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
     player = Adventurer(26, "item.amulet.amulet-of-yendor")
     player.observe(turn)
     assert player.carrying_objective(turn)
-    player.maps[1].visited.update(c.key for c in turn.visible_cells
-                                 if c.offset[2] == 0 and c.key != target.key and not c.wall)
+    # A lit room shows every square at once, so stage the frontier this policy routes toward.
+    FloorMap.frontier = property(lambda self: {target.key} - self.visited)
     action, reason = player.choose(turn)
     assert (action, reason) == (Move(Direction.WEST), "explore"), (action, reason)
     assert turn.submit(action).status is Outcome.CONFIRMED

@@ -247,14 +247,9 @@ fn an_observer_seeing_beyond_hearing_is_affected() {
     let actor = game.actors[&watcher].clone();
     let mut unseen: BTreeSet<RegionId> = game
         .world
-        .eye_scene_regions(
-            actor.location,
-            actor.orientation,
-            crate::observation::HEARING_RANGE,
-        )
-        .unwrap()
-        .into_iter()
-        .collect();
+        .sound_field(actor.location, crate::sound::ATTACK_LOUDNESS)
+        .regions()
+        .clone();
     unseen.extend(
         game.local_awareness_at(actor.location, actor.orientation, &actor.body)
             .iter()
@@ -289,8 +284,7 @@ fn the_region_index_follows_refreshed_removed_and_cleared_footprints() {
         stamp,
         selected: false,
         regions: Arc::new(regions(ids)),
-        seen: Arc::new(regions(&ids[..1])),
-        heard: Arc::default(),
+        home: RegionId(ids[0]),
     };
     let mut index = FootprintIndex::default();
     index.insert(a, footprint(&[1, 2]));
@@ -309,18 +303,12 @@ fn the_region_index_follows_refreshed_removed_and_cleared_footprints() {
             stamp: renewed,
             selected: true,
             regions: Arc::new(regions(&[1, 2])),
-            seen: Arc::new(regions(&[2])),
-            heard: Arc::default(),
+            home: RegionId(1),
         },
     );
     index.assert_inverse();
     assert_eq!(index.entries[&a].stamp, renewed);
     assert!(index.entries[&a].selected);
-    assert_eq!(
-        *index.entries[&a].seen,
-        regions(&[2]),
-        "and the new seen regions"
-    );
     assert_eq!(index.touching(&regions(&[1])), vec![a]);
 
     // A refreshed footprint leaves its old regions and joins its new ones.
@@ -462,10 +450,6 @@ fn ascending_footprint_proofs_match_each_check() {
     // Only some observers have footprints; the others are never proven.
     note_all(&game, &actors[..10]);
     let changed = regions(&[1]);
-    let sound = [Location {
-        region: RegionId(5),
-        position: Position { x: 3, y: 1, z: 0 },
-    }];
     let any_stamp = game.actors.mutation_stamp(&actors[0]).unwrap();
     let check = |game: &Game, observers: &[ActorId]| {
         let view = game.footprint_view();
@@ -473,13 +457,8 @@ fn ascending_footprint_proofs_match_each_check() {
         let mut proven = BTreeSet::new();
         for &observer in observers {
             let stamp = game.actors.mutation_stamp(&observer).unwrap_or(any_stamp);
-            let unseen = view.unseen(observer, stamp, &changed);
-            assert_eq!(ascending.unseen(observer, stamp, &changed), unseen);
-            let unreached = view.unreached(observer, stamp, &changed, &sound);
-            assert_eq!(
-                ascending.unreached(observer, stamp, &changed, &sound),
-                unreached
-            );
+            let unseen = view.unreached(observer, stamp, &changed);
+            assert_eq!(ascending.unreached(observer, stamp, &changed), unseen);
             if unseen {
                 proven.insert(observer);
             }
@@ -511,4 +490,50 @@ fn ascending_footprint_proofs_match_each_check() {
     expected.remove(&actors[6]);
     expected.remove(&actors[7]);
     assert_eq!(check(&game, &actors), expected);
+}
+
+#[test]
+fn a_sound_reaches_listeners_standing_where_it_is_heard_or_seeing_its_makers() {
+    let (game, actors) = corridor(&[(1, 2), (5, 6)]);
+    let (west, east) = (actors[0], actors[1]);
+    note_all(&game, &actors);
+    let beside = *scene_regions(&game, east)
+        .iter()
+        .find(|region| **region != RegionId(5))
+        .expect("the east listener sees into a neighboring region");
+    assert!(!scene_regions(&game, west).contains(&beside));
+    let beside = regions(&[beside.0]);
+    let view = game.footprint_view();
+    let stamp = |id| game.actors.mutation_stamp(&id).unwrap();
+    // Seeing where a sound is heard is not hearing it, though seeing a
+    // change there is perceiving it.
+    assert!(view.unreached(east, stamp(east), Reach::heard(&beside)));
+    assert!(!view.unreached(east, stamp(east), &beside));
+    assert!(!view.unreached(east, stamp(east), Reach::heard(&regions(&[5]))));
+    // Seeing the bodies that made it reaches the listener wherever it is heard.
+    let nowhere_near = regions(&[1]);
+    assert!(!view.unreached(east, stamp(east), Reach::sound(&nowhere_near, &beside)));
+    assert!(!view.unreached(west, stamp(west), Reach::heard(&nowhere_near)));
+    let mut ascending = view.ascending();
+    for (id, reach, expected) in [
+        (west, Reach::sound(&nowhere_near, &beside), false),
+        (east, Reach::heard(&beside), true),
+    ] {
+        assert_eq!(ascending.unreached(id, stamp(id), reach), expected);
+    }
+    for reach in [
+        Reach::heard(&beside),
+        Reach::heard(&nowhere_near),
+        Reach::sound(&nowhere_near, &beside),
+        Reach::from(&beside),
+    ] {
+        let excluded = view.excluded(actors.iter().copied(), reach);
+        for id in &actors {
+            assert_eq!(excluded.contains(*id), view.excludes(*id, reach));
+            assert_eq!(
+                excluded.contains(*id),
+                view.unreached(*id, stamp(*id), reach)
+            );
+        }
+    }
 }

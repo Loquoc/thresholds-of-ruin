@@ -12,10 +12,12 @@ rather than treating a historical plan as current behavior.
 | Start playing | [Repository README](../README.md), then [text](play/text.md) or [ASCII](play/ascii.md) |
 | Resume an older save | [Current compatibility](status.md#current-compatibility), then [earlier cutovers](compatibility-history.md) |
 | Play the Rogue starter slice | [Rogue presets and launch](play/rogue.md), [encounters and survival](play/rogue-mechanics.md) |
+| Explore an ecology of rival factions | [Sunken Wilds](play/sunken-wilds.md) |
 | Track a suspected server defect | [Server bug register](development/server-bugs.md) |
 | Build a Python gameplay bot | [Bot client and Rogue-O-Matic](reference/bot-client.md) |
 | Compare Rogue bot decisions and reproduce campaign trials | [Rogue policy studies](development/rogue-policy-studies.md) |
 | Try the optional 3D prototype | [3D client guide](../crates/client-3d/README.md) |
+| Play with sprites on Windows or Android | [Sprite client guide](../crates/client-sprite/README.md) |
 | Spend points, learn expertise or respec | [Player advancement](play/advancement.md), [progression](reference/progression.md) |
 | Understand the current game and limitations | [Gameplay](play/gameplay.md), [current status](status.md) |
 | See what comes next or what is deferred | [Project roadmap](plans/README.md#roadmap) |

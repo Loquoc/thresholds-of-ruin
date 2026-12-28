@@ -231,7 +231,14 @@ mod profile_tests {
         let mut fitted = Vec::new();
         let flush = |b: &mut Builder, points: &mut Vec<Vec3>| {
             if points.len() >= 2 {
-                tube(b, points, &vec![(0.0012, 0.0012); points.len()], color);
+                // Preserve the historical mapped-pigment emitter as the
+                // reference; the current uniform tube deliberately differs.
+                b.tube(
+                    points,
+                    &vec![Vec2::splat(0.0012); points.len()],
+                    10,
+                    &|_, _, _| color,
+                );
             }
             points.clear();
         };

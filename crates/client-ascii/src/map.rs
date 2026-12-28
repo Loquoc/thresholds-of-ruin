@@ -226,15 +226,12 @@ fn item_appearance(palette: &Palette, class: ItemClass, asset: Option<&str>) -> 
         };
     }
     let resolved = presentation::resolve(palette, asset);
-    let mut look = resolved.map_or(AsciiAppearance { glyph, color: ITEM }, |entry| entry.ascii);
+    // A generic object carries less information than the disclosed class.
+    let mut look = resolved
+        .filter(|entry| Some(*entry) != presentation::vocabulary().get("item"))
+        .map_or(AsciiAppearance { glyph, color: ITEM }, |entry| entry.ascii);
     match class {
         ItemClass::Weapon | ItemClass::Armor | ItemClass::Wand => {
-            // Keep specific disclosed art, including deliberate disguises. The
-            // generic item asset is not a specific mark: unstyled wands and
-            // staves would otherwise inherit its star instead of '/'.
-            if resolved == presentation::vocabulary().get("item") {
-                look.glyph = glyph;
-            }
             if look.glyph == glyph {
                 look.color = match class {
                     ItemClass::Weapon => 0xf2a084,
@@ -257,7 +254,7 @@ fn item_appearance(palette: &Palette, class: ItemClass, asset: Option<&str>) -> 
 }
 
 fn potion_color(asset: &str) -> Option<u32> {
-    Some(match asset.strip_prefix("item.potion.")? {
+    Some(match asset.strip_prefix("item.consumable.potion.")? {
         "amber" => 0xffbf3f,
         "smoky" => 0xa6a3ae,
         "violet" => 0xc791f4,
@@ -738,22 +735,24 @@ mod item_appearance_tests {
 
     #[test]
     fn device_glyph_and_category_colors_do_not_depend_on_generic_asset_fallback() {
-        let wand = "item.wand.copper";
-        let staff = "item.wand.staff.oak";
+        let unknown = "item.unfamiliar";
+        let wand = "item.focus.wand.copper";
+        let staff = "item.focus.staff.oak";
         let mace = "item.weapon.mace";
         let armor = "item.armor.mail.ring";
-        let scroll = "item.scroll.vel-mor";
+        let scroll = "item.writing.scroll.vel-mor";
         let mut palette = Palette::default();
         palette.apply(&PaletteUpdate {
             revision: 1,
             body: PaletteBody::Full {
-                assets: [wand, staff, mace, armor, scroll]
+                assets: [wand, staff, mace, armor, scroll, unknown]
                     .into_iter()
                     .map(str::to_owned)
                     .collect(),
             },
         });
         for (class, asset, glyph, color) in [
+            (ItemClass::Ring, unknown, '=', ITEM),
             (ItemClass::Wand, wand, '/', 0xedc579),
             (ItemClass::Wand, staff, '/', 0xedc579),
             (ItemClass::Weapon, mace, ')', 0xf2a084),

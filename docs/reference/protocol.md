@@ -297,11 +297,14 @@ item classes and unidentified items cannot disclose corpse metadata. Full views
 and deltas carry the same appearance facts.
 
 A disclosed creature's actor entries, and `self_appearance`, list what it visibly
-wears and holds as `worn: [{slot, occurrence?, class, appearance, asset?}]`. That
+wears and holds as `worn: [{slot, occurrence?, class, appearance, asset?, ranged?}]`. That
 is at most 64 entries in canonical slot order, and every cell of one body repeats
 the same list. Each entry names the rules slot, which of that body's sockets of
 the slot it fills (0 when omitted), and the item's class, unidentified appearance
-and asset: no more than the item shows on the ground. Only weapons and armour
+and asset: no more than the item shows on the ground. `ranged: true` marks a
+weapon that shoots, such as a bow, whose shape shows it; it is omitted
+otherwise, including for weapons that may also be thrown. Clients draw an
+unfamiliar ranged weapon as a bow rather than a blade. Only weapons and armour
 are listed. Rings, amulets and other classes never are, and neither is any
 private fact such as enchantment, curse or true name. Anonymous contacts,
 guises and hallucinated figures carry no list, and corpse appearances are always empty. An absent or empty
@@ -358,7 +361,7 @@ extension paired.
 The first frame authenticates and declares a frontend label:
 
 ```json client-message
-{"type":"hello","protocol":96,"token":"<session token>","frontend":"text"}
+{"type":"hello","protocol":97,"token":"<session token>","frontend":"text"}
 ```
 
 The server sends `welcome` with the authenticated user, authorized actor IDs, and
@@ -1144,7 +1147,7 @@ ordinary-map knowledge from its rows.
 
 ## Asset palettes
 
-A palette-approved `creature.humanoid.sentinel` or `item.armor.shield`
+A palette-approved `creature.humanoid.human.sentinel` or `item.armor.shield`
 can have a public finish suffix, for example
 `item.armor.shield.liv1-aa162c-201d23-1-efbf56-201d23-1`.
 The six fields carry primary and secondary sRGB colors, metal finish,
@@ -1158,7 +1161,7 @@ different marks. Forecast all eligible finishes together, regardless of
 which ones the seed selects.
 
 A scenario can name assets: dotted lowercase identifiers such as
-`creature.rat` (see [scenario packages](scenario-packages.md#assets)). Two
+`creature.animal.rodent.rat` (see [scenario packages](scenario-packages.md#assets)). Two
 things then reach clients:
 
 - **Assets on disclosed things.** Cells, doors, items and actors in an
@@ -1244,10 +1247,11 @@ hold always gets the client's own look, even when the table knows it.
 The minimal built-in vocabulary contains semantic IDs, stable English noun-group
 message keys with singular/plural/indefinite forms, and default ASCII glyph/RGB
 values. The [registry](../../crates/client-common/src/presentation.rs) is the shared
-source, with dotted-prefix fallback: `creature.equine.quagga` uses `u`, an unknown
-equine descendant can say "horse-like beast", and an unknown creature can say
-"creature". These are common defaults, with no scenario-name matching or Rogue
-letter exceptions. Traits, scenario extensions/overrides, appearance seeds,
+source. `creature.rogue.quagga` resolves to `creature.animal.equine.quagga`.
+Both use `Q` on the ASCII map. Unknown descendants of `creature.animal.equine`
+fall back to "horse-like beast" and `u`. An unknown creature can still say
+"creature". The client resolves the identifier independently of scenario name.
+Traits, scenario extensions/overrides, appearance seeds,
 player choices and locale switching remain deferred. Cosmetic text atmosphere
 and unseen extents do not infer lighting from an observation's visibility limit.
 

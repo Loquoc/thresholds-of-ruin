@@ -423,6 +423,13 @@ pub(super) fn compile_content_decorations(
 ) -> Result<CompiledCatalog, Failure> {
     let catalog = catalog.with_presentation_catalog(super::presentation::compile(manifest)?);
     let catalog = catalog.with_liveries(super::liveries::compile(manifest)?);
+    let catalog = catalog.with_ai_profiles(
+        manifest
+            .ai_profiles
+            .iter()
+            .map(|(name, profile)| (name.clone(), profile.to_override()))
+            .collect(),
+    );
     compile_trap_ammunition(manifest, catalog)
 }
 

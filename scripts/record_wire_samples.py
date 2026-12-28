@@ -723,8 +723,8 @@ class Recorder(ProcessTestCase):
                          FIRST_DISGUISE_TICKS)
         self.assertIn(deadlines["extended"] - deadlines["visual"], range(80800, 89201, 100))
         for stage, name, asset, object_name, object_asset, cosmetic_class in (
-                ("visual", "emu", "creature.bird.emu", "gold wand", "item.wand.gold", "wand"),
-                ("extended", "bat", "creature.bat", "cedar staff", "item.wand.staff.cedar", "wand")):
+                ("visual", "emu", "creature.rogue.emu", "gold wand", "item.focus.wand.gold", "wand"),
+                ("extended", "bat", "creature.rogue.bat", "cedar staff", "item.focus.staff.cedar", "wand")):
             observation = observations[stage]
             peers = [row for row in observation["visible_actors"] if row["id"] != observation["self_target"]]
             # Body cells are separate lawful occurrences of one target. Keep

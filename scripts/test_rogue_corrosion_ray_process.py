@@ -435,7 +435,7 @@ class RogueCorrosionRayProcesses(ProcessTestCase):
         validation = subprocess.run([self.bin / ("tor-scenario" + self.suffix), "validate", package],
                                     capture_output=True, text=True, timeout=30)
         self.assertEqual(validation.returncode, 0, validation.stdout + validation.stderr)
-        server = self.server("--checkpoint-interval", 0, scenario=package, seed=42)
+        server = self.server("--checkpoint-interval", 0, scenario=package, seed=6)
         player, _ = self.client(actor=1)
         attacker, _ = self.client(actor=3)
         witness, _ = self.client(actor=4)

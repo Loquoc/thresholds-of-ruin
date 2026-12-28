@@ -67,7 +67,7 @@ ruleset = "rules.toml"
 default_character = 1
 characters = [{ id = 1, anchor = "1/start", turn_ticks = 100, body = { cells = [[0,0,0],[0,0,1]], eye = [0,0,1], mass = 80 } }]
 """, encoding="utf-8")
-        (package / "rules.toml").write_text('import = "interactions-v74"\n', encoding="utf-8")
+        (package / "rules.toml").write_text('import = "interactions-v75"\n', encoding="utf-8")
         (package / "regions/1.toml").write_text(
             """id = 1
 name = "upper room"
@@ -170,7 +170,7 @@ attributes = { strength = 1, speed = 0, intellect = 0, willpower = 1, awareness 
 melee = { skill = "light_weaponry", bonus = 0, wind_up = 40, recovery = 60, strikes = [{ offset = 0, check = { actor = "user", skill = { kind = "selected_weapon" }, against = { kind = "defense", defense = "physical" } }, on_success = [{ kind = "damage", damage = { kind = "components", components = [{ category = "impact", amount = { kind = "rolled", dice = { count = 1, sides = 3, bonus = 0 } } }] } }], on_failure = [], descriptors = [], riders = [] }] }
 modifiers = [{ scope = "always", op = { kind = "add", stat = { kind = "health" }, value = 20 } }]
 """, encoding="utf-8")
-        (package / "rules.toml").write_text('import = "interactions-v74"\n', encoding="utf-8")
+        (package / "rules.toml").write_text('import = "interactions-v75"\n', encoding="utf-8")
         (package / "regions/1.toml").write_text(
             f"""id = 1
 name = "teleporter room"

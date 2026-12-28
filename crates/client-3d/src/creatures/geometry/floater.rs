@@ -102,19 +102,31 @@ pub(super) fn floater(kit: &mut Kit, lift: Entity, look: &Look) {
             );
             p.accent = Some(aura);
         } else {
-            // Shaded outer petals frame the luminous heart and curling tongues.
-            for k in 0..6 {
+            // Overlapping outer tongues converge below the glowing heart
+            // and climb past it at staggered heights. Their flat profiles
+            // follow the core's circumference, not a fixed world axis;
+            // the rising pigment ramp reads as flame rather than petals.
+            for (k, height) in [0.16, 0.30, 0.20, 0.35, 0.17, 0.28].into_iter().enumerate() {
                 let a = k as f32 * TAU / 6.0 + 0.3;
                 let out = Vec3::new(a.cos(), 0.0, a.sin());
-                tube(
-                    &mut p.matte,
+                let across = Vec3::Y.cross(out);
+                let curl = across * if k.is_multiple_of(2) { 0.055 } else { -0.04 };
+                p.matte.tube_framed_gradient(
                     &[
-                        out * 0.05 - Vec3::Y * 0.09,
-                        out * 0.19 + Vec3::Y * 0.02,
-                        out * 0.12 + Vec3::Y * 0.17,
+                        out * 0.025 - Vec3::Y * 0.12,
+                        out * 0.125 - Vec3::Y * 0.025,
+                        out * 0.12 + Vec3::Y * height * 0.45 + curl * 0.35,
+                        out * 0.07 + Vec3::Y * height + curl,
                     ],
-                    &[(0.05, 0.02), (0.06, 0.025), (0.004, 0.004)],
-                    Vec3::new(0.85, 0.22, 0.035),
+                    &[
+                        Vec2::new(0.045, 0.036),
+                        Vec2::new(0.074, 0.048),
+                        Vec2::new(0.044, 0.031),
+                        Vec2::splat(0.003),
+                    ],
+                    10,
+                    [Vec3::new(0.70, 0.11, 0.025), Vec3::new(1.0, 0.47, 0.07)],
+                    across,
                 );
             }
         }
@@ -218,6 +230,52 @@ mod tests {
     use crate::creatures::rogue_tests::spawn_one;
 
     #[test]
+    fn wisp_outer_flames_carry_a_rising_pigment_ramp_around_the_heart() {
+        use bevy::mesh::VertexAttributeValues;
+        let (world, rig, _, meshes) = spawn_one(&Look::of(CreatureModel::Wisp, 42));
+        let core = rig.joint(J::Core).unwrap();
+        let mut base = false;
+        let mut tip = false;
+        let mut widest = 0.0f32;
+        // The authored palette uses sRGB, but emitted vertex colors are
+        // decoded to linear light before rendering.
+        let warm_base = Color::srgb(0.0, 0.22, 0.0).to_linear().green;
+        let warm_tip = Color::srgb(0.0, 0.34, 0.0).to_linear().green;
+        // The outer flame belongs directly to the core. Exclude its
+        // independently instanced luminous tongues and heart attachment.
+        for child in world.get::<Children>(core).unwrap().iter() {
+            let Some(mesh) = world.get::<Mesh3d>(child).and_then(|m| meshes.get(&m.0)) else {
+                continue;
+            };
+            let Some(VertexAttributeValues::Float32x3(positions)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("outer flame positions");
+            };
+            let Some(VertexAttributeValues::Float32x4(colors)) =
+                mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+            else {
+                panic!("outer flame pigments");
+            };
+            for (&p, &color) in positions.iter().zip(colors) {
+                let p = Vec3::from(p);
+                assert!(p.is_finite());
+                widest = widest.max(p.with_y(0.0).length());
+                base |= p.y < -0.075 && color[1] < warm_base;
+                tip |= p.y > 0.31 && color[1] > warm_tip;
+            }
+        }
+        assert!(
+            base && tip,
+            "the outer flame must rise and warm toward its tips"
+        );
+        assert!(
+            (0.14..0.24).contains(&widest),
+            "the outer flame must frame its luminous heart: {widest:.3}"
+        );
+    }
+
+    #[test]
     fn wisp_tongues_share_one_mesh_and_stay_rooted_to_the_heart() {
         let (world, rig, _, _) = spawn_one(&Look::of(CreatureModel::Wisp, 42));
         let core = rig.joint(J::Core).unwrap();
@@ -291,6 +349,79 @@ mod tests {
             assert_eq!(transform.translation, still.translation);
             assert!(transform.scale.abs_diff_eq(still.scale, 1e-5));
             assert!(transform.rotation.abs_diff_eq(still.rotation, 1e-5));
+        }
+    }
+
+    #[test]
+    fn dramatic_floaters_surge_then_rejoin_the_shared_settled_pose() {
+        use crate::creatures::animation::DeathMotion;
+        use crate::creatures::rogue_tests::animate_look;
+
+        for model in [CreatureModel::Ice, CreatureModel::Wisp] {
+            let (mut app, root) = animate_look(Look::of(model, 42), 12, |_| Vec3::ZERO);
+            let rig = app.world().get::<Rig>(root).unwrap();
+            let core = rig.joint(J::Core).unwrap();
+            let motes = rig.segments.clone();
+            let mut parts = vec![core];
+            parts.extend(motes.iter().copied());
+            if let Some(flames) = &rig.wisp_flames {
+                parts.extend(flames.iter().copied());
+            }
+            for arm in [J::ArmL, J::ArmR] {
+                parts.extend(rig.joint(arm));
+            }
+            let sample = |app: &App| {
+                let center = app.world().get::<Transform>(core).unwrap();
+                let radius = motes
+                    .iter()
+                    .map(|m| {
+                        let offset = app.world().get::<Transform>(*m).unwrap().translation
+                            - center.translation;
+                        offset.with_y(0.0).length()
+                    })
+                    .sum::<f32>()
+                    / motes.len() as f32;
+                (center.scale, radius)
+            };
+            let snapshot = |app: &App| {
+                parts
+                    .iter()
+                    .map(|part| *app.world().get::<Transform>(*part).unwrap())
+                    .collect::<Vec<_>>()
+            };
+            let live = sample(&app);
+            {
+                let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+                anim.preview_death(DeathMotion::Dramatic);
+                anim.dead = Some(0.37);
+            }
+            app.update();
+            let surge = sample(&app);
+            assert!(
+                surge.0.min_element() > live.0.min_element() * 1.10,
+                "{model:?}: the core should swell"
+            );
+            assert!(
+                surge.1 > live.1 + 0.14,
+                "{model:?}: the aura should fan outward"
+            );
+            app.world_mut().get_mut::<Anim>(root).unwrap().dead = Some(1.0);
+            app.update();
+            let settled = snapshot(&app);
+            {
+                let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+                anim.preview_death(DeathMotion::Collapse);
+                anim.dead = Some(1.0);
+            }
+            app.update();
+            for (actual, expected) in snapshot(&app).iter().zip(&settled) {
+                assert!(
+                    actual.translation.abs_diff_eq(expected.translation, 1e-5)
+                        && actual.scale.abs_diff_eq(expected.scale, 1e-5)
+                        && actual.rotation.abs_diff_eq(expected.rotation, 1e-5),
+                    "{model:?}: dramatic energy must fully dissipate"
+                );
+            }
         }
     }
 

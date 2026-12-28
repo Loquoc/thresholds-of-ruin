@@ -17,7 +17,7 @@ class RogueNothingContent(unittest.TestCase):
     def test_opt_in_nothing_has_exact_paid_noop_definition(self):
         catalog = source("catalog/items.toml")
         self.assertEqual(catalog["items"]["rogue.wand_nothing"], {
-            "asset": "item.wand", "name": "wand of nothing", "identity": "item.wand.wand-nothing",
+            "asset": "item.focus.wand", "name": "wand of nothing", "identity": "item.wand.wand-nothing",
             "magical": True, "class": "wand", "stackable": False, "appearance_pool": "rogue.wands",
             "forms": expected_forms("nothing"),
             "device": {"ability": "rogue.wand_nothing", "capacity": 7, "initial_charges": {"minimum": 3, "maximum": 7}, "discovery": "never"}})

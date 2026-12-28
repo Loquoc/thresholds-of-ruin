@@ -1,0 +1,248 @@
+{
+  "version": 1,
+  "hz": 24,
+  "viewport": [
+    1280,
+    720
+  ],
+  "floor_color": [
+    0.14,
+    0.16,
+    0.21
+  ],
+  "actors": [
+    {
+      "id": "dark-angel",
+      "model": "DarkAngel",
+      "seed": 12,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair": 1,
+        "shade": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "held_item": "LongSword",
+      "position": [
+        -0.95,
+        -0.5,
+        0
+      ],
+      "yaw": -10
+    },
+    {
+      "id": "horned-reaper",
+      "model": "HornedReaper",
+      "seed": 17,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair": 1,
+        "shade": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "livery": "obsidian",
+      "held_item": "Scythe",
+      "position": [
+        0.95,
+        -0.5,
+        0
+      ],
+      "yaw": -20
+    }
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0,
+        1.4,
+        3.7
+      ],
+      "target": [
+        0,
+        0.65,
+        0
+      ],
+      "fov_degrees": 42
+    },
+    {
+      "id": "oblique",
+      "position": [
+        1.6,
+        1.6,
+        3.5
+      ],
+      "target": [
+        0,
+        0.65,
+        0
+      ],
+      "fov_degrees": 42
+    }
+  ],
+  "events": [
+    {
+      "tick": 12,
+      "actor": "dark-angel",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0.55
+        ]
+      }
+    },
+    {
+      "tick": 12,
+      "actor": "horned-reaper",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0.55
+        ]
+      }
+    },
+    {
+      "tick": 30,
+      "actor": "dark-angel",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0.3,
+          0,
+          0.25
+        ]
+      }
+    },
+    {
+      "tick": 30,
+      "actor": "horned-reaper",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0.3,
+          0,
+          0.25
+        ]
+      }
+    },
+    {
+      "tick": 43,
+      "actor": "dark-angel",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "tick": 43,
+      "actor": "horned-reaper",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "tick": 50,
+      "actor": "dark-angel",
+      "operation": {
+        "type": "action",
+        "name": "strike"
+      }
+    },
+    {
+      "tick": 50,
+      "actor": "horned-reaper",
+      "operation": {
+        "type": "action",
+        "name": "strike"
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 8,
+      "camera": "front",
+      "name": "rest-front"
+    },
+    {
+      "tick": 8,
+      "camera": "oblique",
+      "name": "rest-oblique"
+    },
+    {
+      "tick": 22,
+      "camera": "front",
+      "name": "stride-front"
+    },
+    {
+      "tick": 22,
+      "camera": "oblique",
+      "name": "stride-oblique"
+    },
+    {
+      "tick": 38,
+      "camera": "front",
+      "name": "turn-front"
+    },
+    {
+      "tick": 38,
+      "camera": "oblique",
+      "name": "turn-oblique"
+    },
+    {
+      "tick": 53,
+      "camera": "front",
+      "name": "anticipation-front"
+    },
+    {
+      "tick": 53,
+      "camera": "oblique",
+      "name": "anticipation-oblique"
+    },
+    {
+      "tick": 57,
+      "camera": "front",
+      "name": "contact-front"
+    },
+    {
+      "tick": 57,
+      "camera": "oblique",
+      "name": "contact-oblique"
+    },
+    {
+      "tick": 64,
+      "camera": "front",
+      "name": "recovery-front"
+    },
+    {
+      "tick": 64,
+      "camera": "oblique",
+      "name": "recovery-oblique"
+    },
+    {
+      "tick": 92,
+      "camera": "front",
+      "name": "settled-front"
+    },
+    {
+      "tick": 92,
+      "camera": "oblique",
+      "name": "settled-oblique"
+    }
+  ]
+}

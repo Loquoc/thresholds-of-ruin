@@ -1,0 +1,139 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    800,
+    680
+  ],
+  "actors": [
+    {
+      "id": "bride",
+      "model": "Human",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair": 2
+      },
+      "outfit": "royal-bride",
+      "equipment": [],
+      "position": [
+        0,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "veil-upper",
+      "position": [
+        0.67,
+        0.55,
+        -0.46
+      ],
+      "target": [
+        0.16,
+        0.47,
+        -0.22
+      ],
+      "fov_degrees": 30
+    },
+    {
+      "id": "veil-lower",
+      "position": [
+        0.79,
+        -0.16,
+        -0.78
+      ],
+      "target": [
+        0.28,
+        -0.35,
+        -0.47
+      ],
+      "fov_degrees": 32
+    },
+    {
+      "id": "rear",
+      "position": [
+        0.5,
+        0.75,
+        -2.6
+      ],
+      "target": [
+        0,
+        0.35,
+        -0.2
+      ],
+      "fov_degrees": 38
+    },
+    {
+      "id": "side",
+      "position": [
+        2.6,
+        0.75,
+        1.5
+      ],
+      "target": [
+        0,
+        0.35,
+        0.1
+      ],
+      "fov_degrees": 38
+    }
+  ],
+  "events": [
+    {
+      "tick": 8,
+      "actor": "bride",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0.6
+        ]
+      }
+    },
+    {
+      "tick": 42,
+      "actor": "bride",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 0,
+      "name": "upper-flowers",
+      "camera": "veil-upper"
+    },
+    {
+      "tick": 0,
+      "name": "lower-flowers",
+      "camera": "veil-lower"
+    },
+    {
+      "tick": 0,
+      "name": "rest-rear",
+      "camera": "rear"
+    },
+    {
+      "tick": 27,
+      "name": "walk-side",
+      "camera": "side"
+    },
+    {
+      "tick": 49,
+      "name": "stop-side",
+      "camera": "side"
+    }
+  ]
+}

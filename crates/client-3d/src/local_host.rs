@@ -7,6 +7,7 @@ use std::{
 use tor_server::in_process::{scenario_summary, Host, HostConfig};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
+type OpenHost = fn(HostConfig) -> Result<Host, Error>;
 
 /// The file beside each save naming what it was started from.
 const SIDECAR: &str = "launch.json";
@@ -69,6 +70,9 @@ pub(crate) struct Sidecar {
     pub(crate) scenario: String,
     pub(crate) scenario_path: PathBuf,
     pub(crate) seed: u64,
+    /// Older saves and adventures using the package default omit this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) character: Option<u64>,
     /// Seconds since the Unix epoch.
     pub(crate) created: u64,
 }
@@ -180,12 +184,23 @@ pub(crate) fn new_game(
     seed: u64,
     save_root: &Path,
 ) -> Result<Started, Error> {
+    new_game_as(scenario, seed, save_root, None, Host::start)
+}
+
+pub(crate) fn new_game_as(
+    scenario: &ScenarioChoice,
+    seed: u64,
+    save_root: &Path,
+    character: Option<u64>,
+    open: OpenHost,
+) -> Result<Started, Error> {
     let now = seconds(SystemTime::now());
     let save = crate::launch::reserve_save(save_root, &now.to_string())?;
     let sidecar = Sidecar {
         scenario: scenario.id.clone(),
         scenario_path: scenario.path.clone(),
         seed,
+        character,
         created: now,
     };
     let directory = save.parent().ok_or("Save has no directory")?;
@@ -193,11 +208,19 @@ pub(crate) fn new_game(
         directory.join(SIDECAR),
         serde_json::to_vec_pretty(&sidecar)?,
     )?;
-    start(&scenario.path, save, seed)
+    start(&scenario.path, save, seed, character, open)
 }
 
 /// Resumes a save with the package it was started from.
 pub(crate) fn resume(saved: &SavedGame, scenario_root: &Path) -> Result<Started, Error> {
+    resume_with(saved, scenario_root, Host::start)
+}
+
+pub(crate) fn resume_with(
+    saved: &SavedGame,
+    scenario_root: &Path,
+    open: OpenHost,
+) -> Result<Started, Error> {
     let sidecar = saved
         .sidecar
         .as_ref()
@@ -214,10 +237,22 @@ pub(crate) fn resume(saved: &SavedGame, scenario_root: &Path) -> Result<Started,
             .map(|choice| choice.path)
             .ok_or_else(|| format!("Scenario {} is not installed.", sidecar.scenario))?
     };
-    start(&package, saved.save.clone(), sidecar.seed)
+    start(
+        &package,
+        saved.save.clone(),
+        sidecar.seed,
+        sidecar.character,
+        open,
+    )
 }
 
-fn start(scenario: &Path, save: PathBuf, seed: u64) -> Result<Started, Error> {
+fn start(
+    scenario: &Path,
+    save: PathBuf,
+    seed: u64,
+    character: Option<u64>,
+    open: OpenHost,
+) -> Result<Started, Error> {
     let credentials = crate::launch::Credentials::new();
     let mut config = HostConfig::new(
         scenario.to_path_buf(),
@@ -226,7 +261,8 @@ fn start(scenario: &Path, save: PathBuf, seed: u64) -> Result<Started, Error> {
         credentials.owner.clone(),
     );
     config.policy = standalone_policy();
-    let host = Host::start(config)?;
+    config.character = character;
+    let host = open(config)?;
     Ok(Started {
         host,
         token: credentials.owner,
@@ -246,6 +282,23 @@ mod tests {
         root
     }
 
+    #[test]
+    fn character_choice_round_trips_and_legacy_launches_keep_the_default() {
+        let mut entry: Sidecar = serde_json::from_str(
+            r#"{"scenario":"sunken-wilds","scenario_path":"wilds","seed":0,"created":0}"#,
+        )
+        .unwrap();
+        assert_eq!(entry.character, None);
+        assert!(serde_json::to_value(&entry)
+            .unwrap()
+            .get("character")
+            .is_none());
+        entry.character = Some(2);
+        assert_eq!(
+            serde_json::from_slice::<Sidecar>(&serde_json::to_vec(&entry).unwrap()).unwrap(),
+            entry
+        );
+    }
     #[test]
     fn scenario_discovery_lists_only_packages_once_per_id() {
         let root = scratch();
@@ -306,6 +359,7 @@ mod tests {
             scenario: "rogue".into(),
             scenario_path: root.join("rogue"),
             seed: 77,
+            character: None,
             created: 2,
         };
         std::fs::write(new.join(SIDECAR), serde_json::to_vec(&record).unwrap()).unwrap();

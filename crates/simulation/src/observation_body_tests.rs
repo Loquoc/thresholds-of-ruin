@@ -32,7 +32,7 @@ fn fixture() -> (Game, ActorId, ActorId, Vec<Arc<BodyPackage>>) {
             species[1].id.clone(),
             crate::appearance_catalog::CreatureAppearance {
                 name: Arc::from("changed creature"),
-                asset: Some(Arc::from("creature.troll")),
+                asset: Some(Arc::from("creature.giant.troll.common")),
             },
         )]
         .into_iter()
@@ -116,7 +116,7 @@ fn body_artwork_projects_self_visible_other_and_custom_birth_return_without_iden
         .unwrap();
     assert_eq!(
         game.observe(subject).unwrap().asset.as_deref(),
-        Some("creature.troll")
+        Some("creature.giant.troll.common")
     );
     let view = game.observe(observer).unwrap();
     let other = view
@@ -124,7 +124,7 @@ fn body_artwork_projects_self_visible_other_and_custom_birth_return_without_iden
         .iter()
         .find(|row| row.id == subject)
         .unwrap();
-    assert_eq!(other.asset.as_deref(), Some("creature.troll"));
+    assert_eq!(other.asset.as_deref(), Some("creature.giant.troll.common"));
     assert_eq!(other.name, "same person");
     assert_eq!(
         game.actors[&subject].combat.as_ref().unwrap().identity,
@@ -183,7 +183,7 @@ fn corpse_captures_current_body_artwork_not_personal_birth_art() {
         .unwrap();
     assert_eq!(
         corpse.corpse.as_ref().unwrap().asset.as_deref(),
-        Some("creature.troll")
+        Some("creature.giant.troll.common")
     );
     game.set_actor_asset(subject, Some("creature.changed.after.death".into()))
         .unwrap();
@@ -195,7 +195,7 @@ fn corpse_captures_current_body_artwork_not_personal_birth_art() {
         .unwrap();
     assert_eq!(
         corpse.corpse.as_ref().unwrap().asset.as_deref(),
-        Some("creature.troll")
+        Some("creature.giant.troll.common")
     );
     game.world.set_region_light(RegionId(1), false).unwrap();
     assert!(game

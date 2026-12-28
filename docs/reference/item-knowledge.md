@@ -6,7 +6,7 @@ separate, and does not derive either machine key from a translated display name.
 ```json
 {
   "identity": "item.potion.unknown",
-  "asset": "item.potion.amber",
+  "asset": "item.consumable.potion.amber",
   "appearance": "amber potion",
   "name": "amber potion",
   "identified": false,
@@ -26,9 +26,11 @@ This is an excerpt of an item, not a complete observation or request.
   potion may disclose `item.potion.healing`. An unknown potion discloses
   `item.potion.unknown`; an unspecified or cosmetically disguised object may
   disclose `item.unknown`. The sentinel is not an authored true item identity.
-- `asset` is the existing public appearance key. `item.potion.amber` stays the
-  same when the potion is identified, or when the same appearance belongs to a
-  different identity in another run. No competing appearance-ID field is added.
+- `asset` names a public model with `item.<category>.<archetype>[.<variant>]`.
+  A staff and wand share the `item.focus` category. A greatsword uses
+  `item.weapon.sword.great`. A potion keeps `item.consumable.potion.amber`
+  when identified, even if that appearance belongs to a different identity
+  in another run.
 - `appearance` and `name` remain human-readable labels. Identification can change
   the latter without changing the appearance key, geometry, materials, or pose.
 

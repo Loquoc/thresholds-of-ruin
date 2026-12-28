@@ -49,14 +49,17 @@ rings still affect digestion.
 
 If three new floors in a row
 produced no food, the next new floor places a ration. Natural healing
-follows Rogue's level-based rate, and healing does not cost food. Monster
-Health, accuracy, defense and damage are tuned so each species' fights resemble
-Rogue's at its usual depth; see the [tuning plan](../plans/rogue-tuning.md) for
-what is calibrated and what remains open. As in Rogue, orcs are greedy: they
+follows Rogue's level-based rate, and healing does not cost food. Each species'
+fights are tuned in the arena to resemble Rogue's at its usual depth, using only
+its Hit Dice, attributes and what its Hit Dice buy. Monsters attack about as
+often as you do and chase for a long time. Deep ones, such as the griffin,
+jabberwock and dragon, will usually kill you if you stand and trade blows. See the
+[tuning plan](../plans/rogue-tuning.md) for every build, its results and what
+remains open. As in Rogue, orcs are greedy: they
 collect Gold they can safely reach and otherwise come after you. No monster flees
 because it is wounded, though a scare effect still drives monsters off. The
 medusa can use Confusing Gaze within four cells when she and her target can see
-each other. The gaze has a 700-tick cooldown. Another successful gaze extends
+each other. The gaze has a 5,000-tick cooldown and confuses for 2,000. Another successful gaze extends
 active confusion.
 
 Present rooms roll for an initial monster after room gold is placed: 80% with

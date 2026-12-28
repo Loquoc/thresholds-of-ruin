@@ -375,7 +375,7 @@ impl<'a, 'v> AscendingSkips<'a, 'v> {
             && (game.physics.displaced.is_empty() || !game.physics.displaced.contains(&owner))
             && self
                 .footprints
-                .unseen(owner, waiting.stamp, &self.changes.regions);
+                .unreached(owner, waiting.stamp, &self.changes.regions);
         #[cfg(debug_assertions)]
         debug_assert_eq!(
             covered,
@@ -898,7 +898,7 @@ impl Game {
             && !changes.observers.contains(&waiting.target)
             && !self.physics.displaced.contains(&owner)
             && !self.actor_frozen(waiting.target)
-            && view.unseen(owner, waiting.stamp, &changes.regions)
+            && view.unreached(owner, waiting.stamp, &changes.regions)
     }
 
     /// The first tick at which `owner`'s waiting work, aimed at `target`,

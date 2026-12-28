@@ -1,7 +1,9 @@
-// Detailed forward pass only. Keep the standard Bevy forward_io outputs at
-// their original locations and carry one more interpolant for surface detail.
+// Detailed and joined figures. Keep the standard Bevy forward_io outputs at
+// their original locations and carry one more: the point where surface detail is
+// sampled, or the surface that a joined mesh gives each vertex.
 import bevy_pbr::render::{
     forward_io::{Vertex, decompress_vertex},
+    mesh_bindings,
     mesh_functions,
     skinning,
     view_transformations::position_world_to_clip,
@@ -23,6 +25,9 @@ struct ModelVertexOutput {
     @location(6) @interpolate(flat) instance_index: u32,
     @if(VISIBILITY_RANGE_DITHER)
     @location(7) @interpolate(flat) visibility_range_dither: i32,
+    @if(MODEL_JOINED)
+    @location(8) @interpolate(flat) joined_surface: u32,
+    @if(!MODEL_JOINED)
     @location(8) rest_position: vec3<f32>,
 }
 
@@ -38,13 +43,20 @@ fn vertex(
     let v = decompress_vertex(input, input.instance_index);
     @if(MODEL_CPU_REST_POSITION)
     out.rest_position = rest_position;
-    @else
+    @if(!MODEL_CPU_REST_POSITION && !MODEL_JOINED)
     out.rest_position = v.position;
+    // A rigid vertex has one joint. See tell_surfaces in rigid.rs.
+    @if(MODEL_JOINED)
+    out.joined_surface = v.joint_indices.y;
 
     // Match the prepass transforms, including the skin's inverse-transpose normal.
-    @if(SKINNED)
+    @if(MODEL_JOINED && SKINS_USE_UNIFORM_BUFFERS)
+    let world_from_local = skinning::joint_matrices.data[v.joint_indices.x];
+    @if(MODEL_JOINED && !SKINS_USE_UNIFORM_BUFFERS)
+    let world_from_local = skinning::joint_matrices[mesh_bindings::mesh[input.instance_index].current_skin_index + v.joint_indices.x];
+    @if(SKINNED && !MODEL_JOINED)
     let world_from_local = skinning::skin_model(v.joint_indices, v.joint_weights, input.instance_index);
-    @else
+    @if(!SKINNED)
     let world_from_local = mesh_functions::get_world_from_local(input.instance_index);
     @if(SKINNED)
     out.world_normal = skinning::skin_normals(world_from_local, v.normal);

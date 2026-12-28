@@ -248,6 +248,13 @@ the first time builds it:
   the declared identities. `TransitionReport::built` lists the regions built.
 - A starting record's actors carry freeze stamps of zero, so a region's time
   starts when it's first active; nothing catches up.
+- A starting record also carries the rules draw streams its build advanced:
+  its region's own (item condition and charges) and its actors' (a
+  creature's guise). The game takes them over when it first attaches the
+  record, so a region built on demand draws on as one built with the rest.
+  Attaching refuses streams from another root, or for an owner whose stream
+  the game has already advanced. A game keeps the streams of the regions it
+  detaches, so later records carry none.
 - After building regions, a transition checks the objective, since a
   character may start where it's met, as it would if everything had been
   built at once.

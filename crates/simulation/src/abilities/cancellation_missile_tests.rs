@@ -89,6 +89,10 @@ fn fixture_with(
         strikes[0].cancellable = false;
         strikes[0].descriptors.clear();
         strikes[0].riders.clear();
+        if !cancellation {
+            // The same Intellect joins the missile's damage, so leave Health to spare.
+            super::ray_tests::set_health(species, 1000);
+        }
         if cancellation {
             strikes[0].check = None;
             strikes[0].on_success = vec![Effect::CancelSpecials];
@@ -271,12 +275,13 @@ fn paid_missile_has_one_contest_and_one_universal_damage_bonus() {
     let crate::damage::DamageAmount::Rolled(pool) = damage.components()[0].amount() else {
         panic!("rolled missile")
     };
-    assert_eq!((pool.count(), pool.sides(), pool.bonus()), (1, 4, 4));
+    // The authored 1, the universal 3 and the checked skill bonus of 100, once each.
+    assert_eq!((pool.count(), pool.sides(), pool.bonus()), (1, 4, 104));
     let hp = game.health(ActorId(2)).unwrap().0;
     game.set_combat_diagnostics(true);
     complete(&mut game, item);
     let loss = hp - game.health(ActorId(2)).unwrap().0;
-    assert!((5..=8).contains(&loss));
+    assert!((105..=108).contains(&loss));
     let diagnostics = game.combat_diagnostics().unwrap();
     let records = diagnostics.records();
     assert_eq!(records.len(), 1);
@@ -555,7 +560,7 @@ fn paid_missile_uses_shared_bonus_and_energy_reduction_once() {
             game.draws.clone(),
         ));
     }
-    assert!((5..=8).contains(&results[0].0));
+    assert!((105..=108).contains(&results[0].0));
     assert_eq!(results[0].0 - results[1].0, 3, "one universal bonus");
     assert_eq!(
         results[0].0 - results[2].0,

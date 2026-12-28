@@ -182,7 +182,7 @@ fn appearance_and_corpse_disclosures_survive_full_and_delta_round_trips() {
         gender: None,
         seed: AppearanceSeed::from_digest([19; 32]),
         worn: Vec::new(),
-        asset: Some("creature.equine".into()),
+        asset: Some("creature.animal.equine.horse".into()),
     };
     next.observation.self_appearance = Some(appearance.clone());
     next.observation.inventory.push(ItemView {
@@ -196,7 +196,7 @@ fn appearance_and_corpse_disclosures_survive_full_and_delta_round_trips() {
         identity: "item.corpse.fixture".parse().unwrap(),
         knowledge: Default::default(),
         description: String::new(),
-        asset: Some("item.corpse".into()),
+        asset: Some("item.remains.corpse".into()),
         known_currency: None,
         known_supply: None,
     });
@@ -1128,6 +1128,7 @@ fn collection_view(count: usize) -> StateView {
             },
         });
         state.observation.visible_actors.push(ActorView {
+            airborne: false,
             gender: None,
             appearance_seed: None,
             worn: Vec::new(),
@@ -2495,6 +2496,7 @@ fn gender_only_changes_round_trip_for_the_same_creature_and_keep_explicit_neithe
         worn: Vec::new(),
     });
     base.observation.visible_actors.push(ActorView {
+        airborne: false,
         gender: Some(AppearanceGender::Male),
         appearance_seed: Some(AppearanceSeed::from_digest([22; 32])),
         name: "figure".into(),

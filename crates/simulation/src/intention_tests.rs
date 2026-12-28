@@ -1125,6 +1125,69 @@ fn deferred_ai_selects_once_at_execution_and_matches_direct_simulation() {
     assert_eq!(game, expected);
 }
 
+/// A creature due to act, whose first choice is to step toward its foe.
+fn pursuing_ai() -> (Game, ActorId) {
+    let (mut game, actor) = fixture();
+    crate::test_creatures::configure(&mut game, actor, "foe", crate::test_creatures::species());
+    let hero = game
+        .spawn_actor(
+            Location {
+                region: RegionId(1),
+                position: Position { x: 3, y: 1, z: 0 },
+            },
+            NonZeroU64::new(100).unwrap(),
+        )
+        .unwrap();
+    crate::test_creatures::configure(&mut game, hero, "hero", crate::test_creatures::species());
+    game.configure_run(
+        hero,
+        BTreeSet::from([hero]),
+        BTreeMap::from([("foe".into(), BTreeSet::from(["hero".into()]))]),
+    )
+    .unwrap();
+    game.configure_ai(actor, crate::ai::AiProfile::general())
+        .unwrap();
+    game.act(hero, Action::Wait).unwrap();
+    game.refresh_navigation();
+    assert_eq!(game.next_actor(), Some(actor));
+    (game, actor)
+}
+
+#[test]
+fn a_refused_ai_action_becomes_a_wait_so_the_clock_moves_on() {
+    use crate::actions::{RefusedAiActions, REFUSED_AI_ACTIONS};
+    let (mut game, actor) = pursuing_ai();
+    let mut ordinary = game.clone();
+    ordinary.admit_ai_intention(actor).unwrap();
+    let chosen = ordinary.execute_next_intention().unwrap();
+    assert!(matches!(chosen.action, Some(Action::Move(_))));
+
+    REFUSED_AI_ACTIONS.with(|refused| refused.set(RefusedAiActions::AllButWait));
+    game.admit_ai_intention(actor).unwrap();
+    let mut recorded = game.clone();
+    let before = recorded.clone();
+    let execution = game.execute_next_intention().unwrap();
+    assert_eq!(execution.action, Some(Action::Wait));
+    assert!(execution.outcome.is_ok());
+    assert!(game.tick() > before.tick(), "the wait spends its time");
+
+    // A failure recorded before this rule still verifies as that failure.
+    let replayed = match recorded.replay_failed_intention_for_host().unwrap() {
+        crate::CandidateStep::Settled(execution) => execution,
+        other => panic!("a refusal needs no regions: {other:?}"),
+    };
+    assert_eq!(replayed.outcome, Err(GameError::InvalidLocation));
+    assert_eq!(recorded.tick(), before.tick());
+    assert_eq!(recorded.next_actor(), Some(actor));
+
+    // A creature that cannot even wait reports its original refusal.
+    REFUSED_AI_ACTIONS.with(|refused| refused.set(RefusedAiActions::All));
+    let mut stuck = before;
+    let execution = stuck.execute_next_intention().unwrap();
+    assert_eq!(execution.outcome, Err(GameError::InvalidLocation));
+    REFUSED_AI_ACTIONS.with(|refused| refused.set(RefusedAiActions::None));
+}
+
 #[test]
 fn execution_revalidates_the_original_target_and_records_failure_without_effect() {
     let (mut game, actor) = fixture();

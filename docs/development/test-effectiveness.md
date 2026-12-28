@@ -3490,3 +3490,594 @@ ten-step and impossible nine-step) to distinguish the two constraints.
 One production defect and one newly failing regression method. A separate local
 seeded exact-step oracle checks constrained minimum costs. Matched campaign
 replays are a compatibility control, not evidence of a higher win rate.
+
+## A slow scene needs a device witness and a rule that can react to it
+
+The 3D client drew `rogue` at 6 frames a second on a tablet that drew
+`rogue-exploration` at 38. Every existing check passed. Three separate
+published defects hid behind that:
+
+- The styled rock shader blended two surfaces in every pixel. The shader tests
+  covered the pipeline key and appearance, not the work a small GPU does. The
+  new source-structure test pins one recipe per pixel under diffuse lighting;
+  it cannot measure speed, so a device comparison remains the real witness.
+- Adaptive resolution discarded every window over 100 ms as loading. Its test
+  used one isolated stall, so a scene that was always that slow never got
+  help. Keep both cases: one stall is ignored, consecutive ones count.
+- Shader warm-up drew a cuboid whose vertex layout matched no real rock or
+  model, so it warmed pipelines that play never used. Warm up with real meshes.
+
+A fourth defect, in the unpublished warm-up rewrite, read a mesh after the
+renderer had taken it and crashed the title screen. Unit tests and the desktop
+client passed; only the tablet's frame order exposed it. The regression removes
+the mesh data first. It was added after the device failure and was not
+separately shown failing.
+
+## An average frame rate hides both kinds of stutter
+
+The desktop 3D client reported 60 frames a second while visibly skipping. Two
+production defects caused it, and existing checks passed over both:
+
+- The warm-up drew its figures without a light state, so the last system of the
+  frame gave them the flat material of things out of sight. It compiled those
+  shaders, and the first view and first jointed creature then stalled for over a
+  second each. The regression runs the real material system on a warm-up figure.
+  A second test compares the vertex layouts creatures use with those warmed.
+- Movement advanced by the time since the previous frame, but a presentation
+  queue accepts frames in bursts of two quick ones and a wait. Unfocused windows
+  were also driven from a coarse timer. The clock test feeds that burst pattern
+  and requires even steps, and `--frame-stats` now reports jitter beside the mean.
+
+Neither regression was separately shown failing against the old code. The
+defects were first observed in pipeline logs and per-frame traces of real runs.
+
+A third defect remained after those fixes, because every desktop measurement had
+been taken while another window covered the client. In view, a hunt skipped two to
+four refreshes a second: a laptop lowers its clocks until frames just fit, and
+only two could wait for the display. `scripts/screen_cadence.py` now counts what
+the screen showed and refuses to measure a covered window. The unit test pins the
+longer queue; only the screen measurement can show that it is long enough.
+
+The same work raised a false alarm from its own harness. Diagnostic logs on a
+full hard disk stalled frames for up to 0.9 seconds.
+
+## An asynchronous shader must be warmed wherever it can be the first thing seen
+
+Compiling pipelines on other threads removed stalls but left anything that was
+not warmed invisible until its shader was ready. The existing process test
+`test_ethereal_echo_retains_timber_finish_on_stone_cells` caught this in
+unpublished work: stepping onto another plane showed bare mist. The old client
+passed it and the new one failed every run. The warm-up now draws the blended
+rock of other planes and the dissolving surfaces of the dead. Unit tests list
+both, and the process test passes again.
+
+## Propagated sound and fixtures that assumed radius hearing
+
+Step 1 of the [AI behavior plan](../plans/ai-behavior.md) replaced radius-6
+listener hearing with sound that spreads from its source around walls and through
+doors, and took hearing out of observer footprints. Four simulation methods
+failed on the first run:
+
+- **Stale fixture geometry (two methods).**
+  `abilities::preparation_validity_tests::changes_the_owner_only_hears_keep_the_skip`
+  and
+  `awareness::tests::reconciliation_skips_an_observer_that_only_hears_the_change`
+  relied on a full wall that radius hearing could not cross, which the new sound
+  goes around. Each now muffles the sound with a closed door and checks the
+  same skip against the same independent replay.
+- **Over-broad listener selection, caught in development (two methods).**
+  `awareness::tests::attack_capture_skips_only_listeners_whose_footprint_misses_source_and_impact`
+  and
+  `awareness::tests::skipped_attack_listener_keeps_natural_rest_and_authoritative_replay_equivalent`
+  showed that the first implementation read every listener whose footprint saw
+  into a region the sound reached, although hearing depends only on the
+  listener's own cell. Darkening their corridors made them pass, but that hid
+  the defect rather than fixing it. Timing exposed it: AI command p95 grew
+  21%. The fix keeps each footprint's own region and selects a listener only
+  when it stands where the sound is heard or sees the bodies that made it. Both
+  tests are back on their original lit corridors and pass. Lesson: when a skip
+  test fails after a contract change, first ask whether the implementation
+  lost precision before changing the fixture.
+
+Four server methods expected the behavior policy without `investigate` and
+`alarm`: two stored-shape tests, the Rogue species-defaults test and the legacy
+gender fixture. These are stale tests; the legacy fixture now adds both
+required fields, so it still isolates gender. Two documentation tests also
+caught a stale ContentPackage number and a historical save-format mention:
+documentation defects, not stale tests. Each failing method ran once before its
+fix.
+
+## Morale and a fight that must reach a corpse
+
+Step 3 of the [AI behavior plan](../plans/ai-behavior.md) made morale move a
+creature's flee threshold by default. One process method failed on its first
+run: `test_adventure_process.AdventureProcesses.test_a_fight_is_told_blow_by_blow_and_the_corpse_can_be_taken`.
+After one heavy blow the first-dungeon ruin scout now loses its nerve, flees
+out of reach and never falls, so the method's later corpse pickup never
+started. That is the approved contract: a single strike costing a quarter of a
+creature's maximum Health frightens it. The method tests narration and pickup,
+not morale, so its copied package now gives the scout `bravery = 100`, which
+keeps the authored 25% threshold. It passes with that one change, which
+confirms morale as the cause. This is a stale test, not a production defect;
+the [judgment tests](../../crates/simulation/src/ai_judgment_tests.rs) own the
+morale contract. The documentation test also caught a historical save-format
+mention in the plan's step 2 notes: a documentation defect. Each failing method
+ran once before its fix.
+
+## Content that carries a package's AI profiles
+
+Step 4 of the [AI behavior plan](../plans/ai-behavior.md) made package content
+carry the manifest's `ai_profiles`, so scripts can switch a creature's profile
+while playing. One method failed on its first run:
+`scenario_package::tests::compiled_instances_preserve_inheritance_and_explicit_overrides`.
+It deliberately compares a creature's whole build, Content included, against
+one prepared from the manifest's creature catalog alone, and its manifest
+declares a profile. The approved contract now puts that profile in Content, so
+the expected catalog lacked it. The expected catalog now adds the manifest's
+profiles as the compiler does, and the method passes with that change alone.
+This is a stale test, not a production defect; the
+[profile plumbing test](../../crates/server/src/script_ai_hook_tests.rs) owns
+the new contract. The method ran once before its fix.
+
+## A home range measured only within one region
+
+Step 5 of the [AI behavior plan](../plans/ai-behavior.md) bounds idle wandering
+to a range of home. The first version measured that range in king moves and
+counted every cell in another region as out of range. In packages whose
+regions are single rooms joined by portals, that would have shut every idle
+creature in its spawn room. An existing method caught it during development,
+before anything was published:
+`ai::tests::explore_equal_neighbors_use_actor_rng_without_mutating_preview`
+draws exploration over 26 seeds in a two-room fixture and requires at least
+three different moves. With destinations beyond the portal filtered out, it
+saw only one. This is a production defect caught during development. The
+range is now king moves on home's own region and level, and beyond a portal or
+stairs the creature's route distance home plus its route to a cell, a bound
+that never admits a farther cell. The original method passes unchanged, and
+`ai::judgment::haunt_tests::beyond_a_portal_the_home_range_is_measured_by_the_route`
+owns the measure. The method failed once before the fix.
+
+In the same change, three new haunt tests and one new package test failed
+first because their expected values or fixtures were wrong, not the code: two
+pack expectations named the wrong anchor cell, a turn helper made an AI
+creature wait by hand, and a package test built from an edited manifest whose
+pinned hash no longer matched. These are new-test mistakes, not stale tests or
+defects, and are not counted.
+
+### A walkthrough seed that relied on a roaming monster
+
+After home ranges became the default, one process method failed:
+`test_rogue_playable_process.RoguePlayableProcesses.test_ordinary_first_floor_foes_earn_second_hd_and_ground_supplies_are_finite`.
+On seed 1 its fixed initial population put a passive bat in a room behind an
+undiscovered secret entrance. Before step 5 that bat drifted across the floor
+and met the walkthrough after about 55,000 ticks of searching, shortly before
+hunger forced the walkthrough to eat the ration it keeps for its respec. With a
+home range the bat stays in its room. Giving every species an unlimited range
+in a diagnostic copy made seed 1 pass again, which confirmed the cause. This is
+a stale test, not a defect: the walkthrough's sample depended on behavior the
+approved plan removes. Like the keyed-draws re-anchoring above, the unchanged
+method was run over seeds 2 to 11 and moved to seed 2, the lowest seed that
+passed. The method failed once before the change.
+
+### Two server defects found by re-anchoring that seed
+
+The same seed scan exposed two production defects in published code.
+Neither came from step 5's own changes, and both now have first-red
+regressions; the [server bug register](server-bugs.md) has the details. On
+seed 9 a save written after a monster's step on a floor being released could
+not reload: the step's record had no resolution.
+`immediate_start_resolves_when_its_record_detaches_the_actor` failed with no
+derived end before the fix. On seed 8 the residency shortcut missed the floor
+under a trapdoor in a region the player's view had just reached.
+`a_view_reaching_a_loaded_only_trapdoor_region_may_grow_residency` failed
+before the fix with the shortcut reporting nothing to grow. Each new method
+failed once before its fix. Seeds 3, 4 and 5 failed the walkthrough's own
+fixed-sample conditions (a second ration stack, the respec ration, an
+exhausted search sweep). After both fixes, seeds 8 and 11 still fail one way:
+a step the server executed as asked reached a different cell key than the
+walkthrough's recorded floor graph expected. That is unresolved, and it is
+not counted as a defect.
+
+## A combat estimate that valued a fright as nothing
+
+Step 6 of the [AI behavior plan](../plans/ai-behavior.md) lets an engaged
+creature weigh attacking now against closing in, by its attacks' expected
+damage. The first version counted effects other than damage as nothing, so a
+creature whose ranged attack was a fright valued it at zero and always closed
+in to melee instead. Two existing methods caught it during development, before
+anything was published:
+`arena_run::stopping_cancels_paid_preparation_without_refunding_its_start_charge`
+in the simulation integration tests, which expects a creature at range to start
+its paid fright, and
+`wizard::privileged_creature_inspection_is_authorized_readonly_and_reconstructed`
+in the server integration tests, which inspects a creature during that
+preparation. Both saw a move instead. This is a production defect caught during
+development, with one root cause behind two distinct methods. The estimate now
+values only attacks made wholly of damage, with no riders, and leaves any other
+attack to the earlier choice. Both methods pass unchanged, and
+`ai::judgment::lookahead_tests::a_caster_keeps_a_fright_the_estimate_cannot_weigh`
+owns the rule; it failed before the fix with the creature moving instead of
+frightening. Each original method failed once before the fix.
+
+In the same change, one existing server method,
+`arena_evaluation::funded_ranged_positioning_reopens_exact_actor_states_and_next_decision`,
+failed because its arcanist's melee attack outdoes its spark lance, so the
+lookahead rightly kept it in melee. The method exists to replay a step out
+and a paid cast, so its authored fixture now switches the lookahead off. Five
+simulation fixtures were pinned the same way for the same reason. These are
+stale tests under an approved behavior change, not defects.
+
+## Regions built on demand and the draws their build made
+
+A region loaded on demand is built in a scratch game and handed over as a
+record. The record held no rules draw streams, so the streams its build
+advanced (item condition and charges, a creature's guise) were lost, and the
+region's next draw repeated numbers already used. This was a production
+defect in published code, already open in the
+[server bug register](server-bugs.md) after the tutorial exposed it. The
+tutorial then worked around it with a fixed charge count. Authoring the
+Sunken Wilds brought it back: the existing method
+`scenario_package::region_lifecycle_tests::every_package_selected_regions_match_their_reference_in_any_order`
+failed once, with the lazily loaded game holding four draw streams where the
+whole build held seven. That is one root cause behind one distinct method.
+
+The independent witness is the comparison with a game built whole, which the
+package test already made; a print of each scratch game's streams showed
+exactly the missing values. Records now carry their build's streams and the
+game adopts them at first attach. The simulation regressions
+`streaming::tests::a_built_region_hands_its_build_draws_to_the_game` and
+`streaming::tests::build_draws_never_replace_a_games_own_streams` failed
+before the fix, as deliberate first-red work rather than natural detection.
+The evidence does not show any procedural Rogue floor build advancing a
+stream: a probe over every package's selected regions and the Rogue roster
+tests found none, so Rogue's generated floors play as before.
+
+Two process methods,
+`test_rogue_perception_process.RoguePerceptionProcesses.test_tuned_xeroc_continues_hostile_touch_after_recovery_and_reopen`
+and
+`test_rogue_perception_process.RoguePerceptionProcesses.test_tuned_xeroc_hostile_touch_journal_replays_without_source`,
+failed once each after the fix: the authored xeroc's ambush now hit at seed 42.
+Their tuned miss came from the defect itself, because the strike drew the same
+numbers as the guise roll. These are stale fixtures under the corrected
+behavior, not defects. A search found seed 321 with the same premise (an
+ambush miss, then a hit after reopening). Only the seed changed, and every
+assertion stands. Of the 18-hit-point seeds tried before it, each ambush hit.
+
+## Home ranges and the bundled seed-47 bot campaign
+
+`test_rogue_bot_process.RogueBotProcess.test_bundled_seed_47_replays_the_bots_decisions_and_projectile_receipts`
+failed once: its 110-action campaign produced no confirmed projectile action.
+A bisection over the unpublished AI steps found the first failing commit to be
+step 5 (home ranges, packs and patrols); the test passes on main. The hobgoblin
+the bot first sights at distance 8 now keeps to its home range, so the bot
+swaps back to its melee weapon and the run's first volley comes at action 129.
+This is a stale fixture under the intended behaviour, not a defect: one root
+cause, one distinct method. The budget rose to 160 actions, and every assertion
+about the shots, their recorded projectile choices and the fresh-memory replay
+stands.
+
+## RegionInput format literals in the compiled-input process tests
+
+Hosted CI on the AI steps' pull request failed three process methods on every
+platform's second Python shard:
+`test_streaming_process.StreamingProcesses.test_saved_inputs_without_a_bundle_resume_after_sources_are_deleted`,
+`test_compiled_inputs_process.CompiledInputProcesses.test_previous_saved_region_envelope_fails_closed_without_rewriting_save`
+and
+`test_compiled_inputs_process.CompiledInputProcesses.test_unvisited_halls_use_relocated_compiled_inputs_without_source`,
+each with `12 != 10`. They pin the compiled RegionInput format, which step 5's
+region actor fields moved to 11 and generated groups moved to 12. These are
+stale tests, not defects: one root cause, three distinct methods, counted once
+each, not per platform or profile. The local process selection for those steps
+did not include these two modules, so CI was the first to run them. The pins
+now read 12, and both modules pass in full.
+
+## Python client diagonals and bot species speeds
+
+Two production defects surfaced while reviewing recorded Rogue-O-Matic games.
+No existing test caught either, so neither counts as natural detection.
+
+The Python client required both sides of a diagonal to be clear for movement,
+remembered routes and melee contact. The server needs only one. The bot walked
+around corners it could cut and did not expect blows that landed across them.
+Four `test_bot_api.BotApiTests` methods had pinned the client's own rule and
+were stale oracles, not evidence of the server's behavior. Their maps now close
+both sides where the test needs a blocked diagonal. New tests cover the
+one-clear-side rule for steps, routes and contact, including a side not yet
+seen. They fail against the previous client at those assertions.
+
+The policy's species table gave seven monsters a speed that disagreed with the
+catalog. `test_rogue_tactics` now compares each listed species' speed, strikes
+and hit dice with `scenarios/rogue/catalog`, so a catalog change cannot leave
+the table behind unnoticed.
+
+Policy tests written for the older retreat rules assert decisions that the
+footwork planner now makes first. Those tests run with the planner abstaining,
+because the rules still decide whenever it does.
+
+## A monster born without Health
+
+One production defect stopped two development campaigns and probably a third.
+[A wandering centaur whose dice rolled no Health](server-bugs.md#a-wanderer-born-without-health-froze-the-clock)
+refused the turn that reached its arrival, and the server repeated that turn
+without end. No existing test caught it, so it does not count as natural
+detection. Roster tests build Rogue's creatures from chosen seeds, and about one
+centaur seed in 2,000 is affected.
+
+Two simulation regressions run 24 seeds of a foe that often rolls no Health,
+through the wandering and floor paths. They failed at the refused birth before
+the fix. They also run each seed under the historical rule and require the same
+game wherever that rule accepted the birth. A session test reproduced the
+endless turn before the refusal limit existed. Two tests inject the refusal,
+because the known way to provoke one is now fixed.
+
+## Bot exploration and unseen bodies
+
+The live bot process tests caught one policy defect before it was committed: a
+bot under attack from an unseen body struck at it while holding a ring or potion
+that would reveal it. One root cause, two failing methods. Two more failures
+were stale oracles. One expected a healthy bot to run from an unseen attacker,
+which it now fights; the test keeps that expectation for an injured bot, and a
+new one covers the healthy case. The other checks the food budget at a stair and
+now starts after the rest of the floor has stopped attracting the player.
+
+## Species rebuilt from Hit Dice
+
+Rebuilding the Rogue species gave their attacks the adventurer's 72-tick tempo.
+That exposed fixtures which had pinned the old one, not production defects. Six
+process methods needed changes. The repeated Flytrap hold expected a strike every
+200 ticks and outlived its level-one adventurer. The Medusa variant expected one
+move after her gaze. The two Xeroc touches sent the same adventurer against a
+level-12 mimic. The tutorial's trap search depended on a seed whose passive roll
+missed the trap.
+
+The sixth, the ASCII quiver test, had a race: it began the next aim while the
+last shot was still recovering. Neither `can_admit_intention` nor
+`character_ready` means that recovery is over. Another creature's turn can
+publish that moment, so the test now waits for `recovery_remaining` to reach
+zero. It passed 25 consecutive runs after failing about a third.
+
+The encounter study had its own blind spot. Per-blow ratios were in band while
+foes swung as rarely as a tenth as often as Rogue's, so fights were far too easy.
+It now also judges attack tempo and win rate.
+
+## Attack bonus in damage
+
+No test had asked whether an attack's attribute and skill rank reach its damage.
+The maintainer found the omission in review, so it does not count as natural
+detection; see the [server bug register](server-bugs.md#attribute-and-skill-rank-never-reached-damage).
+Three simulation tests pinned the old amounts and were stale: two count a missile's
+dice and bonuses, and one compares a failed dodge with its frozen dice. Each keeps an
+independent expected value that now includes the source's checked bonus.
+
+Nine actual-process suites were also stale, from the same root cause. Seven had seeds
+chosen for a fight whose length changed with damage, and two pinned literal damage.
+The seeds were chosen again for the unchanged assertions. Two expected values now
+come from the attacker's own hit check, so they no longer depend on a creature's
+rolled attributes. One seed could no longer show an absorbed bite whose venom still
+lands, so that assertion moved to a sample with a deliberately weakened bite.
+
+## 3D client render passes and painted rock
+
+Two production defects reached a running client because no test looked there.
+The merged render passes asked for the same data twice, which the engine reports
+only when a system first runs, after the window opens. A unit test now initializes
+every pass beside a world. Painted rock left unpainted texels beside narrow
+or slanted triangles, so rounded timber showed dark specks. A screenshot found
+it. The new test checks every texel that filtering can reach from a narrow
+strip. It failed before the first fix, but it only tried upright strips, and a
+second screenshot showed specks on slanted posts. It now tries both.
+
+Two paint tests were stale after that fix. They assumed one enlarged triangle
+under each exact one, and the paint now runs in strips along outer edges. They
+still require all of it to go down before any exact triangle.
+
+Merging the sprite client exposed one more production defect before release.
+A refused save stops automatic retries, but a 3D tap already waiting behind the
+refused action was still sent as soon as input reopened. Each side's own tests
+passed. The new scene test queues a tap behind a refused action. It failed when
+that tap was sent, and only a new tap may now try again.
+
+The hosted 3D smoke test then exposed a harness fault. The client shows its
+window a few frames after its first settled picture, but the driver looked for a
+visible window once, as soon as a picture arrived. On a software renderer that
+was too early. The driver now waits a bounded time. Its tests still reject an
+ambiguous window, a client that has ended and a failing search.
+
+## Check the item after a journey and the picture before the next tap
+
+**Graphical input.** The maintainer saw a tap on a distant item end in a
+walk without a pickup. Checking the final square alone missed that defect.
+The [sprite process tests](../../crates/client-sprite/scripts/test_sprite_process.py)
+tap the potion, inspect the pack and reopen the adventure. Travelling to
+the same place from the map leaves the potion on the floor. A creature
+appearing on arrival also stops the follow-up. An independent observer
+checks the time spent and what the player actually carries.
+
+In Sunken Wilds, collecting the food near camp left a potion partly
+covered by the objective. Tapping the visible bottle opened the journal.
+The process test follows that exact route with touch controls and checks
+for a walk, a reach and a potion in the pack. A separate drawing test
+checks mouse and touch layouts with both a creature and an item on the
+square. Tapping the moved caption must still open the journal.
+
+Delaying just the picture exposed another failure. The turn could finish
+and input could reopen while the previous floor was still on screen.
+Holding the actual observation past the waiting notice tests this gap.
+The client now waits for that picture before resolving a pickup or accepting
+the next step. Releasing the delayed reply must restore control and spend
+each intended action once. This test covers a live connection. It cannot
+establish the outcome of an unanswered action after a disconnect.
+
+## Measure motion between cells
+
+An animated walk cycle can pass a pose check while the player stays put
+and the field jumps several cells. The [travel tests](../../crates/client-sprite/scripts/travel_cases.py)
+track a doorway during a seven-step pickup, a kestrel moved by another
+player and a pillar beside the camp. The pillar must follow the two legs
+of a turn, including the diagonal. Every crossed cell needs multiple
+distinct positions. The tests verify the endpoints and the actual turns.
+Smaller tests cover delayed frames, simultaneous movement, the small map
+and changes in lighting. The [capture suite](../../scripts/test_capture_process.py)
+checks the pixels used to measure travel. It compares complete RGB rows,
+including a mix of filtered and unfiltered rows, and rejects short,
+overlong, truncated and trailing data. The decoder check runs without a
+window alongside the ASCII test that compares a saved frame to the display.
+
+Two 36-step returns through a corridor with two bends reproduced a full
+cell jump on the final frame. One uses an independent observer. The other
+resumes a local save and checks each recorded step. Compare the stair and
+player positions at every presentation, including points inside the last
+cell, and compare the brightness of the same two floors at a distance
+and on approach. A slow or late draw must preserve the same relationship
+between wall light and the distance walked.
+
+The [host connection test](../../crates/server/tests/it/host.rs) caught
+an extra query on each of five steps when the host began sending pictures
+on its own. A final ordered request exposes duplicates that could replace
+the pickup's input context. Resumed walks of one and seven cells also
+check a single pickup and the next deliberate step in the save.
+The [host tests](../../crates/server/src/run_tests.rs) compare how many
+times the engine builds a full picture with and without step updates.
+Building each one again for the immediate hazard check added five extra
+pictures to the same five-step route. Both modes must do the same amount
+of work to build those pictures.
+
+Two more runs use the same destination in Peaceful Menagerie. The
+sprite tests count the alternating strides on screen and compare them
+to the observer's completed steps. In the blocked case the last line
+of narration mentioned losing sight of a yeti. The missing explanation
+for stopping reproduced in the running game, in the map interaction
+and in the field state. The game now reports the blocked path when
+control returns and keeps the other message in the journal.
+
+## Match the appearance the player can see
+
+In Mob Arena the two sentinels and the arcanist previously had named
+models but no public artwork in the scenario. The
+[ordinary character check](../../scripts/test_creature_process.py)
+verifies the three public assets and their inclusion in the palette.
+The sprite check examines the uniforms, hostile markers and the
+inspected ally's portrait. In a second copy the palette still contains
+the artwork but the actors omit their appearance. The same names and
+factions must produce only the individual fallback clothing. This
+keeps the original disclosure check independent of the new art.
+
+## Verify what a tap spent
+
+The [archery tests](../../crates/client-sprite/scripts/bow_cases.py) use an
+independent observer and the saved action history. They check the exact
+projectile bearing, ammunition count and unchanged position after a tap.
+Choosing a quiver and backing out of a picker must cost nothing. Weapon
+swaps must take the expected turns, including when a curse prevents
+removal. Without arrows the hero must stay put and keep the bow.
+Inspection checks include returning to a drawn bow, reading the presented
+card without taking a turn and seeing the pickup confirmation when the
+field has moved beneath a stationary pointer.
+
+One range test places the only arrows at inventory row 129. The shot,
+quiver and manual aim must reach them after an empty scan of 128 rows.
+Cancelling an aim must leave the arrows and the turn alone.
+The [Windows touch tests](../../crates/client-sprite/scripts/touch_cases.py)
+use native contacts over a verified game window. A held finger must
+preview the same creature that lifting it inspects, even with a keyboard
+cursor on another tile. After a touch, moving the mouse and pausing
+before clicking must use its new position. The observer and action
+history distinguish free inspection from a shot.
+
+The shared connection also serves the 3D client. Its [scene tests](../../crates/client-3d/src/scene/tests.rs)
+delay an attack after a pursuit. The temporary message must clear when
+the attack succeeds, or pursuit can send a second attack. A real refusal
+must remain visible. The [native 3D checks](../../crates/client-3d/scripts/test_client_process.py)
+delay a queued pickup over a live connection.
+
+A map page can reach the window between pressing and releasing a
+button. The [Windows and X11 checks](../../crates/client-sprite/scripts/test_sprite_process.py)
+hold the first map page until the mouse is down. The stairs must appear
+before release. A press on Map must still open the map. A press on a
+zoomed map must inspect the original square without taking a turn.
+The [input checks](../../crates/client-sprite/src/ui.rs) also move the
+map under the press. Releasing over a different square must do nothing.
+Background training and detection pages must leave a first keypress and
+the player's position in an unrelated menu alone.
+
+A player who spent twelve seconds reading the journal could open Magic
+Detection and see no signs. The connection had counted that time against
+a ten-second request that began only when the player chose the reading.
+The [connection tests](../../crates/client-common/src/connection_tests.rs)
+account for a cancelled read before a new picture or chart request.
+Waiting on a request that already exists must still consume its budget.
+If input interrupts a palette write, resuming it must respect that same
+deadline before sending any new request.
+The [sprite process test](../../crates/client-sprite/scripts/test_sprite_process.py)
+keeps the journal open for twelve seconds, checks the first sign and
+then reads all 1,024 marks on a separate map without spending a turn.
+
+In Peaceful Menagerie the native checks send the player to the same
+floor tile with two seeds. Seed 7 reaches the tile in twelve steps.
+With seed 42 a jabberwock blocks the third step. A passive relay counts
+the player's moves on the game connection and checks the destination,
+step count and outcome against the server's final travel report. A second
+client would ask for extra views and map pages during the timed walk.
+The check requires the player to animate every move, stop on the right
+tile and keep moving through consecutive steps. It checks that wandering
+creatures also move without pauses between chained steps. The 3D journal check
+renames a place on the map, saves a note with F5, reads both back with
+Ctrl+P and opens the charts with F11 without moving the player.
+
+## Confirm delayed saves
+
+A refused action and a delayed save have different outcomes. The
+[archery check](../../crates/client-sprite/scripts/bow_cases.py) holds
+the real writer after a wait. A separate save confirms it is overdue.
+The first warning comes before any shot. Keep the warning visible
+without abandoning a bow choice or pending pickup. A matching
+refusal after the click must explain that the shot could not start. An
+observer checks the time and ammunition before release. After the
+writer catches up, one new click must fire the chosen spare arrow.
+The saved record must contain exactly one wait and one launch.
+A refusal during a fetch also cancels the pending pickup.
+
+A storage warning arriving between weapon removal and execution used to
+interrupt an admitted swap. The relay test verifies both paid actions.
+Replaying the earlier warning verbatim tested a different case. Its old
+cursor required a fresh snapshot and correctly stopped the swap. A pair
+of tests now checks both contexts. The observer confirms removal and the
+test finishes saving it before releasing the interrupted stream. This
+isolates the warning from a genuine second-turn refusal on a slow disk.
+Cancelling in the same interval must leave just the admitted action. A
+separate test delays the reply to manual aiming until the menu is open.
+It must leave the menu in place and spend no arrow. The
+[3D scene tests](../../crates/client-3d/src/scene/tests.rs) check that
+a warning during a delayed attack cannot produce a second blow. A refusal
+stops pursuit even when the creature remains in reach.
+
+The Windows close check holds the real save writer after a turn and waits
+for the server's queued-save reply. It then releases the writer and checks
+for a later acknowledgement, a clean process exit and an unchanged turn.
+The [connection checks](../../crates/client-common/tests/it/recovery.rs)
+use identical error text for different outcomes. Only the matching
+queued-save code permits another durability check. An ordinary close
+and a storage failure keep their original behavior.
+
+## Check that the tablet leaves the saving screen
+
+On a Fire tablet, **Save and quit** once left a frozen saving screen even
+though the next cold start restored the Amulet. A successful reload alone
+would have missed the failure. The Android entry point now follows the 3D
+client's exit path once the save and private host have closed. The
+[child process test](../../crates/client-sprite/src/android_exit.rs)
+uses buffered output to detect normal process cleanup and checks both exit
+statuses. It cannot reproduce a specific graphics driver stall.
+
+The native game test switches adventures, picks up a potion, selects **Save
+and quit**, waits for process exit and reopens both saves. On a tablet,
+also switch away from the map and back, then repeat the quit and relaunch
+with more than one adventure in the same session. Check that the original
+process disappears before reopening the app. A forced stop would mask the
+failure.
+
+To check **Continue**, load the older of two adventures and quit without
+spending a turn. Reopen the client and check the time and inventory after
+continuing. Save modification times alone identified the wrong game in
+this case. A rendering test checks that changing the selected adventure's
+name or seed also changes the Continue button.

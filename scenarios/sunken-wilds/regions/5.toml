@@ -1,0 +1,19 @@
+# Generated: only bounds, entries and links are authored here.
+id = 5
+name = "Drowned Fen"
+zone = "fen"
+size = [32, 20, 2]
+anchors = { north = [16, 0, 0], east = [31, 10, 0] }
+portals = [{ at = [16, 0, 0], direction = "north", to = "2/south", height = 2 }, { at = [31, 10, 0], direction = "east", to = "8/west", height = 2 }]
+
+[generate]
+generator = "rooms"
+version = 2
+rooms = [8, 12]
+actors = { archetypes = ["rogue.venus_flytrap"], ai = "wild", count = [2, 3] }
+items = { archetypes = ["rogue.ration", "rogue.healing", "rogue.dagger", "rogue.arrow", "rogue.shortbow"], count = [2, 4] }
+groups = [
+  { archetypes = ["rogue.snake", "rogue.snake", "rogue.rattlesnake"], ai = "wild", count = [3, 5] },
+  { archetypes = ["rogue.aquator"], ai = "wild", count = [2, 3] },
+  { archetypes = ["rogue.bat"], ai = "wild", count = [2, 4], pack = true, patrol = 4 },
+]

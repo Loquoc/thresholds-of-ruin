@@ -1248,12 +1248,10 @@ impl AspectViewport {
     pub fn logical(&self, x: f64, y: f64) -> Option<(usize, usize)> {
         let x = x - self.x as f64;
         let y = y - self.y as f64;
-        (x >= 0.0 && y >= 0.0 && x < self.width as f64 && y < self.height as f64).then(|| {
-            (
-                (x * WIDTH as f64 / self.width as f64) as usize,
-                (y * HEIGHT as f64 / self.height as f64) as usize,
-            )
-        })
+        (x >= 0.0 && y >= 0.0 && x < self.width as f64 && y < self.height as f64).then_some((
+            (x * WIDTH as f64 / self.width as f64) as usize,
+            (y * HEIGHT as f64 / self.height as f64) as usize,
+        ))
     }
 
     pub fn copy_to(&self, source: &[u32], target: &mut [u32], stride: usize) {
@@ -1524,6 +1522,7 @@ mod borrowed_map_tests {
         let overlaid = map::appearance_tiles(&o, &prepared, &Default::default(), &is_current);
         assert_eq!(overlaid[1].glyph, '/');
         o.visible_actors.push(tor_protocol::ActorView {
+            airborne: false,
             id: tor_protocol::ActorTarget::from_digest([45; 32]),
             name: "disclosed creature".into(),
             description: String::new(),

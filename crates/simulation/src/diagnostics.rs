@@ -79,8 +79,17 @@ work_counters! {
     /// reconciliation reaches their footprint.
     awareness_observers_unaffected => awareness_observers_unaffected(),
     /// Attack listeners skipped because neither the attacker's body nor the
-    /// impact point lies in their footprint.
+    /// attack's sound reaches their footprint.
     attack_listeners_unaffected => attack_listeners_unaffected(),
+    /// Attack listeners read but dismissed without scene work: they hear
+    /// nothing and their footprint misses the attacker's body.
+    attack_listeners_unheard => attack_listener_unheard(),
+    /// Footsteps, doors and shouts that looked for listeners.
+    sounds_emitted => sound_emitted(),
+    /// AI actors those sounds' fields could reach, before hearing range.
+    sound_listeners => sound_listener_candidates(listeners),
+    /// Listeners that heard such a sound and heeded its kind.
+    sounds_heeded => sound_heeded(),
     /// Actors whose map disclosure inputs were compared after a transition.
     map_disclosure_examinations => map_disclosure_examination(),
     /// Preparation owners whose visit was skipped because nothing their
@@ -169,10 +178,10 @@ work_counters! {
     raw_world_fact_builds,
     /// Distinct (location, frame) occurrences visited by those raw World-fact builds.
     raw_world_fact_cells,
-    /// Physical range-six hearing scenes actually resolved, excluding cached reuse.
-    hearing_scene_builds,
-    /// Returned sight-cell occurrences used to build those hearing geometries.
-    hearing_scene_cells,
+    /// Sound fields flooded, for attacks and other sounds.
+    sound_fields,
+    /// Cells those sound fields reached.
+    sound_field_cells,
     /// Actor payloads cloned by table mutation or owned removal/replacement.
     /// Historical field name; this is not the number of whole-table detaches.
     actor_table_copies => actor_table_copy(count),
@@ -235,6 +244,78 @@ work_counters! {
     ai_defense_source_scans => ai_defense_source_scan(),
     /// Visit entries copied when an idle decision changes its shared region bucket.
     ai_visit_entries_copied => ai_visit_entries_copied(count),
+
+    /// Committed autonomous decisions. These behavior counts describe what
+    /// creatures did, for arena reports and benches; no decision reads them.
+    ai_decisions,
+    /// Decisions in the Attack state: a licensed threat and not frightened.
+    ai_attack_decisions,
+    /// Attack-state decisions that used an ability, such as a strike.
+    ai_attack_abilities,
+    /// Attack-state decisions that moved.
+    ai_attack_moves,
+    /// Attack-state decisions that waited, including blocked ones.
+    ai_attack_waits,
+    /// Waits because another creature blocked the pursuit and no detour was found.
+    ai_blocked_waits,
+    /// Decisions in the Flee state.
+    ai_flee_decisions,
+    /// Flee-state decisions that moved.
+    ai_flee_moves,
+    /// Decisions that left the Flee state: the threat was lost or fear ended.
+    ai_escapes,
+    /// Decisions that started an engagement where none was live.
+    ai_engagements_started,
+    /// Pursuit steps toward a free side of the target that the pursuer's
+    /// allies left to it, instead of toward the target itself.
+    ai_side_approaches,
+    /// Decisions that held back because allies had every side of the target:
+    /// a step out of a doorway or corridor, or a wait.
+    ai_hold_backs,
+    /// Sidesteps that clear a ray's line past a disclosed ally.
+    ai_line_sidesteps,
+    /// Retreat steps that a visible ally decided among equally good ones.
+    ai_ally_retreats,
+    /// Doors a fleeing creature closed behind it.
+    ai_doors_closed,
+    /// Decisions that held, or stepped into, a narrow passage while outnumbered.
+    ai_choke_holds,
+    /// Decisions that waited beside a door, or stepped toward one, on an alert.
+    ai_ambush_waits,
+    /// Steps back from an approaching target that keep it in range.
+    ai_kite_steps,
+    /// Melee attacks the combat lookahead preferred to stepping out for a
+    /// ranged attack.
+    ai_lookahead_holds,
+    /// Steps toward a target the combat lookahead preferred to attacking
+    /// from range.
+    ai_lookahead_closes,
+    /// Gold a greedy creature left at its hoard.
+    ai_hoard_drops,
+    /// Decisions that moved an engagement from one foe to another.
+    ai_target_changes,
+    /// Flee decisions that only morale caused, not the authored threshold.
+    ai_morale_flights,
+    /// Allies seen dying, counted once per witness.
+    ai_deaths_witnessed => ai_death_witnessed(),
+    /// Foes newly remembered as dangerous.
+    ai_dangerous_foes => ai_dangerous_foe(),
+}
+
+/// Which group tactic chose a committed decision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Tactic {
+    SideApproach,
+    HoldBack,
+    LineSidestep,
+    AllyRetreat,
+    DoorClose,
+    ChokeHold,
+    Ambush,
+    KeepDistance,
+    MeleeHold,
+    CloseIn,
+    HoardDrop,
 }
 
 fn add(counter: impl FnOnce(&Counters) -> &Cell<usize>, amount: usize) {
@@ -258,6 +339,67 @@ pub(crate) fn uncounted<T>(verify: impl FnOnce() -> T) -> T {
     result
 }
 
+/// One committed autonomous decision, classified for the behavior counts.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct AiCommitted {
+    pub attack: bool,
+    pub flee: bool,
+    pub ability: bool,
+    pub moved: bool,
+    pub waited: bool,
+    pub blocked: bool,
+    pub escaped: bool,
+    pub engagement_started: bool,
+    pub target_changed: bool,
+    pub morale_flight: bool,
+    pub tactic: Option<Tactic>,
+}
+
+pub(crate) fn ai_committed(decision: AiCommitted) {
+    let AiCommitted {
+        attack,
+        flee,
+        ability,
+        moved,
+        waited,
+        blocked,
+        escaped,
+        engagement_started,
+        target_changed,
+        morale_flight,
+        tactic,
+    } = decision;
+    add(|c| &c.ai_decisions, 1);
+    add(|c| &c.ai_attack_decisions, usize::from(attack));
+    add(|c| &c.ai_attack_abilities, usize::from(attack && ability));
+    add(|c| &c.ai_attack_moves, usize::from(attack && moved));
+    add(|c| &c.ai_attack_waits, usize::from(attack && waited));
+    add(|c| &c.ai_blocked_waits, usize::from(blocked && waited));
+    add(|c| &c.ai_flee_decisions, usize::from(flee));
+    add(|c| &c.ai_flee_moves, usize::from(flee && moved));
+    add(|c| &c.ai_escapes, usize::from(escaped));
+    add(
+        |c| &c.ai_engagements_started,
+        usize::from(engagement_started),
+    );
+    match tactic {
+        None => {}
+        Some(Tactic::SideApproach) => add(|c| &c.ai_side_approaches, 1),
+        Some(Tactic::HoldBack) => add(|c| &c.ai_hold_backs, 1),
+        Some(Tactic::LineSidestep) => add(|c| &c.ai_line_sidesteps, 1),
+        Some(Tactic::AllyRetreat) => add(|c| &c.ai_ally_retreats, 1),
+        Some(Tactic::DoorClose) => add(|c| &c.ai_doors_closed, 1),
+        Some(Tactic::ChokeHold) => add(|c| &c.ai_choke_holds, 1),
+        Some(Tactic::Ambush) => add(|c| &c.ai_ambush_waits, 1),
+        Some(Tactic::KeepDistance) => add(|c| &c.ai_kite_steps, 1),
+        Some(Tactic::MeleeHold) => add(|c| &c.ai_lookahead_holds, 1),
+        Some(Tactic::CloseIn) => add(|c| &c.ai_lookahead_closes, 1),
+        Some(Tactic::HoardDrop) => add(|c| &c.ai_hoard_drops, 1),
+    }
+    add(|c| &c.ai_target_changes, usize::from(target_changed));
+    add(|c| &c.ai_morale_flights, usize::from(morale_flight));
+}
+
 pub(crate) fn item_view(concealed: bool) {
     add(|c| &c.item_candidates, 1);
     add(|c| &c.knowledge_checks, usize::from(concealed));
@@ -268,9 +410,9 @@ pub(crate) fn projection_location_index(cells: usize) {
     add(|c| &c.projection_location_cells, cells);
 }
 
-pub(crate) fn hearing_scene(cells: usize) {
-    add(|c| &c.hearing_scene_builds, 1);
-    add(|c| &c.hearing_scene_cells, cells);
+pub(crate) fn sound_field(cells: usize) {
+    add(|c| &c.sound_fields, 1);
+    add(|c| &c.sound_field_cells, cells);
 }
 
 pub(crate) fn raw_world_facts(cells: usize) {

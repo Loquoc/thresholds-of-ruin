@@ -144,7 +144,7 @@ class RogueTutorialProcesses(ProcessTestCase):
             if goal(frame) == "Look for supplies beyond the guard.":
                 return frame
             enemies = [row for row in view(frame)["visible_actors"]
-                       if row.get("asset") == "creature.bird.emu"]
+                       if row.get("asset") == "creature.rogue.emu"]
             adjacent = next((row for row in enemies if row["position"]["z"] == 0
                              and max(abs(row["position"][axis]) for axis in ("x", "y")) == 1), None)
             if adjacent:
@@ -494,7 +494,8 @@ class RogueTutorialProcesses(ProcessTestCase):
             self.assertTrue(any(expected in message for message in guidance), guidance)
 
     def test_optional_trap_search_examination_and_detour(self):
-        _, player = self.to_cellar()
+        # A seed whose passive perception misses the trap, leaving it to Search.
+        _, player = self.to_cellar(seed=5)
         self.to_cellar_stairs(player, self.fight(player))
         self.walk(player, "east", 16)
         self.walk(player, "south")

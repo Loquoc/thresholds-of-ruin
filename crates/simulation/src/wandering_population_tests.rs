@@ -78,6 +78,20 @@ fn configured_with_content(
     multiple: bool,
     content: std::sync::Arc<crate::creatures::Content>,
 ) -> Game {
+    let mut game = prepared_with_actor(multiple, content, 42, [0, 0], None);
+    game.activate_initial_floor().unwrap();
+    assert!(game.activation_state_valid());
+    game
+}
+
+/// One floor whose only foe is `actor`, ready for its first activation.
+fn prepared_with_actor(
+    multiple: bool,
+    content: std::sync::Arc<crate::creatures::Content>,
+    seed: u64,
+    count: [u16; 2],
+    actor: Option<PreparedActor>,
+) -> Game {
     let mut world = tor_world::World::new(vec![], vec![]).unwrap();
     world
         .add_region(tor_world::Region {
@@ -97,7 +111,7 @@ fn configured_with_content(
                 .unwrap();
         }
     }
-    let mut game = Game::new(world, 42, content);
+    let mut game = Game::new(world, seed, content);
     game.configure_scenario_policy(ScenarioCapabilities::default(), Some(ActorId(1)))
         .unwrap();
     game.spawn_actor(at(1, 1), NonZeroU64::new(100).unwrap())
@@ -109,7 +123,7 @@ fn configured_with_content(
         content: "ordinary".into(),
         weight: 1,
         turn_ticks: 100,
-        actor: PreparedActor {
+        actor: actor.unwrap_or(PreparedActor {
             build: None,
             nutrition: crate::nutrition::NutritionRequirement::Exempt,
             identity: None,
@@ -119,7 +133,7 @@ fn configured_with_content(
             known_identities: vec![],
             velocity: None,
             asset: None,
-        },
+        }),
     };
     game.configure_population(PopulationPlan {
         protagonist: ActorId(1),
@@ -132,7 +146,7 @@ fn configured_with_content(
                 stages: vec![PopulationStage {
                     id: "foes".into(),
                     version: 1,
-                    count: [0, 0],
+                    count,
                     population: PopulationContent::Actors {
                         room_chance: None,
                         bands: vec![DepthBand {
@@ -187,8 +201,6 @@ fn configured_with_content(
     // Validate this positive fixture before any behavioral mutation.
     assert!(scope.valid());
     game.register_activation_scope(scope).unwrap();
-    game.activate_initial_floor().unwrap();
-    assert!(game.activation_state_valid());
     game
 }
 #[test]
@@ -894,4 +906,165 @@ fn mixed_species_birth_uses_the_full_region_identity_after_restore() {
     for (actor, gender) in births {
         assert_eq!(restored.actors[&actor].birth_gender, Some(gender));
     }
+}
+
+/// A foe with a full first Hit Die, one rolled Hit Die and a Health penalty
+/// that outweighs its lower rolls.
+fn frail_foe() -> (std::sync::Arc<crate::creatures::Content>, PreparedActor) {
+    foe_with_health_penalty(4)
+}
+
+/// A foe whose second Hit Die must roll above `penalty` for it to have Health.
+fn foe_with_health_penalty(
+    penalty: i64,
+) -> (std::sync::Arc<crate::creatures::Content>, PreparedActor) {
+    use crate::progression::HdSource;
+    use crate::rules::{Modifier, ModifierOp, Scope, Stat};
+    let mut species = crate::test_creatures::species();
+    species.modifiers.retain(|modifier| {
+        !matches!(
+            &modifier.op,
+            ModifierOp::Add {
+                stat: Stat::Health,
+                ..
+            }
+        )
+    });
+    let sources = [HdSource::Racial, HdSource::Racial];
+    let unmodified =
+        crate::test_creatures::build_with(species.clone(), vec![], &[HdSource::Racial])
+            .derive()
+            .unwrap()
+            .maximum_health;
+    species.modifiers.push(Modifier {
+        cancellable: false,
+        scope: Scope::Always,
+        op: ModifierOp::Add {
+            stat: Stat::Health,
+            value: -(unmodified as i64) - penalty,
+        },
+    });
+    let build = crate::test_creatures::build_with(species.clone(), vec![], &sources);
+    let actor = PreparedActor {
+        build: Some(crate::creatures::record::BuildRecord::capture(&build)),
+        nutrition: crate::nutrition::NutritionRequirement::Exempt,
+        identity: Some(crate::CreatureIdentity {
+            corpse_identity: "item.corpse.test.frail".parse().unwrap(),
+            name: "frail foe".into(),
+            faction: "foe".into(),
+        }),
+        anatomy: None,
+        body: None,
+        ai: None,
+        known_identities: vec![],
+        velocity: None,
+        asset: None,
+    };
+    (crate::test_creatures::content_with(species, vec![]), actor)
+}
+
+/// Run a birth under the current rule and under the rule used to verify a
+/// recorded failure. Every current birth must succeed with a living foe. A
+/// birth that the old rule accepted must be unchanged.
+fn births_live(mut games: Vec<Game>, birth: impl Fn(&mut Game) -> Result<(), GameError>) {
+    let mut refused = 0;
+    let total = games.len();
+    for game in &mut games {
+        let mut recorded = game.clone();
+        recorded.replaying_intention_failure = true;
+        let old = birth(&mut recorded);
+        recorded.replaying_intention_failure = false;
+        birth(game).unwrap();
+        let foes: Vec<_> = game
+            .actors
+            .iter()
+            .filter(|(id, _)| **id != ActorId(1))
+            .collect();
+        assert_eq!(foes.len(), 1);
+        assert!(foes[0].1.alive());
+        assert!(game.creature(*foes[0].0).unwrap().health().maximum() > 0);
+        assert!(game.activation_state_valid());
+        match old {
+            Ok(()) => assert!(*game == recorded, "a living birth keeps its rolls"),
+            Err(error) => {
+                assert_eq!(
+                    error,
+                    GameError::Build(crate::creatures::BuildError::InvalidDefinition)
+                );
+                refused += 1;
+            }
+        }
+    }
+    assert!(
+        refused > 0 && refused < total,
+        "both kinds of roll must occur: {refused} of {total}"
+    );
+}
+
+#[test]
+fn a_wanderer_whose_rolls_leave_no_health_is_rolled_again() {
+    let (content, foe) = frail_foe();
+    let games = (0..24)
+        .map(|seed| {
+            let mut game =
+                prepared_with_actor(false, content.clone(), seed, [0, 0], Some(foe.clone()));
+            game.activate_initial_floor().unwrap();
+            let state = game.floor_activation.as_mut().unwrap();
+            let clock = state
+                .wandering
+                .as_mut()
+                .unwrap()
+                .clocks
+                .get_mut("floor/1")
+                .unwrap();
+            clock.remaining = 0;
+            game
+        })
+        .collect();
+    births_live(games, Game::settle_wandering_population);
+}
+
+#[test]
+fn a_floor_foe_whose_rolls_leave_no_health_is_rolled_again() {
+    let (content, foe) = frail_foe();
+    let games = (0..24)
+        .map(|seed| prepared_with_actor(false, content.clone(), seed, [1, 1], Some(foe.clone())))
+        .collect();
+    births_live(games, Game::activate_initial_floor);
+}
+
+#[test]
+fn a_wanderer_that_can_never_live_is_skipped_without_refusing_the_turn() {
+    let (content, foe) = foe_with_health_penalty(1000);
+    let mut game = prepared_with_actor(false, content, 42, [0, 0], Some(foe));
+    game.activate_initial_floor().unwrap();
+    game.floor_activation
+        .as_mut()
+        .unwrap()
+        .wandering
+        .as_mut()
+        .unwrap()
+        .clocks
+        .get_mut("floor/1")
+        .unwrap()
+        .remaining = 0;
+    let mut recorded = game.clone();
+    recorded.replaying_intention_failure = true;
+    assert!(recorded.settle_wandering_population().is_err());
+
+    game.settle_wandering_population().unwrap();
+    assert_eq!(game.actors.len(), 1, "nobody arrived");
+    let wandering = game
+        .floor_activation
+        .as_ref()
+        .unwrap()
+        .wandering
+        .as_ref()
+        .unwrap();
+    assert!(wandering.births.is_empty());
+    assert!(
+        wandering.clocks["floor/1"].remaining >= 6700,
+        "the next arrival is scheduled as usual"
+    );
+    assert!(game.activation_state_valid());
 }

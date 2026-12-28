@@ -823,6 +823,84 @@ mod intention_admission_tests {
         );
     }
 
+    /// An immediate action resolves in its own record even when that record
+    /// also detaches the actor's region. Only work a detached actor still holds
+    /// waits for the region to return; a finished step does not.
+    #[test]
+    fn immediate_start_resolves_when_its_record_detaches_the_actor() {
+        let mut before = Game::region_corridor(42, 2, crate::engine::diagnostic_content().unwrap());
+        let start = tor_world::Location {
+            region: tor_world::RegionId(1),
+            position: tor_world::Position { x: 1, y: 1, z: 0 },
+        };
+        let actor = before
+            .spawn_actor(start, std::num::NonZeroU64::new(100).unwrap())
+            .unwrap();
+        let intention = before
+            .admit_intention(
+                actor,
+                tor_simulation::Action::Move(tor_world::Direction::East),
+                tor_simulation::IntentionOrigin::Autonomous,
+            )
+            .unwrap();
+        let mut after = before.clone();
+        let executed = after.execute_next_intention().unwrap();
+        assert_eq!(executed.intention.id, intention);
+        assert!(executed.outcome.is_ok(), "{:?}", executed.outcome);
+        let moved = after.wizard_location(actor).unwrap();
+        assert_ne!(moved, start, "the step is the immediate action under test");
+        let mut records = tor_simulation::MemoryRecords::default();
+        after
+            .apply_region_transition(
+                &tor_simulation::RegionTransition {
+                    active: Default::default(),
+                    loaded: std::collections::BTreeSet::from([tor_world::RegionId(2)]),
+                },
+                &mut records,
+            )
+            .unwrap();
+        assert!(!after.loaded_actor_ids().any(|loaded| loaded == actor));
+        assert!(after.known_actor_region(actor).is_some());
+        let position = |at: tor_world::Location| crate::journal::Position {
+            region: at.region.0,
+            x: at.position.x,
+            y: at.position.y,
+            z: at.position.z,
+        };
+        let entry = JournalEntry {
+            intention_suspensions: Vec::new(),
+            intention_ends: Vec::new(),
+            id: new_id(),
+            branch: BranchId(uuid::Uuid::new_v4().to_string()),
+            actor: ActorId(actor.0),
+            tick: before.tick(),
+            author: Author::Backend {
+                component: "scheduler".into(),
+            },
+            audience: Audience::Actor,
+            content: JournalContent::IntentionStarted {
+                admission: new_id(),
+                intention,
+                action: Action::Move {
+                    direction: Direction::East,
+                },
+                event: crate::journal::Event::Moved {
+                    from: position(start),
+                    to: position(moved),
+                },
+            },
+        };
+        assert_eq!(
+            super::super::intention::derive_intention_changes(&before, &after, &entry, true).ends,
+            vec![crate::journal::IntentionEnd {
+                actor: ActorId(actor.0),
+                intention,
+                kind: crate::journal::IntentionEndKind::Resolved
+            }],
+            "recovery requires every immediate start to carry its resolution"
+        );
+    }
+
     #[test]
     fn native_travel_storage_rejections_preserve_admission_execution_and_cancellation() {
         for interval in [1, 4096] {

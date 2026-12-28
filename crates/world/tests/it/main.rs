@@ -14,6 +14,7 @@ mod scene;
 mod shadowcasting;
 mod sight3d;
 mod sight_cache;
+mod sound;
 mod visibility;
 
 mod lighting;

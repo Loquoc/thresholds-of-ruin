@@ -14,19 +14,19 @@ zones = { caves = { themes = ["caves"], terrain = { floor = "terrain.floor.cave"
 terrain = { floor = "terrain.floor.stone", wall = "terrain.wall.stone" }
 factions = { delvers = [], vermin = [] }
 ai_profiles = { wander = { care = true, equipment = true, loot = true, flee_percent = 0 } }
-characters = [{ id = 1, anchor = "1/start", turn_ticks = 100, creature = { corpse_identity = "item.corpse.persona.delver", species = "delver", name = "delver", faction = "delvers", binding = "intellect", hit_dice = [{ source = "racial", purchases = [] }], starting_skills = ["deception", "persuasion"], restoration = "choose_again", nutrition = { kind = "exempt" } }, asset = "creature.delver" }]
+characters = [{ id = 1, anchor = "1/start", turn_ticks = 100, creature = { corpse_identity = "item.corpse.persona.delver", species = "delver", name = "delver", faction = "delvers", binding = "intellect", hit_dice = [{ source = "racial", purchases = [] }], starting_skills = ["deception", "persuasion"], restoration = "choose_again", nutrition = { kind = "exempt" } }, asset = "creature.humanoid.human.delver" }]
 
 [archetypes.rat]
-asset = "creature.rat"
+asset = "creature.animal.rodent.rat"
 creature = { corpse_identity = "item.corpse.persona.cave-rat", species = "cave_rat", name = "cave rat", faction = "vermin", binding = "intellect", hit_dice = [{ source = "racial", purchases = [] }], starting_skills = ["deception", "persuasion"], restoration = "authored", nutrition = { kind = "exempt" } }
 [archetypes.coin]
 identity = "item.misc.coin"
 name = "copper coin"
-asset = "item.coin"
+asset = "item.currency.coin"
 
 [assets]
 stone = ["terrain.floor.stone", "terrain.wall.stone"]
-caves = ["terrain.floor.cave", "terrain.wall.cave", "creature.rat", "item.coin"]
+caves = ["terrain.floor.cave", "terrain.wall.cave", "creature.animal.rodent.rat", "item.currency.coin"]
 vault = ["terrain.floor.marble", "terrain.wall.marble"]
 
 # Synthetic one-HD fixture subjects leave advancement points unspent.

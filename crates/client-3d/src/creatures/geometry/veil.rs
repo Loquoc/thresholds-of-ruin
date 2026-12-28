@@ -232,29 +232,36 @@ fn emit(p: &mut Parts, roots: &[Vec3], shoulders: f32, recipe: Veil) {
     );
     // Sparse flower settings follow the very same border, rather than a second
     // independent curve that could float away when length/spread changes.
-    for index in (4..border.len() - 4).step_by(8) {
-        let at = border[index];
-        let tangent = (border[index + 1] - border[index - 1]).normalize_or(Vec3::Y);
-        let across = tangent.cross(Vec3::Z).normalize_or(Vec3::X);
-        for petal in 0..5 {
-            let angle = petal as f32 * TAU / 5.0;
-            let direction = tangent * angle.cos() + across * angle.sin();
-            p.metal.blob(
-                at + direction * 0.006,
-                Vec3::splat(0.0038),
-                1,
-                0.0,
-                recipe.trim,
-            );
-        }
-        p.satin.blob(
-            at - Vec3::Z * 0.002,
-            Vec3::new(0.0035, 0.0045, 0.0025),
-            1,
-            0.0,
-            recipe.gem,
-        );
-    }
+    // The tiny ornaments are only a few millimeters wide. Match their
+    // sampling to that scale, leaving the continuous border and skin intact.
+    const ORNAMENT_RESOLUTION: (usize, usize) = (6, 8);
+    p.metal.with_blob_resolution(ORNAMENT_RESOLUTION, |metal| {
+        p.satin.with_blob_resolution(ORNAMENT_RESOLUTION, |satin| {
+            for index in (4..border.len() - 4).step_by(8) {
+                let at = border[index];
+                let tangent = (border[index + 1] - border[index - 1]).normalize_or(Vec3::Y);
+                let across = tangent.cross(Vec3::Z).normalize_or(Vec3::X);
+                for petal in 0..5 {
+                    let angle = petal as f32 * TAU / 5.0;
+                    let direction = tangent * angle.cos() + across * angle.sin();
+                    metal.blob(
+                        at + direction * 0.006,
+                        Vec3::splat(0.0038),
+                        1,
+                        0.0,
+                        recipe.trim,
+                    );
+                }
+                satin.blob(
+                    at - Vec3::Z * 0.002,
+                    Vec3::new(0.0035, 0.0045, 0.0025),
+                    1,
+                    0.0,
+                    recipe.gem,
+                );
+            }
+        });
+    });
 }
 
 /// Neutral head attachment frame, deliberately independent of rendered crown
@@ -318,6 +325,23 @@ mod tests {
             .map(|k| Vec3::new((k as f32 / COLS as f32 - 0.5) * 0.2, 0.25, -0.12))
             .collect()
     }
+    #[test]
+    fn veil_ornaments_are_compact_and_leave_the_continuous_sheet_intact() {
+        let mut parts = Parts::creature(None);
+        let original = (parts.metal.res, parts.satin.res);
+        let roots = roots();
+        emit(&mut parts, &roots, 0.18, recipe());
+        assert_eq!((parts.metal.res, parts.satin.res), original);
+        assert_eq!(parts.sheer.surface_triangles().count(), ROWS * COLS * 2);
+        let flower_count = (4..ROWS * 2 + COLS + 1 - 4).step_by(8).count();
+        // Every center remains a complete, closed ellipsoid with 6 latitude
+        // and 8 longitude steps. The border plus its five petals per flower
+        // must fit substantially below the former full body tessellation.
+        assert_eq!(parts.satin.surface_triangles().count(), flower_count * 80);
+        let gold_triangles = parts.metal.surface_triangles().count();
+        assert!(gold_triangles > flower_count * 5 * 80 && gold_triangles < 17_000);
+    }
+
     #[test]
     fn bridal_veil_follows_the_head_at_its_root_but_not_at_the_hem() {
         use crate::creatures::{rogue_tests::spawn_one, CreatureModel, Equipment, Look, Wardrobe};

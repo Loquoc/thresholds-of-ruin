@@ -17,6 +17,7 @@ fn palette(assets: &[&str]) -> Palette {
 
 fn actor(asset: Option<&str>, name: &str) -> ActorView {
     ActorView {
+        airborne: false,
         gender: None,
         appearance_seed: None,
         worn: Vec::new(),
@@ -30,7 +31,7 @@ fn actor(asset: Option<&str>, name: &str) -> ActorView {
 
 #[test]
 fn an_unknown_equine_variant_falls_back_to_the_supported_family() {
-    let asset = "creature.equine.authored";
+    let asset = "creature.animal.equine.authored";
     assert_eq!(
         actor_model(&palette(&[asset]), &actor(Some(asset), "Alice")),
         CreatureModel::Equine
@@ -39,7 +40,7 @@ fn an_unknown_equine_variant_falls_back_to_the_supported_family() {
 
 #[test]
 fn display_names_never_choose_the_creature_anatomy() {
-    let asset = "creature.equine.quagga";
+    let asset = "creature.animal.equine.quagga";
     let held = palette(&[asset]);
     for name in ["quagga", "novice", "hobgoblin", ""] {
         assert_eq!(
@@ -51,7 +52,11 @@ fn display_names_never_choose_the_creature_anatomy() {
 
 #[test]
 fn absent_unknown_and_unforecast_assets_use_a_visible_neutral_placeholder() {
-    for asset in [None, Some("author.unknown"), Some("creature.equine.quagga")] {
+    for asset in [
+        None,
+        Some("author.unknown"),
+        Some("creature.animal.equine.quagga"),
+    ] {
         assert_eq!(
             actor_model(&palette(&[]), &actor(asset, "ice monster")),
             CreatureModel::Placeholder
@@ -66,7 +71,7 @@ fn absent_unknown_and_unforecast_assets_use_a_visible_neutral_placeholder() {
 
 #[test]
 fn an_unidentified_potion_uses_only_its_disclosed_appearance_and_class() {
-    let asset = "item.potion.authored";
+    let asset = "item.consumable.potion.authored";
     let item = ItemView {
         corpse: None,
         id: ItemTarget::from_digest([8; 32]),
@@ -137,13 +142,61 @@ fn cosmetic_object_recipe_selects_fallback_without_item_class_or_name_inference(
         },
     };
     assert_eq!(object_model(&palette(&[]), &p), ItemModel::Potion);
-    p.asset = Some("item.wand.authored".into());
+    p.asset = Some("item.focus.wand.authored".into());
     assert_eq!(object_model(&palette(&[]), &p), ItemModel::Potion);
     assert_eq!(
-        object_model(&palette(&["item.wand.authored"]), &p),
+        object_model(&palette(&["item.focus.wand.authored"]), &p),
         ItemModel::Wand
     );
     p.asset = None;
     p.kind = ObjectPresentationKind::Stairs;
     assert_eq!(object_model(&palette(&[]), &p), ItemModel::Stairs);
+}
+
+#[test]
+fn dungeon_forms_are_distinct_and_require_disclosure() {
+    let keys = [
+        "creature.vermin.insect.beetle",
+        "creature.outsider.demon.bile-demon",
+        "creature.outsider.celestial.dark-angel",
+        "creature.humanoid.elf.dark-elf",
+        "creature.dragon.true.whelp",
+        "creature.aberration.arachnid.drider",
+        "creature.fey.sprite.fairy",
+        "creature.vermin.insect.firefly",
+        "creature.vermin.insect.fly",
+        "creature.giant.true.common",
+        "creature.humanoid.goblinoid.goblin",
+        "creature.outsider.canine.hellhound",
+        "creature.outsider.demon.horned-reaper",
+        "creature.outsider.devil.imp",
+        "creature.construct.colossus.magic",
+        "creature.aberration.ocular.magic-eye",
+        "creature.outsider.fire.salamander",
+        "creature.undead.corporeal.skeleton",
+        "creature.vermin.arachnid.spider",
+        "creature.aberration.appendage.tentacle",
+        "creature.magical-beast.equine.unicorn",
+    ];
+    let known = palette(&keys);
+    let mut recipes = std::collections::HashSet::new();
+    for key in keys {
+        let view = actor(Some(key), "anonymous");
+        assert_eq!(
+            actor_model(&Palette::default(), &view),
+            CreatureModel::Placeholder
+        );
+        let model = actor_model(&known, &view);
+        assert_ne!(model, CreatureModel::Placeholder, "{key}");
+        assert!(recipes.insert(model), "{key}");
+        assert_eq!(
+            CreatureModel::named_recipe(&format!("{model:?}")),
+            Some(model)
+        );
+        let decorated = tor_protocol::livery::Livery::ROYAL.asset(key).unwrap();
+        assert_eq!(
+            actor_model(&palette(&[&decorated]), &actor(Some(&decorated), "decoy")),
+            model
+        );
+    }
 }

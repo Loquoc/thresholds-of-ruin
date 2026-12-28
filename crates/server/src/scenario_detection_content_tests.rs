@@ -69,8 +69,8 @@ fn personal_name_changes_do_not_replace_species_detection_authority() {
     edited.check().unwrap();
     let content = edited.content().unwrap();
     for (id, name, asset) in [
-        ("rogue.human", "human", "creature.humanoid.human"),
-        ("rogue.emu", "emu", "creature.bird.emu"),
+        ("rogue.human", "human", "creature.humanoid.human.common"),
+        ("rogue.emu", "emu", "creature.rogue.emu"),
     ] {
         let label = content
             .detection_appearance(&SpeciesId::new(id).unwrap())
@@ -89,7 +89,7 @@ fn saved_species_metadata_is_required_nullable_and_nested_tuple_is_closed() {
     let value: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(
         value["package"]["manifest"]["creatures"]["species"]["rogue.human"]["detection_appearance"],
-        json!({"name":"human","asset":"creature.humanoid.human"})
+        json!({"name":"human","asset":"creature.humanoid.human.common"})
     );
     for mutation in 0..5 {
         let mut invalid = value.clone();
@@ -116,7 +116,9 @@ fn saved_species_metadata_is_required_nullable_and_nested_tuple_is_closed() {
             3 => {
                 species["detection_appearance"]["private_identity"] = json!("no");
             }
-            _ => species["detection_appearance"] = json!(["human", "creature.humanoid.human"]),
+            _ => {
+                species["detection_appearance"] = json!(["human", "creature.humanoid.human.common"])
+            }
         }
         assert!(
             crate::storage::schema::scenario::decode_content_package(

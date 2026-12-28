@@ -22,7 +22,7 @@ fn item(identified: bool) -> ItemView {
             "amber potion"
         }
         .into(),
-        asset: Some("item.potion.amber".into()),
+        asset: Some("item.consumable.potion.amber".into()),
         known_supply: None,
         known_currency: None,
     }
@@ -73,7 +73,7 @@ fn sampled_ground_items_redact_new_facts_without_revoking_existing_affordances()
     let ground = GroundItemView {
         presentation: Some(ObjectPresentation {
             name: "scarlet scroll".into(),
-            asset: Some("item.scroll".into()),
+            asset: Some("item.writing.scroll".into()),
             kind: ObjectPresentationKind::Item {
                 class: ItemClass::Scroll,
             },

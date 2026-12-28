@@ -1,0 +1,188 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    1120,
+    640
+  ],
+  "actors": [
+    {
+      "id": "human",
+      "model": "Human",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair": 2
+      },
+      "outfit": "royal-bride",
+      "equipment": [],
+      "position": [
+        -2.25,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "troll",
+      "model": "Troll",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair": 2
+      },
+      "outfit": "native",
+      "equipment": [
+        "hooded-cloak"
+      ],
+      "position": [
+        -0.75,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "medusa",
+      "model": "Medusa",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair": 2
+      },
+      "outfit": "native",
+      "equipment": [
+        "breastplate"
+      ],
+      "position": [
+        0.75,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "centaur",
+      "model": "Centaur",
+      "seed": 42,
+      "body": {
+        "woman": false,
+        "build": 1,
+        "hair": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        2.25,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0,
+        1.2,
+        6.0
+      ],
+      "target": [
+        0,
+        0.56,
+        0
+      ],
+      "fov_degrees": 40
+    },
+    {
+      "id": "oblique",
+      "position": [
+        2.4,
+        1.5,
+        5.7
+      ],
+      "target": [
+        0,
+        0.55,
+        0
+      ],
+      "fov_degrees": 40
+    }
+  ],
+  "events": [
+    {
+      "tick": 8,
+      "actor": "human",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0.6
+        ]
+      }
+    },
+    {
+      "tick": 8,
+      "actor": "troll",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0.6
+        ]
+      }
+    },
+    {
+      "tick": 8,
+      "actor": "medusa",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0.6
+        ]
+      }
+    },
+    {
+      "tick": 8,
+      "actor": "centaur",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0.6
+        ]
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 0,
+      "name": "rest-front",
+      "camera": "front"
+    },
+    {
+      "tick": 0,
+      "name": "rest-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 24,
+      "name": "move-front",
+      "camera": "front"
+    },
+    {
+      "tick": 24,
+      "name": "move-oblique",
+      "camera": "oblique"
+    }
+  ]
+}

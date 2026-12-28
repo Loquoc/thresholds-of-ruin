@@ -718,6 +718,22 @@ impl Game {
         } else {
             RayResolution::Checkless
         };
+        let mut effects = self.compile_effects(
+            actor,
+            if source_check.is_none() {
+                &strike.on_success
+            } else {
+                &strike.on_failure
+            },
+            &modifiers,
+        )?;
+        // Every victim that fails to dodge takes the source's skill in the roll.
+        if let Some((source_skill, _)) = source_check {
+            super::plan::add_skill_modifier(
+                &mut effects,
+                named_bonus(caster.derived(), source_skill),
+            )?;
+        }
         let timing = match item_preparation {
             Some(preparation) => crate::creatures::AbilityTiming {
                 preparation,
@@ -734,15 +750,7 @@ impl Game {
             launch_footprint,
             traversal,
             resolution,
-            effects: self.compile_effects(
-                actor,
-                if source_check.is_none() {
-                    &strike.on_success
-                } else {
-                    &strike.on_failure
-                },
-                &modifiers,
-            )?,
+            effects,
             descriptors: strike.descriptors.clone(),
             preparation: timing.preparation,
             recovery: timing.recovery,

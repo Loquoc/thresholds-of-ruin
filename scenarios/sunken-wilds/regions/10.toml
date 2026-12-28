@@ -1,0 +1,15 @@
+# The ember roost: the dragon's hoard, its griffin wardens and a xeroc
+# waiting by the entry in the guise of an ordinary thing. The old dragon is
+# slow, and the heartstone lies in its sight, four steps from its hoard.
+id = 10
+name = "Ember Roost"
+zone = "roost"
+size = [18, 12, 2]
+chamber = true
+gravity = [0, 0, -1]
+anchors = { west = [0, 5, 0], south = [7, 11, 0], hoard = [14, 5, 0] }
+portals = [{ at = [0, 5, 0], direction = "west", to = "7/east", height = 2 }, { at = [7, 11, 0], direction = "south", to = "9/north", height = 2 }]
+places = [{ at = [14, 5, 0], name = "Dragon's hoard" }]
+walls = [[5, 2, 0], [5, 2, 1], [5, 8, 0], [5, 8, 1], [10, 2, 0], [10, 2, 1], [10, 8, 0], [10, 8, 1], [12, 3, 0], [12, 3, 1], [12, 7, 0], [12, 7, 1]]
+actors = [{ id = 70, at = [14, 5, 0], archetype = "rogue.dragon", controller = "ai", ai = "fearless", turn_ticks = 160, home = [14, 5, 0] }, { id = 71, at = [9, 4, 0], archetype = "rogue.griffin", controller = "ai", ai = "wild", pack = 10, patrol = [[9, 4, 0], [3, 2, 0], [3, 9, 0], [9, 7, 0]] }, { id = 72, at = [9, 6, 0], archetype = "rogue.griffin", controller = "ai", ai = "wild", pack = 10 }, { id = 73, at = [2, 5, 0], archetype = "rogue.xeroc", controller = "ai", ai = "wild" }, { id = 74, at = [3, 3, 0], archetype = "rogue.bat", controller = "ai", ai = "wild" }]
+items = [{ id = 100, at = [14, 9, 0], archetype = "wilds.heartstone" }, { id = 101, at = [14, 4, 0], archetype = "rogue.gold", quantity = 60 }, { id = 102, at = [15, 6, 0], archetype = "rogue.gold", quantity = 45 }, { id = 103, at = [13, 6, 0], archetype = "rogue.gold", quantity = 25 }]

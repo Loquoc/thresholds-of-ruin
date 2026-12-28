@@ -1,0 +1,169 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    760,
+    640
+  ],
+  "actors": [
+    {
+      "id": "goblin",
+      "model": "Goblin",
+      "seed": 31,
+      "body": {
+        "woman": false,
+        "build": 1
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        0,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0,
+        0.51,
+        0.95
+      ],
+      "target": [
+        0,
+        0.49,
+        0.08
+      ],
+      "fov_degrees": 38
+    },
+    {
+      "id": "oblique",
+      "position": [
+        0.72,
+        0.51,
+        0.63
+      ],
+      "target": [
+        0,
+        0.49,
+        0.08
+      ],
+      "fov_degrees": 38
+    }
+  ],
+  "events": [
+    {
+      "tick": 8,
+      "actor": "goblin",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "plumed-helmet"
+        ]
+      }
+    },
+    {
+      "tick": 22,
+      "actor": "goblin",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "fedora"
+        ]
+      }
+    },
+    {
+      "tick": 36,
+      "actor": "goblin",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "visored-helmet"
+        ]
+      }
+    },
+    {
+      "tick": 50,
+      "actor": "goblin",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "helm"
+        ]
+      }
+    },
+    {
+      "tick": 64,
+      "actor": "goblin",
+      "operation": {
+        "type": "equipment",
+        "items": []
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 0,
+      "name": "native-front",
+      "camera": "front"
+    },
+    {
+      "tick": 0,
+      "name": "native-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 13,
+      "name": "plumed-front",
+      "camera": "front"
+    },
+    {
+      "tick": 13,
+      "name": "plumed-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 27,
+      "name": "fedora-front",
+      "camera": "front"
+    },
+    {
+      "tick": 27,
+      "name": "fedora-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 41,
+      "name": "visor-front",
+      "camera": "front"
+    },
+    {
+      "tick": 41,
+      "name": "visor-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 55,
+      "name": "helm-front",
+      "camera": "front"
+    },
+    {
+      "tick": 55,
+      "name": "helm-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 69,
+      "name": "restored-front",
+      "camera": "front"
+    },
+    {
+      "tick": 69,
+      "name": "restored-oblique",
+      "camera": "oblique"
+    }
+  ]
+}

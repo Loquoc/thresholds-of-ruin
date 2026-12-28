@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use tor_world::{Direction, Location};
 
-fn low_health(current: u64, maximum: u64, percent: u32) -> bool {
+pub(crate) fn low_health(current: u64, maximum: u64, percent: u32) -> bool {
     u128::from(current) * 100 <= u128::from(maximum) * u128::from(percent)
 }
 
@@ -43,6 +43,36 @@ impl<'de> Deserialize<'de> for AiProfile {
             gold: fields.gold,
             flee_percent: fields.flee_percent,
         })
+    }
+}
+/// A named profile as a scenario authors it: each field it sets overrides
+/// the species' behavior, and each it leaves out inherits it. Scripts switch
+/// a creature to one with `ctx:set_profile`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AiProfileOverride {
+    pub idle: Option<crate::behavior::IdleBehavior>,
+    pub doors: Option<bool>,
+    pub care: Option<bool>,
+    pub equipment: Option<bool>,
+    pub loot: Option<bool>,
+    pub gold: Option<bool>,
+    pub flee_percent: Option<u32>,
+}
+impl AiProfileOverride {
+    pub fn valid(&self) -> bool {
+        self.flee_percent.is_none_or(|percent| percent <= 100)
+    }
+    /// The concrete profile for a creature of this species.
+    pub fn resolve(&self, species: crate::behavior::BehaviorPolicy) -> AiProfile {
+        AiProfile {
+            idle: self.idle.unwrap_or(species.idle),
+            doors: self.doors.unwrap_or(species.doors),
+            care: self.care.unwrap_or(species.care),
+            equipment: self.equipment.unwrap_or(species.equipment),
+            loot: self.loot.unwrap_or(species.loot),
+            gold: self.gold.unwrap_or(species.gold),
+            flee_percent: self.flee_percent.unwrap_or(species.flee_percent),
+        }
     }
 }
 impl Default for AiProfile {
@@ -149,6 +179,12 @@ pub(crate) struct AiDecision {
     pub plan: Option<crate::abilities::Plan>,
     pub numeric_budget_refusal: bool,
     pub enter_lair_sleep: bool,
+    /// A Wait because another creature blocked the pursuit. Only the behavior
+    /// counts read this; it never changes the action.
+    pub blocked: bool,
+    /// The group tactic that chose the action, if one did. Only the behavior
+    /// counts read this.
+    pub tactic: Option<crate::diagnostics::Tactic>,
 }
 impl AiDecision {
     fn action(action: Action, ai: Ai, behavior: crate::behavior::Behavior) -> Self {
@@ -159,6 +195,8 @@ impl AiDecision {
             plan: None,
             numeric_budget_refusal: false,
             enter_lair_sleep: false,
+            blocked: false,
+            tactic: None,
         }
     }
     fn ability(plan: crate::abilities::Plan, ai: Ai, behavior: crate::behavior::Behavior) -> Self {
@@ -169,6 +207,8 @@ impl AiDecision {
             plan: Some(plan),
             numeric_budget_refusal: false,
             enter_lair_sleep: false,
+            blocked: false,
+            tactic: None,
         }
     }
 }
@@ -179,6 +219,12 @@ impl AiDecision {
 enum AiChoice {
     Frozen(crate::abilities::Plan),
     Request(Action),
+    /// A Wait because another creature blocks the pursuit.
+    Blocked,
+    /// An action a group tactic chose.
+    Tactic(Action, crate::diagnostics::Tactic),
+    /// An attack a tactic chose over its alternative.
+    TacticFrozen(crate::abilities::Plan, crate::diagnostics::Tactic),
 }
 impl From<crate::abilities::Plan> for AiChoice {
     fn from(plan: crate::abilities::Plan) -> Self {
@@ -190,6 +236,18 @@ impl AiChoice {
         match self {
             Self::Frozen(plan) => AiDecision::ability(plan, ai, behavior),
             Self::Request(action) => AiDecision::action(action, ai, behavior),
+            Self::Blocked => AiDecision {
+                blocked: true,
+                ..AiDecision::action(Action::Wait, ai, behavior)
+            },
+            Self::Tactic(action, tactic) => AiDecision {
+                tactic: Some(tactic),
+                ..AiDecision::action(action, ai, behavior)
+            },
+            Self::TacticFrozen(plan, tactic) => AiDecision {
+                tactic: Some(tactic),
+                ..AiDecision::ability(plan, ai, behavior)
+            },
         }
     }
 }
@@ -206,6 +264,16 @@ mod decision_stages;
 mod exploration;
 #[path = "ai_flight_safety.rs"]
 mod flight_safety;
+#[path = "ai_group_tactics.rs"]
+mod group_tactics;
+#[path = "ai_haunt.rs"]
+pub(crate) mod haunt;
+#[path = "ai_hoard.rs"]
+pub(crate) mod hoard;
+#[path = "ai_judgment.rs"]
+mod judgment;
+#[path = "ai_lookahead.rs"]
+mod lookahead;
 #[path = "ai_projectiles.rs"]
 mod projectiles;
 #[path = "ai_search.rs"]
@@ -337,6 +405,13 @@ impl Game {
         let policy = actor.behavior_policy()?;
         let mut behavior = actor.behavior.clone();
         behavior.engagement = actor.engagement_at(self.actor_clock(id));
+        // A patrol resumes at its nearest point unless the last decision
+        // walked it; only a patrol step this time keeps it walking.
+        let resume_patrol = behavior
+            .haunt
+            .patrol
+            .as_mut()
+            .is_some_and(|patrol| !std::mem::take(&mut patrol.walking));
         let snapshot = self.decision_snapshot(id).ok()?;
         let view = &snapshot.view;
         let retained = self.preparation(id).filter(|preparation| {
@@ -391,10 +466,10 @@ impl Game {
             &mut gold_choice,
         )?;
         let encounter::EncounterFacts {
-            sensed_target,
             threat,
             alert,
             health: (hp, max),
+            ..
         } = encounter;
         // A suspended prefix cannot be replaced by new healing, gear or attacks.
         // Only a chosen ordinary retreat can abandon it, paying the whole tail.
@@ -446,7 +521,17 @@ impl Game {
         }
         if ai.state == State::Flee {
             let threat = threat.expect("flee has a disclosed or remembered threat");
-            if let Some(direction) = self.ai_retreat_direction(
+            // Shut a door behind it before running on; paid prefixes still
+            // escape through the ordinary atomic Move below.
+            if committed.is_none() && ai.profile.doors && self.uses_ground(id) {
+                if let Some(door) = self.door_to_close_behind(id, threat, view) {
+                    return Some(AiDecision {
+                        tactic: Some(crate::diagnostics::Tactic::DoorClose),
+                        ..AiDecision::action(Action::SetDoor { door, open: false }, ai, behavior)
+                    });
+                }
+            }
+            if let Some((direction, toward_ally)) = self.ai_retreat_direction(
                 id,
                 threat,
                 route(threat).map(|route| route.len()),
@@ -462,7 +547,10 @@ impl Game {
                         return Some(AiDecision::ability(plan, ai, behavior));
                     }
                 }
-                return Some(AiDecision::action(Action::Move(direction), ai, behavior));
+                return Some(AiDecision {
+                    tactic: toward_ally.then_some(crate::diagnostics::Tactic::AllyRetreat),
+                    ..AiDecision::action(Action::Move(direction), ai, behavior)
+                });
             }
         }
         // No admissible retreat: finish the frozen commitment rather than
@@ -476,14 +564,22 @@ impl Game {
             &mut behavior,
             &snapshot,
             search.as_mut(),
-            sensed_target,
+            &encounter,
         ) {
             return Some(choice.decision(ai, behavior));
         }
-        let mut route = |destination| search.as_mut()?.route(destination).ok();
         // An anonymous cue licenses investigation only, never a target attack.
         if ai.state != State::Flee && behavior.engagement.is_none() {
             if let Some(at) = alert.filter(|at| *at != view.location) {
+                if policy.ambush {
+                    if let Some(action) = self.ambush_beside_door(id, at, view, search.as_mut()) {
+                        return Some(AiDecision {
+                            tactic: Some(crate::diagnostics::Tactic::Ambush),
+                            ..AiDecision::action(action, ai, behavior)
+                        });
+                    }
+                }
+                let mut route = |destination| search.as_mut()?.route(destination).ok();
                 if let Some(step) = route(at).and_then(|r| r.first().copied()) {
                     if self.actor_translation(id, step.direction).is_some() {
                         return Some(AiDecision::action(
@@ -496,10 +592,31 @@ impl Game {
             }
             ai.state = State::Search;
         }
+        let mut route = |destination| search.as_mut()?.route(destination).ok();
         if let Some(action) =
             self.choose_safe_acquisition(id, &ai, &snapshot, &mut route, &mut gold_choice)
         {
             return Some(AiDecision::action(action, ai, behavior));
+        }
+        if ai.state == State::Search
+            && threat.is_none()
+            && alert.is_none()
+            && behavior.engagement.is_none()
+            && retained.is_none()
+            && self.condition_allows_voluntary_input(id)
+        {
+            match self.choose_hoarding(id, &mut ai, view, &mut route) {
+                Some(hoard::AiHoarding::Drop(action)) => {
+                    return Some(AiDecision {
+                        tactic: Some(crate::diagnostics::Tactic::HoardDrop),
+                        ..AiDecision::action(action, ai, behavior)
+                    });
+                }
+                Some(hoard::AiHoarding::Step(action)) => {
+                    return Some(AiDecision::action(action, ai, behavior));
+                }
+                None => {}
+            }
         }
         if ai.state == State::Search && self.condition_allows_voluntary_input(id) {
             if let Some(action) = ai.search_door(view) {
@@ -533,6 +650,29 @@ impl Game {
                 }
             }
         }
+        let mut bounds = None;
+        if ai.state == State::Search
+            && threat.is_none()
+            && alert.is_none()
+            && behavior.engagement.is_none()
+            && retained.is_none()
+            && self.condition_allows_voluntary_input(id)
+        {
+            match self.choose_haunt(
+                id,
+                &mut ai,
+                &mut behavior,
+                &policy,
+                resume_patrol,
+                view,
+                search.as_mut(),
+            ) {
+                haunt::Haunting::Act(action) => {
+                    return Some(AiDecision::action(action, ai, behavior));
+                }
+                haunt::Haunting::Wander(area) => bounds = area,
+            }
+        }
         if let Some(action) = self.choose_exploration(
             id,
             &mut ai,
@@ -540,6 +680,7 @@ impl Game {
             retained.is_some(),
             view,
             search.as_mut(),
+            bounds,
         ) {
             return Some(AiDecision::action(action, ai, behavior));
         }
@@ -796,6 +937,10 @@ mod flee_tests;
 #[cfg(test)]
 #[path = "ai_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "ai_tactics_tests.rs"]
+mod tactics_tests;
 
 #[cfg(test)]
 #[path = "ai_defense_tests.rs"]

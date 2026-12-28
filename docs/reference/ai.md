@@ -39,6 +39,13 @@ free equipment path or a reaction selected after inspecting a private result.
 | Input/state | Meaning and limit |
 | --- | --- |
 | Species disposition and memory | Passive/Mean acquisition and actor-active engagement expiry; an AI profile does not replace these |
+| Species `investigate` and `alarm` | Whether heard sounds install alerts whatever the disposition, and whether first engagement shouts an alarm; both default on. See [sound](#sound) |
+| Species `group_tactics` | Whether the creature coordinates with visible allies; default on. See [group tactics](#group-tactics) |
+| Species `threat_targeting`, `bravery`, `danger_percent`, `use_ground`, `ambush` and `ranged_style` | Target choice, morale, dangerous-foe memory, door and passage use, waiting in ambush and keeping range. See [judgment](#judgment) |
+| Species `home_range` and `pack` | How far idle wandering strays from home, and whether a creature follows its pack's leader. See [home, packs and patrols](#home-packs-and-patrols) |
+| Home, pack and patrol | Saved per creature: the home cell (where it was spawned unless content or a script names another), an authored pack number, and an optional patrol loop with the point it is making for |
+| Faction relations | The run's declared allies and wariness between factions. See [ecology](#ecology) |
+| Morale and foe memory | Saved fear that fades over actor-active time, and up to four foes that struck the creature, with the bout's damage. See [judgment](#judgment) |
 | Resolved profile | Independent idle, doors, care, equipment, useful loot, Gold and flee permissions; birth stock does not grant tactics |
 | Disclosed decision snapshot | Current visible actors/cells, owned inventory, permitted contacts/interactions; not hidden positions or defenses |
 | Personal navigation | Learned directed links, orientation and terrain, not unseen current topology |
@@ -77,7 +84,8 @@ or Flee for the remaining priority branches:
 | No | Yes | Attack |
 | Either | No | Search |
 
-Frightened means a forced-flee objective or
+Frightened means a forced-flee objective (a control scroll, a script's fright,
+or a fright from a near member of a faction it is wary of) or
 `current Health × 100 <= maximum Health × flee_percent`, using wide arithmetic.
 Threat location prefers forced flee, then engagement; retained-work handling can
 use an eligible visible candidate, followed by an anonymous awareness alert.
@@ -124,16 +132,17 @@ because they might appear tactically better to an observer with hidden knowledge
 | 5 | Additional known-item care | No retained work; supported safe effects with a recorded useful outcome, using an ordinary Drink/Read plan |
 | 6 | Food care | Search, no visible hostile exposure, required nutrition not Nourished, no retained work and known carried food |
 | 7 | Erratic movement | No retained work and movement allowed: copied actor RNG selects only among disclosed legal translations |
-| 8 | Flee | Select a legal disclosed retreat using the current heuristic. Without a committed prefix, a qualifying step ability may implement it; otherwise ordinary Move owns abandonment/debt |
+| 8 | Flee | Without a committed prefix, close an open door just passed between the creature and the threat. Otherwise select a legal disclosed retreat using the current heuristic, preferring visible allies among equal steps. Without a committed prefix, a qualifying step ability may implement it; otherwise ordinary Move owns abandonment/debt |
 | 9 | Resume committed paused prefix when no retreat chosen | Do not replace it with new gear/healing/attacks or repeat its first strike |
 | 10 | Proactive self-defense | Requires a current sensed engaged target and a narrowly recognized useful self-condition plan |
-| 11 | Engaged attack | Current matching visible target; supported ranged positioning before hostile ability choice outside Flee, basic attacks only when cornered in Flee |
-| 12 | Remembered pursuit | Outside Flee, take the first legal route step toward last seen. For temporary creature blockage, take a bounded remembered detour or wait without refreshing the lead. At a lost target’s last sighting, or if its route becomes impassable, mobile pursuers search nearby until memory expires. |
-| 13 | Anonymous-alert investigation | Outside Flee and without engagement, route to licensed alert location; do not invent a target attack |
+| 11 | Engaged attack | Current matching visible target; supported ranged positioning before hostile ability choice outside Flee (out of melee, or away from a target closing in), then a sidestep that clears a ray's line past an ally; basic attacks only when cornered in Flee |
+| 12 | Remembered pursuit | Outside Flee, with the target in sight, hold a doorway or corridor cell when outnumbered, otherwise head for its own free side or hold back when allies have them all. Otherwise take the first legal route step toward last seen. For temporary creature blockage, take a bounded remembered detour or wait without refreshing the lead. At a lost target’s last sighting, or if its route becomes impassable, mobile pursuers search nearby until memory expires. |
+| 13 | Anonymous-alert investigation | Outside Flee and without engagement, an ambusher waits beside a door on the sound's side; otherwise route to licensed alert location; do not invent a target attack |
 | 14 | Safe Search items | Equipment improvement, then useful nearby loot, then known Gold; each has policy and visible-hostile gates |
 | 15 | Doors | Search plus door permission and voluntary input: first disclosed reachable closed door |
-| 16 | Idle exploration | Search + Explore + voluntary input: increment proposed current-cell visits, continue a short remembered destination or pause once on arrival, otherwise select a disclosed destination; fall back to the established least-visited neighbor policy |
-| 17 | Fallback | Wait through ordinary action execution |
+| 16 | Patrol, pack and home | Search, no threat, alert, engagement or retained work, and voluntary input: walk the patrol, pausing a turn at each point; with Explore, walk toward a pack leader more than 3 steps away, or walk home from beyond the home range. Otherwise pass the area to keep to on to exploration |
+| 17 | Idle exploration | Search + Explore + voluntary input: increment proposed current-cell visits, continue a short remembered destination or pause once on arrival, otherwise select a disclosed destination; fall back to the established least-visited neighbor policy |
+| 18 | Fallback | Wait through ordinary action execution |
 
 Stable location ordering defines the candidate list, not a preferred compass direction.
 A unique first-tier destination or local neighbor needs no tie draw. Within the
@@ -213,7 +222,59 @@ through a portal is not proof of support. It rejects unsupported orientation or
 gravity, unknown support, and positions adjacent to any disclosed hostile body
 cell, and preserves the admitted ability's effective range. Unsupported cases
 fall back to the ordinary policy rather than reading hidden topology. The actor
-replans next turn; this is not general kiting, a route planner or guaranteed safety.
+replans next turn; this is not a route planner or guaranteed safety. A
+keep-distance creature repeats the step while its target closes in; see
+[keeping range](#judgment). With the [combat lookahead](#combat-lookahead), the
+step out is taken only when the ranged attack pays for it.
+
+## Combat lookahead
+
+A species' `lookahead` (default on) lets an engaged creature weigh attacking
+now against stepping to a cell where a better attack becomes usable. It
+compares at most two options, with no recursion and no draw:
+
+- **In melee**, when the [ranged positioning](#conservative-ranged-positioning)
+  step out is on offer, the melee attack it would make now against the step
+  followed by the ranged attack.
+- **Out of melee**, when it can attack its target from where it stands with a
+  sight-range attack, that attack against closing in on the same region and
+  level to its first affordable melee ability, in authored priority order.
+
+Each attack is valued by its expected damage per use, estimated from the
+creature's own frozen plan: its own check bonus and damage dice, against the
+ruleset's `base_defense` wherever the target's defense takes part, and
+against an unmodified 3d6 roll in an opposed check; edges are ignored. The
+target's real defenses, resistances, health and inventory are never read. The
+moving option is valued as three uses of the better attack after the steps
+there; the attack usable now is valued over the same time, and a tie keeps it.
+Only an attack whose every effect is damage, with no riders, can be valued.
+Any other attack, such as a fright or a theft, a check the target rolls, a
+thrown or fired projectile or a device, leaves the ordinary choice unchanged,
+so the lookahead never trades away an effect it cannot weigh against damage.
+
+Closing in takes the first step of the creature's remembered route, or of a
+free-side approach when [group tactics](#group-tactics) assign one, and never
+leaves a narrow passage the creature is holding while outnumbered. A
+keep-distance step from a target that is closing in, or from a remembered
+dangerous foe, comes before the lookahead; that is the style's choice.
+
+## Hoarding
+
+A greedy species that collects Gold (`disposition = "greedy"` and `gold`)
+hoards it when its `hoard` setting is on (the default). Its hoard is its
+[home](#home-packs-and-patrols) cell.
+
+- While idle and unthreatened, after collecting the Gold it knows of, a
+  hoarder carrying Gold walks home by its remembered route and leaves the Gold
+  there, one stack per turn. It does not step next to a visible foe to do so.
+- It leaves Gold lying on its own hoard where it is, rather than collecting it
+  again.
+- It fights a visible foe within 4 king moves of the hoard even while other
+  Gold is in view; elsewhere a greedy creature still goes for Gold first.
+
+The hoard is a fact about the creature itself, and the Gold it carries is its
+own inventory, so hoarding reads nothing undisclosed. Nothing new is saved:
+home and inventory already are.
 
 ## Limited two-step retreat
 
@@ -358,7 +419,9 @@ regions do not forbid ordinary local steps; a disclosed fold back into the
 actor’s region does. It is a local heuristic, not a proof about undisclosed paths. A partial map never causes per-candidate metric
 switching.
 
-Only a strictly greater score qualifies; existing direction order resolves ties.
+Only a strictly greater score qualifies. Among the farthest steps, the one
+nearest a visible ally wins, then existing direction order; see
+[group tactics](#group-tactics).
 If neither metric is available, retained commitment, visible self-defense/basic
 attack and eventual Wait retain their ordinary priority. First-step collision
 and disclosure checks still apply; no reverse link or hidden topology is invented.
@@ -399,6 +462,288 @@ retains the original source-only finding and its subsequent confirmation.
   independent Gold policy permits it. A distant Gold detour still requires the
   appropriate movement policy and remembered route.
 
+## Sound
+
+Creatures hear fights, footsteps, doors and alarm shouts
+([sound.rs](../../crates/simulation/src/sound.rs)). A sound carries from one
+cell by axis steps over physical geometry, through portals and rotated links
+but not abstract stairs ([`World::sound_field`](../../crates/world/src/sound.rs)).
+Walls stop it, a closed door costs four steps and an open door one. A listener
+hears a sound when its own cell is within the sound's loudness, plus one step for
+effective Awareness 5 to 8 or two from 9:
+
+| Sound | Loudness | Made by | Heeded by |
+| --- | ---: | --- | --- |
+| Attack | 6 | A hostile ability, from the attacker's cell and, if it reaches, the impact cell | Every eligible listener, as before |
+| Door | 5 | An actor opening or closing a door; script door effects are silent | Listeners hostile to the actor that moved it |
+| Footsteps | 3 | A committed move, unless the mover flies, hovers, is stationary or has continual Stealth | Listeners hostile to the mover |
+| Shout | 10 | An AI actor with `alarm` when it first engages a foe | The shouter's allies: same faction, neither hostile to the other |
+
+A heeding listener that is awake installs an anonymous alert at the sound's
+cell; for an attack it prefers the attacker's cell to the impact. A listener
+never learns who made a sound, only where. The hostility and alliance filters
+stand for a creature knowing its own kind's tread; they convey no identity.
+
+A naturally sleeping listener rolls its own hearing check for a heard attack or
+door and, if it passes, wakes with the alert. A shout wakes allies without a
+check. Footsteps never wake a sleeper.
+
+Alerts go to mean creatures and to any creature whose species keeps the
+default `investigate`, so passive creatures walk over to look; they still
+acquire no target unless their disposition allows it. Content switches either
+behavior off in the species behavior record:
+
+```toml
+behavior = { disposition = "passive", investigate = false, alarm = false }
+```
+
+A shout costs no time. It is emitted when the actor's committed decision
+installs an engagement where none was live, so a creature shouts once per
+engagement.
+
+Listener discovery uses the observer footprints. A listener that stands outside
+every region a sound reaches, and for an attack sees none of the attacker's body
+regions, is proven unaffected without reading it. Seeing into a region where the
+sound is heard does not count, because hearing depends only on the listener's
+own cell. The world reuses a flood from the same cell while the geometry and
+doors it read are unchanged. Characters do not yet receive messages for what
+they hear.
+
+## Group tactics
+
+Allies cooperate without communicating. Each creature works out its share of a
+fight from what it perceives itself, so allies that see the same scene agree,
+and nothing new is shared or saved. Allies are visible creatures of the same
+nonempty faction, neither hostile to the other, as for alarm shouts. Every
+behavior here needs the species' `group_tactics`, which defaults on:
+
+```toml
+behavior = { disposition = "mean", group_tactics = false }
+```
+
+**Free sides.** While pursuing a target it can see, a single-cell mobile
+creature heads for a free side of the target instead of the target's own cell.
+A side is a disclosed open cell that touches a disclosed body cell of the
+target; it is free when no disclosed body stands there. The creature, and up
+to 16 visible allies not yet beside the target (nearest first), each take the
+nearest free side left, nearest pair first. Rooted allies, and allies it can
+see are asleep, claim no side, since they will not come. Distance is king moves, then
+squared straight-line distance, between disclosed positions; remaining ties go
+by identity and then side. The route search toward the assigned side is the
+same single search ordinary pursuit uses. An occupied first step takes the
+ordinary bounded detour or waits. A side with no known route falls back to
+ordinary pursuit, so allies that see different scenes can still meet, as they
+did before.
+
+**Holding back.** When allies have every free side, or stand on them all, a
+creature within four king moves of the target holds back. If it stands in a
+passage that others may need (open floor between disclosed walls on opposite
+sides, or the cell at the mouth of one), it steps aside to open floor that is
+neither, still within four moves but not beside the target, touching no
+disclosed hostile, and with a line to the target through disclosed open floor,
+so it can still watch the fight. Otherwise it waits. Farther away, it keeps
+approaching. When a side frees, it takes it.
+
+**Clear lines.** When a disclosed ally, and no wall, blocks every bearing a
+creature's funded hostile ray could take toward a target it sees, it takes one
+legal step that gives a clear line. The new line is proven through cells the
+creature has disclosed now, from a disclosed open cell in its region that no
+disclosed body holds and that touches no disclosed hostile. Only upright
+single-cell creatures, in an unfolded chart, do this.
+
+**Retreating together.** Among equally good retreat steps, a fleeing creature
+takes the one nearest a visible ally in its region.
+
+A creature that spans several cells, or is rooted, keeps ordinary pursuit.
+These choices read only disclosed rows and cells, never an undisclosed body,
+position or wall. The one fact read about a visible ally beyond its row is
+whether it is rooted or asleep.
+
+## Judgment
+
+Within the existing stages, a creature judges which foe to fight, how
+frightened to be and how to use the ground. Every input is a disclosed fact,
+its own state and memory, or an event it witnessed. Scores are integers with
+stable tie-breaks and draw nothing. The [judgment module](../../crates/simulation/src/ai_judgment.rs)
+holds the weights.
+
+**Choosing a foe.** With `threat_targeting` (default on), a creature ranks the
+visible hostiles it may target by a score, lower first: two points per
+remembered route step, plus eight unless the foe struck it in the current bout,
+plus four unless it visibly holds a weapon that shoots (the worn row's
+`ranged` mark), plus its disclosed injury band (three for healthy down to none
+for near death). An undisclosed injury counts as healthy, and a foe whose true
+form is not disclosed shows no weapon. It turns from its current foe
+only to one that scores at least four lower, so it does not turn back and forth
+between two that score about the same. A strike still makes the striker the
+creature's foe, as before, unless the creature is fighting a visible foe that
+struck it in this bout.
+
+**Foe memory.** A creature remembers up to four foes that struck it, by their
+disclosed reference: how much health the current bout took and when they last
+struck. Strikes less than 1000 ticks apart belong to one bout. A foe is
+forgotten 5000 ticks after its last strike, and a full memory drops the foe
+that struck least recently. A foe that takes at least `danger_percent` (default
+30, and 0 remembers none) of the creature's maximum health in one bout is
+dangerous. When a foe first proves dangerous, a creature with `alarm` shouts.
+Facing a dangerous foe, it keeps its distance whatever its `ranged_style`, and
+its morale suffers.
+
+**Morale.** The authored flee threshold is the base. Fear raises it: 40 points
+for seeing an ally die (its cell in the creature's own view), 20 more when
+that ally was a pack-mate it would [follow](#home-packs-and-patrols), and 20 for one
+strike that takes a quarter or more of its maximum health. Fear fades one point
+per 50 ticks of the creature's own time and never exceeds 100. At decision
+time the odds in view add 15 points per visible foe beyond even odds, at most
+30, or take away up to 15 when allies outnumber foes; a dangerous foe adds 15
+and standing in its own lair or within 3 king moves of the pack leader it
+follows each take away 10. The sum is scaled by
+`(100 - bravery) / 100` (default bravery 50) and added to the base, within 0
+and 100. Bravery 100, a base of 0 and scenarios without low-health flight, such
+as Rogue, keep the authored threshold unchanged and gain no fear. Morale only
+moves when the creature is hurt: at full health no threshold below 100 can
+frighten. Morale makes a creature flee, never surrender.
+
+**Doors and passages.** With `use_ground` (default on), a single-cell mobile
+creature uses the ground:
+
+- A fleeing creature allowed doors, without a committed prefix, closes an open
+  door beside it that is nearer the threat than it is and holds no disclosed
+  body, provided the threat is at least two moves away. Something it cannot
+  perceive may still block the door when the action runs; the choice then
+  becomes a Wait.
+- Outnumbered (at least two visible foes, more than it and its awake allies),
+  a creature pursuing a target it sees within six moves waits in a doorway or
+  corridor cell, or steps into one beside it that touches no disclosed
+  hostile, so its foes must come at it there.
+
+**Ambush.** A creature with `ambush` (default off: it is a trait, and making
+it universal would undo [investigation](#sound)) that has an alert but no foe
+waits beside the nearest visible door on the sound's side. It goes to the
+disclosed approach cell of that door, on its own side, nearest itself, and
+waits there until the alert ends. Without such a door or a known way there it
+investigates as usual.
+
+**Keeping range.** With `ranged_style = "keep_distance"` (the default), a
+creature whose funded ray prefers to stay out of melee steps back from its
+target while the target closes in, when the target is within three moves and a
+legal farther cell keeps it within the ray's range, under the same
+[positioning guard](#conservative-ranged-positioning). A target that is not
+closing in is shot. `"default"` keeps the single step out of melee.
+
+```toml
+behavior = { disposition = "mean", bravery = 100, ambush = true, ranged_style = "default" }
+```
+
+## Home, packs and patrols
+
+Idle creatures keep to where they belong. Each input is the creature's own
+saved state or a creature it sees now.
+
+**Home.** A creature records the cell it was spawned on as its home; a region
+actor's `home` or a script's `ctx:set_home` names another. While idle and
+exploring, it wanders only among cells within its species' `home_range`
+(default 12, at most 256) of home. On home's own region and level the range
+is king moves. Beyond a portal or stairs no geometry relates the two cells,
+so the creature measures its own distance home by its remembered route, and a
+cell there counts when that distance plus its route to the cell fits the
+range, a bound that never admits a farther cell. Beyond its range, as after a
+chase, it walks home by its remembered route; with no known route it wanders
+as if unbounded. A `home_range` of 0 lets it wander anywhere.
+
+**Packs.** Creatures with the same `pack` number form a pack: a region
+actor's authored number, below 2³¹; a [generated group](generation.md#independent-rooms-regions)
+with `pack = true`, numbered from 2³¹ up; or a script's `ctx:set_pack`. An idle
+exploring member follows the lowest-numbered pack-mate it can see whose number
+is below its own, if that one is alive and allied: farther than 3 steps,
+measured as for home, it walks toward it, and nearer it wanders within 3 of
+it. One that sees no such pack-mate leads and keeps about its home.
+No leader is saved, so when a leader dies or is lost from sight the pack
+re-forms around the next. Species with `pack = false` ignore their pack.
+
+**Patrols.** A creature with a patrol walks its points in order and loops,
+waiting a turn on each. It patrols whatever its idle setting. Fighting,
+fleeing, care, alerts, items and doors come first; when it returns to its
+patrol after any other decision, it resumes at its nearest point. A point it
+cannot reach right now is skipped for the turn, and one another creature
+stands on counts as reached from beside it.
+
+## Ecology
+
+A package's `relations` declare allies and wariness between its factions,
+beside the hostility `factions` gives.
+
+- An **ally** faction is treated as the creature's own: its members answer one
+  another's alarms, share the sides of a foe and grieve one another's deaths.
+  Alliance is declared one way; declare it both ways for a mutual alliance.
+- A **wary** creature seeing a living member of a faction it is wary of within
+  4 king moves is frightened of it for 200 of its own ticks, and flees as from
+  a script's fright. Like a fright, this flight is not counted as morale
+  flight, and it needs no hostility, so predators and prey can share a level
+  without fighting until the predator hunts.
+
+Rivals are factions hostile to each other in `factions`; their creatures fight
+on sight as they would fight the player.
+
+## Script inputs and hooks
+
+Scenario [scripts](scripting.md#effects) can change what a creature knows or
+wants. They never choose its action: each input is state the next decision
+reads through the stages above.
+
+- `ctx:alert(actor, cell)` installs the same alert a heard sound does, for the
+  creature's memory, without the `investigate` gate.
+- `ctx:engage(actor, target)` starts an engagement, as acquisition would. The
+  target must be one the creature perceives right now, through the reference
+  it perceives it by; a script cannot hand a creature knowledge it lacks.
+- `ctx:calm(actor)` clears its engagement, remembered foes, fear, fright,
+  provocation and alert, and returns it to Search.
+- `ctx:frighten(actor, duration, { from? })` saves a fright: until its own
+  clock passes the end, the creature is frightened in the
+  [transition table](#state-classification) and flees from `from` (by default
+  where it stood), like a control scroll's forced flight. Flight that a
+  fright causes is not counted as morale flight. A spent fright is dropped at
+  its next decision.
+- `ctx:set_profile(actor, name)` switches its AI profile to one of the
+  package's `ai_profiles`, resolved against its species' behavior as at spawn.
+- `ctx:set_home(actor, cell)` moves its [home](#home-packs-and-patrols).
+- `ctx:set_patrol(actor, cells)` gives it a patrol of up to 16 cells, starting
+  at the first; an empty list or `nil` ends its patrol.
+- `ctx:set_pack(actor, number)` puts it in a [pack](#home-packs-and-patrols),
+  any whole number from 0 to 2³² − 1, and `nil` takes it out. `ctx:pack(actor)`
+  reads the number, or nil. A script may join any numbers, generated ones
+  included, so it can gather survivors into a new pack.
+
+The `alerted`, `engaged`, `fled`, `lost_target` and `heard`
+[hooks](scripting.md#hook-kinds) report the matching moments: a new alert, a
+new or changed foe, the first fleeing turn, an engagement given up while its
+foe lives (when memory runs out or a search ends), and a sound reaching a bound
+cell. Without a binding of a kind, noting it costs one bit test.
+
+## Behavior counts
+
+Each committed autonomous decision adds to thread-local behavior counters in
+[diagnostics](../../crates/simulation/src/diagnostics.rs). They count decisions
+by proposed state (Attack or Flee) and by outcome (ability, move or wait),
+Waits where another creature blocked the pursuit and no detour was found,
+decisions that left the Flee state, and engagements started where none was
+live. Counting happens after the execution gate, so a condition-blocked Wait
+counts as a Wait. No decision reads these counters, and they are never saved.
+Arena reports attribute them to participants as `behavior`; `active_mob_bench`
+reports their totals. The bench also counts the decisions each
+[group tactic](#group-tactics) made: `ai_side_approaches`, `ai_hold_backs`,
+`ai_line_sidesteps` and `ai_ally_retreats`; and the [judgment](#judgment)
+decisions: `ai_doors_closed`, `ai_choke_holds`, `ai_ambush_waits`,
+`ai_kite_steps`, `ai_target_changes` (an engagement moved from one foe to
+another) and `ai_morale_flights` (flight that only morale caused); the
+[combat lookahead](#combat-lookahead) decisions `ai_lookahead_holds` (a melee
+attack preferred to stepping out) and `ai_lookahead_closes` (a step toward a
+target preferred to attacking from range); and `ai_hoard_drops`, Gold left at a
+[hoard](#hoarding). Two event
+counts complete them: `ai_deaths_witnessed`, per witness, and
+`ai_dangerous_foes`. The [tactical fixtures](../../crates/simulation/src/ai_tactics_tests.rs)
+judge small maps by them.
+
 ## Verification map
 
 Source/test witnesses are static evidence here, not newly executed results.
@@ -407,7 +752,10 @@ Source/test witnesses are static evidence here, not newly executed results.
 | --- | --- |
 | Pure choice and stable priorities | [ai.rs](../../crates/simulation/src/ai.rs), [decision tests](../../crates/simulation/src/ai.rs) |
 | Retained attack matching, explicit selection modes and fresh fallback | [attack selection](../../crates/simulation/src/ai_attack_selection.rs), [direct probe tests](../../crates/simulation/src/ai_attack_selection_tests.rs) |
+| Free sides, holding back, clear lines and retreat toward allies | [group tactics](../../crates/simulation/src/ai_group_tactics.rs), [group tactics tests](../../crates/simulation/src/ai_group_tactics_tests.rs) |
+| Threat targeting, morale, foe memory, doors, passages, ambush and keeping range | [judgment](../../crates/simulation/src/ai_judgment.rs), [strike and death hooks](../../crates/simulation/src/behavior.rs), [judgment tests](../../crates/simulation/src/ai_judgment_tests.rs) |
 | Retreat metric/frame boundaries and distinct ranged spacing | [tactical movement](../../crates/simulation/src/ai_tactical_movement.rs), [frame tests](../../crates/simulation/src/ai_tactical_movement_tests.rs), [flee contracts](../../crates/simulation/src/ai_flee_tests.rs) |
+| Home range, packs, patrols, wariness and declared allies | [haunt](../../crates/simulation/src/ai_haunt.rs), [haunt tests](../../crates/simulation/src/ai_haunt_tests.rs), [package tests](../../crates/server/src/scenario_package_tests.rs) |
 | Idle visits, routes and permissions | [idle tests](../../crates/simulation/src/ai_idle_tests.rs), [hobgoblin host tests](../../crates/server/src/hobgoblin_roaming_tests.rs) |
 | Retained exploration interests and save/replay | [exploration tests](../../crates/simulation/src/ai_exploration_tests.rs), [checkpoint tests](../../crates/simulation/src/checkpoint.rs), [streaming tests](../../crates/simulation/src/streaming.rs), [ordinary process tests](../../scripts/test_ai_interactions_process.py) |
 | Awareness, normal contact and Stealth | [awareness](../../crates/simulation/src/awareness.rs) |

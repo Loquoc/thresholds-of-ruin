@@ -1,0 +1,287 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    1280,
+    720
+  ],
+  "actors": [
+    {
+      "id": "angel",
+      "model": "DarkAngel",
+      "seed": 31,
+      "body": {
+        "woman": false,
+        "build": 1
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        -0.93,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "reaper",
+      "model": "HornedReaper",
+      "seed": 31,
+      "body": {
+        "woman": true,
+        "build": 1
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        0.0,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "demon",
+      "model": "BileDemon",
+      "seed": 31,
+      "body": {
+        "woman": false,
+        "build": 1
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        0.93,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0,
+        1.2,
+        2.9
+      ],
+      "target": [
+        0,
+        0.85,
+        0
+      ],
+      "fov_degrees": 42
+    },
+    {
+      "id": "oblique",
+      "position": [
+        1.4,
+        1.2,
+        2.7
+      ],
+      "target": [
+        0,
+        0.85,
+        0
+      ],
+      "fov_degrees": 42
+    }
+  ],
+  "events": [
+    {
+      "tick": 8,
+      "actor": "angel",
+      "operation": {
+        "type": "dress",
+        "outfit": "commoner"
+      }
+    },
+    {
+      "tick": 8,
+      "actor": "reaper",
+      "operation": {
+        "type": "dress",
+        "outfit": "commoner"
+      }
+    },
+    {
+      "tick": 8,
+      "actor": "demon",
+      "operation": {
+        "type": "dress",
+        "outfit": "commoner"
+      }
+    },
+    {
+      "tick": 22,
+      "actor": "angel",
+      "operation": {
+        "type": "dress",
+        "outfit": "native"
+      }
+    },
+    {
+      "tick": 22,
+      "actor": "reaper",
+      "operation": {
+        "type": "dress",
+        "outfit": "native"
+      }
+    },
+    {
+      "tick": 22,
+      "actor": "demon",
+      "operation": {
+        "type": "dress",
+        "outfit": "native"
+      }
+    },
+    {
+      "tick": 36,
+      "actor": "angel",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "helm"
+        ]
+      }
+    },
+    {
+      "tick": 36,
+      "actor": "reaper",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "helm"
+        ]
+      }
+    },
+    {
+      "tick": 36,
+      "actor": "demon",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "helm"
+        ]
+      }
+    },
+    {
+      "tick": 50,
+      "actor": "angel",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "fedora"
+        ]
+      }
+    },
+    {
+      "tick": 50,
+      "actor": "reaper",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "fedora"
+        ]
+      }
+    },
+    {
+      "tick": 50,
+      "actor": "demon",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "fedora"
+        ]
+      }
+    },
+    {
+      "tick": 64,
+      "actor": "angel",
+      "operation": {
+        "type": "equipment",
+        "items": []
+      }
+    },
+    {
+      "tick": 64,
+      "actor": "reaper",
+      "operation": {
+        "type": "equipment",
+        "items": []
+      }
+    },
+    {
+      "tick": 64,
+      "actor": "demon",
+      "operation": {
+        "type": "equipment",
+        "items": []
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 0,
+      "name": "native-front",
+      "camera": "front"
+    },
+    {
+      "tick": 0,
+      "name": "native-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 13,
+      "name": "commoner-front",
+      "camera": "front"
+    },
+    {
+      "tick": 13,
+      "name": "commoner-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 27,
+      "name": "restored-front",
+      "camera": "front"
+    },
+    {
+      "tick": 27,
+      "name": "restored-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 41,
+      "name": "helm-front",
+      "camera": "front"
+    },
+    {
+      "tick": 41,
+      "name": "helm-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 55,
+      "name": "fedora-front",
+      "camera": "front"
+    },
+    {
+      "tick": 55,
+      "name": "fedora-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 69,
+      "name": "restored-gear-front",
+      "camera": "front"
+    },
+    {
+      "tick": 69,
+      "name": "restored-gear-oblique",
+      "camera": "oblique"
+    }
+  ]
+}

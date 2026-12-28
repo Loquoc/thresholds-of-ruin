@@ -445,6 +445,11 @@ struct Manifest {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty", with = "mapped")]
     stair_pairs: BTreeMap<String, source::StairPair>,
     factions: BTreeMap<String, BTreeSet<String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "tor_simulation::combat::FactionRelations::is_empty"
+    )]
+    relations: tor_simulation::combat::FactionRelations,
     #[serde(with = "mapped")]
     liveries: Option<source::liveries::Liveries>,
     #[serde(with = "mapped")]
@@ -2075,6 +2080,15 @@ enum BehaviorIdle {
 }
 #[derive(Serialize, Deserialize)]
 #[serde(
+    remote = "crate::creature_authoring::RangedStyle",
+    rename_all = "snake_case"
+)]
+enum BehaviorRangedStyle {
+    Default,
+    KeepDistance,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(
     remote = "tor_simulation::rules::Interaction",
     rename_all = "snake_case"
 )]
@@ -2102,8 +2116,39 @@ struct BehaviorPolicy {
     gold: bool,
     #[serde(deserialize_with = "stored_flee")]
     flee_percent: u32,
+    investigate: bool,
+    alarm: bool,
+    group_tactics: bool,
+    threat_targeting: bool,
+    #[serde(deserialize_with = "stored_percent")]
+    bravery: u32,
+    #[serde(deserialize_with = "stored_percent")]
+    danger_percent: u32,
+    use_ground: bool,
+    ambush: bool,
+    #[serde(with = "mapped")]
+    ranged_style: crate::creature_authoring::RangedStyle,
+    #[serde(deserialize_with = "stored_home_range")]
+    home_range: u32,
+    pack: bool,
+    lookahead: bool,
+    hoard: bool,
 }
 
+fn stored_home_range<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    let value = u32::deserialize(d)?;
+    if value > tor_simulation::behavior::MAX_HOME_RANGE {
+        return Err(serde::de::Error::custom("stored home range is too wide"));
+    }
+    Ok(value)
+}
+fn stored_percent<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    let value = u32::deserialize(d)?;
+    if value > 100 {
+        return Err(serde::de::Error::custom("stored percentage exceeds 100"));
+    }
+    Ok(value)
+}
 fn stored_flee<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
     let value = u32::deserialize(d)?;
     if value > 100 {
@@ -2966,6 +3011,16 @@ struct Actor {
     turn_ticks: Option<u64>,
     controller: String,
     ai: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pack: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    home: Option<[i32; 3]>,
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "bounded_plain::<_, [i32; 3], 16>"
+    )]
+    patrol: Vec<[i32; 3]>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -2982,6 +3037,21 @@ struct Generate {
     actors: Option<crate::generator::ActorPool>,
     #[serde(with = "mapped")]
     items: Option<crate::generator::ItemPool>,
+    #[serde(
+        serialize_with = "mapped::serialize",
+        deserialize_with = "bounded_stored::<_, crate::generator::ActorGroup, { crate::generator::MAX_GROUPS }>"
+    )]
+    groups: Vec<crate::generator::ActorGroup>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "crate::generator::ActorGroup", deny_unknown_fields)]
+struct ActorGroup {
+    archetypes: Vec<String>,
+    ai: String,
+    count: [u32; 2],
+    pack: bool,
+    patrol: u32,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -4475,6 +4545,7 @@ string_remote!(
     ArmorMaterial => source::ArmorMaterial,
     BehaviorDisposition => crate::creature_authoring::Disposition,
     BehaviorIdle => crate::creature_authoring::IdleBehavior,
+    BehaviorRangedStyle => crate::creature_authoring::RangedStyle,
     AbilityInteraction => tor_simulation::rules::Interaction,
     ConditionLifecycle => tor_simulation::rules::ConditionLifecycle,
     ConditionRestriction => tor_simulation::rules::ConditionRestriction,
@@ -4502,6 +4573,7 @@ remote!(
     Actor => source::Actor,
     Generate => crate::generator::Generate,
     ActorPool => crate::generator::ActorPool,
+    ActorGroup => crate::generator::ActorGroup,
     ItemPool => crate::generator::ItemPool,
     WorldFamily => crate::procedural_world::WorldFamily,
     PlaceDef => source::PlaceDef,
@@ -4690,7 +4762,7 @@ struct RegionInput {
     #[serde(with = "mapped")]
     region: source::RegionDef,
 }
-const REGION_INPUT_FORMAT: u32 = 10;
+const REGION_INPUT_FORMAT: u32 = 12;
 pub(crate) fn encode_region_input(region: &source::RegionDef) -> Result<String, crate::Failure> {
     #[derive(Serialize)]
     struct Input<'a> {
@@ -4726,7 +4798,7 @@ struct ContentPackage {
     #[serde(with = "mapped")]
     index: source::RegionIndex,
 }
-const CONTENT_PACKAGE_FORMAT: u32 = 37;
+const CONTENT_PACKAGE_FORMAT: u32 = 43;
 
 /// Independent payload versions participate in immutable artifact addresses.
 /// Even packages without authored regions must not reuse an older encoding.
@@ -4879,7 +4951,7 @@ mod ordered_strike_save_tests {
             tor_simulation::limits::NUMERIC as u64 + 1,
             u64::MAX,
         ] {
-            let value = json!({"disposition":"passive", "idle":"wait", "memory_ticks":memory_ticks, "doors":false, "care":false, "equipment":false, "loot":false, "gold":false, "flee_percent":25});
+            let value = json!({"disposition":"passive", "idle":"wait", "memory_ticks":memory_ticks, "doors":false, "care":false, "equipment":false, "loot":false, "gold":false, "flee_percent":25, "investigate":true, "alarm":true, "group_tactics":true, "threat_targeting":true, "bravery":50, "danger_percent":30, "use_ground":true, "ambush":false, "ranged_style":"keep_distance", "home_range":12, "pack":true, "lookahead":true, "hoard":true});
             assert_eq!(
                 crate::storage::codec::strict::<Owned<crate::creature_authoring::BehaviorPolicy>>(
                     &serde_json::to_vec(&value).unwrap()

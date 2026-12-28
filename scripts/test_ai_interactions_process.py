@@ -218,7 +218,8 @@ class AiInteractionProcesses(ProcessTestCase):
         try:
             # Fixed ordinary inputs only. Private saved hold facts assert the
             # outcome; they never select actions, force hits or extend the run.
-            for turn in range(12):
+            # The tuned flytrap crushes this first-level adventurer in eight turns.
+            for turn in range(7):
                 frame = self.completed_idle_wait(player)
                 saved = checkpoint(self, player)
                 budget.check()
@@ -228,7 +229,7 @@ class AiInteractionProcesses(ProcessTestCase):
                 samples.append({"tick": saved["tick"], "incoming": incoming,
                                 "outgoing": outgoing,
                                 "public": observation(frame)["linked_holds"]})
-                if turn == 5:
+                if turn == 3:
                     self.assertEqual(len(incoming), 1,
                                      "ordinary successful Clutch must precede reopening")
                     self.assertEqual(incoming[0]["kind"], "linked")
@@ -247,7 +248,7 @@ class AiInteractionProcesses(ProcessTestCase):
                     self.assertEqual(checkpoint(self, player), saved,
                                      "reopen preserves hold identity, work, actors and RNG")
                     budget.check()
-            self.assertEqual([s["tick"] for s in samples], list(range(100, 1201, 100)))
+            self.assertEqual([s["tick"] for s in samples], list(range(100, 701, 100)))
             # The first landed Clutch depends on the flytrap's rolls; from then
             # on the same hold persists and escalates once per later strike.
             first = next(index for index, s in enumerate(samples) if s["incoming"])
@@ -265,15 +266,19 @@ class AiInteractionProcesses(ProcessTestCase):
                              "repeat Clutch cannot replace the existing hold")
             self.assertEqual(len({sample["public"][0]["target"] for sample in samples[first:]}), 1,
                              "the ordinary escape selector stays stable for the same hold")
-            self.assertEqual([link["escalation"] for link in links],
-                             [index // 2 for index in range(len(links))],
+            # Strikes start every 71 ticks and land 43 ticks in: Rogue's tempo.
+            landed = [sum(start + 43 <= sample["tick"] for start in range(0, 700, 71))
+                      for sample in samples[first:]]
+            self.assertGreater(landed[-1], landed[0] + 3)
+            self.assertEqual({strikes - link["escalation"] for strikes, link in zip(landed, links)},
+                             {landed[0] - links[0]["escalation"]},
                              "each later autonomous strike advances the retained hold once")
             from checkpoint_payload import read_records
             with closing(sqlite3.connect(self.save)) as db:
                 entries = [r["entry"] for r in read_records(db)]
             starts = [e for e in entries if e.get("actor") == 3
                       and e["content"]["type"] == "intention_started"]
-            self.assertEqual([e["tick"] for e in starts], list(range(0, 1200, 200)))
+            self.assertEqual([e["tick"] for e in starts], list(range(0, 700, 71)))
             expected = {"type": "use_ability", "id": "clutch",
                 "invocation": {"aim": {"kind": "actor_target", "target": 1},
                                "weapon": {"kind": "default"}}, "supplies": {"kind": "carried"}}

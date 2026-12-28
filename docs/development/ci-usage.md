@@ -219,6 +219,20 @@ workflow commands, runners, triggers, permissions, dependencies, caches,
 retention or budgets change. Updated only the reviewed `ci_test_contracts.py`
 hash after this source review.
 
+## December 23 Sunken Wilds test registration
+
+The Sunken Wilds register one planner owner in `scripts/ci_test_contracts.py`:
+`test_sunken_wilds` (class `SunkenWilds`). Reviewed its source: it reads the
+checked-in `sunken-wilds` package and its Luau script, and imports
+`scripts/generate_sunken_wilds.py`, which writes the generated package files
+into a temporary directory for comparison. It starts no process, server,
+renderer or benchmark, reaches no network destination and produces no
+artifact. The scenario's server behaviour is owned by the existing Rust
+integration binary. No workflow commands, runners, triggers, permissions,
+dependencies, caches, retention or budgets change. Updated only the reviewed
+`ci_test_contracts.py` hash after this source review, with the maintainer's
+approval.
+
 ## Python SDK and bot launch selection
 
 Changes to the five reviewed Python SDK modules select the tests of the
@@ -610,3 +624,76 @@ workflow, trigger, runner, permission, cache, artifact, or time budget is
 introduced. Existing test discovery already runs this module in full CI.
 Only the reviewed planner registry hash changes; the final PR still needs
 its automatic qualification.
+
+## December 23: bot tactics test owner
+
+The planner registry gains one Python test owner, `test_rogue_tactics`, and the
+ownership of two policy modules it covers, `rogue_tactics.py` and
+`rogue_layout.py`. The tests read authored catalog files and staged
+observations. They start no server, open no connection and finish in under a
+second. Existing discovery already runs the module in the tooling lanes. No
+workflow, trigger, runner, destination, dependency, permission, cache, artifact
+or time budget changes. Only the reviewed registry hash is updated after this
+source review.
+
+## December 24: bot exploration test classes
+
+The planner registry names two more classes in `test_rogue_tactics`,
+`FloorClearingTests` and `UnseenBodyTests`. Like the rest of that module they
+run on staged observations, start no server, open no connection and finish in
+under a second. Existing discovery already runs the module in the tooling
+lanes. No workflow, trigger, runner, destination, dependency, permission,
+cache, artifact or time budget changes. Only the reviewed registry hash is
+updated after this source review.
+
+## December 24: strikes-per-attack test class
+
+The planner registry names one more class in `test_rogue_encounter_study`,
+`StrikesPerAttack`. It checks how the study counts the strikes of an attack, using
+in-memory builds. It starts no server, opens no connection and finishes in under a
+second. Existing discovery already runs the module in the tooling lanes. No
+workflow, trigger, runner, destination, dependency, permission, cache, artifact or
+time budget changes. Only the reviewed registry hash is updated after this source
+review.
+
+## December 28 Windows debug Rust verification budget
+
+On [PR #266](https://github.com/Loquoc/thresholds-of-ruin/pull/266), the
+[Windows debug Rust job](https://github.com/Loquoc/thresholds-of-ruin/actions/runs/52242220282/job/161555057715)
+hit its 60-minute limit after 7,574 Rust tests and 32 of 47 service checks
+passed. Test compilation alone took 39m 57s on a cold cache. The cancelled job
+cannot qualify the PR. The full attempt used about 397 runner-minutes across
+concurrent jobs.
+
+With maintainer approval, the full plan now allows 70 minutes for that
+verification step and 75 for its job. This adds at most 15 minutes to one job
+and leaves five minutes for setup, receipt checks and evidence upload when the
+step uses its entire budget. The review covered the Actions terms and acceptable
+use policies linked above, the verification commands and their dependencies.
+The workflow hash update covers only these two limits and their explanation.
+All test deadlines, other job budgets, triggers, runners, permissions, network
+destinations, caches, artifacts and retention stay the same. Both platform
+checks still require complete evidence for the new PR head.
+
+## December 28 Python dependency refresh
+
+Dependabot PR #257 updates the pinned arena-test environment from PyYAML 6.0.4
+and tqdm 4.70.1 to 6.0.5 and 4.70.2, respectively, and the tooling linter from
+Ruff 0.17.7 to 0.17.8. PyYAML's patch corrects merge-key regressions and limits
+base-60 integer parsing; tqdm's patch addresses environment overrides and
+logging. Ruff updates the existing lint implementation. Published PyPI metadata
+confirms the replacement hashes for all non-yanked wheels; source-distribution
+hashes are excluded, retaining the existing wheel-only, hash-verified policy.
+The published licenses remain MIT for PyYAML and Ruff, and MPL-2.0/MIT for tqdm.
+The sampler's strict version allowlist matches the manifest; tests reject
+retained sampling histories and environments with either superseded version.
+
+The review considered the current Actions terms and acceptable use policies
+linked above, the existing pip installations, `ruff check scripts`, and bounded
+arena-test contracts. The update adds no workload, changes no workflow command,
+trigger, runner, network destination, permission, timeout, cache, or artifact
+retention, and does not introduce hosted arena searches. The initial CI run
+stopped at the manifest review check; the tooling lint passed. The maintainer
+approved this scoped dependency and CI review on December 28. Only the two
+requirements hashes are refreshed; the final PR head must still pass its
+automatic CI qualification.

@@ -12,11 +12,22 @@ pub enum Cmd {
     Move(Direction),
     Attack(ActorTarget),
     Wait,
+    /// Continue existing recovery without queuing a second wait.
+    Recover,
     /// Return to the actor's home plane when the server permits it.
     ReturnPlane,
     Control,
+    /// Change what to collect on future landings. This preference takes no turn.
+    AutoPickup {
+        revision: u64,
+        policy: AutoPickupPolicy,
+    },
     Take(ItemTarget),
+    /// One or more currently reachable stacks, in the player's chosen order.
+    PickUp(ItemTransferSelection),
     Drop(ItemTarget),
+    /// Split a carried stack without altering the equipment selection.
+    DropAmount(ItemTarget, u64),
     Use(ItemTarget, ItemOperation),
     /// Zap a device that is aimed along a direction.
     Zap(ItemTarget, Direction),
@@ -27,6 +38,8 @@ pub enum Cmd {
     Identify(Option<ItemTarget>),
     /// Use a granted ability, by its disclosed id, on what it targets.
     Ability(String, AbilityTarget),
+    /// Use the selected stacks for an ability instead of automatic carried supplies.
+    AbilityWithSupplies(String, AbilityTarget, Vec<ItemTarget>),
     /// Struggle free of a disclosed hold.
     Escape(HoldTarget),
     /// Study a reachable trap of unknown family.
@@ -55,6 +68,8 @@ pub enum Cmd {
     Resume,
     /// Cancel the work the server offers to cancel.
     Cancel,
+    /// Stop a running strike sequence and step, without a fallback move or attack.
+    BreakAway(Direction),
     Door(DoorTarget, bool),
     /// Journey to a known cell, named by its key.
     Travel(String),
@@ -133,10 +148,31 @@ pub fn request(state: &ClientState, command: Cmd) -> Result<Request, String> {
     }
     // Work control names the server's exact intention and needs no admission.
     match command {
+        Cmd::AutoPickup { revision, policy } => {
+            if revision == 0 || policy.categories.len() > MAX_AUTO_PICKUP_CATEGORIES {
+                return Err("Review the auto-pickup choices.".into());
+            }
+            return Ok(Request::SetAutoPickup {
+                context: state.input_context(),
+                branch: state.branch().clone(),
+                revision,
+                policy,
+            });
+        }
+        Cmd::Recover => {
+            return crate::personal::recovering(state)
+                .then_some(Request::Continue)
+                .ok_or_else(|| "Recovery has already ended.".into())
+        }
         Cmd::Resume => {
             return state
                 .resume_intention_request()
                 .ok_or_else(|| "There is no work to resume.".into())
+        }
+        Cmd::BreakAway(step) => {
+            return state
+                .cancel_intention_with_step_request(step)
+                .ok_or_else(|| "You can no longer step away from that attack.".into())
         }
         Cmd::Cancel => {
             return state
@@ -213,6 +249,51 @@ pub fn request(state: &ClientState, command: Cmd) -> Result<Request, String> {
             item,
             quantity: None,
         },
+        Cmd::PickUp(_) | Cmd::DropAmount(..)
+            if view
+                .interactions
+                .as_ref()
+                .is_some_and(|i| i.identification.is_some()) =>
+        {
+            return Err("Finish identifying an item first.".into());
+        }
+        Cmd::PickUp(selection) => {
+            if selection.rows().iter().any(|row| {
+                !view.ground_items.iter().any(|g| {
+                    g.reachable
+                        && g.item.id == row.item
+                        && row.quantity.is_none_or(|n| n <= g.item.quantity)
+                })
+            }) {
+                return Err("The chosen items are no longer within reach.".into());
+            }
+            if let [row] = selection.rows() {
+                Action::Take {
+                    item: row.item,
+                    quantity: row.quantity,
+                }
+            } else {
+                Action::TakeBatch { selection }
+            }
+        }
+        Cmd::DropAmount(item, quantity) => {
+            if !view
+                .inventory
+                .iter()
+                .any(|i| i.id == item && (1..=i.quantity).contains(&quantity))
+                || view.interactions.as_ref().is_some_and(|i| {
+                    i.inventory
+                        .iter()
+                        .any(|slot| slot.item == item && slot.equipped_slot.is_some())
+                })
+            {
+                return Err("You cannot drop that amount.".into());
+            }
+            Action::Drop {
+                item,
+                quantity: Some(quantity),
+            }
+        }
         Cmd::Use(item, operation) => item_action(view, item, operation)?,
         Cmd::ZapCell(item, offset) => {
             tor_client_common::items::zap_cell_action(view, item, offset)?
@@ -220,7 +301,16 @@ pub fn request(state: &ClientState, command: Cmd) -> Result<Request, String> {
         Cmd::Zap(item, direction) => zap_action(view, item, direction)?,
         Cmd::ZapSelf(item) => zap_self_action(view, item)?,
         Cmd::Identify(item) => identification_action(view, item)?,
-        Cmd::Ability(id, target) => ability_action(view, &id, target)?,
+        Cmd::Ability(id, target) => ability_action(view, &id, target, SupplySelection::Carried)?,
+        Cmd::AbilityWithSupplies(id, target, items) => {
+            let ability = tor_client_common::abilities::available(view)
+                .iter()
+                .find(|a| a.id == id && !a.basic_attack)
+                .ok_or("That skill is no longer available.")?;
+            let supplies =
+                tor_client_common::abilities::selection_from_items(view, ability, &items)?;
+            ability_action(view, &id, target, supplies)?
+        }
         Cmd::ExamineTrap(trap) => {
             let examinable = view
                 .visible_cells
@@ -244,6 +334,17 @@ pub fn request(state: &ClientState, command: Cmd) -> Result<Request, String> {
                 expected_revision: state.state().revision,
                 destination,
             }))
+        }
+        // An ordinary step struggles in place. Substituting a bump
+        // attack here would strand the character in the trap.
+        Cmd::Move(direction)
+            if view
+                .combat
+                .as_ref()
+                .and_then(|c| c.own_stats.as_ref())
+                .is_some_and(|stats| crate::personal::bear_trapped(&stats.conditions)) =>
+        {
+            Action::Move { direction }
         }
         Cmd::Move(direction) => {
             let (dx, dy, dz) = offset(direction);
@@ -273,12 +374,15 @@ pub fn request(state: &ClientState, command: Cmd) -> Result<Request, String> {
             }
         }
         Cmd::Control
+        | Cmd::AutoPickup { .. }
         | Cmd::Capture(_)
         | Cmd::Projectile(_)
         | Cmd::Advancement(_)
         | Cmd::Chart(_)
+        | Cmd::Recover
         | Cmd::Resume
         | Cmd::Cancel
+        | Cmd::BreakAway(_)
         | Cmd::RenamePlace { .. }
         | Cmd::Note { .. } => {
             unreachable!("handled before acting")
@@ -289,17 +393,22 @@ pub fn request(state: &ClientState, command: Cmd) -> Result<Request, String> {
 
 /// Aim an ability through the shared invocation rules; the server's disclosed
 /// target kind decides how a direction is read.
-fn ability_action(view: &Observation, id: &str, target: AbilityTarget) -> Result<Action, String> {
+fn ability_action(
+    view: &Observation,
+    id: &str,
+    target: AbilityTarget,
+    supplies: SupplySelection,
+) -> Result<Action, String> {
     let direction = match target {
         AbilityTarget::Actor(actor) => {
-            return tor_client_common::abilities::action(view, id, actor)
+            return tor_client_common::abilities::action_with_supplies(view, id, actor, supplies)
         }
         AbilityTarget::Cell(offset) => {
             return tor_client_common::abilities::invocation_action(
                 view,
                 id,
                 AbilityInvocation::cell_ray(offset),
-                SupplySelection::Carried,
+                supplies,
             );
         }
         AbilityTarget::Direction(direction) => direction,
@@ -321,7 +430,7 @@ fn ability_action(view: &Observation, id: &str, target: AbilityTarget) -> Result
             aim,
             weapon: WeaponSelection::Default,
         },
-        SupplySelection::Carried,
+        supplies,
     )
 }
 

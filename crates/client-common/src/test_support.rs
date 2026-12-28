@@ -134,6 +134,7 @@ pub fn observation() -> Observation {
         charts: Vec::new(),
         linked_holds: vec![],
         visible_actors: vec![ActorView {
+            airborne: false,
             gender: None,
             appearance_seed: None,
             worn: Vec::new(),

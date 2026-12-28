@@ -4418,8 +4418,8 @@ mod tests {
         ));
         assert!(
             toml::from_str::<RulesetDocument>(&DEFAULT_RULESET_TOML.replace(
-                "id = \"interactions-v74\"",
-                "id = \"interactions-v74\"\nunknown = true"
+                "id = \"interactions-v75\"",
+                "id = \"interactions-v75\"\nunknown = true"
             ))
             .is_err()
         );

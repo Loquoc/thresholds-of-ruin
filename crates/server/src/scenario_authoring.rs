@@ -1204,30 +1204,30 @@ impl AiProfile {
     pub fn valid(&self) -> bool {
         self.flee_percent.is_none_or(|percent| percent <= 100)
     }
-    pub fn resolve(
-        &self,
-        species: tor_simulation::behavior::BehaviorPolicy,
-    ) -> tor_simulation::ai::AiProfile {
-        let idle = self
-            .idle
-            .map(|idle| match idle {
+    /// The simulation's form of this profile, which scripts switch to.
+    pub fn to_override(&self) -> tor_simulation::ai::AiProfileOverride {
+        tor_simulation::ai::AiProfileOverride {
+            idle: self.idle.map(|idle| match idle {
                 crate::creature_authoring::IdleBehavior::Wait => {
                     tor_simulation::behavior::IdleBehavior::Wait
                 }
                 crate::creature_authoring::IdleBehavior::Explore => {
                     tor_simulation::behavior::IdleBehavior::Explore
                 }
-            })
-            .unwrap_or(species.idle);
-        tor_simulation::ai::AiProfile {
-            idle,
-            doors: self.doors.unwrap_or(species.doors),
-            care: self.care.unwrap_or(species.care),
-            equipment: self.equipment.unwrap_or(species.equipment),
-            loot: self.loot.unwrap_or(species.loot),
-            gold: self.gold.unwrap_or(species.gold),
-            flee_percent: self.flee_percent.unwrap_or(species.flee_percent),
+            }),
+            doors: self.doors,
+            care: self.care,
+            equipment: self.equipment,
+            loot: self.loot,
+            gold: self.gold,
+            flee_percent: self.flee_percent,
         }
+    }
+    pub fn resolve(
+        &self,
+        species: tor_simulation::behavior::BehaviorPolicy,
+    ) -> tor_simulation::ai::AiProfile {
+        self.to_override().resolve(species)
     }
 }
 

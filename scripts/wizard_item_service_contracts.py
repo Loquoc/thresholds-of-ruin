@@ -70,14 +70,14 @@ class WizardItemServiceContracts(WizardItemHarness):
         history = self.host.call("audit", case=self.case, actor=1, user="owner-1")["history"]
         self.assertNotIn("spawn_item", json.dumps(history))
         asset = item["asset"]
-        self.assertEqual(asset, "item.potion.saffron")
+        self.assertEqual(asset, "item.consumable.potion.saffron")
         # The seeded assignment, not the whole appearance pool, selects the recipe.
         for selector in (f"appearance {asset}", f"identity item.potion.hallucination appearance {asset}"):
             rows = self.spawn(wizard, selector)
             self.assertFalse([row for row in rows if row["type"] == "error"], rows)
         stable = observation(self.snapshot())
         for selector, position in (("identity item.potion.missing", "1 3 2 0"),
-                                   ("identity item.potion.hallucination appearance item.wand.gold", "1 3 2 0"),
+                                   ("identity item.potion.hallucination appearance item.focus.wand.gold", "1 3 2 0"),
                                    ("identity item.potion.hallucination", "1 9999 2 0")):
             rows = self.spawn(wizard, selector, position)
             self.assertTrue(any(row["type"] == "error" for row in rows))
@@ -98,19 +98,19 @@ class WizardItemServiceContracts(WizardItemHarness):
         self.host.call("close", case=self.case)
         data = wizard_fixture()
         for entry in data["manifest"]["appearance_pools"]["rogue.potions"]["appearances"]:
-            entry["asset"] = "item.potion.saffron"
+            entry["asset"] = "item.consumable.potion.saffron"
         self.case = self.host.call("create", **data)["case"]
         self.peers = {1: self.connect_role("player")}
         wizard = self.connect_role("wizard")
         before = observation(self.snapshot())
         history = self.host.call("audit", case=self.case, actor=1, user="wizard")["history"]
-        rows = self.spawn(wizard, "appearance item.potion.saffron")
+        rows = self.spawn(wizard, "appearance item.consumable.potion.saffron")
         errors = [row for row in rows if row["type"] == "error"]
         self.assertEqual(len(errors), 1)
         self.assertIn("Ambiguous", errors[0]["message"])
         self.assertEqual(observation(self.snapshot())["ground_items"], before["ground_items"])
         self.assertEqual(self.host.call("audit", case=self.case, actor=1, user="wizard")["history"], history)
-        rows = self.spawn(wizard, "identity item.potion.hallucination appearance item.potion.saffron")
+        rows = self.spawn(wizard, "identity item.potion.hallucination appearance item.consumable.potion.saffron")
         self.assertFalse([row for row in rows if row["type"] == "error"], rows)
         after = observation(self.snapshot())
         self.assertEqual(len(after["ground_items"]), len(before["ground_items"]) + 1)
@@ -146,7 +146,7 @@ class WizardItemServiceContracts(WizardItemHarness):
         bad = ["item spawn 1 2 2 0", "item spawn 1 2 2 0 identity",
                "item spawn 1 2 2 0 identity potion", "item spawn 1 2 2 0 appearance saffron",
                "item spawn 1 2 2 0 identity item.potion.hallucination identity item.potion.healing",
-               "item spawn 1 2 2 0 appearance item.potion.saffron junk",
+               "item spawn 1 2 2 0 appearance item.consumable.potion.saffron junk",
                "item spawn 1 2 2 0 quantity 2"]
         authored = {"type": "spawn_item", "position": {"region": 1, "x": 2, "y": 2, "z": 0},
                     "identity": "item.potion.hallucination", "appearance": None, "recipe": None}
@@ -159,7 +159,7 @@ class WizardItemServiceContracts(WizardItemHarness):
             self.assertTrue(any(row["type"] == "error" for row in rows), operation)
             self.assertEqual(observation(self.snapshot())["ground_items"], before)
         for operation in (json.dumps(authored),
-                          "item spawn 1 2 2 0 appearance item.potion.saffron identity item.potion.hallucination",
+                          "item spawn 1 2 2 0 appearance item.consumable.potion.saffron identity item.potion.hallucination",
                           "item token 1 2 2 0", "item tablet 1 2 2 0"):
             rows = self.wizard_command(wizard, operation)
             self.assertFalse([row for row in rows if row["type"] == "error"], rows)

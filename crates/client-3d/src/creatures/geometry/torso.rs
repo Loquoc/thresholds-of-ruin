@@ -519,10 +519,13 @@ pub(in crate::creatures) fn shell_top(body: HumanoidBody, top: f32, underbust: b
 /// width and the independent front-to-back scale.
 pub(super) fn coat_opening(body: HumanoidBody) -> crate::sdf::Shape {
     let b = body.build;
-    crate::sdf::Shape::Ellipsoid(
-        Vec3::new(0.0, 0.2, 0.2 * b),
-        Vec3::new(0.075 * (body.shoulders * b), 0.3, 0.12 * b),
-    )
+    let sh = body.shoulders * b;
+    // Keep the seam joined below the waist and the opening continuous
+    // through the collar instead of closing over the upper chest.
+    crate::sdf::Shape::Notch {
+        base: Vec3::new(0.027 * sh, 0.057, 0.035 * b),
+        side: Vec2::new(0.47 - 0.057, (0.09 - 0.027) * sh).normalize(),
+    }
 }
 
 /// Resolve the shell once for emission and attachments. Openings belong to
@@ -553,7 +556,12 @@ pub(super) fn outfit_shell(
     } else {
         TorsoMaterial::Cloth
     };
-    let mut shell = torso_garment(body, material, trim_neck);
+    let mut shell = torso_shape_with_support(
+        body,
+        Some(material),
+        trim_neck,
+        outfit.bodice.support.share(),
+    );
     shell
         .carve(Beyond(Vec3::Y, top), 0.01)
         .carve(Beyond(-Vec3::Y, 0.0), 0.0);
@@ -784,6 +792,18 @@ pub(in crate::creatures) fn torso_shape(
     material: Option<TorsoMaterial>,
     trim_neck: bool,
 ) -> crate::sdf::Sculpt {
+    torso_shape_with_support(fit, material, trim_neck, None)
+}
+
+/// The outer shell retains its own material's ease and chest contour, but
+/// must bridge at least as far as the supported garment beneath it. Resolve
+/// that support here rather than adding a second set of coincident shapes.
+fn torso_shape_with_support(
+    fit: HumanoidBody,
+    material: Option<TorsoMaterial>,
+    trim_neck: bool,
+    inner_support: Option<f32>,
+) -> crate::sdf::Sculpt {
     use crate::sdf::{Sculpt, Shape::*};
     let b = fit.build;
     let sh = fit.shoulders * b;
@@ -880,7 +900,13 @@ pub(in crate::creatures) fn torso_shape(
                 0.04,
             );
         }
-        bust_underbridge(&mut body, &bust, share, grow, allowance);
+        bust_underbridge(
+            &mut body,
+            &bust,
+            share.max(inner_support.unwrap_or(share)),
+            grow,
+            allowance,
+        );
     }
     // Carry the same upper-pelvis curve into the lower torso. Independent
     // waist ellipsoids left a visible step, especially on fuller hips.
@@ -891,6 +917,14 @@ pub(in crate::creatures) fn torso_shape(
         0.005,
     );
     body.union(lower, 0.0);
+    if fit.skeletal {
+        // The smooth tailoring foundation remains useful for the fall of
+        // cloth, but it cannot be narrower than the actual underlying bones.
+        // All shirts, shells, armor and their attachments use this same fit.
+        let mut bones = super::dungeon_parts::skeletal_torso_support();
+        bones.inflate(grow);
+        body.union(bones, 0.012);
+    }
     if trim_neck && material.is_some() {
         // The tunic ends at its fitted opening rather than climbing
         // inside the moving skin neck as a second thick cylinder. Bare

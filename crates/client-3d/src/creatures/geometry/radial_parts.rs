@@ -792,7 +792,22 @@ impl LimbShellProfile {
         trim: Vec3,
         hollow: bool,
     ) -> Option<Builder> {
-        if self.rows < 1
+        self.resolve_sloped(support, color, trim, hollow, 0.0)
+    }
+
+    /// The axial offset follows the angular coordinate of an oblique band.
+    /// Resolve its support in that same frame, including half-cell probes.
+    pub fn resolve_sloped(
+        &self,
+        support: &dyn Fn(f32, f32) -> Option<f32>,
+        color: Vec3,
+        trim: Vec3,
+        hollow: bool,
+        slope: f32,
+    ) -> Option<Builder> {
+        if !slope.is_finite()
+            || (!hollow && slope != 0.0)
+            || self.rows < 1
             || self.sides < 3
             || !self.heights.is_finite()
             || self.heights.x == self.heights.y
@@ -808,10 +823,11 @@ impl LimbShellProfile {
         let mut rings = Vec::with_capacity(rows + 1);
         for row in 0..=rows {
             let t = row as f32 / rows as f32;
-            let height = self.heights.x + (self.heights.y - self.heights.x) * t;
+            let level = self.heights.x + (self.heights.y - self.heights.x) * t;
             let mut ring = Vec::with_capacity(sides);
             for col in 0..sides {
                 let angle = col as f32 * TAU / sides as f32;
+                let height = level + slope * angle.sin();
                 let mut radius = 0.0_f32;
                 for axial in -2..=2 {
                     let sample_t =
@@ -819,7 +835,7 @@ impl LimbShellProfile {
                     let y = self.heights.x + (self.heights.y - self.heights.x) * sample_t;
                     for angular in -1..=1 {
                         let sample_angle = angle + angular as f32 * PI / sides as f32;
-                        let r = support(y, sample_angle)?;
+                        let r = support(y + slope * sample_angle.sin(), sample_angle)?;
                         if !r.is_finite() || r <= 0.0 || r > 0.3 {
                             return None;
                         }

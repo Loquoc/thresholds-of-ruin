@@ -33,6 +33,8 @@ POLICY_FILES = (
     "rogue_search.py",
     "rogue_loot.py",
     "rogue_training.py",
+    "rogue_tactics.py",
+    "rogue_layout.py",
     "rogue_trials.py",
 )
 

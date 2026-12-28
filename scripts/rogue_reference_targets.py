@@ -24,6 +24,12 @@ PLAYER_DAMAGE_BONUS = 1 + 1
 PLAYER_AC = 6
 SAVE_POISON, SAVE_BREATH, SAVE_MAGIC = 0, 2, 3
 
+# Species without Rogue's mean or greedy flag never start a fight, so the
+# adventurer has the first swing.
+PASSIVE = set("BCIJLNPWXY")
+# Share of a monster's turns spent on a random step instead of its attack.
+ERRATIC = {"B": Fraction(1, 2), "P": Fraction(1, 5)}
+
 
 def hit_chance(attacker_level, defender_ac, bonus=0):
     """swing(): rnd(20) + bonus >= 20 - level - AC, with rnd(20) in 0..19."""
@@ -77,6 +83,10 @@ class SpeciesTarget:
     foe_actions_to_kill: float | None
     signature: str
     signature_per_action: float
+    win_rate: float | None = None
+    # Foe attacks per adventurer attack over a whole fight, after the first swing
+    # and any erratic steps.
+    attack_tempo: float = 1.0
 
 
 def attack_distribution(hits, dice, bonus=0):
@@ -127,6 +137,48 @@ def expected_actions_to_kill(health, attack, limit=400):
     return expected
 
 
+def kill_curve(health, attack, limit=400):
+    """Cumulative chance that `n` attacks have killed, for n = 0, 1, ..."""
+    attack = {amount: float(chance) for amount, chance in attack.items()}
+    curve = [0.0]
+    states = {hp: float(chance) for hp, chance in health.items()}
+    while len(curve) <= limit and curve[-1] < 1 - 1e-9:
+        following = {}
+        for hp, weight in states.items():
+            for amount, probability in attack.items():
+                if amount < hp:
+                    left = hp - amount
+                    following[left] = following.get(left, 0) + weight * probability
+        states = following
+        curve.append(1 - sum(states.values()))
+    return curve
+
+
+def duel(foe_health, player_attack, player_health, foe_attack, player_first=False):
+    """(adventurer's win chance, foe attacks per adventurer attack) of a duel.
+
+    One attack each per turn until either side dies, which is why a foe that
+    usually wins makes more attacks than it takes. Either side is as likely to
+    swing first unless `player_first`. Specials other than damage, resting, items
+    and escape are left out, as in the arena study this is compared with.
+    """
+    foe_dead = kill_curve(foe_health, player_attack)
+    player_dead = kill_curve(player_health, foe_attack)
+
+    def alive(curve, attacks):
+        return 1 - curve[min(attacks, len(curve) - 1)]
+    wins, mine, theirs = 0.0, 0.0, 0.0
+    orders = (0,) if player_first else (0, 1)
+    for foe_lead in orders:
+        for n in range(1, max(len(foe_dead), len(player_dead))):
+            # Attack `n` of each side needs both alive after every earlier attack.
+            before = alive(player_dead, n - 1 + foe_lead) * alive(foe_dead, n - 1)
+            mine += before
+            wins += before - alive(player_dead, n - 1 + foe_lead) * alive(foe_dead, n)
+            theirs += alive(foe_dead, n - foe_lead) * alive(player_dead, n - 1)
+    return wins / len(orders), theirs / mine
+
+
 def target(glyph, levels):
     name, _, _, _, _, components = model.MONSTERS[glyph]
     depth = typical_depth(glyph)
@@ -149,6 +201,11 @@ def target(glyph, levels):
     foe_attack = attack_distribution(foe_hits, components)
     player_health = {round(player_hp): Fraction(1)}
     player_kill = expected_actions_to_kill(foe_health, player_attack)
+    first = glyph in PASSIVE
+    active = 1 - ERRATIC.get(glyph, 0)
+    duel_attack = {amount: chance * active for amount, chance in foe_attack.items()}
+    duel_attack[0] = duel_attack.get(0, 0) + 1 - active
+    win_rate, turns = duel(foe_health, player_attack, player_health, duel_attack, first)
     foe_kill = expected_actions_to_kill(player_health, foe_attack)
     return SpeciesTarget(
         glyph=glyph, species=name, depth=depth, player_level=player_level,
@@ -159,7 +216,12 @@ def target(glyph, levels):
         player_actions_to_kill=None if player_kill is None else float(player_kill),
         foe_actions_to_kill=None if foe_kill is None else float(foe_kill),
         signature=signature[0] if signature else "",
-        signature_per_action=float(any_hit * signature[1]) if signature else 0.0,
+        # The gaze is one save when first met, not a rider on a hit.
+        signature_per_action=float((1 if glyph == "M" else any_hit) * signature[1])
+        if signature else 0.0,
+        # A foe without damage components (the flytrap's hold) has no plain duel.
+        win_rate=win_rate if foe_hits else None,
+        attack_tempo=float(turns * active),
     )
 
 

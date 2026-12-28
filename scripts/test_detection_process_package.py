@@ -17,7 +17,7 @@ def public_pages(count=513, kind="food"):
              "chart": "chart-token", "cursor": None}
     mark = {"kind": kind}
     if kind == "monsters":
-        mark = {"kind": "monster", "name": "snake", "asset": "creature.serpent.snake"}
+        mark = {"kind": "monster", "name": "snake", "asset": "creature.rogue.snake"}
     if kind == "mapping":
         mark = {"kind": "mapping", "fact": {"kind": "wall_face", "normal": [-1, 0, 0]}}
     records = [{"record": "component", "component": "0", "alignment": "aligned"}] + [

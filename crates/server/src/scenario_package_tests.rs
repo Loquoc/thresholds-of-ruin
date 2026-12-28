@@ -50,12 +50,12 @@ fn wizard_item_resolves_pinned_identity_appearance_and_equivalent_alias() {
         .appearance_pools
         .get_mut("potions")
         .unwrap();
-    pool.appearances[0].asset = Some("item.potion.red".into());
+    pool.appearances[0].asset = Some("item.consumable.potion.red".into());
 
     let index = package.index(42).unwrap();
     let arrow_identity = "item.weapon.arrow";
     let healing = "item.potion.healing";
-    let red = "item.potion.red";
+    let red = "item.consumable.potion.red";
     let catalog = index.wizard_item_catalog(None).unwrap();
     let aliases = catalog
         .rows
@@ -170,7 +170,7 @@ fn wizard_item_catalog_pages_all_rogue_recipes_with_seeded_assets() {
     );
     assert_eq!(
         find("rogue.hallucination").appearance.as_deref(),
-        Some("item.potion.saffron")
+        Some("item.consumable.potion.saffron")
     );
     for (base, generated) in [
         ("rogue.mace", "rogue.generated_mace"),
@@ -260,7 +260,7 @@ fn wizard_item_exact_rogue_recipe_resolves_distinct_birth_policies() {
             .wizard_item(Some("item.potion.hallucination"), None, Some(ordinary))
             .is_err());
         assert!(index
-            .wizard_item(None, Some("item.potion.saffron"), Some(ordinary))
+            .wizard_item(None, Some("item.consumable.potion.saffron"), Some(ordinary))
             .is_err());
     }
     for invalid in ["", "rogue missing", "rogue.no-such-recipe"] {
@@ -358,7 +358,10 @@ fn care_alias_package(replacement: &str) -> Result<Package, Failure> {
 
 #[test]
 fn palette_budget_reserves_full_and_delta_envelopes_at_the_boundary() {
-    let assets = BTreeSet::from(["creature.equine.quagga".into(), "item.potion".into()]);
+    let assets = BTreeSet::from([
+        "creature.animal.equine.quagga".into(),
+        "item.consumable.potion".into(),
+    ]);
     let encoded = serde_json::to_vec(&assets).unwrap().len();
     assert!(check_palette_budget(&assets, PALETTE_ENVELOPE_RESERVE + encoded).is_ok());
     assert!(check_palette_budget(&assets, PALETTE_ENVELOPE_RESERVE + encoded - 1).is_err());
@@ -538,7 +541,7 @@ fn current_package_rejects_previous_validator_and_rules_identity() {
     let original = read_package(&root).unwrap();
     original.check_identity().unwrap();
     assert_eq!(original.certificate.validator, "tor-scenario-53");
-    assert_eq!(original.certificate.ruleset, "interactions-v74");
+    assert_eq!(original.certificate.ruleset, "interactions-v75");
     let current_artifact = artifact::relative_root(&original);
     for (boundary, identity) in [
         ("validator", "tor-scenario-27"),
@@ -551,6 +554,7 @@ fn current_package_rejects_previous_validator_and_rules_identity() {
         ("validator", "tor-scenario-51"),
         ("validator", "tor-scenario-52"),
         ("ruleset", "interactions-v73"),
+        ("ruleset", "interactions-v74"),
         ("ruleset", "interactions-v38"),
         ("ruleset", "interactions-v39"),
         ("ruleset", "interactions-v40"),
@@ -2509,7 +2513,7 @@ fn streamed_save_uses_pinned_rules_when_general_import_changes() {
 
 #[test]
 fn shared_rules_import_accepts_validated_scenario_override() {
-    let source = r#"import = "interactions-v74"
+    let source = r#"import = "interactions-v75"
 [[overrides]]
 op = "set"
 path = ["constants", "base_defense"]
@@ -2984,6 +2988,9 @@ fn compiled_instances_preserve_inheritance_and_explicit_overrides() {
             controller: "ai".into(),
             ai: Some("careful".into()),
             velocity: None,
+            pack: None,
+            home: None,
+            patrol: Vec::new(),
         },
         Actor {
             creature: Some(override_creature.clone()),
@@ -2997,6 +3004,9 @@ fn compiled_instances_preserve_inheritance_and_explicit_overrides() {
             controller: "external".into(),
             ai: None,
             velocity: Some([1, 0, 0]),
+            pack: None,
+            home: None,
+            patrol: Vec::new(),
         },
     ]);
     regions[0].items.extend([
@@ -3029,10 +3039,18 @@ fn compiled_instances_preserve_inheritance_and_explicit_overrides() {
             seed_names: vec![],
         },
     ]);
+    // The package's content also carries its AI profiles, for scripts.
     let catalog = manifest
         .creatures
         .compile(template.rules().unwrap())
-        .unwrap();
+        .unwrap()
+        .with_ai_profiles(
+            manifest
+                .ai_profiles
+                .iter()
+                .map(|(name, profile)| (name.clone(), profile.to_override()))
+                .collect(),
+        );
     let package = Package::from_parts_scripted(
         manifest,
         regions,
@@ -3510,4 +3528,201 @@ fn rogue_scoring_requires_a_scripted_adventure_and_a_declared_dungeon_family() {
         .unwrap_err()
         .message
         .contains("scripted, single-character adventure"));
+}
+
+#[test]
+fn region_actors_carry_their_pack_home_and_patrol() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/first-dungeon");
+    let template = read_package(&root).unwrap();
+    let build = |edit: &dyn Fn(&mut Actor)| {
+        let mut regions = template.region_defs().unwrap();
+        let region = regions.iter_mut().find(|region| region.id == 2).unwrap();
+        edit(&mut region.actors[0]);
+        Package::from_parts_scripted(
+            template.manifest.clone(),
+            regions,
+            &template.rules_source,
+            template.scripts.clone(),
+        )
+        .unwrap()
+        .build(42, true)
+    };
+    let haunt = |game: &tor_simulation::Game| {
+        let mut shared = tor_simulation::checkpoint::SharedState::default();
+        let snapshot = serde_json::to_value(game.checkpoint(&mut shared)).unwrap();
+        let shared = serde_json::to_value(shared).unwrap();
+        crate::checkpoint_fixture::actor(
+            &shared,
+            snapshot["actors"].as_u64().unwrap() as usize,
+            "3",
+        )["behavior"]["haunt"]
+            .clone()
+    };
+    let cell = |x: i32| serde_json::to_value(super::loc(2, [x, 2, 0])).unwrap();
+    // Unauthored, a creature's home is where it starts.
+    let plain = build(&|_| {}).unwrap();
+    assert_eq!(haunt(&plain), serde_json::json!({ "home": cell(4) }));
+    let authored = build(&|actor| {
+        actor.pack = Some(2);
+        actor.home = Some([2, 2, 0]);
+        actor.patrol = vec![[1, 2, 0], [5, 2, 0]];
+    })
+    .unwrap();
+    assert_eq!(
+        haunt(&authored),
+        serde_json::json!({
+            "home": cell(2),
+            "pack": 2,
+            "patrol": { "points": [cell(1), cell(5)], "next": 0 },
+        })
+    );
+    for edit in [
+        &(|actor: &mut Actor| actor.home = Some([40, 2, 0])) as &dyn Fn(&mut Actor),
+        &|actor: &mut Actor| actor.patrol = vec![[1, 2, 0], [1, 2, 9]],
+        &|actor: &mut Actor| actor.patrol = vec![[1, 2, 0]; 17],
+    ] {
+        let failure = build(edit).unwrap_err();
+        assert!(
+            failure
+                .message
+                .contains("home and patrol must be cells of its region"),
+            "{}",
+            failure.message
+        );
+    }
+    // Generated groups own the numbers from GENERATED_PACKS up.
+    let highest = crate::generator::GENERATED_PACKS - 1;
+    assert!(build(&|actor| actor.pack = Some(highest)).is_ok());
+    let failure = build(&|actor| actor.pack = Some(highest + 1)).unwrap_err();
+    assert!(
+        failure
+            .message
+            .contains("authored pack number must be below"),
+        "{}",
+        failure.message
+    );
+}
+
+#[test]
+fn generated_groups_enter_the_game_as_packs_with_a_patrolling_leader() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/tests/generated-filler");
+    let template = read_package(&root).unwrap();
+    let mut manifest = template.manifest.clone();
+    manifest
+        .characters
+        .iter_mut()
+        .find(|c| c.id == 1)
+        .unwrap()
+        .anchor = "2/west".into();
+    let mut regions = template.region_defs().unwrap();
+    let cave = regions.iter_mut().find(|region| region.id == 2).unwrap();
+    cave.generate.as_mut().unwrap().groups = vec![crate::generator::ActorGroup {
+        archetypes: vec!["rat".into()],
+        ai: "wander".into(),
+        count: [3, 3],
+        pack: true,
+        patrol: 3,
+    }];
+    let package = Package::from_parts_scripted(
+        manifest,
+        regions,
+        &template.rules_source,
+        template.scripts.clone(),
+    )
+    .unwrap();
+    let index = package.index(42).unwrap();
+    let generated = index.region(&package, 2).unwrap();
+    let pack = crate::generator::generated_pack(2, 0).unwrap();
+    let members: Vec<_> = generated
+        .actors
+        .iter()
+        .filter(|actor| actor.pack == Some(pack))
+        .collect();
+    assert_eq!(members.len(), 3);
+    assert!(members[0].patrol.len() >= 2);
+    let game = package.build(42, true).unwrap();
+    let mut shared = tor_simulation::checkpoint::SharedState::default();
+    let snapshot = serde_json::to_value(game.checkpoint(&mut shared)).unwrap();
+    let shared = serde_json::to_value(shared).unwrap();
+    let table = snapshot["actors"].as_u64().unwrap() as usize;
+    let cell = |[x, y, z]: [i32; 3]| serde_json::to_value(super::loc(2, [x, y, z])).unwrap();
+    for (n, member) in members.iter().enumerate() {
+        let haunt = &crate::checkpoint_fixture::actor(&shared, table, &member.id.to_string())
+            ["behavior"]["haunt"];
+        assert_eq!(haunt["pack"], pack, "member {n}");
+        assert_eq!(haunt["home"], cell(member.at), "member {n}");
+        if n == 0 {
+            let points: Vec<_> = member.patrol.iter().map(|&at| cell(at)).collect();
+            assert_eq!(
+                haunt["patrol"],
+                serde_json::json!({ "points": points, "next": 0 })
+            );
+        } else {
+            assert!(haunt.get("patrol").is_none(), "member {n}: {haunt}");
+        }
+    }
+}
+
+#[test]
+fn faction_relations_name_other_declared_factions() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/first-dungeon");
+    let mut package = read_package(&root).unwrap();
+    let relations = |allies: &[(&str, &str)], wary: &[(&str, &str)]| {
+        let table = |pairs: &[(&str, &str)]| {
+            let mut table = BTreeMap::<String, BTreeSet<String>>::new();
+            for (from, to) in pairs {
+                table
+                    .entry((*from).into())
+                    .or_default()
+                    .insert((*to).into());
+            }
+            table
+        };
+        tor_simulation::combat::FactionRelations {
+            allies: table(allies),
+            wary: table(wary),
+        }
+    };
+    for (allies, wary, message) in [
+        (
+            &[("ruin", "monsters")][..],
+            &[][..],
+            "Faction relations: allies of ruin must name other declared factions",
+        ),
+        (
+            &[][..],
+            &[("beasts", "ruin")][..],
+            "Faction relations: wary of beasts must name other declared factions",
+        ),
+        (
+            &[][..],
+            &[("neutral", "neutral")][..],
+            "Faction relations: wary of neutral must name other declared factions",
+        ),
+    ] {
+        package.manifest.relations = relations(allies, wary);
+        let failure = package.supported().unwrap_err();
+        assert_eq!(failure.message, message);
+    }
+    package.manifest.relations = relations(&[("neutral", "ruin")], &[("neutral", "delvers")]);
+    package.supported().unwrap();
+    // The manifest's relations reach the run.
+    let game = Package::from_parts_scripted(
+        package.manifest.clone(),
+        package.region_defs().unwrap(),
+        &package.rules_source,
+        package.scripts.clone(),
+    )
+    .unwrap()
+    .build(42, true)
+    .unwrap();
+    let mut shared = tor_simulation::checkpoint::SharedState::default();
+    let snapshot = serde_json::to_value(game.checkpoint(&mut shared)).unwrap();
+    assert_eq!(
+        snapshot["combat"]["relations"],
+        serde_json::json!({
+            "allies": { "neutral": ["ruin"] },
+            "wary": { "neutral": ["delvers"] },
+        })
+    );
 }

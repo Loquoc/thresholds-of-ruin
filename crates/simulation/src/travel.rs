@@ -241,6 +241,7 @@ struct Cell {
 struct Graph<'a> {
     knowledge: &'a Navigation,
     flying: bool,
+    overhead: usize,
     cells: Vec<Cell>,
     /// Probed by key, never iterated: the queue alone orders the search.
     ids: SearchMap<Location, CellId>,
@@ -313,13 +314,33 @@ impl Graph<'_> {
         }
     }
 
+    /// Check the entire known vertical column in the arriving body frame.
+    /// Never probe current terrain while searching remembered topology.
+    fn open_for_body(&mut self, mut id: CellId, mut frame: u8) -> bool {
+        if !self.cells[id as usize].open {
+            return false;
+        }
+        for _ in 0..self.overhead {
+            let Some(edge) = self.edge(id, Direction::Up.rotated(frame)) else {
+                return false;
+            };
+            if !self.cells[edge.to as usize].open {
+                return false;
+            }
+            id = edge.to;
+            frame = tor_world::compose_rotation(frame, edge.rotation);
+        }
+        true
+    }
+
     /// The node one step from `from`, whose row is `row`, toward `direction`.
     fn step(&mut self, row: &Row, from: Slot, direction: Direction) -> Option<Slot> {
         let local = direction.rotated(from.1);
         let edge = if let Some((a, b)) = local.components() {
             let mut path = |first: Direction, second: Direction| {
                 let side = self.own(row, from.0, first)?;
-                if !self.cells[side.to as usize].open {
+                if !self.open_for_body(side.to, tor_world::compose_rotation(from.1, side.rotation))
+                {
                     return None;
                 }
                 let end = self.edge(side.to, second.rotated(side.rotation))?;
@@ -337,8 +358,10 @@ impl Graph<'_> {
             self.own(row, from.0, local)
         };
         // Both orders must agree before the shared end is checked for being open.
-        let edge = edge.filter(|edge| self.cells[edge.to as usize].open)?;
-        Some((edge.to, tor_world::compose_rotation(from.1, edge.rotation)))
+        let edge = edge?;
+        let frame = tor_world::compose_rotation(from.1, edge.rotation);
+        self.open_for_body(edge.to, frame)
+            .then_some((edge.to, frame))
     }
 
     /// An edge leaving `id`, whose row is `row`.
@@ -384,6 +407,15 @@ impl<'a> RouteSearch<'a> {
         let mut graph = Graph {
             knowledge,
             flying: locomotion.flying,
+            // The upright part of a flier needs air above its anchor, too.
+            // Other shapes still get the full rigid-body check on execution.
+            overhead: if locomotion.flying {
+                (1..)
+                    .take_while(|&z| actor.body.cells.contains(&[0, 0, z]))
+                    .count()
+            } else {
+                0
+            },
             cells: Vec::new(),
             ids: SearchMap::default(),
         };

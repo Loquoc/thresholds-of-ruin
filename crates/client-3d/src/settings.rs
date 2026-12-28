@@ -273,6 +273,7 @@ mod tests {
 
     fn mob(id: u8, hostile: bool) -> Actor {
         Actor {
+            airborne: false,
             appearance_seed: None,
             gender: None,
             model: tor_client_3d_model::CreatureModel::Placeholder,

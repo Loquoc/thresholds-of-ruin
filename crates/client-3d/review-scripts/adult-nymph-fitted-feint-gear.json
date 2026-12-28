@@ -1,0 +1,142 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    1280,
+    840
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0,
+        0.92,
+        2.4
+      ],
+      "target": [
+        0,
+        0.55,
+        0
+      ],
+      "fov_degrees": 37
+    },
+    {
+      "id": "oblique",
+      "position": [
+        1.3,
+        1.06,
+        2.3
+      ],
+      "target": [
+        0,
+        0.55,
+        0
+      ],
+      "fov_degrees": 39
+    }
+  ],
+  "actors": [
+    {
+      "id": "slender",
+      "model": "Nymph",
+      "seed": 18,
+      "body": {
+        "woman": true,
+        "build": 0,
+        "bust": 0
+      },
+      "outfit": "native",
+      "equipment": [
+        "t-shirt",
+        "riding-gloves"
+      ],
+      "position": [
+        -0.55,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "sturdy",
+      "model": "Nymph",
+      "seed": 44,
+      "body": {
+        "woman": true,
+        "build": 2,
+        "bust": 4
+      },
+      "outfit": "native",
+      "equipment": [
+        "plate-mail",
+        "riding-gloves"
+      ],
+      "position": [
+        0.55,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    }
+  ],
+  "events": [
+    {
+      "tick": 6,
+      "actor": "slender",
+      "operation": {
+        "type": "action",
+        "name": "filch_charm"
+      }
+    },
+    {
+      "tick": 6,
+      "actor": "sturdy",
+      "operation": {
+        "type": "action",
+        "name": "filch_charm"
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 5,
+      "name": "ready-front",
+      "camera": "front"
+    },
+    {
+      "tick": 5,
+      "name": "ready-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 14,
+      "name": "feint-front",
+      "camera": "front"
+    },
+    {
+      "tick": 14,
+      "name": "feint-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 22,
+      "name": "reach-front",
+      "camera": "front"
+    },
+    {
+      "tick": 22,
+      "name": "reach-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 46,
+      "name": "rest-front",
+      "camera": "front"
+    },
+    {
+      "tick": 46,
+      "name": "rest-oblique",
+      "camera": "oblique"
+    }
+  ]
+}

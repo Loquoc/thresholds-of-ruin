@@ -1,0 +1,411 @@
+{
+  "version": 1,
+  "hz": 24,
+  "viewport": [
+    720,
+    620
+  ],
+  "actors": [
+    {
+      "id": "pony",
+      "model": "Human",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair": 1,
+        "hair_tone": 3
+      },
+      "outfit": "commoner",
+      "equipment": [
+        "iron-skull-cap"
+      ],
+      "position": [
+        0.0,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "bun",
+      "model": "Human",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair": 2,
+        "hair_tone": 3
+      },
+      "outfit": "commoner",
+      "equipment": [
+        "iron-skull-cap"
+      ],
+      "position": [
+        3.0,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "braid",
+      "model": "Human",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair": 3,
+        "hair_tone": 3
+      },
+      "outfit": "commoner",
+      "equipment": [
+        "iron-skull-cap"
+      ],
+      "position": [
+        6.0,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "tied",
+      "model": "Human",
+      "seed": 42,
+      "body": {
+        "woman": false,
+        "build": 1,
+        "hair": 4,
+        "hair_tone": 3
+      },
+      "outfit": "commoner",
+      "equipment": [
+        "iron-skull-cap"
+      ],
+      "position": [
+        9.0,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "loose",
+      "model": "Human",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair": 0,
+        "hair_tone": 3
+      },
+      "outfit": "commoner",
+      "equipment": [
+        "iron-skull-cap"
+      ],
+      "position": [
+        12.0,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "pony-rear",
+      "position": [
+        0.0,
+        0.7000000000000001,
+        -0.78
+      ],
+      "target": [
+        0.0,
+        0.65,
+        -0.04
+      ],
+      "fov_degrees": 35
+    },
+    {
+      "id": "pony-oblique",
+      "position": [
+        0.55,
+        0.7000000000000001,
+        -0.56
+      ],
+      "target": [
+        0.0,
+        0.65,
+        -0.04
+      ],
+      "fov_degrees": 35
+    },
+    {
+      "id": "bun-rear",
+      "position": [
+        3.0,
+        0.7000000000000001,
+        -0.78
+      ],
+      "target": [
+        3.0,
+        0.65,
+        -0.04
+      ],
+      "fov_degrees": 35
+    },
+    {
+      "id": "bun-oblique",
+      "position": [
+        3.55,
+        0.7000000000000001,
+        -0.56
+      ],
+      "target": [
+        3.0,
+        0.65,
+        -0.04
+      ],
+      "fov_degrees": 35
+    },
+    {
+      "id": "braid-rear",
+      "position": [
+        6.0,
+        0.68,
+        -0.78
+      ],
+      "target": [
+        6.0,
+        0.63,
+        -0.04
+      ],
+      "fov_degrees": 35
+    },
+    {
+      "id": "braid-oblique",
+      "position": [
+        6.55,
+        0.68,
+        -0.56
+      ],
+      "target": [
+        6.0,
+        0.63,
+        -0.04
+      ],
+      "fov_degrees": 35
+    },
+    {
+      "id": "tied-rear",
+      "position": [
+        9.0,
+        0.77,
+        -0.78
+      ],
+      "target": [
+        9.0,
+        0.72,
+        -0.04
+      ],
+      "fov_degrees": 35
+    },
+    {
+      "id": "tied-oblique",
+      "position": [
+        9.55,
+        0.77,
+        -0.56
+      ],
+      "target": [
+        9.0,
+        0.72,
+        -0.04
+      ],
+      "fov_degrees": 35
+    },
+    {
+      "id": "loose-rear",
+      "position": [
+        12.0,
+        0.7000000000000001,
+        -0.78
+      ],
+      "target": [
+        12.0,
+        0.65,
+        -0.04
+      ],
+      "fov_degrees": 35
+    },
+    {
+      "id": "loose-oblique",
+      "position": [
+        12.55,
+        0.7000000000000001,
+        -0.56
+      ],
+      "target": [
+        12.0,
+        0.65,
+        -0.04
+      ],
+      "fov_degrees": 35
+    }
+  ],
+  "captures": [
+    {
+      "tick": 6,
+      "camera": "pony-rear",
+      "name": "pony-rear-6"
+    },
+    {
+      "tick": 6,
+      "camera": "pony-oblique",
+      "name": "pony-oblique-6"
+    },
+    {
+      "tick": 6,
+      "camera": "bun-rear",
+      "name": "bun-rear-6"
+    },
+    {
+      "tick": 6,
+      "camera": "bun-oblique",
+      "name": "bun-oblique-6"
+    },
+    {
+      "tick": 6,
+      "camera": "braid-rear",
+      "name": "braid-rear-6"
+    },
+    {
+      "tick": 6,
+      "camera": "braid-oblique",
+      "name": "braid-oblique-6"
+    },
+    {
+      "tick": 6,
+      "camera": "tied-rear",
+      "name": "tied-rear-6"
+    },
+    {
+      "tick": 6,
+      "camera": "tied-oblique",
+      "name": "tied-oblique-6"
+    },
+    {
+      "tick": 6,
+      "camera": "loose-rear",
+      "name": "loose-rear-6"
+    },
+    {
+      "tick": 6,
+      "camera": "loose-oblique",
+      "name": "loose-oblique-6"
+    },
+    {
+      "tick": 15,
+      "camera": "pony-rear",
+      "name": "pony-rear-15"
+    },
+    {
+      "tick": 15,
+      "camera": "pony-oblique",
+      "name": "pony-oblique-15"
+    },
+    {
+      "tick": 15,
+      "camera": "bun-rear",
+      "name": "bun-rear-15"
+    },
+    {
+      "tick": 15,
+      "camera": "bun-oblique",
+      "name": "bun-oblique-15"
+    },
+    {
+      "tick": 15,
+      "camera": "braid-rear",
+      "name": "braid-rear-15"
+    },
+    {
+      "tick": 15,
+      "camera": "braid-oblique",
+      "name": "braid-oblique-15"
+    },
+    {
+      "tick": 15,
+      "camera": "tied-rear",
+      "name": "tied-rear-15"
+    },
+    {
+      "tick": 15,
+      "camera": "tied-oblique",
+      "name": "tied-oblique-15"
+    },
+    {
+      "tick": 15,
+      "camera": "loose-rear",
+      "name": "loose-rear-15"
+    },
+    {
+      "tick": 15,
+      "camera": "loose-oblique",
+      "name": "loose-oblique-15"
+    }
+  ],
+  "events": [
+    {
+      "tick": 10,
+      "actor": "pony",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "crested-helmet"
+        ]
+      }
+    },
+    {
+      "tick": 10,
+      "actor": "bun",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "crested-helmet"
+        ]
+      }
+    },
+    {
+      "tick": 10,
+      "actor": "braid",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "crested-helmet"
+        ]
+      }
+    },
+    {
+      "tick": 10,
+      "actor": "tied",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "crested-helmet"
+        ]
+      }
+    },
+    {
+      "tick": 10,
+      "actor": "loose",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "crested-helmet"
+        ]
+      }
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 //! Committed sensory events own awareness contests. Queries only read receipts.
 //! Location alerts are snapshots, never actor references or identification.
+use crate::affected_observers::Reach;
 use crate::mutation::MutationStamp;
 use crate::{ActorId, Game, GameError};
 use serde::{Deserialize, Serialize};
@@ -254,12 +255,12 @@ impl AwarenessWitness {
 }
 /// Which awareness pass chooses candidates: they read different senses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Pass<'a> {
+enum Pass {
     /// Contact reconciliation, which reads only the eye scene.
     Reconciliation,
-    /// An attack's listeners, who may see the attacker's body or hear one of
-    /// these cells.
-    AttackListeners { sounds: &'a [Location] },
+    /// A sound's listeners, who may hear it or, for an attack, see the
+    /// attacker's body.
+    Listeners,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -271,8 +272,22 @@ pub(crate) struct AwarenessContexts(tor_world::Shared<Option<AwarenessWitness>>)
 pub(crate) struct AttackAwarenessWitness {
     source: ActorId,
     target: ActorId,
+    /// Where the attack is heard from: the attacker's cell and, when the
+    /// strike reaches, the target's.
+    source_at: Location,
+    impact_at: Option<Location>,
     reached_target: bool,
     cues: Vec<AttackAwarenessCue>,
+}
+#[cfg(test)]
+impl AttackAwarenessWitness {
+    /// Each cued listener and the location it heard, in listener order.
+    pub(crate) fn alerts(&self) -> Vec<(ActorId, Option<Location>)> {
+        self.cues
+            .iter()
+            .map(|cue| (cue.listener, cue.alert))
+            .collect()
+    }
 }
 #[derive(Debug)]
 struct AttackAwarenessCue {
@@ -303,7 +318,7 @@ impl Game {
         })
     }
 
-    fn awareness_eligible(&self, id: ActorId) -> bool {
+    pub(crate) fn awareness_eligible(&self, id: ActorId) -> bool {
         // One actor lookup serves the voluntary input check as well.
         self.actors.get(&id).is_some_and(|a| {
             a.alive()
@@ -426,7 +441,7 @@ impl Game {
                 old,
                 changes,
                 ai_changed,
-                &changes.regions,
+                (&changes.regions).into(),
                 Pass::Reconciliation,
             ),
             None => self.combat.ai.keys().map(|id| (*id, None)).collect(),
@@ -522,33 +537,26 @@ impl Game {
         }))
     }
 
-    /// Each AI actor an attack may reach, ascending, and whether its
-    /// footprint proves that it can see no body in `bodies` and hear none of
-    /// `sounds`.
-    fn attack_listeners(
-        &self,
-        bodies: &BTreeSet<tor_world::RegionId>,
-        sounds: &[Location],
-    ) -> Vec<(ActorId, bool)> {
+    /// Each AI actor a sound may reach, ascending, and whether its footprint
+    /// proves that it is unreached: it sees no body in `regions` and its own
+    /// cell is in none of them. `regions` are the regions of a sound's field
+    /// and, for an attack, the attacker's body.
+    pub(crate) fn sound_listeners(&self, reach: Reach<'_>) -> Vec<(ActorId, bool)> {
         let previous = self.lifecycle.awareness_contexts.0.clone();
         if let Some(old) = self.awareness_record(&previous) {
             if let Some(changes) = self.changes_since_base(&old.base, []) {
                 let ai_changed = self.combat.ai.changed_keys(&old.ai);
-                let pass = Pass::AttackListeners { sounds };
                 return self
-                    .awareness_candidates(old, &changes, &ai_changed, bodies, pass)
+                    .awareness_candidates(old, &changes, &ai_changed, reach, Pass::Listeners)
                     .into_iter()
                     .map(|(id, proof)| (id, proof.is_some()))
                     .collect();
             }
         }
-        // Without a record, the batched region exclusion: a footprint that
-        // misses every region the attack reaches misses its sounds too.
-        let mut reached = bodies.clone();
-        reached.extend(sounds.iter().map(|at| at.region));
+        // Without a record, the batched region exclusion.
         let unreached = self
             .footprint_view()
-            .excluded(self.combat.ai.keys().copied(), &reached);
+            .excluded(self.combat.ai.keys().copied(), reach);
         self.combat
             .ai
             .keys()
@@ -567,7 +575,7 @@ impl Game {
 
     /// The AI actors a pass at the record's tick considers, ascending, each
     /// with the footprint stamp that proves it unaffected, if one does: it was
-    /// eligible then, with a current footprint that `regions` don't reach.
+    /// eligible then, with a current footprint that `reach` misses.
     /// Eligibility and personal engagement follow the record and the clock,
     /// and the frozen bit is checked live, so an unchanged observer stays
     /// eligible as it was; every other AI actor was ineligible then and still
@@ -576,27 +584,20 @@ impl Game {
     /// then, or had no footprint: it must still be eligible, and for a
     /// reconciliation keep its engagement. No other actor is read.
     ///
-    /// A reconciliation reads each observer's contacts from its eye scene,
-    /// never what it hears, so only the regions its footprint sees count. An
-    /// attack listener is reached by seeing a body in `regions` or by hearing
-    /// one of the attack's sound cells, which its footprint tests cell by
-    /// cell: hearing reaches into regions it covers only in part.
+    /// A reconciliation reads each observer's contacts from its eye scene, so
+    /// it is reached by what it sees; a sound's listener is reached by
+    /// standing where the sound is heard or seeing the bodies that made it.
     fn awareness_candidates(
         &self,
         old: &AwarenessWitness,
         changes: &crate::affected_observers::ChangeScope,
         ai_changed: &[ActorId],
-        regions: &BTreeSet<tor_world::RegionId>,
-        pass: Pass<'_>,
+        reach: Reach<'_>,
+        pass: Pass,
     ) -> Vec<(ActorId, Option<Option<MutationStamp>>)> {
         let view = self.footprint_view();
         let mut footprints = view.ascending();
-        let mut unaffected = |observer, stamp| match pass {
-            Pass::Reconciliation => footprints.unseen(observer, stamp, regions),
-            Pass::AttackListeners { sounds } => {
-                footprints.unreached(observer, stamp, regions, sounds)
-            }
-        };
+        let mut unaffected = |observer, stamp| footprints.unreached(observer, stamp, reach);
         let personal = pass == Pass::Reconciliation;
         let mut read: Vec<ActorId> = changes
             .observers
@@ -661,7 +662,7 @@ impl Game {
                 assert_eq!(
                     candidates,
                     self.awareness_candidates_canonical(
-                        &view, old, changes, ai_changed, regions, pass
+                        &view, old, changes, ai_changed, reach, pass
                     ),
                     "merged awareness candidates are canonical"
                 );
@@ -679,14 +680,11 @@ impl Game {
         old: &AwarenessWitness,
         changes: &crate::affected_observers::ChangeScope,
         ai_changed: &[ActorId],
-        regions: &BTreeSet<tor_world::RegionId>,
-        pass: Pass<'_>,
+        reach: Reach<'_>,
+        pass: Pass,
     ) -> Vec<(ActorId, Option<Option<MutationStamp>>)> {
         let personal = pass == Pass::Reconciliation;
-        let unaffected = |observer, stamp| match pass {
-            Pass::Reconciliation => view.unseen(observer, stamp, regions),
-            Pass::AttackListeners { sounds } => view.unreached(observer, stamp, regions, sounds),
-        };
+        let unaffected = |observer, stamp| view.unreached(observer, stamp, reach);
         let mut candidates: std::collections::BTreeMap<_, _> = changes
             .observers
             .iter()
@@ -971,7 +969,9 @@ impl Game {
         let Some(policy) = actor.behavior_policy() else {
             return Ok(false);
         };
-        if policy.disposition != crate::behavior::Disposition::Mean || policy.memory_ticks == 0 {
+        if !(policy.disposition == crate::behavior::Disposition::Mean || policy.investigate)
+            || policy.memory_ticks == 0
+        {
             return Ok(false);
         }
         let expires = self
@@ -982,11 +982,33 @@ impl Game {
         if actor.awareness.alert == alert {
             return Ok(false);
         }
+        let fresh = actor
+            .awareness
+            .alert_at(self.actor_clock(listener))
+            .is_none_or(|current| current != location);
+        self.set_location_alert(listener, alert, fresh);
+        Ok(true)
+    }
+
+    /// Install an alert, noting `alerted` when it sends the creature
+    /// somewhere new rather than renewing one it already had.
+    pub(crate) fn set_location_alert(
+        &mut self,
+        listener: ActorId,
+        alert: Option<LocationAlert>,
+        fresh: bool,
+    ) {
         self.actors
             .awareness_mut(&listener)
             .expect("listener")
             .alert = alert;
-        Ok(true)
+        if let Some(LocationAlert { location, .. }) = alert.filter(|_| fresh) {
+            self.note_ai_hook(
+                crate::scripting::HookKind::Alerted,
+                listener,
+                crate::scripting::FactSubject::Alerted { at: location },
+            );
+        }
     }
     pub(crate) fn settle_aggravation_for(&mut self, id: ActorId) -> Result<(), GameError> {
         let pending = self
@@ -1077,13 +1099,14 @@ impl Game {
         let impact_at = impact
             .then(|| self.actors.get(&target).map(|actor| actor.location))
             .flatten();
-        // A listener hears only cells of its hearing scene and references
-        // only actors whose bodies it sees, both inside its footprint.
+        // A listener hears a sound only at its own cell and references only
+        // actors whose bodies it sees, both inside its footprint.
+        let sound = self.attack_sound(source_at, impact_at);
         let mut bodies = BTreeSet::new();
         self.extend_body_regions(source, &mut bodies);
-        let sounds: Vec<Location> = std::iter::once(source_at).chain(impact_at).collect();
+        let heard = sound.regions();
         let mut cues = Vec::new();
-        for (listener, unreached) in self.attack_listeners(&bodies, &sounds) {
+        for (listener, unreached) in self.sound_listeners(Reach::sound(&heard, &bodies)) {
             if listener == source || self.actor_frozen(listener) {
                 continue;
             }
@@ -1096,10 +1119,10 @@ impl Game {
                 #[cfg(debug_assertions)]
                 crate::read_set::unrecorded(|| {
                     crate::diagnostics::uncounted(|| {
-                        let alert = self.attack_sound_alert(listener, source_at, impact_at);
+                        let alert = sound.alert(&self.actors[&listener]);
                         let view = self.observe_actor_references(listener);
                         assert!(
-                            matches!(alert, Ok(None))
+                            alert.is_none()
                                 && view.is_ok_and(|view| {
                                     view.visible_actors.iter().all(|actor| actor.id != source)
                                 }),
@@ -1112,8 +1135,31 @@ impl Game {
             }
             // Prefer the heard source point; an impact-only witness learns just
             // that point, never the remote attacker's current position.
+            let alert = sound.alert(&self.actors[&listener]);
+            // A listener that hears nothing and whose footprint misses the
+            // attacker's body has no cue; it needs no scene work.
+            if alert.is_none()
+                && self
+                    .actors
+                    .mutation_stamp(&listener)
+                    .is_some_and(|stamp| self.footprint_view().unreached(listener, stamp, &bodies))
+            {
+                #[cfg(debug_assertions)]
+                crate::read_set::unrecorded(|| {
+                    crate::diagnostics::uncounted(|| {
+                        let view = self.observe_actor_references(listener);
+                        assert!(
+                            view.is_ok_and(|view| {
+                                view.visible_actors.iter().all(|actor| actor.id != source)
+                            }),
+                            "an unheard listener outside the body footprint would see the attacker"
+                        );
+                    })
+                });
+                crate::diagnostics::attack_listener_unheard();
+                continue;
+            }
             let snapshot = self.scene_snapshot_shared(listener)?;
-            let alert = self.attack_sound_alert_in(&snapshot, source_at, impact_at);
             // The source's own reference decides whether this listener has a
             // cue; only a cued listener needs its whole reference view.
             let projection = snapshot.classified_actors(self, listener)?;
@@ -1170,6 +1216,8 @@ impl Game {
             });
         }
         Ok(AttackAwarenessWitness {
+            source_at,
+            impact_at,
             source,
             target,
             reached_target: impact_at.is_some(),
@@ -1199,6 +1247,16 @@ impl Game {
         if witness.reached_target {
             self.wake_from_natural_rest(witness.target)?;
         }
+        let origins: &[Location] = match witness.impact_at {
+            Some(impact) if impact != witness.source_at => &[witness.source_at, impact],
+            _ => &[witness.source_at],
+        };
+        self.note_heard(
+            witness.source,
+            origins,
+            crate::scripting::HeardSound::Attack,
+            crate::sound::ATTACK_LOUDNESS,
+        );
         self.apply_attack_awareness(witness)
     }
 
@@ -1269,15 +1327,7 @@ impl Game {
                 // One independent hearing trial per committed attack, even a
                 // miss. A visible body alone is not an audible attack.
                 if let Some(location) = cue.alert {
-                    let creature = self.creature(cue.listener).ok_or(GameError::UnknownActor)?;
-                    let check = crate::discovery::FrozenDiscoveryCheck::capture_for(
-                        &creature,
-                        cue.listener,
-                    )?;
-                    let owner = crate::DrawOwner::Actor(cue.listener);
-                    if self.draws.with(owner, |rng| check.roll(rng, false)) >= 10
-                        && self.wake_from_natural_rest(cue.listener)?
-                    {
+                    if self.hearing_wake_check(cue.listener)? {
                         self.install_location_alert(cue.listener, location)?;
                     }
                 }

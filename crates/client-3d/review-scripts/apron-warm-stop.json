@@ -1,0 +1,143 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    740,
+    620
+  ],
+  "actors": [
+    {
+      "id": "maiden",
+      "model": "Human",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 2,
+        "hair": 2
+      },
+      "outfit": "maiden",
+      "equipment": [
+        "plate-mail"
+      ],
+      "position": [
+        0,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0.15,
+        0.95,
+        2.8
+      ],
+      "target": [
+        0,
+        0.3,
+        0.4
+      ],
+      "fov_degrees": 36
+    },
+    {
+      "id": "side",
+      "position": [
+        2.25,
+        0.9,
+        0.5
+      ],
+      "target": [
+        0,
+        0.3,
+        0.4
+      ],
+      "fov_degrees": 36
+    }
+  ],
+  "events": [
+    {
+      "tick": 10,
+      "actor": "maiden",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "apron"
+        ]
+      }
+    },
+    {
+      "tick": 20,
+      "actor": "maiden",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          1.15
+        ]
+      }
+    },
+    {
+      "tick": 40,
+      "actor": "maiden",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 8,
+      "camera": "front",
+      "name": "front-8"
+    },
+    {
+      "tick": 8,
+      "camera": "side",
+      "name": "side-8"
+    },
+    {
+      "tick": 18,
+      "camera": "front",
+      "name": "front-18"
+    },
+    {
+      "tick": 18,
+      "camera": "side",
+      "name": "side-18"
+    },
+    {
+      "tick": 37,
+      "camera": "front",
+      "name": "front-37"
+    },
+    {
+      "tick": 37,
+      "camera": "side",
+      "name": "side-37"
+    },
+    {
+      "tick": 48,
+      "camera": "front",
+      "name": "front-48"
+    },
+    {
+      "tick": 48,
+      "camera": "side",
+      "name": "side-48"
+    }
+  ],
+  "floor_color": [
+    0.14,
+    0.16,
+    0.21
+  ]
+}

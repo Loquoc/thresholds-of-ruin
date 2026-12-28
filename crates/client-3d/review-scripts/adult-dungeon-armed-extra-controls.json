@@ -1,0 +1,243 @@
+{
+  "version": 1,
+  "hz": 24,
+  "viewport": [
+    1440,
+    720
+  ],
+  "floor_color": [
+    0.14,
+    0.16,
+    0.21
+  ],
+  "actors": [
+    {
+      "id": "giant",
+      "model": "Giant",
+      "seed": 6,
+      "body": {
+        "woman": true,
+        "build": 2,
+        "hair": 3,
+        "shade": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "held_item": "Mace",
+      "position": [
+        -2.0,
+        -0.5,
+        0
+      ],
+      "yaw": 10
+    },
+    {
+      "id": "dark-elf",
+      "model": "DarkElf",
+      "seed": 11,
+      "body": {
+        "woman": true,
+        "build": 0,
+        "hair": 1,
+        "shade": 2
+      },
+      "outfit": "native",
+      "equipment": [
+        "hooded-cloak:imperial",
+        "shield:royal"
+      ],
+      "held_item": "LongSword",
+      "position": [
+        0,
+        -0.5,
+        0
+      ],
+      "yaw": -10
+    },
+    {
+      "id": "drider",
+      "model": "Drider",
+      "seed": 14,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair": 1,
+        "shade": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "held_item": "Mace",
+      "position": [
+        2.0,
+        -0.5,
+        0
+      ],
+      "yaw": -15
+    }
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0,
+        2.5,
+        7.4
+      ],
+      "target": [
+        0,
+        0.9,
+        0
+      ],
+      "fov_degrees": 40
+    },
+    {
+      "id": "oblique",
+      "position": [
+        2.5,
+        2.8,
+        7.1
+      ],
+      "target": [
+        0,
+        0.9,
+        0
+      ],
+      "fov_degrees": 40
+    }
+  ],
+  "events": [
+    {
+      "tick": 22,
+      "actor": "giant",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0.0,
+          0.0,
+          0.55
+        ]
+      }
+    },
+    {
+      "tick": 22,
+      "actor": "dark-elf",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0.0,
+          0.0,
+          0.55
+        ]
+      }
+    },
+    {
+      "tick": 22,
+      "actor": "drider",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0.0,
+          0.0,
+          0.55
+        ]
+      }
+    },
+    {
+      "tick": 36,
+      "actor": "giant",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    {
+      "tick": 36,
+      "actor": "dark-elf",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    {
+      "tick": 36,
+      "actor": "drider",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    {
+      "tick": 41,
+      "actor": "giant",
+      "operation": {
+        "type": "action",
+        "name": "strike"
+      }
+    },
+    {
+      "tick": 41,
+      "actor": "dark-elf",
+      "operation": {
+        "type": "action",
+        "name": "strike"
+      }
+    },
+    {
+      "tick": 41,
+      "actor": "drider",
+      "operation": {
+        "type": "action",
+        "name": "strike"
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 8,
+      "camera": "front",
+      "name": "rest-front"
+    },
+    {
+      "tick": 8,
+      "camera": "oblique",
+      "name": "rest-oblique"
+    },
+    {
+      "tick": 20,
+      "camera": "front",
+      "name": "idle-front"
+    },
+    {
+      "tick": 32,
+      "camera": "front",
+      "name": "walk-front"
+    },
+    {
+      "tick": 47,
+      "camera": "front",
+      "name": "strike-front"
+    },
+    {
+      "tick": 47,
+      "camera": "oblique",
+      "name": "strike-oblique"
+    },
+    {
+      "tick": 66,
+      "camera": "front",
+      "name": "settle-front"
+    }
+  ]
+}

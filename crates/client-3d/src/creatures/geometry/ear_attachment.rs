@@ -21,6 +21,31 @@ impl Default for EarAnatomy {
 pub(super) struct EarAttachment {
     pub surface: Vec3,
     pub outward: Vec3,
+    /// The orientation of a hanging hoop follows the lobe, not its outfit.
+    pub hoop_axis: Vec3,
+    pub hoop_standoff: f32,
+}
+
+impl EarAttachment {
+    /// Attach to a modeled pointed ear's front-facing lobe. The ray is in
+    /// the actual retained skin mesh; do not substitute a cheek when an
+    /// ear is covered or absent.
+    pub fn front_lobe(skin: &Builder, site: Vec2, side: f32) -> Option<Self> {
+        if !matches!(side, -1.0 | 1.0) || !site.is_finite() || site.x <= 0.12 {
+            return None;
+        }
+        let origin = Vec3::new(site.x * side, site.y, -0.12);
+        let surface = skin.outer_surface(origin, Vec3::Z)?;
+        if surface.z.abs() > 0.10 {
+            return None;
+        }
+        Some(Self {
+            surface,
+            outward: Vec3::Z,
+            hoop_axis: Vec3::Z,
+            hoop_standoff: 0.35,
+        })
+    }
 }
 
 impl EarAnatomy {
@@ -63,6 +88,8 @@ impl EarAnatomy {
         Some(EarAttachment {
             surface,
             outward: normal,
+            hoop_axis: Vec3::X,
+            hoop_standoff: 1.0,
         })
     }
 }

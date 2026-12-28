@@ -92,8 +92,8 @@ Create one item on a walkable ground cell (region, x, y, z):
 
 ```text
 wizard item spawn 1 3 2 0 identity item.potion.hallucination
-wizard item spawn 1 3 2 0 appearance item.potion.saffron
-wizard item spawn 1 3 2 0 identity item.potion.hallucination appearance item.potion.saffron
+wizard item spawn 1 3 2 0 appearance item.consumable.potion.saffron
+wizard item spawn 1 3 2 0 identity item.potion.hallucination appearance item.consumable.potion.saffron
 wizard item spawn 1 3 2 0 recipe rogue.mace
 wizard item spawn 1 3 2 0 recipe rogue.generated_mace identity item.weapon.mace appearance item.weapon.mace
 ```

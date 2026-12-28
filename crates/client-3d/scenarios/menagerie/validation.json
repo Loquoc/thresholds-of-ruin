@@ -1,20 +1,20 @@
 {
   "validator": "tor-scenario-53",
-  "ruleset": "interactions-v74",
-  "ruleset_hash": "6020617d80bf43506d2786b257cb7aa961ad521a1b9843bbc79a089e25fca422",
+  "ruleset": "interactions-v75",
+  "ruleset_hash": "1c2f30144be78c21aa6ca2ec39c7a6c627d4194b9e0128e9efbdbce43d2ad092",
   "ruleset_dependencies": {
-    "interactions-v74": "67ab180fa46f5bef4c97ec7fd46cc8c656f77c7fa51a6ba3ce634b3738c4a191"
+    "interactions-v75": "1e4bf2d593d49f00d5b6fc302a2e03d58b6aa4fe4fd926010fb035b90c055d75"
   },
-  "content_hash": "028a80a15b79086c7c95a9ace8f496bad45e5ab952f4f08a1385b70f3e4fa497",
+  "content_hash": "80272a131ade0b81b1d58af91d520f2253522105c87a186ac9180438d6605131",
   "files": {
-    "catalog/actors.toml": "3d194afe045bdc4b3bea8360e9540b04968fd00d92cd3a33339b63c26f622d70",
+    "catalog/actors.toml": "344df6c3329786ba27c39deae17de5c8e6f992c4e7df3a4bf4357f280bc53584",
     "catalog/creatures.toml": "7bcc929400bc34e652a7f88e0c9f2cdad3127137952424fcbda373c085d2cc1b",
-    "catalog/items.toml": "24a598610b238220dc3622eca62eeb1c34ff06fd9f13e9ae69d7a4e378cff5dc",
-    "index.json": "e1579fe88389a62e584702b2160aa504450f7e7d0abaa51e62e43de608dc0d09",
-    "rules.toml": "f5a87341d9493f9cf95182bc9c57d91fc21d712905a1c4fa2e8598c8416b94ed",
-    "scenario.toml": "b0a5f503770d2c0bfeb0bbedb42dbc839987abda97194ad65478d3c7016258a1"
+    "catalog/items.toml": "4a6862bc14717167f3e59aaee91cea6180ddaaa3216aab3f17cd05ff7351bf85",
+    "index.json": "416141e2e138d1fdfde92a25fced208c29cddc8948f76aa2378b30346b3cdfe8",
+    "rules.toml": "d313ff92d05fee4a2c4079fc137e2de267867e978bf8a6183eecc71c22131665",
+    "scenario.toml": "8d03ba518c106c58c470257b1c393422a6dfadaf2783c776f2ba82ffada488f4"
   },
   "regions": 1,
-  "model_hash": "2bc703390e46f91bf6a8f7d7a2c2407190c89bf59e41cb7c61ed3edb5db2432f",
+  "model_hash": "cb11464d994a75b12b14bbb59dc3fd959ccd6f9c38b5c20eb870fcfdd09f0ea0",
   "coverage": "all authored regions and character starts; descriptor structural bounds; deterministic sampled groups at seeds 0, 1, 42 under explicit work budget; no all-seed or winnability proof"
 }

@@ -566,6 +566,7 @@ fn east(mut s: StateView, steps: i32) -> StateView {
 
 fn figure(id: u64, name: &str, x: i32) -> ActorView {
     ActorView {
+        airborne: false,
         gender: None,
         appearance_seed: None,
         worn: Vec::new(),
@@ -856,6 +857,7 @@ async fn ability_goals_submit_once_from_the_current_position_and_tell_preparatio
             technique,
         ]));
         initial.observation.visible_actors.push(ActorView {
+            airborne: false,
             gender: None,
             appearance_seed: None,
             worn: Vec::new(),

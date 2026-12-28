@@ -792,8 +792,7 @@ impl Game {
         discarded.discard(candidate.actor_clock(actor))?;
         candidate.apply_outcome(discarded)?;
         if let Some((ai, behavior)) = ai {
-            candidate.combat.ai.insert(actor, ai);
-            candidate.install_behavior(actor, behavior)?;
+            candidate.install_ai_decision(actor, ai, behavior)?;
             candidate.reconcile_recovery_contexts()?;
         }
         let outcome = candidate.escape_step_in_transaction(actor, direction, movement_context)?;

@@ -17,6 +17,9 @@ struct CameraView {
 pub(crate) struct Cutaway {
     origin: IVec4,
     words: Words,
+    /// Openings for the disclosed floor and items alone. Creatures move every
+    /// frame of a fight; the many sightlines to the room do not.
+    still: Words,
     top: f32,
     last: Option<CameraView>,
     actors: Vec<(Vec3, f32)>,
@@ -63,7 +66,8 @@ impl Cutaway {
                 self.next_actors.push(pose);
             }
         }
-        if self.last.as_ref() == Some(&key) && self.actors == self.next_actors {
+        let settled = self.last.as_ref() == Some(&key);
+        if settled && self.actors == self.next_actors {
             return (self.origin, &self.words);
         }
         if self
@@ -85,25 +89,28 @@ impl Cutaway {
         }
         self.last = Some(key);
         self.origin = origin;
-        self.words.fill(UVec4::ZERO);
+        if settled {
+            self.words = self.still;
+        } else {
+            self.words.fill(UVec4::ZERO);
+        }
         std::mem::swap(&mut self.actors, &mut self.next_actors);
         if let Some(view) = &game.view {
             let clip_from_world = clip.map(|p| p * eye.to_matrix().inverse());
             let mut trace = |target: Vec3| {
-                if clip_from_world.is_some_and(|m| {
-                    let p = m * target.extend(1.0);
-                    p.w <= 0.0 || p.x.abs() > p.w || p.y.abs() > p.w || p.z < 0.0 || p.z > p.w
-                }) {
-                    return;
-                }
-                // Parallel rays for an orthographic camera, convergent rays for perspective.
-                let end = ortho.map_or(eye.translation, |axis| {
-                    target + axis * (eye.translation - target).dot(axis).max(0.0)
-                });
-                trace_solids(&mut self.words, origin, self.top, target, end, &game.cave);
+                trace_target(
+                    &mut self.words,
+                    origin,
+                    self.top,
+                    &game.cave,
+                    eye.translation,
+                    ortho,
+                    clip_from_world,
+                    target,
+                );
             };
             let side = eye.rotation * Vec3::X;
-            for cell in &view.visible {
+            for cell in view.visible.iter().filter(|_| !settled) {
                 // The current observation includes floor shapes sensed in darkness.
                 if cell.wall && cell.door.is_none() {
                     continue;
@@ -127,9 +134,24 @@ impl Cutaway {
                 trace(floor - side * 0.30);
                 trace(floor + side * 0.30);
             }
-            for item in &view.items {
+            for item in view.items.iter().filter(|_| !settled) {
                 trace(stand(ivec(item.position) + game.offset) + Vec3::Y * 0.18);
             }
+            if !settled {
+                self.still = self.words;
+            }
+            let mut trace = |target: Vec3| {
+                trace_target(
+                    &mut self.words,
+                    origin,
+                    self.top,
+                    &game.cave,
+                    eye.translation,
+                    ortho,
+                    clip_from_world,
+                    target,
+                );
+            };
             for &(base, height) in &self.actors {
                 let chest = base + Vec3::Y * (height * 0.5);
                 trace(base + Vec3::Y * (height * 0.18));
@@ -140,6 +162,31 @@ impl Cutaway {
         }
         (self.origin, &self.words)
     }
+}
+
+/// Open the camera's sightline to one point, if that point is on screen.
+#[allow(clippy::too_many_arguments)]
+fn trace_target(
+    words: &mut Words,
+    origin: IVec4,
+    top: f32,
+    cave: &CaveWorld,
+    eye: Vec3,
+    ortho: Option<Vec3>,
+    clip_from_world: Option<Mat4>,
+    target: Vec3,
+) {
+    if clip_from_world.is_some_and(|m| {
+        let p = m * target.extend(1.0);
+        p.w <= 0.0 || p.x.abs() > p.w || p.y.abs() > p.w || p.z < 0.0 || p.z > p.w
+    }) {
+        return;
+    }
+    // Parallel rays for an orthographic camera, convergent rays for perspective.
+    let end = ortho.map_or(eye, |axis| {
+        target + axis * (eye - target).dot(axis).max(0.0)
+    });
+    trace_solids(words, origin, top, target, end, cave);
 }
 
 /// Traverse the part of a sightline inside the displayed grid. A shared corner

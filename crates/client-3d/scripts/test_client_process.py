@@ -180,7 +180,7 @@ class Native3DProcesses(ProcessTestCase):
         for _ in range(50):
             observation = frame["state"]["observation"]
             ghost = next((actor for actor in observation["visible_actors"]
-                          if actor.get("asset") == "creature.undead.ghost.haunted-chapel"), None)
+                          if actor.get("asset") == "creature.undead.incorporeal.ghost.chapel"), None)
             if ghost is not None:
                 break
             frame = self.act(player, {"type": "wait"})
@@ -892,6 +892,129 @@ class Native3DProcesses(ProcessTestCase):
         player = next(a for a in frame["actors"] if a["is_self"])
         self.assertIn(":Human:", player["appearance_key"])
 
+    def test_dungeon_hall_secondary_motion_reaches_the_rendered_pose(self):
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        source = CLIENT / "review-scripts/dungeon-hall.json"
+        scene = json.loads(source.read_text(encoding="utf-8"))
+        # Run every form through the same start, stride and stop, including
+        # floaters and winged bipeds which normally stand in the hall.
+        scene["events"] = [event for event in scene["events"] if event["operation"]["type"] != "velocity"]
+        for actor in scene["actors"]:
+            flying = actor["id"] in {"fairy", "dark-angel", "fly", "firefly", "magic-eye"}
+            if flying:
+                for tick, airborne in ((12, True), (53, False)):
+                    scene["events"].append({"tick": tick, "actor": actor["id"],
+                                            "operation": {"type": "airborne", "value": airborne}})
+                for tick, velocity in ((12, [0, 1.5, 0]), (20, [0, 0, 1.15]), (27, [0, 0, 0]),
+                                       (48, [0, -1.5, 0]), (56, [0, 0, 0])):
+                    scene["events"].append({"tick": tick, "actor": actor["id"],
+                                            "operation": {"type": "velocity", "value": velocity}})
+            for tick, speed in (() if flying else ((12, 1.15), (34, 0.0))):
+                scene["events"].append({"tick": tick, "actor": actor["id"],
+                                        "operation": {"type": "velocity", "value": [0, 0, speed]}})
+            scene["events"].append({"tick": 65, "actor": actor["id"],
+                                    "operation": {"type": "death", "motion": "collapse"}})
+        scene["events"].sort(key=lambda event: event["tick"])
+        scene["captures"].append({"name": "landed", "camera": "wings", "tick": 64})
+        for tick in (78, 103, 113):
+            scene["captures"].append({"name": f"fall-{tick}", "camera": "wings", "tick": tick})
+        source = self.directory / "performance.json"
+        source.write_text(json.dumps(scene), encoding="utf-8")
+        output = self.directory / "dungeon-motion"
+        process = self.launch("tor-client-3d", ["--scene-script", source, "--offscreen", "--capture", output],
+                              executable=executable)
+        self.assertEqual(process.child.wait(timeout=300), 0, process.stdout_path.read_text(encoding="utf-8")[-1500:])
+        manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["status"], "complete")
+        frames = {shot["name"]: shot for shot in manifest["captures"]}
+        for group in ("scale", "wings", "brutes", "swarm", "beasts"):
+            samples = [frames[f"{group}-{tick}"] for tick in (10, 31, 42)]
+            self.assertEqual(len({shot["image_fingerprint_fnv1a64"] for shot in samples}), 3)
+
+        def rotation(actor, parent, child):
+            # Compare axes in parent space so walking and camera motion cannot
+            # make a rigidly attached part look independently animated.
+            first, second = actor["joints"][parent], actor["joints"][child]
+            return tuple(sum(u * v for u, v in zip(first[i:i + 3], second[j:j + 3]))
+                         for i in (0, 4, 8) for j in (0, 4, 8))
+
+        states = [{actor["id"]: actor for actor in frames[f"swarm-{tick}"]["actors"]} for tick in (10, 31, 42)]
+        for name, parent, child in (
+            ("bile-demon", "Head", "FlailL"), ("fairy", "Torso", "WingTipR"),
+            ("dark-angel", "WingL", "WingTipL"), ("fly", "Body", "Tail"),
+            ("firefly", "Body", "WingTipL"), ("spider", "Head", "MandibleL"),
+            ("beetle", "Head", "MandibleR"), ("drider", "Crawl0", "Knee0"),
+            ("salamander", "Tail", "TailTip"), ("tentacle", "Head", "Tail"),
+            ("hellhound", "SecondHead", "SecondJaw"),
+        ):
+            axes = [rotation(frame[name], parent, child) for frame in states]
+            self.assertGreater(max(math.dist(axes[0], pose) for pose in axes[1:]), 0.001, name)
+
+        landed = {actor["id"]: actor for actor in frames["landed"]["actors"]}
+        for name, joint in (("fly", "Body"), ("firefly", "Body"), ("magic-eye", "Core"),
+                            ("fairy", "FootL"), ("dark-angel", "FootR")):
+            heights = [frame[name]["joints"][joint][13] for frame in (states[0], states[1], landed)]
+            self.assertGreater(heights[1] - heights[0], 0.45, name)
+            self.assertAlmostEqual(heights[0], heights[2], delta=0.16, msg=name)
+        for name in ("fairy", "dark-angel"):
+            for foot in ("FootL", "FootR"):
+                rest, flight = [frame[name]["joints"][foot][13] for frame in states[:2]]
+                self.assertGreater(flight - rest, 0.18, (name, foot))
+        for name in ("giant", "imp", "goblin", "horned-reaper", "dark-elf", "skeleton", "magic-colossus"):
+            self.assertGreater(math.dist(rotation(states[0][name], "Hips", "Torso"),
+                                         rotation(states[1][name], "Hips", "Torso")), 0.001, name)
+        for name in ("drider", "beetle", "spider"):
+            self.assertGreater(math.dist(rotation(states[0][name], "Crawl0", "Knee0"),
+                                         rotation(states[1][name], "Crawl0", "Knee0")), 0.001, name)
+
+        falling, down, held = [
+            {actor["id"]: actor for actor in frames[f"fall-{tick}"]["actors"]}
+            for tick in (78, 103, 113)
+        ]
+        # A dead Magic Eye should retain its physical bulk on the floor.
+        core = down["magic-eye"]["joints"]["Core"]
+        self.assertGreater(math.hypot(*core[:3]), 0.45)
+        for name in down:
+            self.assertNotEqual(falling[name]["joints"], down[name]["joints"], name)
+            self.assertEqual(down[name]["joints"], held[name]["joints"], name)
+        for name in ("giant", "goblin", "imp", "dark-elf", "dark-angel", "fairy", "drider",
+                     "horned-reaper", "bile-demon", "skeleton"):
+            self.assertGreater(math.dist(rotation(states[2][name], "Head", "BrowL"),
+                                         rotation(down[name], "Head", "BrowL")), 0.001, name)
+            if name != "skeleton":
+                self.assertIn("Lids", down[name]["joints"])
+
+    def test_dungeon_hall_discloses_and_renders_the_full_study_roster(self):
+        hall = CLIENT / "scenarios/dungeon-hall"
+        self.server(scenario=hall, seed=7)
+        observer, frame = self.client()
+        rows = {a["name"]: a for a in frame["state"]["observation"]["visible_actors"]}
+        actors = tomllib.loads((hall / "catalog/actors.toml").read_text(encoding="utf-8"))["actors"]
+        for actor in actors.values():
+            name = actor["creature"]["name"]
+            self.assertEqual(rows[name]["asset"].split(".liv1-")[0], actor["asset"])
+        for wearer in ("goblin", "giant", "fairy", "drider", "skeleton", "horned reaper"):
+            self.assertIn(".liv1-", rows[wearer]["asset"])
+        self.assertNotIn(".liv1-", rows["spider"]["asset"])
+        self.assertEqual(rows["bile demon"]["gender"], "neither")
+        self.assertEqual({p["slot"] for p in rows["skeleton"]["worn"]}, {"weapon", "shield"})
+        for wielder, weapon in (("dark elf", "crossbow"), ("horned reaper", "scythe")):
+            self.assertTrue(any(p["slot"] == "weapon" and weapon in p["asset"]
+                                for p in rows[wielder]["worn"]))
+        observer.stop()
+        executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
+        window = self.launch("tor-client-3d", [
+            "--connect", self.address, "--capture", self.directory / "dungeon-hall", "--capture-every", "0.5",
+        ], executable=executable)
+        initial = self.captured(window, lambda f: f["has_control"] and not f["busy"]
+                                and len(f["actors"]) == 22 and all(a["model_ready"] for a in f["actors"]))
+        plans = {a["name"]: a["presented_plan"] for a in initial["actors"]}
+        self.assertNotIn("Marker", plans.values())
+        self.assertEqual(plans["spider"], "Arthropod")
+        self.assertEqual(plans["tentacle"], "Rooted")
+        self.assertEqual(plans["magic eye"], "Floater")
+        self.assertEqual(plans["giant"], "Biped")
+
     def test_complete_peaceful_menagerie_renders_and_waits_without_hostility(self):
         self.server(scenario="peaceful-menagerie")
         observer, headless = self.client()
@@ -926,6 +1049,68 @@ class Native3DProcesses(ProcessTestCase):
                                 lambda frame: int(frame["tick"]) > tick and frame["playback_drained"])
             self.assertTrue(all(not actor["hostile"] for actor in previous["actors"]))
         self.assertEqual(previous["world_feet"], initial["world_feet"])
+
+    def test_an_unsolicited_warning_then_a_refused_turn_and_an_explicit_retry(self):
+        import sqlite3
+        from contextlib import closing
+        from checkpoint_payload import read_records
+
+        self.server("--save-target-ms", 100, "--save-max-ms", 200,
+                    "--save-idle-ms", 100, "--save-reply-ms", 350,
+                    "--checkpoint-interval", 0, scenario="two-room", writer_barrier=True)
+        observer, _ = self.client(observe=True)
+        window = self.launch_connected("writer-checks")
+        first = self.captured(window, lambda f: f["has_control"] and f["can_act"]
+                              and not f["busy"] and f["playback_drained"])
+        native = self.native_keys(window)
+        self.flush_save()
+
+        # Wait need not publish a new picture. Synchronize on the actual
+        # outcome, then read the clock independently of the last GPU frame.
+        def observed_tick():
+            return int(self.request(observer, {"type": "snapshot"})["state"]["observation"]["tick"])
+
+        def wait_once():
+            shown = self.tap(window, native, "space", lambda f: f["can_act"] and f["playback_drained"])
+            self.assertEqual(shown["world_feet"], first["world_feet"])
+            self.frame(observer, waited)
+
+        def waited(frame):
+            update = (frame.get("message") or {}).get("update") or {}
+            event = (update.get("body") or {}).get("event") or {}
+            return ((event.get("content") or {}).get("event") or {}).get("type") == "waited"
+
+        initial_tick = observed_tick()
+        self.assertEqual(initial_tick, int(first["tick"]))
+        with self.held_save_writer() as barrier:
+            wait_once()
+            barrier.wait()
+            paid_tick = observed_tick()
+            self.assertGreater(paid_tick, initial_tick)
+            request = self.request(observer, {"type": "save"})
+            self.assertTrue((request.get("error") or "").startswith("SaveBehind:"), request.get("error"))
+            barrier.assert_held()
+            warning = self.captured(window, lambda f: "recent play may be lost" in f["status"] and not f["busy"])
+            self.assertEqual(observed_tick(), paid_tick)
+            self.assertEqual(warning["world_feet"], first["world_feet"])
+            self.assertTrue(warning["can_act"])
+            declined = self.tap(window, native, "space", lambda f: "request was not admitted" in f["status"])
+            self.assertEqual(observed_tick(), paid_tick)
+            self.assertEqual(declined["world_feet"], first["world_feet"])
+            self.assertTrue(declined["can_act"])
+            barrier.assert_held()
+        self.flush_save()
+        barrier.assert_released()
+        self.assertEqual(observed_tick(), paid_tick)
+        wait_once()
+        self.assertEqual(observed_tick() - paid_tick, paid_tick - initial_tick)
+        self.escape_window(window, native)
+        self.flush_save()
+        with closing(sqlite3.connect(self.save)) as db:
+            entries = [r["entry"] for r in read_records(db)]
+        actions = [e["content"]["action"]["type"] for e in entries
+                   if str(e.get("actor")) == "1" and e["content"]["type"] == "intention_admitted"]
+        self.assertEqual(actions, ["wait", "wait"])
 
     def test_a_whole_turn_arrives_before_input_is_released(self):
         # Every mob's move in a turn must be presented together: input may not
@@ -4472,7 +4657,7 @@ class Native3DProcesses(ProcessTestCase):
                 vk = ord(name.upper()) if len(name) == 1 and name.isascii() and name.isalnum() else {
                     "Escape": 0x1B, "space": 0x20, "Return": 0x0D, "Tab": 0x09, "Control_L": 0x11,
                     "Up": 0x26, "Down": 0x28, "Left": 0x25, "Right": 0x27,
-                    "PageUp": 0x21, "PageDown": 0x22, "Home": 0x24, "End": 0x23, "F2": 0x71, "F4": 0x73, "F5": 0x74, "F6": 0x75, "F7": 0x76, "F10": 0x79, "F12": 0x7B,
+                    "PageUp": 0x21, "PageDown": 0x22, "Home": 0x24, "End": 0x23, "F2": 0x71, "F4": 0x73, "F5": 0x74, "F6": 0x75, "F7": 0x76, "F10": 0x79, "F11": 0x7A, "F12": 0x7B,
                     "bracketleft": 0xDB, "bracketright": 0xDD,
                 }[name]
                 scan = user32.MapVirtualKeyW(vk, 0)
@@ -4700,6 +4885,17 @@ class Native3DProcesses(ProcessTestCase):
                         f"the undisclosed background should stay dark: {distant}")
 
     def _native_window(self, client, *, expected_title="Thresholds of Ruin \u2014 3D prototype"):
+        # The window appears a few frames after the first settled picture,
+        # which can take seconds on a software renderer.
+        deadline = time.monotonic() + 30
+        while not (windows := self._visible_windows(client, expected_title)):
+            self.assertIsNone(client.child.poll(), "the client ended before showing its window")
+            self.assertLess(time.monotonic(), deadline, "the client never showed its window")
+            time.sleep(0.05)
+        self.assertEqual(len(windows), 1, "native input needs the client's unique game window")
+        return windows[0]
+
+    def _visible_windows(self, client, expected_title):
         if os.name == "nt":
             import ctypes
             from ctypes import wintypes
@@ -4723,13 +4919,15 @@ class Native3DProcesses(ProcessTestCase):
                         handles.append(hwnd)
                 return True
             user32.EnumWindows(find, 0)
-            self.assertEqual(len(handles), 1, "native input needs the client's unique game window")
-            return handles[0]
-        windows = subprocess.check_output([
-            "xdotool", "search", "--onlyvisible", "--pid", str(client.child.pid),
-        ], text=True, timeout=10).split()
-        self.assertEqual(len(windows), 1, "native input needs the client's own window")
-        return windows[0]
+            return handles
+        try:
+            return subprocess.check_output([
+                "xdotool", "search", "--onlyvisible", "--pid", str(client.child.pid),
+            ], text=True, timeout=10).split()
+        except subprocess.CalledProcessError as error:
+            if error.returncode == 1:  # Nothing matches yet.
+                return []
+            raise
 
     def fallback_package(self):
         package = self.directory / "fallback-models"
@@ -4737,8 +4935,8 @@ class Native3DProcesses(ProcessTestCase):
         for relative in ("scenario.toml", "catalog/actors.toml"):
             path = package / relative
             text = path.read_text(encoding="utf-8")
-            text = text.replace('"creature.bird.emu"', '"creature.unmodelled"')
-            text = text.replace('"creature.equine.quagga"', '"creature.equine.authored"')
+            text = text.replace('"creature.animal.bird.emu"', '"creature.unmodelled"')
+            text = text.replace('"creature.animal.equine.quagga"', '"creature.animal.equine.authored"')
             path.write_text(text, encoding="utf-8", newline="\n")
         path = package / "catalog/items.toml"
         with path.open("a", encoding="utf-8", newline="\n") as output:
@@ -4941,14 +5139,49 @@ class Native3DProcesses(ProcessTestCase):
     def test_menagerie_travel_walks_the_player_and_mobs_without_stopping(self):
         # Many peaceful mobs wander while the player travels: every body's
         # chained steps must play back to back, not pause at each cell.
-        walk = self.assert_travel_walks_without_stopping(scenario="peaceful-menagerie", name="menagerie-walk")
+        walk = self.assert_travel_walks_without_stopping(scenario="peaceful-menagerie", name="menagerie-walk", seed=7)
+        self.assertEqual(walk["own_walk"]["legs"], 12)
         self.assertGreater(walk["mob_walks"]["legs"], 0, "positive fixture: mobs walk while the player travels")
         self.assertEqual(walk["mob_walks"]["stops"], 0, "mobs' chained steps must walk without stopping at each cell")
 
-    def assert_travel_walks_without_stopping(self, scenario, name):
-        self.server(scenario=scenario) if scenario else self.server()
+    def test_menagerie_travel_animates_only_the_steps_before_a_blocker(self):
+        # Same hall and destination. Here a wandering jabberwock blocks the
+        # third step, so the game should return control two cells north.
+        walk = self.assert_travel_walks_without_stopping(
+            scenario="peaceful-menagerie", name="menagerie-blocked", seed=42, stop_at=[0, -2, 0])
+        self.assertEqual(walk["own_walk"]["legs"], 2)
+        self.assertGreater(walk["mob_walks"]["legs"], 0)
+        self.assertEqual(walk["mob_walks"]["stops"], 0)
+
+    def assert_travel_walks_without_stopping(self, scenario, name, *, seed=42, stop_at=None):
+        self.server(scenario=scenario, seed=seed)
+        # Listen to this game's own stream. A second headless client would
+        # ask for a full set of observations and map pages while we time it.
+        reports, moves, errors = [], [], []
+
+        def observe(message):
+            if message["type"] == "error":
+                errors.append(message)
+            if message["type"] != "update":
+                return
+            update = message["update"]
+            body = update["body"]
+            if body["type"] == "travel" and body["status"]["phase"] != "active":
+                reports.append(body["status"])
+            if body["type"] == "outcome":
+                event = body.get("event") or {}
+                action = (event.get("content") or {}).get("event") or {}
+                if event.get("actor") == update["actor"] and action.get("type") == "moved":
+                    moves.append(event["id"])
+
+        address = self.address
+        if scenario == "peaceful-menagerie":
+            relay = StreamRelay(address, on_server_message=observe)
+            self.addCleanup(relay.close)
+            address = relay.address
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
-        window = self.launch("tor-client-3d", ["--connect", self.address, "--capture", self.directory / name, "--capture-every", "0.4", "--quit-after", "600"], executable=executable)
+        window = self.launch("tor-client-3d", ["--connect", address, "--capture", self.directory / name,
+                                              "--capture-every", "0.4", "--quit-after", "600"], executable=executable)
         self.captured(window, lambda frame: frame["has_control"] and frame["can_act"] and not frame["busy"])
         native = self.native_keys(window)
         def route(frame):
@@ -4970,14 +5203,32 @@ class Native3DProcesses(ProcessTestCase):
         target = route(frame)["selected"]
         self.assertIn(target, far)
         self.assertTrue(route(frame)["can_travel"])
-        arrived = self.tap(window, native, "Return", lambda current: current["screen"] is None and current["foot_cell"] == target and current["can_act"])
+        expected = target
+        if scenario == "peaceful-menagerie":
+            self.assertEqual(next(row["position"] for row in options if row["key"] == target), [-3, -12, 0])
+        if stop_at is not None:
+            expected = next(row["key"] for row in options if row["position"] == stop_at)
+            self.assertNotEqual(expected, target)
+        arrived = self.tap(window, native, "Return", lambda current: current["screen"] is None
+                           and current["foot_cell"] == expected and current["can_act"])
         # Playback may trail the server's arrival by its buffer: count the legs
         # once the walk has played out.
         settled = self.captured(window, lambda current: current["png"] != arrived["png"] and not current["busy"]
                                 and current["own_walk"] is not None and not current["own_walk"]["walking"])
         settled = self.captured(window, lambda current: current["png"] != settled["png"] and not current["busy"])
         walk = settled["own_walk"]
-        self.assertGreaterEqual(walk["legs"], far[target], "every travelled cell must be walked as a timed leg")
+        if stop_at is None:
+            self.assertGreaterEqual(walk["legs"], far[target], "every travelled cell must be walked as a timed leg")
+        if scenario == "peaceful-menagerie":
+            self.assertFalse(errors)
+            self.assertEqual(len(reports), 1)
+            report = reports[0]
+            self.assertEqual(report["destination"], target)
+            self.assertEqual(report["phase"], "arrived" if stop_at is None else "blocked")
+            self.assertEqual(len(moves), len(set(moves)))
+            self.assertEqual(len(moves), int(report["completed_steps"]))
+            self.assertEqual(walk["legs"], len(moves))
+            self.assertEqual(settled["foot_cell"], expected)
         self.assertEqual(walk["stops"], 0, "a journey's chained steps must walk without stopping at each cell"
                          f" (own {walk}, mobs {settled.get('mob_walks')})")
         result = settled
@@ -5211,9 +5462,8 @@ class Native3DProcesses(ProcessTestCase):
         window.stop()
 
     def test_native_screens_rename_a_place_save_a_note_and_read_both_in_history(self):
-        """F5 renames a known place and F4 saves a note through the real
-        server; F2 then shows both as the server recorded them, and C opens
-        the charts. No screen's typing moves the character."""
+        """Rename a place on the map and write a note. Read both back in
+        history and open the charts without moving the character."""
         self.server()
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
         window = self.launch("tor-client-3d", [
@@ -5235,25 +5485,34 @@ class Native3DProcesses(ProcessTestCase):
             return frame
 
         feet = self.captured(window)["world_feet"]
-        frame = tap("F5", lambda frame: (frame["screen"] or "").startswith("Places"))
+        frame = tap("m", lambda frame: (frame["screen"] or "").startswith("Places"))
         self.assertIn("1 ", text(frame), "the starting place is known")
         frame = tap("1", lambda frame: "New name for" in text(frame))
         type_line("den")
         frame = tap("Return", lambda frame: "den (your name for it)" in text(frame))
         frame = tap("Escape", lambda frame: frame["screen"] is None)
 
-        frame = tap("F4", lambda frame: (frame["screen"] or "").startswith("Note"))
+        frame = tap("F5", lambda frame: (frame["screen"] or "").startswith("Note"))
         self.assertIn("Audience: only you", text(frame))
         type_line("ok")
         frame = tap("Tab", lambda frame: "Audience: everyone" in text(frame))
         frame = tap("Return", lambda frame: frame["screen"] is None)
 
-        frame = tap("F2", lambda frame: frame["screen"] == "History" and "Note: ok" in text(frame))
-        self.assertIn("Place named den.", text(frame))
-        frame = tap("F2", lambda frame: frame["screen"] is None)
+        def toggle_history(done):
+            native("Control_L", True)
+            try:
+                frame = tap("p", done)
+            finally:
+                native("Control_L", False)
+            self.captured(window, lambda f: "ControlLeft" not in f["keys"])
+            return frame
 
-        frame = tap("c", lambda frame: frame["screen"] == "Charts" and "Waiting for the charts." not in text(frame))
-        frame = tap("c", lambda frame: frame["screen"] is None)
+        frame = toggle_history(lambda frame: frame["screen"] == "History" and "Note: ok" in text(frame))
+        self.assertIn("Place named den.", text(frame))
+        toggle_history(lambda frame: frame["screen"] is None)
+
+        frame = tap("F11", lambda frame: frame["screen"] == "Charts" and "Waiting for the charts." not in text(frame))
+        frame = tap("F11", lambda frame: frame["screen"] is None)
         self.assertEqual(frame["world_feet"], feet, "typing on the screens never moves the character")
         native("Escape", True)
         try:
@@ -5774,6 +6033,44 @@ class Native3DProcesses(ProcessTestCase):
         self.assertLessEqual(floor_change(1), max(16, 2 * floor_change(-1)),
                              "the intervening wall hid the dark floor relative to the unobstructed side")
 
+    def test_delayed_queued_pickup_clears_the_wait_on_success(self):
+        self.server(scenario="two-room", seed=17)
+        receipts = []
+
+        def observe(message):
+            if message["type"] == "ack" and message["receipt"]["type"] == "admitted":
+                receipts.append(message["receipt"]["phase"])
+
+        relay = StreamRelay(self.address, on_server_message=observe)
+        self.addCleanup(relay.close)
+        window = self.launch_connected("late-pickup", address=relay.address)
+        initial = self.captured(window, lambda f: f["has_control"] and f["can_act"] and not f["busy"])
+        self.assertFalse(initial["inventory"])
+        native = self.native_keys(window)
+        # The server processes the pickup. Hold its real reply through the
+        # request timeout and let go of the key before releasing that reply.
+        relay.gate.clear()
+        try:
+            try:
+                native("g", True)
+                self.captured(window, lambda f: "KeyG" in f["keys"] and f["busy"])
+            finally:
+                native("g", False)
+            self.assertTrue(relay.held.wait(15), "no reply to the pickup")
+            waiting = self.captured(window, lambda f: "KeyG" not in f["keys"] and
+                                    (f["status"] or not f["busy"]))
+            self.assertTrue(waiting["busy"])
+            self.assertFalse(waiting["inventory"])
+        finally:
+            relay.gate.set()
+        picked = self.captured(window, lambda f: f["inventory"] and not f["busy"])
+        self.assertEqual(receipts, ["queued"])
+        self.assertEqual(len(picked["inventory"]), 1)
+        self.assertIn("token", picked["inventory"][0]["name"].lower())
+        self.assertEqual(picked["status"], "", "the original request has now succeeded")
+        self.assertIn("waiting", waiting["status"].lower())
+        self.escape_window(window, native)
+
     def test_native_movement_doors_and_fetch_preserve_disclosed_cells(self):
         package = self.directory / "native-traversal"
         shutil.copytree(ROOT / "scenarios/two-room", package)
@@ -5846,17 +6143,17 @@ class Native3DProcesses(ProcessTestCase):
         path = package / "scenario.toml"
         manifest = tomllib.loads(path.read_text(encoding="utf-8"))
         manifest["characters"][0]["turn_ticks"] = 100
-        manifest["characters"][0]["asset"] = "creature.humanoid.human"
+        manifest["characters"][0]["asset"] = "creature.humanoid.human.common"
         manifest["factions"] = {"neutral": ["foe"], "foe": ["neutral"]}
         manifest["creatures"]["species"]["human"]["behavior"] = {
             "disposition": "passive", "idle": "wait", "memory_ticks": 1000}
         manifest["ai_profiles"]["practice"] = {"care": False, "equipment": False, "loot": False, "flee_percent": 0}
         for theme in manifest["themes"]:
-            manifest.setdefault("assets", {}).setdefault(theme, []).append("creature.humanoid.human")
+            manifest.setdefault("assets", {}).setdefault(theme, []).append("creature.humanoid.human.common")
         manifest.setdefault("modules", []).append("native-actors.toml")
         path.write_text(toml_source(manifest), encoding="utf-8", newline="\n")
         (package / "native-actors.toml").write_text(
-            'namespace = "native"\n[actors."native.practice"]\nasset = "creature.humanoid.human"\n',
+            'namespace = "native"\n[actors."native.practice"]\nasset = "creature.humanoid.human.common"\n',
             encoding="utf-8", newline="\n")
         path = package / "regions/1.toml"
         region = tomllib.loads(path.read_text(encoding="utf-8"))

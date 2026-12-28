@@ -70,6 +70,87 @@ async fn a_hosted_game_is_playable_durable_and_keeps_its_seed() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn travel_pictures_do_not_trigger_duplicate_queries_or_replace_the_landing() {
+    use tor_protocol::{Command, Position, Request, ServerMessage, TravelPhase, UpdateBody};
+    let dir = tempfile::tempdir().unwrap();
+    let save = dir.path().join("game.db");
+    let host = tokio::task::spawn_blocking(move || {
+        Host::start_with_travel_pictures(HostConfig::new(
+            package("two-room"),
+            save,
+            42,
+            PLAYER.into(),
+        ))
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    let mut client = attach(&host, PLAYER).await.unwrap();
+    client.follow_travel_pictures();
+    let ticks = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        client.request(Request::AcquireControl).await.unwrap();
+        while !client.state.has_control() || !client.state.can_admit_intention() {
+            client.next().await.unwrap();
+        }
+        let state = client.state.state();
+        let destination = state
+            .observation
+            .visible_cells
+            .iter()
+            .find(|cell| cell.position == Position { x: 5, y: 0, z: 0 })
+            .unwrap()
+            .key
+            .clone();
+        let request = client.state.command_request(Command::Travel {
+            expected_revision: state.revision,
+            destination,
+        });
+        client.request(request).await.unwrap();
+        let mut ticks = Vec::new();
+        let mut barrier = None;
+        loop {
+            match client.next().await.unwrap() {
+                ServerMessage::Update { update }
+                    if matches!(
+                        update.body,
+                        UpdateBody::Observation { .. } | UpdateBody::ObservationDelta { .. }
+                    ) =>
+                {
+                    ticks.push(update.cursor.tick);
+                }
+                ServerMessage::Snapshot { request_id, .. }
+                    if Some(&request_id) == barrier.as_ref() =>
+                {
+                    break
+                }
+                _ => {}
+            }
+            if barrier.is_none()
+                && client
+                    .state
+                    .travel()
+                    .is_some_and(|s| s.phase == TravelPhase::Arrived)
+                && client.state.can_admit_intention()
+            {
+                // Any earlier redundant Observe must complete before this
+                // explicit request. A duplicate would replace the snapshot
+                // the UI has just been offered for its next action.
+                barrier = Some(client.request(Request::Snapshot).await.unwrap());
+            }
+        }
+        ticks
+    })
+    .await
+    .expect("the private travel stream did not settle");
+    client.close().await.unwrap();
+    tokio::task::spawn_blocking(move || host.shutdown())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(ticks, [100, 200, 300, 400, 500]);
+}
+
 #[test]
 fn a_host_refuses_what_the_command_refuses() {
     let dir = tempfile::tempdir().unwrap();

@@ -1,0 +1,18 @@
+# Generated: only bounds, entries and links are authored here.
+id = 8
+name = "Root Barrow"
+zone = "barrow"
+size = [32, 18, 2]
+anchors = { west = [0, 9, 0], east = [31, 9, 0] }
+portals = [{ at = [0, 9, 0], direction = "west", to = "5/east", height = 2 }, { at = [31, 9, 0], direction = "east", to = "9/west", height = 2 }]
+
+[generate]
+generator = "rooms"
+version = 2
+rooms = [7, 10]
+items = { archetypes = ["rogue.gold", "rogue.chain_mail", "rogue.remove_curse"], count = [2, 4] }
+groups = [
+  { archetypes = ["rogue.zombie"], ai = "fearless", count = [4, 6], pack = true, patrol = 5 },
+  { archetypes = ["rogue.wraith"], ai = "fearless", count = [2, 3] },
+  { archetypes = ["rogue.phantom"], ai = "fearless", count = [1, 2] },
+]

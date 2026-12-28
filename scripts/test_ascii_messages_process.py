@@ -53,9 +53,9 @@ def headless_combat_boundary(test, intention=None):
     return stopped
 
 
-# Seed 16: under owner-keyed rules draws (scripts/rules_draws.py) the ruin scout
+# Seed 20: under owner-keyed rules draws (scripts/rules_draws.py) the ruin scout
 # survives long enough to interrupt the player's suspended attack.
-SCOUT_SEED = 16
+SCOUT_SEED = 20
 
 
 class AsciiMessageProcesses(ProcessTestCase):
@@ -115,7 +115,7 @@ class AsciiMessageProcesses(ProcessTestCase):
     def test_combat_fixture_keeps_scout_visible_until_defeated(self):
         # This exercises the native test's combat precondition through the real
         # server without replacing its separate native presentation coverage.
-        self.server(scenario=self.combat_package())
+        self.server(scenario=self.combat_package(), seed=SCOUT_SEED)
         player, current = self.client(omit_memory=True)
         self.assertFalse(current["state"]["wizard_game"])
         directions = {(0, -1): "north", (1, -1): "north_east", (1, 0): "east",
@@ -634,7 +634,8 @@ class HeadlessCombatFixtureContracts(unittest.TestCase):
 
         player.write = write
         case.combat_package = lambda: "unchanged-combat-package"
-        case.server = lambda **kwargs: self.assertEqual(kwargs, {"scenario": "unchanged-combat-package"})
+        case.server = lambda **kwargs: self.assertEqual(kwargs, {"scenario": "unchanged-combat-package",
+                                                                  "seed": SCOUT_SEED})
         case.client = lambda **kwargs: (player, frame(0))
         case.act, case.frame = act, wait
         self.inputs, self.publications, self.fixture_state = inputs, player.transcript, state

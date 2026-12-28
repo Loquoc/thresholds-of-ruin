@@ -8,6 +8,8 @@ pub(crate) fn append(kind: Kind, p: &mut Parts, dye: Finish) -> bool {
         Kind::LongSword => blade(p, false, dye),
         Kind::Dagger => blade(p, true, dye),
         Kind::Shortbow => shortbow(p, dye),
+        Kind::Scythe => scythe(p, dye),
+        Kind::Crossbow => crossbow(p, dye),
         Kind::Arrow => projectile(p, false, dye),
         Kind::Spear => spear(p, dye),
         Kind::Dart => projectile(p, true, dye),
@@ -24,13 +26,122 @@ pub(crate) fn grip_frame(kind: Kind) -> Option<Transform> {
         Kind::LongSword => Vec3::new(-0.309, 0.035, 0.0),
         Kind::Dagger => Vec3::new(-0.164, 0.035, 0.0),
         Kind::Shortbow => Vec3::new(0.12, 0.035, 0.0),
-        Kind::Spear => Vec3::new(-0.12, 0.035, 0.0),
+        Kind::Spear | Kind::Scythe | Kind::Crossbow => Vec3::new(-0.12, 0.035, 0.0),
         Kind::Arrow => Vec3::new(-0.08, 0.024, 0.0),
         Kind::Dart => Vec3::new(-0.055, 0.024, 0.0),
         Kind::Shuriken => Vec3::new(0.0, 0.025, 0.0),
         _ => return None,
     };
     Some(Transform::from_translation(at))
+}
+
+fn wrapped_grip(p: &mut Parts, dye: Finish) {
+    for i in 0..9 {
+        let x = -0.21 + i as f32 * 0.02;
+        let leather = dye.leather(WOOD_DARK);
+        p.matte.prism(
+            Vec3::new(x, 0.035, 0.),
+            Vec3::new(x + 0.02, 0.035, 0.),
+            0.028,
+            0.026,
+            9,
+            leather,
+            0.,
+        );
+    }
+}
+fn scythe(p: &mut Parts, dye: Finish) {
+    let at = |x| Vec3::new(x, 0.035, 0.);
+    p.wood
+        .prism(at(-0.54), at(0.598), 0.019, 0.023, 10, WOOD, 0.);
+    wrapped_grip(p, dye);
+    for x in [-0.54, -0.233, -0.03, 0.44, 0.51, 0.59] {
+        p.metal
+            .prism(at(x), at(x + 0.022), 0.03, 0.03, 10, dye.trim(BRONZE), 0.);
+    }
+    // Taper the blade independently of its raised, engraved spine.
+    let path: [Vec3; 17] = std::array::from_fn(|i| {
+        let t = i as f32 / 16.;
+        Vec3::new(0.54 + 0.094 * t - 0.435 * t * t, 0.035, -0.44 * t)
+    });
+    let widths: [Vec2; 17] = std::array::from_fn(|i| {
+        let t = i as f32 / 16.;
+        Vec2::new(0.011, 0.057) * (1. - 0.96 * t * t)
+    });
+    p.steel.tube_framed(
+        &path,
+        &widths,
+        4,
+        &|_, _, _| dye.metal(STEEL),
+        Some(Vec3::Y),
+    );
+    for side in [-1., 1.] {
+        let ridge: [Vec3; 17] = std::array::from_fn(|i| path[i] + Vec3::Y * side * widths[i].x);
+        p.gold.tube(
+            &ridge,
+            &widths.map(|w| Vec2::splat(w.x * 0.31)),
+            6,
+            &|_, _, _| dye.trim(BRONZE),
+        );
+    }
+}
+fn crossbow(p: &mut Parts, dye: Finish) {
+    let stock = |x| Vec3::new(x, 0.035, 0.);
+    p.wood
+        .prism(stock(-0.31), stock(0.325), 0.034, 0.023, 8, WOOD, 0.);
+    wrapped_grip(p, dye);
+    p.metal.cuboid(
+        stock(0.266),
+        Vec3::new(0.044, 0.03, 0.052),
+        Quat::IDENTITY,
+        dye.metal(IRON),
+    );
+    for side in [-1., 1.] {
+        let mut a = stock(0.267);
+        for i in 1..=9 {
+            let t = i as f32 / 9.;
+            let b = Vec3::new(0.267 - 0.151 * t * t, 0.035, side * 0.357 * t);
+            p.matte.prism(
+                a,
+                b,
+                0.023 - 0.012 * t,
+                0.022 - 0.012 * t,
+                8,
+                dye.primary(WOOD_DARK),
+                0.,
+            );
+            a = b;
+        }
+        p.matte.prism(
+            a,
+            Vec3::new(-0.041, 0.072, 0.),
+            0.004,
+            0.004,
+            6,
+            WOOD_DARK,
+            0.,
+        );
+        p.metal
+            .torus(a, Vec3::Z, 0.013, 0.004, 10, 4, dye.trim(BRONZE));
+    }
+    p.wood.prism(
+        Vec3::new(-0.05, 0.076, 0.),
+        Vec3::new(0.373, 0.076, 0.),
+        0.007,
+        0.007,
+        7,
+        WOOD,
+        0.,
+    );
+    p.metal.prism(
+        Vec3::new(0.366, 0.076, 0.),
+        Vec3::new(0.423, 0.076, 0.),
+        0.018,
+        0.001,
+        4,
+        dye.metal(STEEL),
+        0.,
+    );
 }
 
 fn blade(p: &mut Parts, dagger: bool, dye: Finish) {
@@ -369,7 +480,9 @@ fn shuriken(p: &mut Parts, dye: Finish) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const KINDS: [Kind; 7] = [
+    const KINDS: [Kind; 9] = [
+        Kind::Scythe,
+        Kind::Crossbow,
         Kind::LongSword,
         Kind::Dagger,
         Kind::Shortbow,
@@ -426,6 +539,8 @@ mod tests {
     #[test]
     fn rogue_weapon_grasps_match_authored_handle_centers() {
         let expected = [
+            (-0.12, 0.035, 0.),
+            (-0.12, 0.035, 0.),
             (-0.309, 0.035, 0.0),
             (-0.164, 0.035, 0.0),
             (0.12, 0.035, 0.0),

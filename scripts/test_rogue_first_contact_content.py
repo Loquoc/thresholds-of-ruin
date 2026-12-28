@@ -17,7 +17,7 @@ def source(name):
 
 def expected_item(kind, name, discovery):
     identity = "rogue.wand_" + kind
-    return {"asset": "item.wand", "name": "wand of " + name, "identity": IDENTITIES[identity],
+    return {"asset": "item.focus.wand", "name": "wand of " + name, "identity": IDENTITIES[identity],
             "magical": True, "class": "wand", "stackable": False,
             "appearance_pool": "rogue.wands", "forms": expected_forms(name), "device": {"ability": identity,
             "capacity": 7, "initial_charges": {"minimum": 3, "maximum": 7}, "discovery": discovery}}

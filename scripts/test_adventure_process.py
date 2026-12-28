@@ -514,6 +514,15 @@ class AdventureProcesses(ProcessTestCase):
                 scouts += len(region["actors"])
                 path.write_text(toml_source(region), encoding="utf-8", newline="\n")
         self.assertEqual(scouts, 1)
+        # The fight must reach a corpse, so the scout keeps its authored
+        # 25% flee threshold rather than losing its nerve to a heavy blow.
+        manifest = package / "scenario.toml"
+        scavenger = 'flee_percent = 25 }, kind = "humanoid", subtypes = ["goblinoid"]'
+        source = manifest.read_text(encoding="utf-8")
+        self.assertEqual(source.count(scavenger), 1)
+        manifest.write_text(source.replace(
+            scavenger, scavenger.replace("flee_percent = 25", "flee_percent = 25, bravery = 100")),
+            encoding="utf-8", newline="\n")
         validated = subprocess.run([self.bin / ("tor-scenario" + self.suffix),
                                     "validate", package], capture_output=True,
                                    text=True, encoding="utf-8", timeout=20)

@@ -37,7 +37,57 @@ pub(crate) struct Draws {
     streams: Shared<BTreeMap<DrawOwner, u64>>,
 }
 
+/// Streams that advanced while a region was built, before any game held it:
+/// item condition and charges, a creature's guise. The record of the built
+/// region carries them, and the game that first attaches it takes them over,
+/// so a region built on demand draws on exactly as one built with the rest.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BuildDraws {
+    root: u64,
+    streams: Vec<(DrawOwner, u64)>,
+}
+
+impl BuildDraws {
+    pub(crate) fn owners(&self) -> impl Iterator<Item = DrawOwner> + '_ {
+        self.streams.iter().map(|(owner, _)| *owner)
+    }
+}
+
 impl Draws {
+    /// The advanced streams of the owners `owns` accepts, if any.
+    pub(crate) fn build_draws(&self, owns: impl Fn(DrawOwner) -> bool) -> Option<BuildDraws> {
+        let streams: Vec<_> = self.advanced().filter(|(owner, _)| owns(*owner)).collect();
+        (!streams.is_empty()).then_some(BuildDraws {
+            root: self.root,
+            streams,
+        })
+    }
+
+    /// Take over a built region's streams. Refuses, changing nothing, draws
+    /// from another root, a stream this game has already advanced, and a
+    /// stored form that is not canonical (unsorted, repeated or at its start).
+    pub(crate) fn adopt(&mut self, build: &BuildDraws) -> bool {
+        let canonical = build.streams.windows(2).all(|pair| pair[0].0 < pair[1].0)
+            && build
+                .streams
+                .iter()
+                .all(|(owner, state)| *state != start(build.root, *owner));
+        if build.root != self.root
+            || !canonical
+            || build
+                .streams
+                .iter()
+                .any(|(owner, _)| self.streams.contains_key(owner))
+        {
+            return false;
+        }
+        for (owner, state) in &build.streams {
+            self.streams.insert(*owner, *state);
+        }
+        true
+    }
+
     /// Owners whose streams moved since `base`.
     pub(crate) fn changed_owners(&self, base: &Self) -> Vec<DrawOwner> {
         if self.root != base.root {

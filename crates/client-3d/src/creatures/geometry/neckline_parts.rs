@@ -65,7 +65,7 @@ pub(super) fn bind(
                     angle,
                     Vec2::new(0.18, 0.49),
                     &|at| height(at) + offset,
-                    0.004,
+                    BODICE_BINDING_CLEARANCE,
                 )
             })
         })

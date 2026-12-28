@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [740, 620],
+  "actors": [
+    {"id": "collapse", "model": "Medusa", "seed": 42, "body": {"woman": true, "build": 1, "hair": 2}, "outfit": "native", "equipment": [], "position": [0.0, -0.5, 0], "yaw": 0},
+    {"id": "stagger", "model": "Medusa", "seed": 42, "body": {"woman": true, "build": 1, "hair": 2}, "outfit": "native", "equipment": [], "position": [4.0, -0.5, 0], "yaw": 0},
+    {"id": "dramatic", "model": "Medusa", "seed": 42, "body": {"woman": true, "build": 1, "hair": 2}, "outfit": "native", "equipment": [], "position": [8.0, -0.5, 0], "yaw": 0}
+  ],
+  "cameras": [
+    {"id": "collapse-close", "position": [0.8, 1.05, 1.85], "target": [0.0, 0.32, 0], "fov_degrees": 39},
+    {"id": "collapse-play", "position": [0.0, 3.8, 3.2], "target": [0.0, 0.32, 0], "fov_degrees": 39},
+    {"id": "stagger-close", "position": [4.8, 1.05, 1.85], "target": [4.0, 0.32, 0], "fov_degrees": 39},
+    {"id": "stagger-play", "position": [4.0, 3.8, 3.2], "target": [4.0, 0.32, 0], "fov_degrees": 39},
+    {"id": "dramatic-close", "position": [8.8, 1.05, 1.85], "target": [8.0, 0.32, 0], "fov_degrees": 39},
+    {"id": "dramatic-play", "position": [8.0, 3.8, 3.2], "target": [8.0, 0.32, 0], "fov_degrees": 39}
+  ],
+  "captures": [
+    {"tick": 18, "camera": "collapse-close", "name": "collapse-close-18"},
+    {"tick": 18, "camera": "stagger-close", "name": "stagger-close-18"},
+    {"tick": 18, "camera": "dramatic-close", "name": "dramatic-close-18"},
+    {"tick": 35, "camera": "collapse-close", "name": "collapse-close-35"},
+    {"tick": 35, "camera": "stagger-close", "name": "stagger-close-35"},
+    {"tick": 35, "camera": "dramatic-close", "name": "dramatic-close-35"},
+    {"tick": 82, "camera": "collapse-close", "name": "collapse-close-82"},
+    {"tick": 82, "camera": "collapse-play", "name": "collapse-play-82"},
+    {"tick": 82, "camera": "stagger-close", "name": "stagger-close-82"},
+    {"tick": 82, "camera": "stagger-play", "name": "stagger-play-82"},
+    {"tick": 82, "camera": "dramatic-close", "name": "dramatic-close-82"},
+    {"tick": 82, "camera": "dramatic-play", "name": "dramatic-play-82"},
+    {"tick": 185, "camera": "collapse-close", "name": "collapse-close-185"},
+    {"tick": 185, "camera": "collapse-play", "name": "collapse-play-185"},
+    {"tick": 185, "camera": "stagger-close", "name": "stagger-close-185"},
+    {"tick": 185, "camera": "stagger-play", "name": "stagger-play-185"},
+    {"tick": 185, "camera": "dramatic-close", "name": "dramatic-close-185"},
+    {"tick": 185, "camera": "dramatic-play", "name": "dramatic-play-185"}
+  ],
+  "events": [
+    {"tick": 20, "actor": "collapse", "operation": {"type": "death", "motion": "collapse"}},
+    {"tick": 20, "actor": "stagger", "operation": {"type": "death", "motion": "stagger"}},
+    {"tick": 20, "actor": "dramatic", "operation": {"type": "death", "motion": "dramatic"}}
+  ],
+  "floor_color": [0.14, 0.16, 0.21]
+}

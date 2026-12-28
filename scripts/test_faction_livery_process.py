@@ -9,9 +9,9 @@ from process_harness import ProcessTestCase, creature_package, non_graphical, se
 from status_condition_package import checkpoint, observation
 
 
-GUARD = "creature.humanoid.sentinel"
+GUARD = "creature.humanoid.human.sentinel"
 SHIELD = "item.armor.shield"
-SCOUT = "creature.humanoid.scout"
+SCOUT = "creature.humanoid.human.scout"
 PLATE = "item.armor.plate"
 CRIMSON = ".liv1-aa162c-201d23-1-efbf56-201d23-1"
 ROYAL = ".liv1-224aa7-faf8ee-2-d7e0e8-814427-2"

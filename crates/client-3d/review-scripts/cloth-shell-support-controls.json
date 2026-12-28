@@ -1,0 +1,158 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    1200,
+    820
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0.6,
+        1.25,
+        3.0
+      ],
+      "target": [
+        0.6,
+        0.55,
+        0
+      ],
+      "fov_degrees": 38
+    },
+    {
+      "id": "oblique",
+      "position": [
+        1.8,
+        1.25,
+        2.6
+      ],
+      "target": [
+        0.6,
+        0.55,
+        0
+      ],
+      "fov_degrees": 38
+    }
+  ],
+  "actors": [
+    {
+      "id": "wraith",
+      "model": "Wraith",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 2,
+        "bust": 4
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        0.0,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "leprechaun",
+      "model": "Leprechaun",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 2,
+        "bust": 4
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        1.2,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    }
+  ],
+  "events": [
+    {
+      "tick": 18,
+      "actor": "wraith",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0.25
+        ]
+      }
+    },
+    {
+      "tick": 18,
+      "actor": "leprechaun",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0.25
+        ]
+      }
+    },
+    {
+      "tick": 32,
+      "actor": "wraith",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0.22,
+          0,
+          0.1
+        ]
+      }
+    },
+    {
+      "tick": 32,
+      "actor": "leprechaun",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0.22,
+          0,
+          0.1
+        ]
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 4,
+      "camera": "front",
+      "name": "native-front"
+    },
+    {
+      "tick": 4,
+      "camera": "oblique",
+      "name": "native-oblique"
+    },
+    {
+      "tick": 26,
+      "camera": "front",
+      "name": "equipped-stride-front"
+    },
+    {
+      "tick": 26,
+      "camera": "oblique",
+      "name": "equipped-stride-oblique"
+    },
+    {
+      "tick": 38,
+      "camera": "front",
+      "name": "equipped-turn-front"
+    },
+    {
+      "tick": 38,
+      "camera": "oblique",
+      "name": "equipped-turn-oblique"
+    }
+  ]
+}

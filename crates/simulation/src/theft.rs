@@ -25,477 +25,6 @@ pub struct PreparationRegionBoundary {
 #[path = "theft_merge_tests.rs"]
 mod merge_tests;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::num::NonZeroU64;
-    use tor_world::{Location, Position};
-
-    fn eat(effects: Vec<crate::abilities::PlannedEffect>) -> crate::abilities::Plan {
-        crate::abilities::Plan::Eat {
-            actor: ActorId(1),
-            item: crate::ItemId(1),
-            preparation: 1,
-            effects,
-        }
-    }
-
-    #[test]
-    fn plans_carrying_region_effects_keep_their_owner_in_the_relocation_index() {
-        use crate::abilities::PlannedEffect as E;
-        let condition = crate::content_ids::ConditionId::new("detecting").unwrap();
-        for effect in [
-            E::TeleportRandom,
-            E::BalefulPolymorph { forms: vec![] },
-            E::CancelSpecials,
-            E::DetectMonsters {
-                id: condition,
-                turn_ticks: 1,
-            },
-            E::DetectFood,
-            E::MapTopology,
-            E::DetectMagic,
-            E::RoomLight,
-            E::DrainLife,
-        ] {
-            assert!(
-                plan_may_require_regions(&eat(vec![effect.clone()])),
-                "{effect:?}"
-            );
-        }
-        for effect in [
-            E::DrainLatestHitDie,
-            E::RestoreHitDie,
-            E::TeleportToRayOrigin,
-            E::GainStrength,
-            E::RaiseLevel,
-            E::ArrestDescent,
-            E::StepSelfOneCell,
-            E::ObservePublicPlan,
-        ] {
-            assert!(
-                !plan_may_require_regions(&eat(vec![effect.clone()])),
-                "{effect:?}"
-            );
-        }
-        assert!(!plan_may_require_regions(&eat(vec![])));
-    }
-
-    fn at(x: i32) -> Location {
-        Location {
-            region: RegionId(1),
-            position: Position { x, y: 1, z: 0 },
-        }
-    }
-    fn game() -> Game {
-        let mut game = Game::region_corridor(42, 2, crate::test_creatures::content());
-        game.spawn_authored_actor(1, at(1), NonZeroU64::new(100).unwrap())
-            .unwrap();
-        game.spawn_authored_actor(2, at(2), NonZeroU64::new(100).unwrap())
-            .unwrap();
-        game
-    }
-    fn gold(identity: &str, name: &str) -> crate::ItemSpec {
-        let mut item = crate::ItemSpec::ordinary(identity.parse().unwrap(), name.into());
-        item.class = crate::ItemClass::Coin;
-        item.currency = Some(CurrencyKind::Gold);
-        item.stackable = true;
-        item
-    }
-    fn selection(amount: u64) -> PlannedTheftSelection {
-        PlannedTheftSelection::Currency {
-            currency: CurrencyKind::Gold,
-            amount: QuantityRange::new(amount, amount).unwrap(),
-        }
-    }
-
-    #[test]
-    fn gold_caps_total_purse_across_specs_and_preserves_finite_stock() {
-        let mut game = game();
-        game.place_item_stack(
-            10,
-            at(2),
-            Some(ActorId(2)),
-            3,
-            gold("item.test.old-gold", "old gold"),
-        )
-        .unwrap();
-        game.place_item_stack(
-            11,
-            at(2),
-            Some(ActorId(2)),
-            5,
-            gold("item.test.new-gold", "new gold"),
-        )
-        .unwrap();
-        game.place_item_stack(
-            12,
-            at(1),
-            Some(ActorId(1)),
-            2,
-            gold("item.test.old-gold", "old gold"),
-        )
-        .unwrap();
-        let mut rng = 9;
-        let receipt = game
-            .transfer_theft(ActorId(1), ActorId(2), &selection(7), &mut rng)
-            .unwrap()
-            .unwrap();
-        assert_eq!(receipt.quantity(), 7);
-        assert_eq!(rng, 9);
-        assert_eq!(
-            game.items.values().map(|item| item.quantity).sum::<u64>(),
-            10
-        );
-        assert_eq!(game.items[&ItemId(12)].quantity, 5);
-        assert_eq!(game.items[&ItemId(11)].quantity, 1);
-        let receipt = game
-            .transfer_theft(ActorId(1), ActorId(2), &selection(u64::MAX), &mut rng)
-            .unwrap()
-            .unwrap();
-        assert_eq!(receipt.quantity(), 1);
-        assert!(game
-            .transfer_theft(ActorId(1), ActorId(2), &selection(1), &mut rng)
-            .unwrap()
-            .is_none());
-    }
-
-    #[test]
-    fn magical_selection_moves_one_unknown_unit_without_learning_identity() {
-        let mut game = game();
-        let mut spec = crate::ItemSpec::ordinary(
-            "item.test.hidden-charm".parse().unwrap(),
-            "hidden charm".into(),
-        );
-        spec.magical = true;
-        spec.concealed = true;
-        spec.appearance = "unmarked charm".into();
-        spec.stackable = true;
-        game.place_item_stack(10, at(2), Some(ActorId(2)), 3, spec)
-            .unwrap();
-        game.place_item_stack(
-            11,
-            at(2),
-            Some(ActorId(2)),
-            1,
-            crate::ItemSpec::ordinary(
-                "item.test.ordinary-armor".parse().unwrap(),
-                "ordinary armor".into(),
-            ),
-        )
-        .unwrap();
-        let knowledge = game.actors[&ActorId(1)].knowledge.clone();
-        let mut rng = 9;
-        assert_eq!(
-            game.transfer_theft(
-                ActorId(1),
-                ActorId(2),
-                &PlannedTheftSelection::MagicalUnit,
-                &mut rng
-            )
-            .unwrap()
-            .unwrap()
-            .quantity(),
-            1
-        );
-        assert_eq!(game.items[&ItemId(10)].quantity, 2);
-        assert_eq!(game.actors[&ActorId(1)].knowledge, knowledge);
-        assert_eq!(rng, 9, "one eligible entry requires no random draw");
-        let stolen = game
-            .items
-            .at(ItemLocation::Carried(ActorId(1)))
-            .next()
-            .unwrap();
-        assert!(game.items[&stolen].spec.magical);
-        assert!(game.items[&stolen].spec.concealed);
-    }
-
-    #[test]
-    fn self_transfer_and_stale_destination_cannot_create_a_receipt() {
-        let mut game = game();
-        game.place_item_stack(
-            10,
-            at(2),
-            Some(ActorId(2)),
-            3,
-            gold("item.test.gold", "gold"),
-        )
-        .unwrap();
-        game.place_item_stack(
-            11,
-            at(1),
-            Some(ActorId(1)),
-            3,
-            gold("item.test.gold", "gold"),
-        )
-        .unwrap();
-        let before = game.clone();
-        assert!(game
-            .transfer_theft(ActorId(2), ActorId(2), &selection(3), &mut 9)
-            .unwrap()
-            .is_none());
-        assert_eq!(game, before);
-        let plan = game
-            .prepare_owned_transfer(ItemId(10), ActorId(2), ActorId(1), 2)
-            .unwrap();
-        game.items
-            .edit(ItemId(11), |item| {
-                item.location = ItemLocation::Ground(at(1))
-            })
-            .unwrap();
-        let before = game.clone();
-        assert_eq!(
-            game.apply_owned_transfer(plan),
-            Err(GameError::ItemUnavailable)
-        );
-        assert_eq!(game, before);
-    }
-    #[test]
-    fn live_equipment_and_claims_exclude_units_without_identifying_inventory() {
-        let mut game = game();
-        let mut spec =
-            crate::ItemSpec::ordinary("item.test.charm".parse().unwrap(), "charm".into());
-        spec.magical = true;
-        spec.stackable = true;
-        game.place_item_stack(10, at(2), Some(ActorId(2)), 3, spec.clone())
-            .unwrap();
-        game.place_item_stack(11, at(2), Some(ActorId(2)), 1, spec)
-            .unwrap();
-        let hold = crate::supplies::ItemHold {
-            key: crate::supplies::ItemClaimKey {
-                lineage: crate::supplies::PreparationLineage {
-                    actor: ActorId(2),
-                    origin: crate::IntentionId(7),
-                },
-                cost_ordinal: 0,
-            },
-            quantity: 2,
-        };
-        game.items
-            .edit(ItemId(10), |item| item.holds.push(hold))
-            .unwrap();
-        game.actors
-            .get_mut(&ActorId(2))
-            .unwrap()
-            .equipment
-            .insert(crate::EquipmentSlotId(0), ItemId(11));
-        let mut rng = 9;
-        assert_eq!(
-            game.transfer_theft(
-                ActorId(1),
-                ActorId(2),
-                &PlannedTheftSelection::MagicalUnit,
-                &mut rng
-            )
-            .unwrap()
-            .unwrap()
-            .quantity(),
-            1
-        );
-        assert_eq!(game.items[&ItemId(10)].quantity, 2);
-        assert_eq!(game.items[&ItemId(10)].holds, vec![hold]);
-        assert_eq!(game.items[&ItemId(11)].quantity, 1);
-        assert!(game
-            .transfer_theft(
-                ActorId(1),
-                ActorId(2),
-                &PlannedTheftSelection::MagicalUnit,
-                &mut rng
-            )
-            .unwrap()
-            .is_none());
-        assert_eq!(rng, 9);
-    }
-
-    #[test]
-    fn exact_transfer_rechecks_equipment_and_fresh_identity_absence() {
-        for changed_equipment in [false, true] {
-            let mut game = game();
-            game.place_item_stack(
-                10,
-                at(2),
-                Some(ActorId(2)),
-                3,
-                gold("item.test.gold", "gold"),
-            )
-            .unwrap();
-            let plan = game
-                .prepare_owned_transfer(ItemId(10), ActorId(2), ActorId(1), 1)
-                .unwrap();
-            if changed_equipment {
-                game.actors
-                    .get_mut(&ActorId(2))
-                    .unwrap()
-                    .equipment
-                    .insert(crate::EquipmentSlotId(0), ItemId(10));
-            } else {
-                // Reusing the reserved fresh ID without advancing the allocator
-                // must still be detected by the exact destination witness.
-                let forged = game.items[&ItemId(10)].clone();
-                let fresh = game
-                    .next_item_at(ItemLocation::Carried(ActorId(1)))
-                    .unwrap();
-                game.items.insert(fresh, forged);
-            }
-            let before = game.clone();
-            assert_eq!(
-                game.apply_owned_transfer(plan),
-                Err(GameError::ItemUnavailable)
-            );
-            assert_eq!(game, before);
-        }
-    }
-
-    #[test]
-    fn no_legal_landing_keeps_transferred_loot_and_unique_amulet_identity() {
-        use crate::floor_activation::{PopulationPlan, PopulationProfile, PreparedScope};
-        let mut game = game();
-        game.configure_scenario_policy(Default::default(), Some(ActorId(1)))
-            .unwrap();
-        game.configure_population(PopulationPlan {
-            protagonist: ActorId(1),
-            carried_item_pools: Default::default(),
-            profiles: [(
-                "empty".into(),
-                PopulationProfile {
-                    naturally_resting: Vec::new(),
-                    version: 1,
-                    stages: vec![],
-                },
-            )]
-            .into(),
-        })
-        .unwrap();
-        game.register_activation_scope(PreparedScope {
-            scope: "floor/7".into(),
-            depth: 7,
-            profile: "empty".into(),
-            members: [RegionId(1)].into(),
-            cells: vec![at(1)],
-            protected: Default::default(),
-            rooms: vec![],
-        })
-        .unwrap();
-        let mut spec = crate::ItemSpec::ordinary(
-            "item.test.amulet-of-yendor".parse().unwrap(),
-            "Amulet of Yendor".into(),
-        );
-        spec.class = crate::ItemClass::Amulet;
-        spec.magical = true;
-        game.place_item_stack(10, at(2), Some(ActorId(2)), 1, spec.clone())
-            .unwrap();
-        let mut rng = 9;
-        let receipt = game
-            .transfer_theft(
-                ActorId(1),
-                ActorId(2),
-                &PlannedTheftSelection::MagicalUnit,
-                &mut rng,
-            )
-            .unwrap()
-            .unwrap();
-        let location = game.actors[&ActorId(1)].location;
-        let relocation = PlannedRelocation {
-            policy: RelocationPolicy::SameFloor,
-            scope: "floor/7".into(),
-        };
-        assert_eq!(
-            game.relocate_after_theft(ActorId(1), &relocation, &receipt, &mut rng)
-                .unwrap(),
-            None
-        );
-        assert_eq!(game.actors[&ActorId(1)].location, location);
-        assert_eq!(
-            game.items[&ItemId(10)].location,
-            ItemLocation::Carried(ActorId(1))
-        );
-        assert_eq!(&*game.items[&ItemId(10)].spec, &spec);
-        assert_eq!(rng, 9);
-        let before = game.clone();
-        assert!(game
-            .relocate_after_theft(ActorId(2), &relocation, &receipt, &mut rng)
-            .is_err());
-        assert_eq!(game, before);
-    }
-
-    #[test]
-    fn authored_theft_requires_one_checked_success_rider() {
-        use crate::rules::{validate_strike_shapes, RiderTrigger, StrikeDef, StrikeSource};
-        let rules = crate::test_creatures::ruleset();
-        let StrikeSource::NaturalMelee { additional_riders } = &rules
-            .document()
-            .abilities
-            .iter()
-            .find(|ability| ability.id.as_str() == "filch_gold")
-            .unwrap()
-            .strikes
-        else {
-            unreachable!()
-        };
-        let original = StrikeDef {
-            cancellable: false,
-            offset: 0,
-            unlock: None,
-            check: None,
-            on_success: vec![],
-            on_failure: vec![],
-            descriptors: vec![],
-            riders: additional_riders.clone(),
-        };
-        validate_strike_shapes(std::slice::from_ref(&original)).unwrap();
-        for corruption in 0..4 {
-            let mut strike = original.clone();
-            match corruption {
-                0 => strike.on_success = std::mem::take(&mut strike.riders[0].effects),
-                1 => strike.riders[0].check = None,
-                2 => strike.riders[0].trigger = RiderTrigger::Failure,
-                3 => {
-                    let effect = strike.riders[0].effects[0].clone();
-                    strike.riders[0].effects.push(effect);
-                }
-                _ => unreachable!(),
-            }
-            assert!(validate_strike_shapes(std::slice::from_ref(&strike)).is_err());
-            let encoded = serde_json::to_value(StrikeSource::Authored {
-                strikes: vec![strike],
-            })
-            .unwrap();
-            assert!(serde_json::from_value::<StrikeSource>(encoded).is_err());
-        }
-    }
-
-    #[test]
-    fn theft_operands_decode_only_explicit_current_shapes() {
-        let theft = PlannedTheft {
-            selection: PlannedTheftSelection::MagicalUnit,
-            depth: None,
-            quantity_scope: None,
-            relocation: None,
-        };
-        let value = serde_json::to_value(&theft).unwrap();
-        assert_eq!(
-            serde_json::from_value::<PlannedTheft>(value.clone()).unwrap(),
-            theft
-        );
-        for field in ["depth", "quantity_scope", "relocation"] {
-            let mut missing = value.clone();
-            missing.as_object_mut().unwrap().remove(field);
-            assert!(serde_json::from_value::<PlannedTheft>(missing).is_err());
-        }
-        let mut surplus = value;
-        surplus["selection"]["private_inventory"] = serde_json::json!([]);
-        assert!(serde_json::from_value::<PlannedTheft>(surplus).is_err());
-        let mut mismatch = theft;
-        mismatch.depth = Some(7);
-        mismatch.quantity_scope = Some("floor/7".into());
-        mismatch.relocation = Some(PlannedRelocation {
-            policy: RelocationPolicy::SameFloor,
-            scope: "floor/8".into(),
-        });
-        assert!(!mismatch.valid());
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TheftSelection {
@@ -1318,5 +847,476 @@ fn effect_may_require_regions(effect: &crate::abilities::PlannedEffect) -> bool 
         | E::SearchAdjacentGuises { .. }
         | E::ObservePublicPlan
         | E::ApplyQualifiedConditionToSource { .. } => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::num::NonZeroU64;
+    use tor_world::{Location, Position};
+
+    fn eat(effects: Vec<crate::abilities::PlannedEffect>) -> crate::abilities::Plan {
+        crate::abilities::Plan::Eat {
+            actor: ActorId(1),
+            item: crate::ItemId(1),
+            preparation: 1,
+            effects,
+        }
+    }
+
+    #[test]
+    fn plans_carrying_region_effects_keep_their_owner_in_the_relocation_index() {
+        use crate::abilities::PlannedEffect as E;
+        let condition = crate::content_ids::ConditionId::new("detecting").unwrap();
+        for effect in [
+            E::TeleportRandom,
+            E::BalefulPolymorph { forms: vec![] },
+            E::CancelSpecials,
+            E::DetectMonsters {
+                id: condition,
+                turn_ticks: 1,
+            },
+            E::DetectFood,
+            E::MapTopology,
+            E::DetectMagic,
+            E::RoomLight,
+            E::DrainLife,
+        ] {
+            assert!(
+                plan_may_require_regions(&eat(vec![effect.clone()])),
+                "{effect:?}"
+            );
+        }
+        for effect in [
+            E::DrainLatestHitDie,
+            E::RestoreHitDie,
+            E::TeleportToRayOrigin,
+            E::GainStrength,
+            E::RaiseLevel,
+            E::ArrestDescent,
+            E::StepSelfOneCell,
+            E::ObservePublicPlan,
+        ] {
+            assert!(
+                !plan_may_require_regions(&eat(vec![effect.clone()])),
+                "{effect:?}"
+            );
+        }
+        assert!(!plan_may_require_regions(&eat(vec![])));
+    }
+
+    fn at(x: i32) -> Location {
+        Location {
+            region: RegionId(1),
+            position: Position { x, y: 1, z: 0 },
+        }
+    }
+    fn game() -> Game {
+        let mut game = Game::region_corridor(42, 2, crate::test_creatures::content());
+        game.spawn_authored_actor(1, at(1), NonZeroU64::new(100).unwrap())
+            .unwrap();
+        game.spawn_authored_actor(2, at(2), NonZeroU64::new(100).unwrap())
+            .unwrap();
+        game
+    }
+    fn gold(identity: &str, name: &str) -> crate::ItemSpec {
+        let mut item = crate::ItemSpec::ordinary(identity.parse().unwrap(), name.into());
+        item.class = crate::ItemClass::Coin;
+        item.currency = Some(CurrencyKind::Gold);
+        item.stackable = true;
+        item
+    }
+    fn selection(amount: u64) -> PlannedTheftSelection {
+        PlannedTheftSelection::Currency {
+            currency: CurrencyKind::Gold,
+            amount: QuantityRange::new(amount, amount).unwrap(),
+        }
+    }
+
+    #[test]
+    fn gold_caps_total_purse_across_specs_and_preserves_finite_stock() {
+        let mut game = game();
+        game.place_item_stack(
+            10,
+            at(2),
+            Some(ActorId(2)),
+            3,
+            gold("item.test.old-gold", "old gold"),
+        )
+        .unwrap();
+        game.place_item_stack(
+            11,
+            at(2),
+            Some(ActorId(2)),
+            5,
+            gold("item.test.new-gold", "new gold"),
+        )
+        .unwrap();
+        game.place_item_stack(
+            12,
+            at(1),
+            Some(ActorId(1)),
+            2,
+            gold("item.test.old-gold", "old gold"),
+        )
+        .unwrap();
+        let mut rng = 9;
+        let receipt = game
+            .transfer_theft(ActorId(1), ActorId(2), &selection(7), &mut rng)
+            .unwrap()
+            .unwrap();
+        assert_eq!(receipt.quantity(), 7);
+        assert_eq!(rng, 9);
+        assert_eq!(
+            game.items.values().map(|item| item.quantity).sum::<u64>(),
+            10
+        );
+        assert_eq!(game.items[&ItemId(12)].quantity, 5);
+        assert_eq!(game.items[&ItemId(11)].quantity, 1);
+        let receipt = game
+            .transfer_theft(ActorId(1), ActorId(2), &selection(u64::MAX), &mut rng)
+            .unwrap()
+            .unwrap();
+        assert_eq!(receipt.quantity(), 1);
+        assert!(game
+            .transfer_theft(ActorId(1), ActorId(2), &selection(1), &mut rng)
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn magical_selection_moves_one_unknown_unit_without_learning_identity() {
+        let mut game = game();
+        let mut spec = crate::ItemSpec::ordinary(
+            "item.test.hidden-charm".parse().unwrap(),
+            "hidden charm".into(),
+        );
+        spec.magical = true;
+        spec.concealed = true;
+        spec.appearance = "unmarked charm".into();
+        spec.stackable = true;
+        game.place_item_stack(10, at(2), Some(ActorId(2)), 3, spec)
+            .unwrap();
+        game.place_item_stack(
+            11,
+            at(2),
+            Some(ActorId(2)),
+            1,
+            crate::ItemSpec::ordinary(
+                "item.test.ordinary-armor".parse().unwrap(),
+                "ordinary armor".into(),
+            ),
+        )
+        .unwrap();
+        let knowledge = game.actors[&ActorId(1)].knowledge.clone();
+        let mut rng = 9;
+        assert_eq!(
+            game.transfer_theft(
+                ActorId(1),
+                ActorId(2),
+                &PlannedTheftSelection::MagicalUnit,
+                &mut rng
+            )
+            .unwrap()
+            .unwrap()
+            .quantity(),
+            1
+        );
+        assert_eq!(game.items[&ItemId(10)].quantity, 2);
+        assert_eq!(game.actors[&ActorId(1)].knowledge, knowledge);
+        assert_eq!(rng, 9, "one eligible entry requires no random draw");
+        let stolen = game
+            .items
+            .at(ItemLocation::Carried(ActorId(1)))
+            .next()
+            .unwrap();
+        assert!(game.items[&stolen].spec.magical);
+        assert!(game.items[&stolen].spec.concealed);
+    }
+
+    #[test]
+    fn self_transfer_and_stale_destination_cannot_create_a_receipt() {
+        let mut game = game();
+        game.place_item_stack(
+            10,
+            at(2),
+            Some(ActorId(2)),
+            3,
+            gold("item.test.gold", "gold"),
+        )
+        .unwrap();
+        game.place_item_stack(
+            11,
+            at(1),
+            Some(ActorId(1)),
+            3,
+            gold("item.test.gold", "gold"),
+        )
+        .unwrap();
+        let before = game.clone();
+        assert!(game
+            .transfer_theft(ActorId(2), ActorId(2), &selection(3), &mut 9)
+            .unwrap()
+            .is_none());
+        assert_eq!(game, before);
+        let plan = game
+            .prepare_owned_transfer(ItemId(10), ActorId(2), ActorId(1), 2)
+            .unwrap();
+        game.items
+            .edit(ItemId(11), |item| {
+                item.location = ItemLocation::Ground(at(1))
+            })
+            .unwrap();
+        let before = game.clone();
+        assert_eq!(
+            game.apply_owned_transfer(plan),
+            Err(GameError::ItemUnavailable)
+        );
+        assert_eq!(game, before);
+    }
+    #[test]
+    fn live_equipment_and_claims_exclude_units_without_identifying_inventory() {
+        let mut game = game();
+        let mut spec =
+            crate::ItemSpec::ordinary("item.test.charm".parse().unwrap(), "charm".into());
+        spec.magical = true;
+        spec.stackable = true;
+        game.place_item_stack(10, at(2), Some(ActorId(2)), 3, spec.clone())
+            .unwrap();
+        game.place_item_stack(11, at(2), Some(ActorId(2)), 1, spec)
+            .unwrap();
+        let hold = crate::supplies::ItemHold {
+            key: crate::supplies::ItemClaimKey {
+                lineage: crate::supplies::PreparationLineage {
+                    actor: ActorId(2),
+                    origin: crate::IntentionId(7),
+                },
+                cost_ordinal: 0,
+            },
+            quantity: 2,
+        };
+        game.items
+            .edit(ItemId(10), |item| item.holds.push(hold))
+            .unwrap();
+        game.actors
+            .get_mut(&ActorId(2))
+            .unwrap()
+            .equipment
+            .insert(crate::EquipmentSlotId(0), ItemId(11));
+        let mut rng = 9;
+        assert_eq!(
+            game.transfer_theft(
+                ActorId(1),
+                ActorId(2),
+                &PlannedTheftSelection::MagicalUnit,
+                &mut rng
+            )
+            .unwrap()
+            .unwrap()
+            .quantity(),
+            1
+        );
+        assert_eq!(game.items[&ItemId(10)].quantity, 2);
+        assert_eq!(game.items[&ItemId(10)].holds, vec![hold]);
+        assert_eq!(game.items[&ItemId(11)].quantity, 1);
+        assert!(game
+            .transfer_theft(
+                ActorId(1),
+                ActorId(2),
+                &PlannedTheftSelection::MagicalUnit,
+                &mut rng
+            )
+            .unwrap()
+            .is_none());
+        assert_eq!(rng, 9);
+    }
+
+    #[test]
+    fn exact_transfer_rechecks_equipment_and_fresh_identity_absence() {
+        for changed_equipment in [false, true] {
+            let mut game = game();
+            game.place_item_stack(
+                10,
+                at(2),
+                Some(ActorId(2)),
+                3,
+                gold("item.test.gold", "gold"),
+            )
+            .unwrap();
+            let plan = game
+                .prepare_owned_transfer(ItemId(10), ActorId(2), ActorId(1), 1)
+                .unwrap();
+            if changed_equipment {
+                game.actors
+                    .get_mut(&ActorId(2))
+                    .unwrap()
+                    .equipment
+                    .insert(crate::EquipmentSlotId(0), ItemId(10));
+            } else {
+                // Reusing the reserved fresh ID without advancing the allocator
+                // must still be detected by the exact destination witness.
+                let forged = game.items[&ItemId(10)].clone();
+                let fresh = game
+                    .next_item_at(ItemLocation::Carried(ActorId(1)))
+                    .unwrap();
+                game.items.insert(fresh, forged);
+            }
+            let before = game.clone();
+            assert_eq!(
+                game.apply_owned_transfer(plan),
+                Err(GameError::ItemUnavailable)
+            );
+            assert_eq!(game, before);
+        }
+    }
+
+    #[test]
+    fn no_legal_landing_keeps_transferred_loot_and_unique_amulet_identity() {
+        use crate::floor_activation::{PopulationPlan, PopulationProfile, PreparedScope};
+        let mut game = game();
+        game.configure_scenario_policy(Default::default(), Some(ActorId(1)))
+            .unwrap();
+        game.configure_population(PopulationPlan {
+            protagonist: ActorId(1),
+            carried_item_pools: Default::default(),
+            profiles: [(
+                "empty".into(),
+                PopulationProfile {
+                    naturally_resting: Vec::new(),
+                    version: 1,
+                    stages: vec![],
+                },
+            )]
+            .into(),
+        })
+        .unwrap();
+        game.register_activation_scope(PreparedScope {
+            scope: "floor/7".into(),
+            depth: 7,
+            profile: "empty".into(),
+            members: [RegionId(1)].into(),
+            cells: vec![at(1)],
+            protected: Default::default(),
+            rooms: vec![],
+        })
+        .unwrap();
+        let mut spec = crate::ItemSpec::ordinary(
+            "item.test.amulet-of-yendor".parse().unwrap(),
+            "Amulet of Yendor".into(),
+        );
+        spec.class = crate::ItemClass::Amulet;
+        spec.magical = true;
+        game.place_item_stack(10, at(2), Some(ActorId(2)), 1, spec.clone())
+            .unwrap();
+        let mut rng = 9;
+        let receipt = game
+            .transfer_theft(
+                ActorId(1),
+                ActorId(2),
+                &PlannedTheftSelection::MagicalUnit,
+                &mut rng,
+            )
+            .unwrap()
+            .unwrap();
+        let location = game.actors[&ActorId(1)].location;
+        let relocation = PlannedRelocation {
+            policy: RelocationPolicy::SameFloor,
+            scope: "floor/7".into(),
+        };
+        assert_eq!(
+            game.relocate_after_theft(ActorId(1), &relocation, &receipt, &mut rng)
+                .unwrap(),
+            None
+        );
+        assert_eq!(game.actors[&ActorId(1)].location, location);
+        assert_eq!(
+            game.items[&ItemId(10)].location,
+            ItemLocation::Carried(ActorId(1))
+        );
+        assert_eq!(&*game.items[&ItemId(10)].spec, &spec);
+        assert_eq!(rng, 9);
+        let before = game.clone();
+        assert!(game
+            .relocate_after_theft(ActorId(2), &relocation, &receipt, &mut rng)
+            .is_err());
+        assert_eq!(game, before);
+    }
+
+    #[test]
+    fn authored_theft_requires_one_checked_success_rider() {
+        use crate::rules::{validate_strike_shapes, RiderTrigger, StrikeDef, StrikeSource};
+        let rules = crate::test_creatures::ruleset();
+        let StrikeSource::NaturalMelee { additional_riders } = &rules
+            .document()
+            .abilities
+            .iter()
+            .find(|ability| ability.id.as_str() == "filch_gold")
+            .unwrap()
+            .strikes
+        else {
+            unreachable!()
+        };
+        let original = StrikeDef {
+            cancellable: false,
+            offset: 0,
+            unlock: None,
+            check: None,
+            on_success: vec![],
+            on_failure: vec![],
+            descriptors: vec![],
+            riders: additional_riders.clone(),
+        };
+        validate_strike_shapes(std::slice::from_ref(&original)).unwrap();
+        for corruption in 0..4 {
+            let mut strike = original.clone();
+            match corruption {
+                0 => strike.on_success = std::mem::take(&mut strike.riders[0].effects),
+                1 => strike.riders[0].check = None,
+                2 => strike.riders[0].trigger = RiderTrigger::Failure,
+                3 => {
+                    let effect = strike.riders[0].effects[0].clone();
+                    strike.riders[0].effects.push(effect);
+                }
+                _ => unreachable!(),
+            }
+            assert!(validate_strike_shapes(std::slice::from_ref(&strike)).is_err());
+            let encoded = serde_json::to_value(StrikeSource::Authored {
+                strikes: vec![strike],
+            })
+            .unwrap();
+            assert!(serde_json::from_value::<StrikeSource>(encoded).is_err());
+        }
+    }
+
+    #[test]
+    fn theft_operands_decode_only_explicit_current_shapes() {
+        let theft = PlannedTheft {
+            selection: PlannedTheftSelection::MagicalUnit,
+            depth: None,
+            quantity_scope: None,
+            relocation: None,
+        };
+        let value = serde_json::to_value(&theft).unwrap();
+        assert_eq!(
+            serde_json::from_value::<PlannedTheft>(value.clone()).unwrap(),
+            theft
+        );
+        for field in ["depth", "quantity_scope", "relocation"] {
+            let mut missing = value.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(serde_json::from_value::<PlannedTheft>(missing).is_err());
+        }
+        let mut surplus = value;
+        surplus["selection"]["private_inventory"] = serde_json::json!([]);
+        assert!(serde_json::from_value::<PlannedTheft>(surplus).is_err());
+        let mut mismatch = theft;
+        mismatch.depth = Some(7);
+        mismatch.quantity_scope = Some("floor/7".into());
+        mismatch.relocation = Some(PlannedRelocation {
+            policy: RelocationPolicy::SameFloor,
+            scope: "floor/8".into(),
+        });
+        assert!(!mismatch.valid());
     }
 }

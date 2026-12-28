@@ -670,6 +670,7 @@ fn exploration_failed_fresh_tie_scan_preserves_exact_local_fallback_rng() {
         false,
         &view,
         Some(&mut search),
+        None,
     );
     assert_eq!(chosen, Some(Action::Move(expected[index].1)));
     assert_eq!(
@@ -705,6 +706,7 @@ fn exploration_retained_goal_requires_matching_disclosed_first_step_frame() {
             false,
             observation,
             Some(&mut search),
+            None,
         );
         (action, ai)
     };
@@ -1176,6 +1178,7 @@ fn exploration_zero_interior_score_cannot_stop_at_a_higher_endpoint_tier() {
         false,
         &view,
         Some(&mut search),
+        None,
     );
     assert_eq!(
         ai.exploration_destination,

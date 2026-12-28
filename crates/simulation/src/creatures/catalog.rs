@@ -166,6 +166,8 @@ type LiveryRoster = BTreeMap<String, Vec<(String, String)>>;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Content {
     liveries: Arc<LiveryRoster>,
+    /// The scenario's named AI profiles, for scripts to switch creatures to.
+    ai_profiles: Arc<BTreeMap<String, crate::ai::AiProfileOverride>>,
     presentation: Arc<crate::appearance_catalog::PresentationCatalog>,
     detection_appearances: Arc<BTreeMap<SpeciesId, crate::appearance_catalog::CreatureAppearance>>,
     pub(crate) rules: Arc<Ruleset>,
@@ -344,6 +346,22 @@ impl Content {
         })
     }
 
+    /// The scenario's named AI profiles. They come from the package, as the
+    /// rest of the content does, so saves don't repeat them.
+    pub fn with_ai_profiles(
+        content: &Arc<Self>,
+        profiles: BTreeMap<String, crate::ai::AiProfileOverride>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            ai_profiles: Arc::new(profiles),
+            ..(**content).clone()
+        })
+    }
+
+    pub fn ai_profile(&self, name: &str) -> Option<&crate::ai::AiProfileOverride> {
+        self.ai_profiles.get(name)
+    }
+
     /// The persisted seed and scenario reconstruct the same assignment on
     /// reload. Never publish the lookup key or consume a gameplay draw.
     pub fn faction_livery(&self, seed: u64, faction: &str) -> Option<(&str, &str)> {
@@ -369,16 +387,38 @@ impl Content {
         }
         let mut path = base.split('.');
         let source = match (path.next()?, path.next()?) {
-            ("creature", "humanoid" | "goblin" | "centaur" | "medusa" | "troll") => guard,
-            ("creature", "undead")
+            ("creature", "humanoid" | "giant" | "undead" | "fey") => guard,
+            ("creature", "monstrous-humanoid")
+                if matches!(path.next(), Some("equine" | "gorgon")) =>
+            {
+                guard
+            }
+            ("creature", "outsider")
+                if matches!(path.next(), Some("celestial" | "demon" | "devil" | "fire")) =>
+            {
+                guard
+            }
+            ("creature", "aberration") if path.next() == Some("arachnid") => guard,
+            ("creature", "rogue")
                 if matches!(
                     path.next(),
-                    Some("zombie" | "vampire" | "phantom" | "ghost" | "ghost-solid" | "wraith")
+                    Some(
+                        "centaur"
+                            | "medusa"
+                            | "troll"
+                            | "orc"
+                            | "hobgoblin"
+                            | "leprechaun"
+                            | "nymph"
+                            | "phantom"
+                            | "zombie"
+                            | "wraith"
+                            | "vampire"
+                    )
                 ) =>
             {
                 guard
             }
-            ("creature", "fey") if matches!(path.next(), Some("nymph" | "leprechaun")) => guard,
             (
                 "item",
                 "armor" | "weapon" | "wand" | "tool" | "ring" | "amulet" | "spellbook" | "pouch",
@@ -482,6 +522,7 @@ impl Content {
             rules,
             catalog: Arc::new(catalog),
             liveries: Arc::new(BTreeMap::new()),
+            ai_profiles: Arc::new(BTreeMap::new()),
             presentation: crate::appearance_catalog::PresentationCatalog::new(vec![], vec![])?,
             trap_ammunition: Arc::new(BTreeMap::new()),
             body_packages: Arc::new(BTreeMap::new()),

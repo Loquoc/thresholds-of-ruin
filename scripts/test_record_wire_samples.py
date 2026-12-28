@@ -1414,9 +1414,9 @@ class HallucinationRecordingContracts(unittest.TestCase):
                      "remaining_ticks": "80800"}
         view = {"self_target": "a_self", "tick": "100",
             "combat": {"own_stats": {"conditions": [condition]}},
-            "visible_actors": [{"id": "a_peer", "name": "emu", "asset": "creature.bird.emu", "description": "",
+            "visible_actors": [{"id": "a_peer", "name": "emu", "asset": "creature.rogue.emu", "description": "",
                                 "appearance_seed": "p_" + "00" * 32}],
-            "ground_items": [{"presentation": {"name": "gold wand", "asset": "item.wand.gold",
+            "ground_items": [{"presentation": {"name": "gold wand", "asset": "item.focus.wand.gold",
                 "kind": {"kind": "item", "class": "wand"}}, "item": {
                     "class": "coin", "quantity": "7", "known_currency": "gold", "name": "object", "appearance": "object", "description": "",
                     "identity": "item.unknown", "knowledge": {"buc": "item.buc.unknown",
@@ -1429,8 +1429,8 @@ class HallucinationRecordingContracts(unittest.TestCase):
         extended = source["extended"]["snapshot"]["state"]["observation"]
         extended["tick"] = "1200"
         extended["combat"]["own_stats"]["conditions"][0]["remaining_ticks"] = "160500"
-        extended["visible_actors"][0].update(name="bat", asset="creature.bat")
-        extended["ground_items"][0]["presentation"] = {"name": "cedar staff", "asset": "item.wand.staff.cedar",
+        extended["visible_actors"][0].update(name="bat", asset="creature.rogue.bat")
+        extended["ground_items"][0]["presentation"] = {"name": "cedar staff", "asset": "item.focus.staff.cedar",
             "kind": {"kind": "item", "class": "wand"}}
         cured = source["cured"]["snapshot"]["state"]["observation"]
         cured["tick"] = "1300"
@@ -1560,17 +1560,17 @@ class HallucinationRecordingContracts(unittest.TestCase):
             return samples[stage]["snapshot"]["state"]["observation"]
         mutations = {
             "wrong_visual_name": lambda s: view(s, "visual")["visible_actors"][0].update(name="actual peer"),
-            "true_sibling_leak": lambda s: view(s, "visual")["ground_items"][0]["item"].update(asset="item.coin"),
+            "true_sibling_leak": lambda s: view(s, "visual")["ground_items"][0]["item"].update(asset="item.currency.coin"),
             "fake_mechanical_class": lambda s: view(s, "visual")["ground_items"][0]["item"].update(**{"class": "weapon"}),
             "wrong_sample": lambda s: view(s, "visual")["ground_items"][0]["presentation"].update(name="torch"),
             "wrong_extended_peer": lambda s: view(s, "extended")["visible_actors"][0].update(name="emu"),
             "wrong_extended_object": lambda s: view(s, "extended")["ground_items"][0]["presentation"].update(name="arrow"),
-            "extended_true_sibling_leak": lambda s: view(s, "extended")["ground_items"][0]["item"].update(asset="item.coin"),
+            "extended_true_sibling_leak": lambda s: view(s, "extended")["ground_items"][0]["item"].update(asset="item.currency.coin"),
             "too_small_extension": lambda s: view(s, "extended")["combat"]["own_stats"]["conditions"][0].update(remaining_ticks="160400"),
             "too_large_extension": lambda s: view(s, "extended")["combat"]["own_stats"]["conditions"][0].update(remaining_ticks="169000"),
             "fractional_turn_extension": lambda s: view(s, "extended")["combat"]["own_stats"]["conditions"][0].update(remaining_ticks="160501"),
             "extension_tick_ignored": lambda s: view(s, "extended").update(tick="1201"),
-            "stale_cured_peer": lambda s: view(s, "cured")["visible_actors"][0].update(name="bat", asset="creature.bat"),
+            "stale_cured_peer": lambda s: view(s, "cured")["visible_actors"][0].update(name="bat", asset="creature.rogue.bat"),
             "zero_extension": lambda s: view(s, "extended")["combat"]["own_stats"]["conditions"][0].update(remaining_ticks="0"),
             "missing_extension": lambda s: view(s, "extended")["combat"]["own_stats"].update(conditions=[]),
             "uncured_marker": lambda s: view(s, "cured")["combat"]["own_stats"].update(conditions=copy.deepcopy(view(s, "visual")["combat"]["own_stats"]["conditions"])),

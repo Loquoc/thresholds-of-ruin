@@ -42,6 +42,7 @@ fn guise(observation: &mut s::Observation) {
 fn contact(observation: &mut s::Observation, disclosure: ActorDisclosure) {
     observation.visible_actors.clear();
     observation.visible_actors.push(s::ActorView {
+        airborne: false,
         presentation: None,
         disclosure,
         id: SUBJECT,
@@ -1328,7 +1329,7 @@ fn hallucination_adapter_flattens_cosmetics_without_changing_real_targets_or_cap
     contact(&mut view, ActorDisclosure::Creature);
     view.visible_actors[0].presentation = Some(CreaturePresentation {
         name: Arc::from("cosmetic bat"),
-        asset: Some(Arc::from("creature.bat")),
+        asset: Some(Arc::from("creature.animal.bat.common")),
         seed: 0,
     });
     guise(&mut view);
@@ -1387,7 +1388,7 @@ fn hallucination_adapter_flattens_cosmetics_without_changing_real_targets_or_cap
         .find(|actor| actor["id"] == json!(scope.actor(SUBJECT)))
         .unwrap();
     assert_eq!(actor["name"], "cosmetic bat");
-    assert_eq!(actor["asset"], "creature.bat");
+    assert_eq!(actor["asset"], "creature.animal.bat.common");
     assert_eq!(
         actor["appearance_seed"],
         json!(p::AppearanceSeed::from_digest([0; 32]))
@@ -1555,6 +1556,7 @@ fn disclosed_worn_equipment_reaches_actor_and_self_records_in_canonical_form() {
         class: s::ItemClass::Armor,
         appearance: "ring mail".into(),
         asset: Some("item.armor.mail.ring".into()),
+        ranged: false,
     };
     let offhand = s::WornView {
         slot: s::EquipmentSlot::new("weapon").unwrap(),
@@ -1562,9 +1564,18 @@ fn disclosed_worn_equipment_reaches_actor_and_self_records_in_canonical_form() {
         class: s::ItemClass::Weapon,
         appearance: "dagger".into(),
         asset: None,
+        ranged: false,
+    };
+    let bow = s::WornView {
+        slot: s::EquipmentSlot::new("weapon").unwrap(),
+        occurrence: 0,
+        class: s::ItemClass::Weapon,
+        appearance: "curved stave".into(),
+        asset: None,
+        ranged: true,
     };
     contact(&mut view, ActorDisclosure::Creature);
-    view.visible_actors[0].worn = vec![mail.clone(), offhand];
+    view.visible_actors[0].worn = vec![mail.clone(), bow, offhand];
     view.worn = vec![mail];
     let wire = projected(view, scene, &scope);
     let subject = &wire["visible_actors"][0];
@@ -1573,9 +1584,10 @@ fn disclosed_worn_equipment_reaches_actor_and_self_records_in_canonical_form() {
         json!([
             {"slot": "body_armor", "class": "armor", "appearance": "ring mail",
              "asset": "item.armor.mail.ring"},
+            {"slot": "weapon", "class": "weapon", "appearance": "curved stave", "ranged": true},
             {"slot": "weapon", "occurrence": 1, "class": "weapon", "appearance": "dagger"}
         ]),
-        "zero occurrences and absent assets are omitted"
+        "zero occurrences, absent assets and weapons that do not shoot omit those fields"
     );
     assert_eq!(
         wire["self_appearance"]["worn"],
@@ -1739,6 +1751,20 @@ fn remembered_floor_freezes_private_qualifiers_per_item_without_targets() {
         assert_eq!(
             serde_json::from_value::<p::RememberedMapCell>(encoded).unwrap(),
             wire
+        );
+    }
+}
+
+#[test]
+fn dungeon_flight_is_visible_only_for_identified_bodies() {
+    for disclosure in [ActorDisclosure::Creature, ActorDisclosure::AnonymousContact] {
+        let (mut view, scene, scope) = fixture();
+        contact(&mut view, disclosure);
+        view.visible_actors[0].airborne = true;
+        let value = projected(view, scene, &scope);
+        assert_eq!(
+            value["visible_actors"][0].get("airborne").is_some(),
+            disclosure == ActorDisclosure::Creature
         );
     }
 }

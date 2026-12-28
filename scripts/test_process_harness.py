@@ -2429,7 +2429,7 @@ class SpectatorStateComparison(unittest.TestCase):
         # not a category sentinel, and known zero/false must become null.
         public = {"id": "10", "name": "silver ring", "class": "ring",
                   "identified": True, "quantity": "2", "known_currency": None,
-                  "known_supply": None, "description": "a ring", "appearance": "item.ring.silver"}
+                  "known_supply": None, "description": "a ring", "appearance": "item.jewelry.ring.silver"}
         owner_item = {**public, "identity": "item.ring.protection", "knowledge": {
             "buc": "item.buc.uncursed",
             "enchantments": {"hit": 0, "damage": -2, "armor": 0, "potency": 3},
@@ -2461,7 +2461,7 @@ class SpectatorStateComparison(unittest.TestCase):
             for field, value in (("identity", "item.ring.protection"), ("identity", "item.ring.unknown"),
                                  ("name", "different"), ("class", "potion"), ("identified", False),
                                  ("quantity", "3"), ("known_currency", "gold"), ("known_supply", "food"),
-                                 ("description", "changed"), ("appearance", "item.ring.gold"), ("unexpected", True)):
+                                 ("description", "changed"), ("appearance", "item.jewelry.ring.gold"), ("unexpected", True)):
                 with self.subTest(location=location, field=field, value=value):
                     owner, spectator = self.states()
                     item = spectator["observation"][location][0]

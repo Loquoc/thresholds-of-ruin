@@ -54,5 +54,6 @@ mod public_plan_observation;
 mod rogue_chill;
 mod rogue_roster;
 mod scripting;
+mod sunken_wilds;
 
 mod survival_diagnostics;

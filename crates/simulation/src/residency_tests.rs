@@ -435,3 +435,133 @@ fn an_actor_with_a_resident_footprint_moving_within_its_region_needs_no_region()
     assert!(game.residency_holds(&RegionTransition::default()));
     assert!(!game.residency_may_grow());
 }
+
+/// A trap roots its destination regions from every region a pin needs, so a
+/// view that newly reaches a loaded-only region holding an unopened trapdoor
+/// needs that trapdoor's floor even though the region itself was resident.
+#[test]
+fn a_view_reaching_a_loaded_only_trapdoor_region_may_grow_residency() {
+    // The corridor fixture's floors stand on nothing; a trapdoor needs stone.
+    let up = |region: u64, x: i32| Location {
+        position: Position {
+            z: 1,
+            ..at(region, x).position
+        },
+        ..at(region, x)
+    };
+    let mut world = tor_world::World::new(vec![], vec![]).unwrap();
+    for id in 1..=14 {
+        world
+            .add_region(tor_world::Region {
+                id: RegionId(id),
+                name: format!("Corridor {id}"),
+                bounds: tor_world::Extent::new(12, 3, 2).unwrap(),
+            })
+            .unwrap();
+        for x in 0..12 {
+            for y in 0..3 {
+                let floor = Location {
+                    region: RegionId(id),
+                    position: Position { x, y, z: 0 },
+                };
+                world.set_wall(floor, true).unwrap();
+            }
+        }
+    }
+    for id in 1..14 {
+        let edge = |region, x| Location {
+            region: RegionId(region),
+            position: Position { x, y: 0, z: 1 },
+        };
+        for (from, direction, to) in [
+            (edge(id, 11), tor_world::Direction::East, edge(id + 1, 0)),
+            (edge(id + 1, 0), tor_world::Direction::West, edge(id, 11)),
+        ] {
+            world
+                .connect_area(
+                    tor_world::Passage {
+                        from,
+                        direction,
+                        to,
+                    },
+                    0,
+                    3,
+                    1,
+                )
+                .unwrap();
+        }
+    }
+    let mut game = Game::new(world, 42, crate::test_creatures::content());
+    let actor = game
+        .spawn_actor(up(7, 5), NonZeroU64::new(100).unwrap())
+        .unwrap();
+    crate::test_creatures::configure(
+        &mut game,
+        actor,
+        "neutral",
+        crate::test_creatures::species(),
+    );
+    // An observing point, as a player has, roots its view's regions.
+    game.add_reference_point(crate::ReferencePoint {
+        target: crate::ReferenceTarget::Actor(actor),
+        active_radius: None,
+        load_radius: None,
+        observes: true,
+    })
+    .unwrap();
+    let landing = up(13, 4).position;
+    game.register_named_anchors(
+        RegionId(13),
+        std::collections::BTreeMap::from([("landing".into(), landing)]),
+    )
+    .unwrap();
+    game.place_trap(
+        up(10, 6),
+        tor_world::Trap {
+            id: 1,
+            dc: 99,
+            avoidance_dc: None,
+            kind: tor_world::TrapKind::TrapDoor {
+                destination: tor_world::NamedAnchor {
+                    region: RegionId(13),
+                    name: "landing".into(),
+                },
+                open: false,
+            },
+        },
+    )
+    .unwrap();
+    // From x 5 the observer reaches region 7 and sees regions 5 to 9. Region 9
+    // stays active and region 10 loaded, as a growing transaction keeps them.
+    let (reach, view) = game.streaming_actor_regions(actor);
+    assert_eq!(reach, [RegionId(7)].into());
+    assert_eq!(view, (5..=9).map(RegionId).collect::<Vec<_>>());
+    let keep = RegionTransition {
+        active: (6..=9).map(RegionId).collect(),
+        loaded: (5..=10).map(RegionId).collect(),
+    };
+    let (settled, _, _) = game
+        .transition_regions_keeping_deferred(
+            &RegionTransition::default(),
+            &keep,
+            &mut crate::MemoryRecords::default(),
+        )
+        .unwrap();
+    assert_eq!(settled, keep, "region 13 stays unloaded");
+    assert_eq!(game.current_regions(), keep);
+    assert!(game.residency_holds(&RegionTransition::default()));
+    game.mark_residency_settled();
+    assert!(!game.residency_may_grow());
+
+    // At x 9 everything it now needs active already is, and its view adds
+    // region 10, loaded but until now unpinned, whose trapdoor needs region 13.
+    game.teleport(actor, up(7, 9)).unwrap();
+    let (reach, view) = game.streaming_actor_regions(actor);
+    assert_eq!(reach, [RegionId(7), RegionId(8)].into());
+    assert_eq!(view, (5..=10).map(RegionId).collect::<Vec<_>>());
+    assert!(
+        !game.residency_holds(&RegionTransition::default()),
+        "the trapdoor in region 10 needs region 13"
+    );
+    assert!(game.residency_may_grow());
+}

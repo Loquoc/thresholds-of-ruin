@@ -68,7 +68,6 @@ impl FootprintIndex {
         // change, and the region index is already right.
         if let Some(old) = self.entries.get_mut(&observer) {
             if old.regions == footprint.regions {
-                // `seen` is not indexed, so it needs no index change.
                 *old = footprint;
                 return;
             }
@@ -152,14 +151,12 @@ struct Generation {
 struct Footprint {
     stamp: MutationStamp,
     selected: bool,
-    /// Regions the observer can see, sense or hear: what its projection reads.
+    /// Regions the observer can see or sense by local awareness, and its own
+    /// cell's region: what its projection, eye scene and physical contact
+    /// read.
     regions: Arc<BTreeSet<RegionId>>,
-    /// The subset it can see or sense by local awareness, without hearing:
-    /// what its eye scene and physical contact read.
-    seen: Arc<BTreeSet<RegionId>>,
-    /// The cells it hears, which an attack sound alert tests one by one.
-    /// Every one lies in `regions`.
-    heard: Arc<BTreeSet<tor_world::Location>>,
+    /// Its own cell's region: a sound reaches it only there.
+    home: RegionId,
 }
 
 impl Footprint {
@@ -169,14 +166,45 @@ impl Footprint {
         self.stamp == stamp && self.selected == selected
     }
 
-    /// See [`FootprintView::unseen`].
-    fn unseen(&self, regions: &BTreeSet<RegionId>) -> bool {
-        disjoint(&self.seen, regions)
+    /// See [`FootprintView::unreached`].
+    fn unreached(&self, reach: Reach<'_>) -> bool {
+        !reach.heard.contains(&self.home) && disjoint(&self.regions, reach.seen)
+    }
+}
+
+/// Where a change reaches observers: one whose footprint includes a region
+/// of `seen`, or that stands in a region of `heard`. A sound's cells are
+/// heard only by who stands in them; a change anyone might perceive is seen.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Reach<'a> {
+    seen: &'a BTreeSet<RegionId>,
+    heard: &'a BTreeSet<RegionId>,
+}
+
+static NOWHERE: BTreeSet<RegionId> = BTreeSet::new();
+
+impl<'a> Reach<'a> {
+    /// A sound heard in `heard` whose makers need not be seen.
+    pub(crate) fn heard(heard: &'a BTreeSet<RegionId>) -> Self {
+        Self {
+            seen: &NOWHERE,
+            heard,
+        }
     }
 
-    /// See [`AscendingFootprints::unreached`].
-    fn unreached(&self, bodies: &BTreeSet<RegionId>, sounds: &[tor_world::Location]) -> bool {
-        disjoint(&self.seen, bodies) && sounds.iter().all(|at| !self.heard.contains(at))
+    /// A sound heard in `heard`, made by bodies seen in `seen`.
+    pub(crate) fn sound(heard: &'a BTreeSet<RegionId>, seen: &'a BTreeSet<RegionId>) -> Self {
+        Self { seen, heard }
+    }
+}
+
+impl<'a> From<&'a BTreeSet<RegionId>> for Reach<'a> {
+    /// A change perceived in `regions`.
+    fn from(regions: &'a BTreeSet<RegionId>) -> Self {
+        Self {
+            seen: regions,
+            heard: &NOWHERE,
+        }
     }
 }
 
@@ -234,16 +262,17 @@ pub(crate) struct FootprintView<'a> {
 
 impl FootprintView<'_> {
     /// The members of `candidates` that [`FootprintView::excludes`] excludes
-    /// from `regions`, found together: one pass over the entries and actor
+    /// from `reach`, found together: one pass over the entries and actor
     /// stamps in identity order, and the region index instead of each
     /// footprint's regions. Only an observer that was not hallucinating has an
     /// entry, and every actor edit renews its stamp, so a matching stamp
     /// proves it still is not. Debug builds compare it with `excludes`.
-    pub(crate) fn excluded(
+    pub(crate) fn excluded<'r>(
         &self,
         candidates: impl IntoIterator<Item = ActorId>,
-        regions: &BTreeSet<RegionId>,
+        reach: impl Into<Reach<'r>>,
     ) -> Excluded {
+        let reach = reach.into();
         let mut candidates: Vec<ActorId> = candidates.into_iter().collect();
         if !candidates.is_sorted() {
             candidates.sort_unstable();
@@ -251,7 +280,7 @@ impl FootprintView<'_> {
         candidates.dedup();
         let mut excluded = Vec::with_capacity(candidates.len());
         if self.current {
-            let touching = self.index.touching(regions);
+            let touching = self.index.touching(reach.seen);
             let mut touching = touching.iter().copied().peekable();
             let mut entries = OrderedProbe::new(&self.index.entries);
             let stamps = self.game.actors.mutation_stamp_table();
@@ -266,6 +295,7 @@ impl FootprintView<'_> {
                 };
                 if stamps.get(&observer) == Some(&entry.stamp)
                     && entry.selected == (selected == Some(observer))
+                    && !reach.heard.contains(&entry.home)
                 {
                     excluded.push(observer);
                 }
@@ -276,7 +306,7 @@ impl FootprintView<'_> {
             let expected: Vec<ActorId> = candidates
                 .iter()
                 .copied()
-                .filter(|observer| self.excludes(*observer, regions))
+                .filter(|observer| self.excludes(*observer, reach))
                 .collect();
             assert_eq!(
                 excluded, expected,
@@ -286,54 +316,23 @@ impl FootprintView<'_> {
         Excluded(excluded)
     }
 
-    /// Whether `observer`'s whole recorded footprint, hearing included,
-    /// misses `regions`: the region-level proof the narrower ones below
-    /// refine, kept for tests that contrast them.
-    #[cfg(test)]
-    pub(crate) fn unaffected(
-        &self,
-        observer: ActorId,
-        stamp: MutationStamp,
-        regions: &BTreeSet<RegionId>,
-    ) -> bool {
-        self.current
-            && self.index.entries.get(&observer).is_some_and(|entry| {
-                entry.stamp == stamp
-                    && entry.selected == (self.game.combat.selected == Some(observer))
-                    && entry.regions.is_disjoint(regions)
-            })
-    }
-
     /// Whether `observer`'s recorded footprint, noted when its record bore
-    /// `stamp`, proves that nothing in `regions` can reach its eye scene or
-    /// physical contact. Hearing is left out, so it serves only checks that
-    /// never read what the observer hears. Reads no actor: the caller
+    /// `stamp`, proves that `reach` misses it: nothing seen there can reach
+    /// its eye scene or physical contact, and nothing heard there reaches
+    /// its cell. Reads no actor: the caller
     /// establishes that the record still bears `stamp`. False whenever that
     /// is unproven: without a current entry, for a hallucinating observer,
     /// whose projection follows its clock and so has no entry, and across
     /// planes, whose perception reaches actors outside footprints.
-    pub(crate) fn unseen(
+    pub(crate) fn unreached<'r>(
         &self,
         observer: ActorId,
         stamp: MutationStamp,
-        regions: &BTreeSet<RegionId>,
+        reach: impl Into<Reach<'r>>,
     ) -> bool {
+        let reach = reach.into();
         self.noted(observer, stamp, self.index.entries.get(&observer))
-            .is_some_and(|entry| entry.unseen(regions))
-    }
-
-    /// The canonical per-observer check behind
-    /// [`AscendingFootprints::unreached`].
-    #[cfg(any(test, debug_assertions))]
-    pub(crate) fn unreached(
-        &self,
-        observer: ActorId,
-        stamp: MutationStamp,
-        bodies: &BTreeSet<RegionId>,
-        sounds: &[tor_world::Location],
-    ) -> bool {
-        self.noted(observer, stamp, self.index.entries.get(&observer))
-            .is_some_and(|entry| entry.unreached(bodies, sounds))
+            .is_some_and(|entry| entry.unreached(reach))
     }
 
     /// `entry`, if it is `observer`'s current footprint noted at `stamp`.
@@ -358,12 +357,20 @@ impl FootprintView<'_> {
 
     /// The canonical per-observer check behind [`FootprintView::excluded`].
     #[cfg(any(test, debug_assertions))]
-    pub(crate) fn excludes(&self, observer: ActorId, regions: &BTreeSet<RegionId>) -> bool {
+    pub(crate) fn excludes<'r>(&self, observer: ActorId, reach: impl Into<Reach<'r>>) -> bool {
+        let reach = reach.into();
         self.current
             && self.index.entries.get(&observer).is_some_and(|entry| {
                 Some(entry.stamp) == self.game.actors.mutation_stamp(&observer)
                     && entry.selected == (self.game.combat.selected == Some(observer))
-                    && entry.regions.is_disjoint(regions)
+                    && entry.regions.is_disjoint(reach.seen)
+                    && self
+                        .game
+                        .actors
+                        .get(&observer)
+                        .map(|actor| actor.location.region)
+                        == Some(entry.home)
+                    && !reach.heard.contains(&entry.home)
             })
             && self.game.actors.get(&observer).is_some_and(|actor| {
                 crate::hallucination_clock::hallucination_instance(actor).is_none()
@@ -379,34 +386,18 @@ pub(crate) struct AscendingFootprints<'v, 'g> {
 }
 
 impl AscendingFootprints<'_, '_> {
-    /// [`FootprintView::unseen`]; `observer` must not precede the last one
-    /// asked about.
-    pub(crate) fn unseen(
+    /// [`FootprintView::unreached`]; `observer` must not precede the last
+    /// one asked about.
+    pub(crate) fn unreached<'r>(
         &mut self,
         observer: ActorId,
         stamp: MutationStamp,
-        regions: &BTreeSet<RegionId>,
+        reach: impl Into<Reach<'r>>,
     ) -> bool {
+        let reach = reach.into();
         self.view
             .noted(observer, stamp, self.entries.get(observer))
-            .is_some_and(|entry| entry.unseen(regions))
-    }
-
-    /// Whether `observer`'s recorded footprint, noted when its record bore
-    /// `stamp`, proves that it can see no body standing in `bodies` and hear
-    /// none of `sounds`: an attack's source body regions and the cells its
-    /// sound comes from. Reads no actor, like [`FootprintView::unseen`].
-    /// `observer` must not precede the last one asked about.
-    pub(crate) fn unreached(
-        &mut self,
-        observer: ActorId,
-        stamp: MutationStamp,
-        bodies: &BTreeSet<RegionId>,
-        sounds: &[tor_world::Location],
-    ) -> bool {
-        self.view
-            .noted(observer, stamp, self.entries.get(observer))
-            .is_some_and(|entry| entry.unreached(bodies, sounds))
+            .is_some_and(|entry| entry.unreached(reach))
     }
 }
 
@@ -451,37 +442,26 @@ impl Game {
                 continue;
             }
             let scene = self.scene_snapshot_shared(observer)?;
-            let regions = scene
-                .footprint_regions(self)
-                .map(|regions| (regions, scene.seen_regions(self), scene.heard_cells(self)));
-            noted.push((observer, stamp, regions));
+            let home = self.actors[&observer].location.region;
+            noted.push((observer, stamp, Some((scene.seen_regions(self), home))));
         }
         let mut index = self.lifecycle.footprints.lock();
         if index.generation.as_ref() != Some(&generation) {
             index.clear();
             index.generation = Some(generation);
         }
-        for (observer, stamp, regions) in noted {
-            let Some((regions, seen, heard)) = regions else {
+        for (observer, stamp, footprint) in noted {
+            let Some((regions, home)) = footprint else {
                 index.remove(observer);
                 continue;
             };
-            debug_assert!(
-                seen.is_subset(&regions),
-                "seen regions are footprint regions"
-            );
-            debug_assert!(
-                heard.iter().all(|at| regions.contains(&at.region)),
-                "heard cells are in footprint regions"
-            );
             index.insert(
                 observer,
                 Footprint {
                     stamp,
                     selected: self.combat.selected == Some(observer),
                     regions,
-                    seen,
-                    heard,
+                    home,
                 },
             );
         }

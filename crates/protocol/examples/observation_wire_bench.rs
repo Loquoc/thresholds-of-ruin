@@ -69,6 +69,7 @@ fn views(count: usize, case: &str) -> (StateView, StateView) {
             },
         });
         o.visible_actors.push(ActorView {
+            airborne: false,
             gender: None,
             appearance_seed: None,
             worn: Vec::new(),

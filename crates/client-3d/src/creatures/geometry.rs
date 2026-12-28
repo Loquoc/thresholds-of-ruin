@@ -1,11 +1,13 @@
 mod arm_drape;
+mod dungeon_parts;
 use super::anatomy::{
     storybook_part, BootLast, BootShape, Bust, HumanoidBody, LimbShape, ReptileHead,
 };
 use super::animation::ease;
 use super::outfit::{
-    Arms, Baldric, Bodice, Composition, Cover, Feet, Headwear, Hem, Legs, NeckDrape, Neckline,
-    Outer, Outfit, ShellOpening, Shoes, Skirt, SleeveCut, Straps, Support, TorsoOrnament,
+    Arms, Baldric, Bodice, Composition, Cover, FaceJewelry, Feet, Headwear, Hem, Legs, NeckDrape,
+    Neckline, Outer, Outfit, ShellOpening, Shoes, Skirt, SkirtWaist, SleeveCut, Straps, Support,
+    TorsoOrnament,
 };
 use super::outfit::{Heraldry, Pattern};
 use super::*;
@@ -55,6 +57,7 @@ pub(in crate::creatures) mod equipment_gloves;
 pub(in crate::creatures) mod equipment_headwear;
 mod equipment_outerwear;
 mod equipment_shirts;
+mod expression;
 mod face;
 mod feather_parts;
 mod fringe_parts;
@@ -916,6 +919,9 @@ struct Kit<'a, 'w, 's> {
     study_hand_contacts: bool,
     /// Only a dependent study mantle needs the actual head at its collar.
     study_head_contacts: bool,
+    /// Source models retained only when an outfit requests fitted arm details.
+    fit_arm_details: bool,
+    fitted_arms: [Option<Model>; 2],
 }
 
 impl Kit<'_, '_, '_> {
@@ -997,54 +1003,63 @@ impl Kit<'_, '_, '_> {
             .spawn((Transform::from_translation(at), Visibility::default()))
             .id();
         let proportion = storybook_part(self.rig.plan, j);
-        // A high-back panel uses its own joints. Skip mesh extraction and
-        // the six height slices per arm segment unless something touches it.
-        if self.loose_hair || self.study_hand_contacts {
-            let path = match j {
-                J::ArmL | J::ArmR => Some(vec![j]),
-                J::ForeL => Some(vec![J::ArmL, j]),
-                J::ForeR => Some(vec![J::ArmR, j]),
+        if self.fit_arm_details {
+            let side = match j {
+                J::ArmL => Some(GripSide::Left),
+                J::ArmR => Some(GripSide::Right),
                 _ => None,
             };
-            if let Some(path) = path {
+            if let Some(side) = side {
+                self.fitted_arms[side.index()] = Some(model.clone());
+            }
+        }
+        // A high-back panel uses its own joints. Build contact profiles
+        // only when a dependent garment needs them, but retain source
+        // geometry for biped parts a later composition can reuse.
+        let arm_path: Option<&[J]> = match j {
+            J::ArmL => Some(&[J::ArmL]),
+            J::ArmR => Some(&[J::ArmR]),
+            J::ForeL => Some(&[J::ArmL, J::ForeL]),
+            J::ForeR => Some(&[J::ArmR, J::ForeR]),
+            _ => None,
+        };
+        if let Some(path) = arm_path {
+            if self.loose_hair || self.study_hand_contacts {
                 self.rig
                     .visual_contacts
                     .push(super::visual_contact::Part::from_model(
-                        path,
+                        path.to_vec(),
                         &model,
                         self.meshes,
                         proportion,
                         self.study_hand_contacts,
                     ));
-            }
-        } else if self.rig.plan == Plan::Biped
-            && matches!(j, J::ArmL | J::ArmR | J::ForeL | J::ForeR)
-        {
-            // A later wearer with loose hair can reuse this rigid part after
-            // extraction. Keep its source available without profiling it now.
-            for part in &model.parts {
-                super::retained_mesh(self.meshes, &part.mesh);
+            } else {
+                self.retain_deferred_contact_source(&model);
             }
         }
-        if !self.rig.aprons.is_empty() {
-            let path = match j {
-                J::LegL | J::LegR => Some(vec![j]),
-                J::ShinL => Some(vec![J::LegL, j]),
-                J::ShinR => Some(vec![J::LegR, j]),
-                J::FootL => Some(vec![J::LegL, J::ShinL, j]),
-                J::FootR => Some(vec![J::LegR, J::ShinR, j]),
-                _ => None,
-            };
-            if let Some(path) = path {
+        let apron_path: Option<&[J]> = match j {
+            J::LegL => Some(&[J::LegL]),
+            J::LegR => Some(&[J::LegR]),
+            J::ShinL => Some(&[J::LegL, J::ShinL]),
+            J::ShinR => Some(&[J::LegR, J::ShinR]),
+            J::FootL => Some(&[J::LegL, J::ShinL, J::FootL]),
+            J::FootR => Some(&[J::LegR, J::ShinR, J::FootR]),
+            _ => None,
+        };
+        if let Some(path) = apron_path {
+            if !self.rig.aprons.is_empty() {
                 self.rig
                     .apron_contacts
                     .push(super::visual_contact::Part::from_model(
-                        path,
+                        path.to_vec(),
                         &model,
                         self.meshes,
                         proportion,
                         true,
                     ));
+            } else {
+                self.retain_deferred_contact_source(&model);
             }
         }
         if j == J::Head && self.study_head_contacts {
@@ -1072,6 +1087,17 @@ impl Kit<'_, '_, '_> {
         e
     }
 
+    /// Cache keys can survive a change of outfit. Retain the CPU source
+    /// for limbs that can later become cloth-contact owners, without
+    /// constructing a profile until that dependency actually exists.
+    fn retain_deferred_contact_source(&mut self, model: &Model) {
+        if self.rig.plan == Plan::Biped {
+            for part in &model.parts {
+                super::retained_mesh(self.meshes, &part.mesh);
+            }
+        }
+    }
+
     fn part(&mut self, part: &str, build: impl FnOnce(&mut Parts)) -> Model {
         self.part_prepared(part, build, |_| {})
     }
@@ -1092,7 +1118,7 @@ impl Kit<'_, '_, '_> {
             format!(
                 "creature/{}/{part}",
                 match part {
-                    "head" => &self.head_key,
+                    "head" | "brow-l" | "brow-r" | "eyelids" => &self.head_key,
                     _ if hair_part => &self.hair_key,
                     _ => self.keys.for_part(part),
                 }
@@ -1163,16 +1189,15 @@ impl Kit<'_, '_, '_> {
         model
     }
 
-    /// Mutable short garments own meshes, while their materials stay cached.
-    #[allow(clippy::too_many_arguments)]
-    fn short_garment(
+    /// Moving hip cloth owns its meshes, while materials and authored
+    /// templates stay cached. Attachment and lower drape motion are separate.
+    fn hip_garment(
         &mut self,
         parent: Entity,
         kind: Drape,
         part: &str,
         proportion: Vec3,
-        follow_belt: bool,
-        swing_ease: f32,
+        fit: skirt_motion::PanelFit,
         build: impl FnOnce(&mut Parts),
     ) -> Entity {
         let model = self.private_garment(part, build);
@@ -1198,29 +1223,58 @@ impl Kit<'_, '_, '_> {
         for part in &model.parts {
             self.rig.hip_garments.push(
                 super::skirt_motion::Panel::new(entity, part.mesh.clone(), proportion, self.meshes)
-                    .with_belt_anchor(follow_belt)
-                    .with_front_swing(kind, swing_ease),
+                    .with_motion(fit.motion)
+                    .with_belt_anchor(fit.belt)
+                    .with_front_swing(kind, fit.swing_ease),
             );
         }
         self.rig.drapes.push((entity, kind));
         entity
     }
 
-    fn leg_relief_panel(
+    /// Cache a dependent detail against the actual rendered arm's local
+    /// surface, including the renderer's per-body part scale. No geometry
+    /// sampling is performed for an already cached attachment.
+    fn fitted_arm_part(
         &mut self,
-        parent: Entity,
-        kind: Drape,
+        side: GripSide,
         part: &str,
-        proportion: Vec3,
-        relief: skirt_motion::LegRelief,
-        build: impl FnOnce(&mut Parts),
-    ) -> Entity {
-        let first = self.rig.hip_garments.len();
-        let entity = self.short_garment(parent, kind, part, proportion, false, 0.0, build);
-        for panel in &mut self.rig.hip_garments[first..] {
-            panel.leg_relief = Some(relief);
-        }
-        entity
+        build: impl FnOnce(&mut Parts, &Builder),
+    ) {
+        let arm = side.arm_chain()[0];
+        let Some(joint) = self.rig.joint(arm) else {
+            return;
+        };
+        let Some(source) = self.fitted_arms[side.index()].as_ref() else {
+            return;
+        };
+        let scale = storybook_part(self.rig.plan, arm);
+        let key = format!("creature/{}/fitted/{part}", self.keys.for_part(part));
+        let surfaces = self.library.surfaces.clone();
+        let ghost = self.ghost;
+        let model = self.library.get_prepared_with_meshes(
+            key,
+            self.meshes,
+            |meshes| {
+                let mut faces = Vec::new();
+                for part in &source.parts {
+                    let mesh = super::retained_mesh(meshes, &part.mesh);
+                    super::visual_contact::append_mesh_faces(mesh, |p| p * scale, &mut faces);
+                }
+                let mut support = Builder::default();
+                for tri in faces {
+                    support.tri(tri, Vec3::ONE);
+                }
+                let mut parts = Parts::creature(surfaces);
+                build(&mut parts, &support);
+                if ghost {
+                    parts.ghostify();
+                }
+                parts
+            },
+            |_| {},
+        );
+        self.attach_model(joint, Transform::IDENTITY, part, model);
     }
 
     fn attach(
@@ -1232,6 +1286,18 @@ impl Kit<'_, '_, '_> {
     ) {
         let model = self.part(part, build);
         self.attach_model(parent, at, part, model);
+    }
+
+    /// Attach a rigid detail authored in the owning body's unscaled joint
+    /// coordinates. Unlike a free accessory, it must follow the same
+    /// storybook proportions as the surface it was fitted against.
+    fn attach_fitted_joint(&mut self, joint: J, part: &str, build: impl FnOnce(&mut Parts)) {
+        let parent = self
+            .rig
+            .joint(joint)
+            .expect("fitted detail needs its owning joint");
+        let proportion = storybook_part(self.rig.plan, joint);
+        self.attach(parent, Transform::from_scale(proportion), part, build);
     }
 
     fn attach_model(&mut self, parent: Entity, at: Transform, part: &str, model: Model) {
@@ -1260,7 +1326,7 @@ impl Kit<'_, '_, '_> {
                         side.arm_chain().to_vec(),
                         &model,
                         self.meshes,
-                        Vec3::ONE,
+                        at.scale,
                         self.study_hand_contacts,
                     ));
             }
@@ -1299,6 +1365,7 @@ struct PartProjection {
 struct ModelKeys<'a> {
     look: &'a Look,
     full: String,
+    head_changes_body: bool,
     subsets: Vec<(PartProjection, String)>,
 }
 
@@ -1307,6 +1374,8 @@ impl<'a> ModelKeys<'a> {
         Self {
             look,
             full: model_key(look),
+            head_changes_body: look.plan == Plan::Biped
+                && Composition::head_slot_changes_body(look),
             subsets: Vec::new(),
         }
     }
@@ -1367,7 +1436,7 @@ impl<'a> ModelKeys<'a> {
             .strip_prefix("skirt")
             .is_some_and(|index| index.bytes().all(|c| c.is_ascii_digit()))
         {
-            selected.project_head_slot_for_body();
+            selected.project_head_slot_for_body(self.head_changes_body);
         }
         selected.retain_worn_finishes();
         let dye = self.look.livery.and_then(|finish| {
@@ -1463,6 +1532,7 @@ pub(super) fn spawn_with_mount(
         library,
         meshes,
         rig: Rig {
+            model: look.model,
             plan: look.plan,
             detail: default(),
             humanoid: (look.plan == Plan::Biped).then(|| HumanoidBody::resolve(look)),
@@ -1470,6 +1540,7 @@ pub(super) fn spawn_with_mount(
             rest: [Vec3::ZERO; JOINTS],
             segments: Vec::new(),
             wisp_flames: None,
+            pendant_contacts: None,
             stride: look.stride,
             hunch: look.hunch,
             style: look.style,
@@ -1499,6 +1570,8 @@ pub(super) fn spawn_with_mount(
         keys: ModelKeys::new(look),
         head_key: head_recipe.key(look),
         head_recipe,
+        fit_arm_details: false,
+        fitted_arms: [None, None],
         hair_key: hair_envelope::cache_key(look),
         ghost: look.style.ghostly(),
         loose_hair: loose_fall(look),
@@ -1529,6 +1602,13 @@ pub(super) fn spawn_with_mount(
     kit.commands.entity(parent).add_child(lift);
     kit.rig.joints[J::Lift as usize] = Some(lift);
     match look.plan {
+        Plan::Arthropod => dungeon_parts::arthropod(&mut kit, lift, look),
+        Plan::Rooted if look.model == CreatureModel::Tentacle => {
+            dungeon_parts::tentacle(&mut kit, lift, look)
+        }
+        Plan::Floater if look.model == CreatureModel::MagicEye => {
+            dungeon_parts::eye(&mut kit, lift, look)
+        }
         Plan::Biped => biped(&mut kit, lift, look),
         Plan::Bird if look.style.flies() => rogue::flier(&mut kit, lift, look),
         Plan::Bird => bird(&mut kit, lift, look),
@@ -1623,6 +1703,71 @@ mod mantle_head_contact_tests {
     use super::*;
     use bevy::mesh::VertexAttributeValues;
     use std::sync::Arc;
+
+    #[test]
+    fn later_apron_reuses_leg_sources_after_gpu_extraction() {
+        use super::super::rogue_tests::spawn_one;
+        use bevy::{asset::RenderAssetUsages, ecs::world::CommandQueue};
+
+        for model in [CreatureModel::Human, CreatureModel::Medusa] {
+            let native = Look::with_choice(
+                model,
+                42,
+                Some(Variant {
+                    woman: true,
+                    ..default()
+                }),
+            );
+            let (mut world, rig, mut library, mut meshes) = spawn_one(&native);
+            assert!(
+                rig.apron_contacts.is_empty(),
+                "native must not build apron profiles"
+            );
+            let legs = [J::LegL, J::LegR, J::ShinL, J::ShinR, J::FootL, J::FootR];
+            let handles = |world: &World, rig: &Rig, meshes: &Assets<Mesh>| {
+                legs.into_iter()
+                    .flat_map(|joint| {
+                        test_support::joint_meshes(world, rig, meshes, rig.joint(joint).unwrap())
+                    })
+                    .map(|part| world.get::<Mesh3d>(part.entity).unwrap().0.id())
+                    .collect::<std::collections::HashSet<_>>()
+            };
+            let native_handles = handles(&world, &rig, &meshes);
+            let mut extracted = 0;
+            for (_, mesh) in meshes.iter_mut() {
+                if !mesh.asset_usage.contains(RenderAssetUsages::MAIN_WORLD) {
+                    mesh.take_gpu_data().unwrap();
+                    extracted += 1;
+                }
+            }
+            assert!(extracted > 0, "exercise actual GPU-only extraction");
+            let mut equipment = Equipment::default();
+            equipment.select("apron").unwrap();
+            let parent = world.spawn(Transform::default()).id();
+            let mut queue = CommandQueue::default();
+            let dressed = spawn(
+                &mut Commands::new(&mut queue, &world),
+                &mut library,
+                &mut meshes,
+                parent,
+                &native.equipped(equipment),
+            );
+            queue.apply(&mut world);
+            assert_eq!(dressed.apron_contacts.len(), legs.len());
+            assert!(dressed
+                .apron_contacts
+                .iter()
+                .all(|part| part.retained_triangle_count() > 0));
+            let dressed_handles = handles(&world, &dressed, &meshes);
+            assert!(
+                native_handles
+                    .intersection(&dressed_handles)
+                    .next()
+                    .is_some(),
+                "test must reuse a leg mesh across composition"
+            );
+        }
+    }
 
     #[test]
     fn arm_profiles_follow_moving_hair_and_wrapped_cloth() {

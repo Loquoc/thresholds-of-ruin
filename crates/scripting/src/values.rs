@@ -183,6 +183,21 @@ pub fn fact(lua: &Lua, fact: &HookFact) -> mlua::Result<Table> {
             table.set("timer", id("timer", timer.0))?;
             table.set("arg", *arg as f64)?;
         }
+        FactSubject::Alerted { at } | FactSubject::Fled { at } => {
+            table.set("at", cell(lua, *at)?)?
+        }
+        FactSubject::Foe { target } => table.set("target", id("actor", target.0))?,
+        FactSubject::Heard {
+            at,
+            from,
+            sound,
+            volume,
+        } => {
+            table.set("at", cell(lua, *at)?)?;
+            table.set("from", cell(lua, *from)?)?;
+            table.set("sound", sound.id())?;
+            table.set("volume", *volume)?;
+        }
     }
     table.set_readonly(true);
     Ok(table)

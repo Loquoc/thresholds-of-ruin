@@ -313,19 +313,41 @@ impl Game {
             .copied()
             .collect()
     }
-    fn trap_required_regions(&self, region: RegionId, kind: &TrapKind) -> BTreeSet<RegionId> {
-        let destination = match kind {
+    /// The region whose floor a trap in `region` can send a body to.
+    fn trap_destination(region: RegionId, kind: &TrapKind) -> Option<RegionId> {
+        match kind {
             TrapKind::TrapDoor {
                 destination,
                 open: false,
-            } => destination.region,
-            TrapKind::Teleport {} => region,
-            _ => return BTreeSet::new(),
+            } => Some(destination.region),
+            TrapKind::Teleport {} => Some(region),
+            _ => None,
+        }
+    }
+    fn trap_required_regions(&self, region: RegionId, kind: &TrapKind) -> BTreeSet<RegionId> {
+        let Some(destination) = Self::trap_destination(region, kind) else {
+            return BTreeSet::new();
         };
         self.activation_scope_at(destination).map_or_else(
             || BTreeSet::from([destination]),
             |scope| scope.members.iter().copied().collect(),
         )
+    }
+    /// Whether everything the traps in `region` need loaded is `resident`,
+    /// as [`Game::trap_loaded_closure`] requires once a pin needs `region`.
+    pub(crate) fn trap_destinations_resident(
+        &self,
+        region: RegionId,
+        resident: &impl Fn(&RegionId) -> bool,
+    ) -> bool {
+        self.world.traps_in_region(region).all(|(_, trap)| {
+            Self::trap_destination(region, &trap.kind).is_none_or(|destination| {
+                self.activation_scope_at(destination).map_or_else(
+                    || resident(&destination),
+                    |scope| scope.members.iter().all(resident),
+                )
+            })
+        })
     }
     /// Supplemental destinations stay load-only and never root more trap floors.
     pub(crate) fn trap_loaded_closure(

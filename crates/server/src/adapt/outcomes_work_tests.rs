@@ -107,6 +107,7 @@ fn fixture(portal: bool, rows: usize) -> (s::Observation, Vec<w::SightCell>) {
                 },
             });
         view.visible_actors.push(s::ActorView {
+            airborne: false,
             presentation: Some(s::appearance_catalog::CreaturePresentation {
                 name: format!("shown-actor-{index}").into(),
                 asset: None,

@@ -543,3 +543,217 @@ fn cloth_bell_gloves_use_forearm_geometry_and_clear_the_outer_sleeve() {
         }
     }
 }
+
+#[test]
+fn imp_forearm_bindings_are_fitted_hollow_bands_and_obey_equipment_coverage() {
+    for woman in [false, true] {
+        for build in 0..3 {
+            let look = Look::preview_adjusted(CreatureModel::Imp, 42, |v| {
+                v.woman = woman;
+                v.build = build;
+            });
+            let body = HumanoidBody::resolve(&look);
+            let outfit = Composition::resolve(&look).outfit;
+            let native = Plan::resolve(&look, &outfit);
+            let mut skin = Builder::default();
+            organic_forearm(
+                &mut skin,
+                body.build,
+                body.arm_length,
+                body.profile.muscle,
+                true,
+                look.skin,
+            );
+            let skin_count = skin.surface_triangles().count();
+            let mut bare = Parts::default();
+            native.emit(&mut bare, body, 1.);
+            let bands: Vec<_> = bare.matte.surface_triangles().skip(skin_count).collect();
+            assert_eq!(bands.len(), 768, "{woman}/{build}: three hollow bands");
+            assert!(
+                bare.gold.surface_triangles().count() > 0,
+                "seated metal fasteners"
+            );
+            let mut edges = std::collections::BTreeMap::new();
+            for tri in bands {
+                let ids = tri.map(|v| v.to_array().map(|x| (x * 1e6).round() as i32));
+                for point in tri {
+                    let radial = Vec3::new(point.x, 0., point.z);
+                    let origin = Vec3::Y * point.y;
+                    let direction = radial.normalize();
+                    let skin = skin
+                        .outer_surface(origin, direction)
+                        .expect("real forearm support");
+                    let relief = radial.length() - (skin - origin).length();
+                    assert!(
+                        (0.0001..=0.013).contains(&relief),
+                        "{woman}/{build}: binding relief {relief}, point {point:?}"
+                    );
+                }
+                for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+                    let (key, sign) = if ids[a] < ids[b] {
+                        ((ids[a], ids[b]), 1)
+                    } else {
+                        ((ids[b], ids[a]), -1)
+                    };
+                    let e = edges.entry(key).or_insert((0, 0));
+                    e.0 += 1;
+                    e.1 += sign;
+                }
+            }
+            assert!(edges
+                .values()
+                .all(|(count, orientation)| *count == 2 && *orientation == 0));
+            for item in [
+                "hooded-cloak",
+                "t-shirt",
+                "robe",
+                "riding-gloves",
+                "plate-mail",
+            ] {
+                let mut gear = Equipment::default();
+                gear.select(item).unwrap();
+                let dressed = look.clone().equipped(gear);
+                let dressed_plan = Plan::resolve(&dressed, &Composition::resolve(&dressed).outfit);
+                let mut parts = Parts::default();
+                dressed_plan.emit(&mut parts, body, 1.);
+                if item == "hooded-cloak" {
+                    assert_eq!(
+                        parts.matte.surface_triangles().count(),
+                        bare.matte.surface_triangles().count()
+                    );
+                    assert_eq!(
+                        parts.gold.surface_triangles().count(),
+                        bare.gold.surface_triangles().count()
+                    );
+                } else {
+                    assert_ne!(
+                        dressed_plan.cuff, native.cuff,
+                        "{item}: no uncovered native bands"
+                    );
+                }
+                let restored = dressed.equipped(Equipment::default());
+                assert_eq!(
+                    Plan::resolve(&restored, &Composition::resolve(&restored).outfit),
+                    native
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn forearm_binding_dyes_are_independent_resolved_cache_inputs() {
+    use tor_protocol::livery::Livery;
+    let look = Look::preview_adjusted(CreatureModel::Imp, 42, |_| {});
+    let body = HumanoidBody::resolve(&look);
+    let plan = |look: &Look| Plan::resolve(look, &Composition::resolve(look).outfit);
+    let base = plan(&look);
+    let leather = plan(&look.clone().liveried(Some(Livery {
+        leather: Livery::ROYAL.leather,
+        ..default()
+    })));
+    let metal = plan(&look.clone().liveried(Some(Livery {
+        metal: Livery::ROYAL.metal,
+        ..default()
+    })));
+    let bindings = |plan: Plan| match plan.cuff {
+        Some(Cuff::FittedBindings(binding)) => binding,
+        _ => panic!("native fitted binding plan"),
+    };
+    assert_eq!(bindings(leather).metal, bindings(base).metal);
+    assert_eq!(bindings(metal).leather, bindings(base).leather);
+    assert_ne!(bindings(leather).leather, bindings(base).leather);
+    assert_ne!(bindings(metal).metal, bindings(base).metal);
+    let key = |plan: Plan| match plan.source(body, "forearm") {
+        JointSource::Ordinary(key) | JointSource::Frequent(key) => key,
+    };
+    assert_ne!(key(base), key(leather));
+    assert_ne!(key(base), key(metal));
+    assert_ne!(key(leather), key(metal));
+}
+
+#[test]
+fn ranger_bracers_are_owned_by_the_fitted_forearm_plan() {
+    for model in [CreatureModel::Goblin, CreatureModel::DarkElf] {
+        for woman in [false, true] {
+            for build in 0..3 {
+                let look = Look::preview_adjusted(model, 42, |v| {
+                    v.woman = woman;
+                    v.build = build;
+                });
+                let body = HumanoidBody::resolve(&look);
+                let plan = Plan::resolve(&look, &Composition::resolve(&look).outfit);
+                assert!(
+                    matches!(plan.cuff, Some(Cuff::FittedBindings(_))),
+                    "{model:?}/{woman}/{build}: native bracer must be part of the forearm fit"
+                );
+                let mut skin = Parts::default();
+                Plan { cuff: None, ..plan }.emit(&mut skin, body, 1.);
+                let mut dressed = Parts::default();
+                plan.emit(&mut dressed, body, 1.);
+                let triangles: Vec<_> = dressed
+                    .matte
+                    .surface_triangles()
+                    .skip(skin.matte.surface_triangles().count())
+                    .collect();
+                // One closed vambrace and four closed binding strips.
+                assert_eq!(triangles.len(), 336 + 4 * 168, "{model:?}/{woman}/{build}");
+                assert!(
+                    dressed.gold.surface_triangles().count()
+                        > skin.gold.surface_triangles().count()
+                );
+                for (start, count) in [(0, 336), (336, 168), (504, 168), (672, 168), (840, 168)] {
+                    let mut edges = std::collections::BTreeMap::new();
+                    for tri in &triangles[start..start + count] {
+                        let ids = tri.map(|v| v.to_array().map(|x| (x * 1e6).round() as i32));
+                        for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+                            let (key, sign) = if ids[a] < ids[b] {
+                                ((ids[a], ids[b]), 1)
+                            } else {
+                                ((ids[b], ids[a]), -1)
+                            };
+                            let edge = edges.entry(key).or_insert((0, 0));
+                            edge.0 += 1;
+                            edge.1 += sign;
+                        }
+                        for point in tri {
+                            let origin = Vec3::Y * point.y;
+                            let radial = *point - origin;
+                            let direction = radial.normalize();
+                            let support = skin
+                                .matte
+                                .outer_surface(origin, direction)
+                                .expect("actual forearm support");
+                            let relief = radial.length() - (support - origin).length();
+                            assert!(
+                                (-0.001..0.05 * body.build).contains(&relief),
+                                "{model:?}/{woman}/{build}: bracer relief {relief}"
+                            );
+                        }
+                    }
+                    assert!(
+                        edges.values().all(|(n, winding)| *n == 2 && *winding == 0),
+                        "{model:?}/{woman}/{build}: binding should be closed with coherent winding"
+                    );
+                }
+                for item in [
+                    "t-shirt",
+                    "riding-gloves",
+                    "plate-mail",
+                    "robe",
+                    "hooded-cloak",
+                ] {
+                    let mut gear = Equipment::default();
+                    gear.select(item).unwrap();
+                    let geared = look.clone().equipped(gear);
+                    let geared_plan = Plan::resolve(&geared, &Composition::resolve(&geared).outfit);
+                    assert_eq!(
+                        geared_plan.cuff == plan.cuff,
+                        item == "hooded-cloak",
+                        "{model:?}/{item}"
+                    );
+                }
+            }
+        }
+    }
+}

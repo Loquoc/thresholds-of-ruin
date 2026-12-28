@@ -1,0 +1,174 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    1280,
+    840
+  ],
+  "floor_color": [
+    0.14,
+    0.16,
+    0.21
+  ],
+  "actors": [
+    {
+      "id": "woman",
+      "model": "DarkAngel",
+      "seed": 44,
+      "body": {
+        "woman": true,
+        "build": 2,
+        "bust": 4,
+        "shade": 3
+      },
+      "outfit": "native",
+      "equipment": [
+        "plate-mail",
+        "cloak"
+      ],
+      "held_grips": [
+        {
+          "model": "ShortSword"
+        },
+        null
+      ],
+      "position": [
+        -1.6,
+        -0.5,
+        0
+      ],
+      "yaw": 5
+    },
+    {
+      "id": "man",
+      "model": "DarkAngel",
+      "seed": 25,
+      "body": {
+        "woman": false,
+        "build": 0,
+        "shade": 1
+      },
+      "outfit": "native",
+      "equipment": [],
+      "held_grips": [
+        null,
+        null
+      ],
+      "position": [
+        1.6,
+        -0.5,
+        0
+      ],
+      "yaw": -5
+    }
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0,
+        1.7,
+        5.5
+      ],
+      "target": [
+        0,
+        0.65,
+        0
+      ],
+      "fov_degrees": 47
+    },
+    {
+      "id": "rear",
+      "position": [
+        0,
+        1.8,
+        -5.5
+      ],
+      "target": [
+        0,
+        0.65,
+        0
+      ],
+      "fov_degrees": 47
+    },
+    {
+      "id": "play",
+      "position": [
+        0,
+        4.3,
+        5.5
+      ],
+      "target": [
+        0,
+        0.45,
+        0
+      ],
+      "fov_degrees": 43
+    }
+  ],
+  "events": [
+    {
+      "tick": 8,
+      "actor": "woman",
+      "operation": {
+        "type": "action",
+        "name": "strike"
+      }
+    },
+    {
+      "tick": 8,
+      "actor": "man",
+      "operation": {
+        "type": "action",
+        "name": "strike"
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 7,
+      "name": "ready-front",
+      "camera": "front"
+    },
+    {
+      "tick": 7,
+      "name": "ready-rear",
+      "camera": "rear"
+    },
+    {
+      "tick": 7,
+      "name": "ready-play",
+      "camera": "play"
+    },
+    {
+      "tick": 20,
+      "name": "strike-front",
+      "camera": "front"
+    },
+    {
+      "tick": 20,
+      "name": "strike-rear",
+      "camera": "rear"
+    },
+    {
+      "tick": 20,
+      "name": "strike-play",
+      "camera": "play"
+    },
+    {
+      "tick": 40,
+      "name": "recover-front",
+      "camera": "front"
+    },
+    {
+      "tick": 40,
+      "name": "recover-rear",
+      "camera": "rear"
+    },
+    {
+      "tick": 40,
+      "name": "recover-play",
+      "camera": "play"
+    }
+  ]
+}

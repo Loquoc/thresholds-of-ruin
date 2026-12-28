@@ -195,9 +195,9 @@ class WizardContextServiceContracts(UtilityServiceHarness):
             self.fail("Item catalog did not terminate")
         self.assertEqual(list(all_recipes), sorted(all_recipes))
         self.assertGreater(len(all_recipes), 16)
-        self.assertEqual(all_recipes["rogue.gold"], ("identity=item.coin.gold", "appearance=item.coin"))
+        self.assertEqual(all_recipes["rogue.gold"], ("identity=item.coin.gold", "appearance=item.currency.coin"))
         self.assertEqual(all_recipes["rogue.hallucination"],
-                         ("identity=item.potion.hallucination", "appearance=item.potion.saffron"))
+                         ("identity=item.potion.hallucination", "appearance=item.consumable.potion.saffron"))
         for actor in self.actors:
             self.assertEqual(self.drain(actor), [])
         self.assertEqual(self.drain_connection(spectator), [])
@@ -214,7 +214,7 @@ class WizardContextServiceContracts(UtilityServiceHarness):
         frame = self.frame(wizard)
         coin = self.report(wizard, frame, "item inspect 40").splitlines()
         for line in ("Wizard item instance", "item=40", "recipe=rogue.gold", "identity=item.coin.gold",
-                     "name=gold coin", "appearance=item.coin", "quantity=7", "charges=(none)",
+                     "name=gold coin", "appearance=item.currency.coin", "quantity=7", "charges=(none)",
                      "cursed=false protected=false corrosion=0",
                      "hit-enchantment=0 damage-enchantment=0 potency=0",
                      "ground region=1 x=3 y=2 z=0"):

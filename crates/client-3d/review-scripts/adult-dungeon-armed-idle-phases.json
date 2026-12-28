@@ -1,0 +1,129 @@
+{
+  "version": 1,
+  "hz": 24,
+  "viewport": [
+    1280,
+    720
+  ],
+  "floor_color": [
+    0.14,
+    0.16,
+    0.21
+  ],
+  "actors": [
+    {
+      "id": "dark-angel",
+      "model": "DarkAngel",
+      "seed": 12,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair": 1,
+        "shade": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "held_item": "LongSword",
+      "position": [
+        -0.95,
+        -0.5,
+        0
+      ],
+      "yaw": -10
+    },
+    {
+      "id": "horned-reaper",
+      "model": "HornedReaper",
+      "seed": 17,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "hair": 1,
+        "shade": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "livery": "obsidian",
+      "held_item": "Scythe",
+      "position": [
+        0.95,
+        -0.5,
+        0
+      ],
+      "yaw": -20
+    }
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0,
+        1.4,
+        3.7
+      ],
+      "target": [
+        0,
+        0.65,
+        0
+      ],
+      "fov_degrees": 42
+    },
+    {
+      "id": "oblique",
+      "position": [
+        1.6,
+        1.6,
+        3.5
+      ],
+      "target": [
+        0,
+        0.65,
+        0
+      ],
+      "fov_degrees": 42
+    }
+  ],
+  "events": [],
+  "captures": [
+    {
+      "tick": 8,
+      "camera": "front",
+      "name": "idle-008-front"
+    },
+    {
+      "tick": 35,
+      "camera": "front",
+      "name": "idle-035-front"
+    },
+    {
+      "tick": 35,
+      "camera": "oblique",
+      "name": "idle-035-oblique"
+    },
+    {
+      "tick": 65,
+      "camera": "front",
+      "name": "idle-065-front"
+    },
+    {
+      "tick": 95,
+      "camera": "front",
+      "name": "idle-095-front"
+    },
+    {
+      "tick": 95,
+      "camera": "oblique",
+      "name": "idle-095-oblique"
+    },
+    {
+      "tick": 125,
+      "camera": "front",
+      "name": "idle-125-front"
+    },
+    {
+      "tick": 155,
+      "camera": "front",
+      "name": "idle-155-front"
+    }
+  ]
+}

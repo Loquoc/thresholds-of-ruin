@@ -8,10 +8,18 @@
 //! error is written to `error.txt` beside it, since Android discards stderr.
 #![cfg(target_os = "android")]
 
+mod present;
+mod refresh;
+
 use bevy::android::android_activity::AndroidApp;
 
-/// Restricts the calling thread to the given cores.
+/// Restricts the calling thread to the given cores, if any, and asks for their
+/// full speed while it runs.
 fn pin(cores: &[usize]) {
+    hurry();
+    if cores.is_empty() {
+        return;
+    }
     // SAFETY: `set` is a plain bit set that is fully initialized by zeroing,
     // and thread 0 names the calling thread.
     unsafe {
@@ -20,6 +28,48 @@ fn pin(cores: &[usize]) {
             libc::CPU_SET(*core, &mut set);
         }
         libc::sched_setaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &set);
+    }
+}
+
+/// The kernel's `sched_attr`.
+#[repr(C)]
+#[derive(Default)]
+struct Scheduling {
+    size: u32,
+    policy: u32,
+    flags: u64,
+    nice: i32,
+    priority: u32,
+    runtime: u64,
+    deadline: u64,
+    period: u64,
+    least_use: u32,
+    most_use: u32,
+}
+
+/// Has the scheduler treat the calling thread as one that needs a whole core.
+///
+/// Both frame threads sleep through part of each frame, so the processor looks
+/// idle and Android lowers its clock. That slows the memory which the graphics
+/// chip shares, and scenes that fit in a refresh stop fitting. Kernels without
+/// this hint refuse it, which does no harm.
+fn hurry() {
+    const KEEP_POLICY: u64 = 0x08;
+    const KEEP_PARAMETERS: u64 = 0x10;
+    const SET_LEAST_USE: u64 = 0x20;
+    let scheduling = Scheduling {
+        size: std::mem::size_of::<Scheduling>() as u32,
+        flags: KEEP_POLICY | KEEP_PARAMETERS | SET_LEAST_USE,
+        least_use: 1024,
+        most_use: 1024,
+        ..Default::default()
+    };
+    // SAFETY: the kernel only reads `size` bytes of the structure, which
+    // outlives the call, and thread 0 names the calling thread.
+    let result = unsafe { libc::syscall(libc::SYS_sched_setattr, 0, &scheduling, 0) };
+    if result != 0 {
+        let error = std::io::Error::last_os_error();
+        bevy::log::info!("No speed hint for this thread: {error}");
     }
 }
 
@@ -42,6 +92,11 @@ fn android_main(app: AndroidApp) {
     let private = app.internal_data_path();
     let _ = bevy::android::ANDROID_APP.set(app);
     let _ = tor_client_3d::THREAD_PINNER.set(pin);
+    refresh::start();
+    let _ = tor_client_3d::ANDROID_HOST.set(tor_client_3d::AndroidHost {
+        wait: refresh::wait,
+        present: present::build,
+    });
     let result = match (arguments.is_empty(), private) {
         (true, Some(private)) => standalone(&private),
         (true, None) => Err("Android gave the app no private storage".into()),

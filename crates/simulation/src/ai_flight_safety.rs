@@ -26,6 +26,23 @@ pub(super) fn within_canonical_primary_box(
         .all(|(a, b, value)| (a.min(b)..=a.max(b)).contains(&value))
 }
 
+/// The aim at a body offset: a step direction along a straight line or
+/// diagonal, otherwise the cell itself.
+fn aim_at(offset: [i32; 3]) -> Option<FlightAim> {
+    let distance = offset.iter().map(|n| n.unsigned_abs()).max().unwrap_or(0);
+    if distance > 0
+        && offset
+            .iter()
+            .all(|n| *n == 0 || n.unsigned_abs() == distance)
+    {
+        let direction = Direction::from_delta(offset.map(|n| i64::from(n.signum())))?;
+        let direction = crate::abilities::StepDirection::try_from(direction).ok()?;
+        Some(FlightAim::from(direction))
+    } else {
+        Some(FlightAim::Cell { offset })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PrefixEvidence {
     Unknown,
@@ -69,9 +86,29 @@ impl DisclosedFlightChart {
     }
 
     fn assess(&self, target: Location, aim: FlightAim, range: Option<u16>) -> PrefixEvidence {
-        let Some(target_offset) = self.target_offset(target) else {
+        self.assess_from([0; 3], target, aim, range)
+    }
+
+    /// [`Self::assess`] for a flight from `shift`, a body offset from the
+    /// chart's origin, through the same disclosed occurrences.
+    fn assess_from(
+        &self,
+        shift: [i32; 3],
+        target: Location,
+        aim: FlightAim,
+        range: Option<u16>,
+    ) -> PrefixEvidence {
+        let Some(absolute) = self.target_offset(target) else {
             return PrefixEvidence::Unknown;
         };
+        let (Some(x), Some(y), Some(z)) = (
+            absolute[0].checked_sub(shift[0]),
+            absolute[1].checked_sub(shift[1]),
+            absolute[2].checked_sub(shift[2]),
+        ) else {
+            return PrefixEvidence::Unknown;
+        };
+        let target_offset = [x, y, z];
         let distance = target_offset
             .iter()
             .map(|n| n.unsigned_abs())
@@ -97,7 +134,7 @@ impl DisclosedFlightChart {
         if self
             .offsets
             .get(&target)
-            .is_some_and(|offsets| offsets.iter().any(|at| *at != target_offset))
+            .is_some_and(|offsets| offsets.iter().any(|at| *at != absolute))
         {
             return PrefixEvidence::Unknown;
         }
@@ -109,7 +146,7 @@ impl DisclosedFlightChart {
         let Some(mut trajectory) = tor_world::RayTrajectory::new(aim.vector()) else {
             return PrefixEvidence::Unknown;
         };
-        let mut at = [0_i32; 3];
+        let mut at = shift;
         let mut intercepted = false;
         let mut obstructed = false;
         for step in 1..=distance {
@@ -134,7 +171,7 @@ impl DisclosedFlightChart {
                 intercepted |= self.nonhostile.contains(&cell.location);
             }
         }
-        if at != target_offset {
+        if at != absolute {
             PrefixEvidence::Unknown
         } else if obstructed {
             PrefixEvidence::Obstructed
@@ -312,28 +349,126 @@ impl Game {
             let Some(offset) = chart.target_offset(location) else {
                 continue;
             };
-            let distance = offset.iter().map(|n| n.unsigned_abs()).max().unwrap_or(0);
-            let alternative = if distance > 0
-                && offset
-                    .iter()
-                    .all(|n| *n == 0 || n.unsigned_abs() == distance)
-            {
-                let Some(direction) = Direction::from_delta(offset.map(|n| i64::from(n.signum())))
-                else {
-                    continue;
-                };
-                let Ok(direction) = crate::abilities::StepDirection::try_from(direction) else {
-                    continue;
-                };
-                FlightAim::from(direction)
-            } else {
-                FlightAim::Cell { offset }
+            let Some(alternative) = aim_at(offset) else {
+                continue;
             };
             if chart.assess(location, alternative, range) == PrefixEvidence::Clear {
                 return Some(alternative);
             }
         }
         None
+    }
+
+    /// One legal sidestep that clears a funded ray's line to `target` when a
+    /// disclosed nonhostile body, and no wall, vetoes every bearing from here.
+    /// The new line must be proven clear through cells disclosed now, from a
+    /// disclosed open cell in this region that no disclosed body holds and
+    /// that touches no disclosed hostile. Only an upright single-cell actor
+    /// with group tactics on, in an unfolded chart, qualifies.
+    pub(super) fn ai_line_clearing_step(
+        &self,
+        actor: ActorId,
+        target: ActorId,
+        sight: &[tor_world::SightCell],
+        view: &crate::Observation,
+    ) -> Option<Direction> {
+        let creature = self.creature(actor)?;
+        let origin = self.actors.get(&actor)?;
+        if !self.uses_group_tactics(actor)
+            || origin.body.cells != [[0, 0, 0]]
+            || origin.locomotion().stationary
+            || tor_world::rotate_vector(origin.orientation, [0, 0, 1]) != [0, 0, 1]
+        {
+            return None;
+        }
+        let costs = creature.costs();
+        let rules = creature.build().ruleset();
+        let range = creature
+            .derived()
+            .abilities
+            .iter()
+            .filter_map(|id| rules.ability(id))
+            .filter(|definition| {
+                definition.ai.hostile && definition.invocation.is_directional_ray()
+            })
+            .filter(|definition| {
+                definition.cost.as_ref().is_none_or(|cost| {
+                    let available = costs.available(cost.resource);
+                    let maximum = costs.resources().maximum(cost.resource);
+                    cost.start
+                        .checked_add(cost.resolution)
+                        .is_some_and(|total| available >= total)
+                        && u64::from(available) * 100
+                            >= u64::from(maximum)
+                                * u64::from(definition.ai.minimum_resource_percent)
+                })
+            })
+            .filter_map(|definition| match definition.reach {
+                crate::rules::Reach::Sight { range } => Some(range),
+                _ => None,
+            })
+            .max()?;
+        if self
+            .ai_disclosed_flight_aim(actor, target, sight, view, range)
+            .is_some()
+        {
+            return None;
+        }
+        let aim =
+            disclosed_flight_aim_with_range(target, sight, view, origin.body.eye, Some(range))?;
+        let primary = view
+            .visible_actors
+            .iter()
+            .find(|row| row.id == target && row.disclosure == ActorDisclosure::Creature)?
+            .location;
+        let chart = self.disclosed_flight_chart(actor, target, sight, view)?;
+        if chart.assess(primary, aim, Some(range)) != PrefixEvidence::Intercepted {
+            return None;
+        }
+        let absolute = chart.target_offset(primary)?;
+        let open: BTreeSet<Location> = view
+            .visible_cells
+            .iter()
+            .filter(|cell| !cell.wall)
+            .map(|cell| cell.location)
+            .collect();
+        let bodies = crate::ai_approach::disclosed_bodies(actor, view);
+        Direction::HORIZONTAL.into_iter().find(|direction| {
+            if self.condition_blocks_action(actor, &Action::Move(*direction)) {
+                return false;
+            }
+            let Some((at, orientation)) = self.actor_translation(actor, *direction) else {
+                return false;
+            };
+            if at.region != origin.location.region
+                || orientation != origin.orientation
+                || !open.contains(&at)
+                || bodies.contains(&at)
+                || self.exposed_to_visible_hostile(actor, at, view)
+            {
+                return false;
+            }
+            let delta = tor_world::rotate_vector(
+                tor_world::inverse_rotation(origin.orientation),
+                [
+                    i64::from(at.position.x) - i64::from(origin.location.position.x),
+                    i64::from(at.position.y) - i64::from(origin.location.position.y),
+                    i64::from(at.position.z) - i64::from(origin.location.position.z),
+                ],
+            );
+            let (Ok(x), Ok(y), Ok(z)) = (
+                i32::try_from(delta[0]),
+                i32::try_from(delta[1]),
+                i32::try_from(delta[2]),
+            ) else {
+                return false;
+            };
+            let shift = [x, y, z];
+            let Some(aim) = aim_at([absolute[0] - x, absolute[1] - y, absolute[2] - z]) else {
+                return false;
+            };
+            chart.assess_from(shift, primary, aim, Some(range)) == PrefixEvidence::Clear
+        })
     }
 
     // Compatibility predicate retained for focused primary-veto regression tests.

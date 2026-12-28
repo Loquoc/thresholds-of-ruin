@@ -42,17 +42,25 @@ impl Row {
         let Some(source) = self.source else {
             return true;
         };
-        let resident = |r: &RegionId| current.loaded.contains(r) || current.active.contains(r);
+        let loaded = |r: &RegionId| current.loaded.contains(r) || current.active.contains(r);
+        // A region a pin needs also roots its traps' destinations, so a pin
+        // reaching a region that was only loaded can need another floor.
+        let resident = |r: &RegionId| loaded(r) && game.trap_destinations_resident(*r, &loaded);
         if !current.active.contains(&source) {
             return current.loaded.contains(&source) && self.loaded.iter().all(resident);
         }
-        self.active.is_subset(&current.active)
+        self.active
+            .iter()
+            .all(|r| current.active.contains(r) && resident(r))
             && self.loaded.iter().all(resident)
             && self.active_loaded.iter().all(resident)
             && match owner {
                 Owner::Actor(id) if self.has_reach => {
                     let (reach, view) = game.streaming_actor_regions(id);
-                    reach.is_subset(&current.active) && view.iter().all(resident)
+                    reach
+                        .iter()
+                        .all(|r| current.active.contains(r) && resident(r))
+                        && view.iter().all(resident)
                 }
                 _ => true,
             }

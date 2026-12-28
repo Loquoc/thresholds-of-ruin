@@ -233,8 +233,6 @@ _MODERATE_DRAIN_RINGS = frozenset({
 def _ring_ranks(*preferred: str) -> dict[str, int]:
     order = (
         *preferred,
-        "increase-damage",
-        "dexterity",
         "add-strength",
         "sustain-strength",
         "see-invisible",
@@ -244,8 +242,10 @@ def _ring_ranks(*preferred: str) -> dict[str, int]:
     return {f"item.ring.ring-{name}": len(order) - index for index, name in enumerate(order)}
 
 
-_NORMAL_RING_RANKS = _ring_ranks("slow-digestion", "protection", "searching")
-_RECOVERY_RING_RANKS = _ring_ranks("regeneration", "slow-digestion", "protection", "searching")
+# Extra Speed shortens both steps and swings, which is what lets footwork stay ahead of a foe's blows.
+_NORMAL_RING_RANKS = _ring_ranks("dexterity", "slow-digestion", "protection", "increase-damage", "searching")
+_RECOVERY_RING_RANKS = _ring_ranks("regeneration", "dexterity", "slow-digestion", "protection", "increase-damage",
+                                   "searching")
 
 
 def _ring_is_usable(item: Item) -> bool:

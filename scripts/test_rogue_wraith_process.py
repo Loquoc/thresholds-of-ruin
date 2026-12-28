@@ -60,7 +60,7 @@ def events_since(player, start):
 class RogueWraithProcesses(ProcessTestCase):
     # Fixed witness for the eight emus and survived autonomous Wraith drain,
     # re-anchored for owner-keyed rules draws (scripts/rules_draws.py).
-    seed = 5
+    seed = 6
 
     def setUp(self):
         super().setUp()

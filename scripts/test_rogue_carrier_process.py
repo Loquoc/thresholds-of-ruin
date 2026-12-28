@@ -268,7 +268,7 @@ class RogueCarrierProcesses(ProcessTestCase):
         self.generated_carrier("centaur", 2, 7, 3, "rogue.ration")
 
     def test_generated_yeti_retaliates_and_retains_birth_stock_through_death_and_restart(self):
-        self.generated_carrier("yeti", 0, 11, 2, "rogue.clean_bandage")
+        self.generated_carrier("yeti", 3, 11, 2, "rogue.clean_bandage")
 
     def test_generated_troll_acquires_unprovoked_and_retains_stock_through_death_and_restart(self):
         self.generated_carrier("troll", 1, 13, 3, "rogue.ration", passive=False)
@@ -290,7 +290,7 @@ class RogueCarrierObserverTests(unittest.TestCase):
             ("test_generated_centaur_retaliates_and_retains_birth_stock_through_death_and_restart",
              ("centaur", 2, 7, 3, "rogue.ration"), {}),
             ("test_generated_yeti_retaliates_and_retains_birth_stock_through_death_and_restart",
-             ("yeti", 0, 11, 2, "rogue.clean_bandage"), {}),
+             ("yeti", 3, 11, 2, "rogue.clean_bandage"), {}),
             ("test_generated_troll_acquires_unprovoked_and_retains_stock_through_death_and_restart",
              ("troll", 1, 13, 3, "rogue.ration"), {"passive": False}),
             ("test_generated_jabberwock_retaliates_with_rending_pair_and_retains_stock_after_restart",

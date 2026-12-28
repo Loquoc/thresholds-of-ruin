@@ -322,6 +322,7 @@ fn move_only_prefix_preserves_step_instead_of_bump_attack_and_restores_policy() 
     let view = &mut Arc::make_mut(&mut snapshot.state).observation;
     let target = ActorTarget::from_digest([42; 32]);
     view.visible_actors.push(ActorView {
+        airborne: false,
         id: target,
         name: "sentinel".into(),
         description: String::new(),
@@ -473,6 +474,7 @@ fn move_only_prefix_survives_an_intervening_picture_without_becoming_an_attack()
         after.snapshot = SnapshotId("new-occupied-picture".into());
         let target = ActorTarget::from_digest([42; 32]);
         after.observation.visible_actors.push(ActorView {
+            airborne: false,
             id: target,
             name: "new sentinel".into(),
             description: String::new(),

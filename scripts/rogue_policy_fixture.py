@@ -17,3 +17,24 @@ def state(cells, *, actors=(), hostiles=(), abilities=(), inventory=(), ground=(
                    "actors": [{"actor": actor, "hostile": True} for actor in hostiles],
                    "own_stats": {"abilities": abilities, "nutrition": {"hunger": "normal"}}},
     }}
+
+
+def player_turn(cells, *, inventory=(), ground=(), actors=(), hostiles=(), abilities=(), tick=0,
+                combat=None, stats=None, interactions=None, known_item_uses=()):
+    picture = state(cells, inventory=inventory, ground=ground, actors=actors,
+                    hostiles=hostiles, abilities=abilities)
+    view = picture["observation"]
+    view["interactions"] = interactions or {}
+    view["known_item_uses"] = known_item_uses
+    view["combat"].update(combat or {})
+    view["combat"]["own_stats"].update(stats or {})
+    view["tick"] = str(tick)
+    view["visible_actors"] = [{"id": "player", "name": "you", "position": {"x": 0, "y": 0, "z": 0}},
+                              *actors]
+    from tor_client_bot import Turn
+
+    return Turn({"state": picture, "readiness": {"admission": True}})
+
+
+def tile(x, y, *, wall=False):
+    return cell(f"{x},{y}", x, y, wall=wall)

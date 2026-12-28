@@ -206,6 +206,7 @@ fn fixture() -> (App, Handle<CaveMaterial>, Entity) {
         mixed_mats: default(),
         crystal_mat: default(),
         hostile_ring: default(),
+        atlas: None,
     });
     let camera = app
         .world_mut()

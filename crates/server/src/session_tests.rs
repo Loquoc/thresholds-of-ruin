@@ -2818,6 +2818,120 @@ fn a_rejected_ai_turn_pauses_autonomy_once_and_queues_nothing() {
     );
 }
 
+/// Wait once and run the service to its next stop, returning the error notices.
+fn wait_and_settle(
+    service: &mut Service,
+    client: &mut Connection,
+    id: &str,
+) -> Vec<(ErrorCode, String)> {
+    service.handle(
+        client.id,
+        id.into(),
+        Request::Command {
+            context: service.input_context(client.id).unwrap(),
+            branch: service.engine.branch().clone(),
+            command: Command::Act {
+                action: Action::Wait,
+            },
+        },
+    );
+    let mut errors = vec![];
+    for steps in 0.. {
+        assert!(steps < 200, "one player action must reach a stop");
+        let progress = matches!(service.step(), Step::Progress);
+        errors.extend(
+            std::iter::from_fn(|| client.messages.try_recv().ok()).filter_map(|message| {
+                match message {
+                    ServerMessage::Error { code, message, .. } => Some((code, message)),
+                    _ => None,
+                }
+            }),
+        );
+        if !progress {
+            break;
+        }
+    }
+    errors
+}
+
+fn playing(engine: Engine) -> (Service, Connection) {
+    let mut service = Service::new(engine);
+    let account = Account {
+        role: AccessRole::Player,
+        user: "player".into(),
+        token: "test".into(),
+        actors: BTreeSet::from([ActorId(1)]),
+    };
+    let client = service.connect(&account, "headless".into()).unwrap();
+    service.handle(
+        client.id,
+        "attach".into(),
+        Request::Attach { actor: ActorId(1) },
+    );
+    service.handle(client.id, "control".into(), Request::AcquireControl);
+    (service, client)
+}
+
+/// The reported freeze: a wanderer that cannot be born was due during another
+/// creature's turn, whose refusal left it due again at the same tick forever.
+#[test]
+fn a_wanderer_that_cannot_be_born_does_not_stop_the_clock() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("impossible-wanderer.db");
+    let scenario = crate::engine::floor_activation_tests::impossible_wanderer_fixture;
+    let (mut service, mut client) = playing(Engine::open(&path, scenario()).unwrap());
+    for round in 0..12 {
+        assert_eq!(
+            wait_and_settle(&mut service, &mut client, &format!("wait-{round}")),
+            []
+        );
+        assert_eq!(service.engine.next_actor(), Some(ActorId(1)));
+    }
+    let boundary = service.engine.causal_boundary(ActorId(1)).unwrap();
+    service.engine.flush().unwrap();
+    drop(service);
+    let engine = Engine::open(&path, scenario()).unwrap();
+    assert_eq!(engine.causal_boundary(ActorId(1)).unwrap(), boundary);
+}
+
+/// Whatever the simulation defect, a turn it keeps refusing must end in a pause
+/// that the player hears about, not in an endless series of failed records.
+#[test]
+fn an_ai_turn_refused_repeatedly_pauses_autonomy_and_tells_the_player() {
+    use crate::engine::intention::REFUSE_AI_TURNS;
+    let scenario = crate::engine::floor_activation_tests::impossible_wanderer_fixture();
+    let (mut service, mut client) = playing(Engine::memory(scenario).unwrap());
+    let notice = [(
+        ErrorCode::InvalidAction,
+        "Autonomous action failed; simulation paused.".to_string(),
+    )];
+    REFUSE_AI_TURNS.with(|refuse| refuse.set(true));
+    assert_eq!(
+        wait_and_settle(&mut service, &mut client, "refused"),
+        notice
+    );
+    assert!(!service.autonomous_enabled);
+    let stuck = service.engine.next_actor().unwrap();
+    assert!(service.engine.is_ai(stuck));
+    let boundary = service.engine.causal_boundary(ActorId(1)).unwrap();
+    assert!(matches!(service.step(), Step::Blocked));
+    assert_eq!(
+        service.engine.causal_boundary(ActorId(1)).unwrap(),
+        boundary,
+        "a paused service records no further refusal"
+    );
+
+    // Continue tries again: it pauses again while the turn is still refused,
+    // and play goes on once it is not.
+    service.handle(client.id, "retry".into(), Request::Continue);
+    service.run_until_blocked();
+    assert!(!service.autonomous_enabled);
+    REFUSE_AI_TURNS.with(|refuse| refuse.set(false));
+    service.handle(client.id, "recovered".into(), Request::Continue);
+    service.run_until_blocked();
+    assert_eq!(service.engine.next_actor(), Some(ActorId(1)));
+}
+
 #[test]
 fn ai_does_not_play_when_nobody_controls_an_actor() {
     let (mut service, client) = character_waiting_on_a_guard();

@@ -67,6 +67,10 @@ impl HeadwearKind {
         true
     }
 
+    pub(crate) const fn covers_face(self) -> bool {
+        matches!(self, Self::Visored)
+    }
+
     pub(crate) const fn covers_ears(self) -> bool {
         matches!(
             self,

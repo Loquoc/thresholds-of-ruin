@@ -899,16 +899,7 @@ pub(crate) fn buttons(
                 panel.open = false;
                 screen::toggle(&net, &mut game, screen::Screen::Charts);
             }
-            Action::Wait
-                if !panel.open
-                    && game.screen.is_none()
-                    && !game.busy
-                    && !game.fatal
-                    && game
-                        .view
-                        .as_ref()
-                        .is_some_and(|v| v.has_control && v.can_act) =>
-            {
+            Action::Wait if !panel.open && game.screen.is_none() && game.accepts_action() => {
                 game.send(&net, Cmd::Wait);
             }
             Action::Wait => {}

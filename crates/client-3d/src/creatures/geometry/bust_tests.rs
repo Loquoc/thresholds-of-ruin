@@ -363,6 +363,47 @@ fn kinds_lean_toward_their_typical_figure() {
 }
 
 #[test]
+fn dungeon_silhouettes_preserve_build_variation_and_hip_landmarks() {
+    use CreatureModel::{DarkAngel, DarkElf, Drider, Fairy, Giant, HornedReaper};
+    for model in [Giant, HornedReaper, DarkElf, DarkAngel, Fairy, Drider] {
+        // Some native previews lock their build. Exercise the actual body
+        // resolver directly at both extremes, independently of that preset.
+        let mut look = Look::preview_adjusted(model, 7, |v| v.woman = true);
+        look.v.build = 0;
+        let a = HumanoidBody::resolve(&look);
+        look.v.build = 2;
+        let b = HumanoidBody::resolve(&look);
+        assert!(a.pelvis_radii().x < b.pelvis_radii().x);
+        for body in [a, b] {
+            assert!(body.waist / body.hips_width < 0.8);
+            assert!(body.leg_root(1.).x < body.pelvis_radii().x);
+            assert_eq!(body.hips.y, if model == Drider { 0.797 } else { 0.95 });
+        }
+    }
+}
+
+#[test]
+fn dungeon_bindings_follow_each_side_and_return_to_a_common_back_band() {
+    use CreatureModel::{Giant, Goblin, HornedReaper, Imp};
+    for model in [Giant, Goblin, HornedReaper, Imp] {
+        for size in 0..5 {
+            let body = woman(model, size, 3, 1);
+            let b = body.bust.unwrap();
+            for side in [-1., 1.] {
+                let apex = b.apex(side);
+                assert!(study_binding(body, model, apex).is_some());
+                let (_, peak) = study_edges(&b, model, apex.x, 1.);
+                let (_, dip) = study_edges(&b, model, 0., 1.);
+                assert!(peak > dip);
+                let back = Vec3::new(apex.x, b.fold + 0.025, -0.1);
+                assert!(study_binding(body, model, back).is_some());
+                assert!(study_binding(body, model, back - Vec3::Y * 0.066).is_none());
+            }
+        }
+    }
+}
+
+#[test]
 fn a_bikini_cups_each_bust_and_leaves_the_rest_bare() {
     for bust in 0..5 {
         for form in 3..3 + BustContour::FAMILIES.len() as u8 {

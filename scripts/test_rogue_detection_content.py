@@ -27,7 +27,8 @@ class RogueDetectionContent(unittest.TestCase):
                 delivery = "readable" if item_class == "scroll" else "consumable"
                 self.assertEqual(items.get("rogue." + kind), {
                     "name": item_class + " of " + kind.replace("_", " "), "identity": IDENTITIES["rogue." + kind],
-                    "asset": "item." + item_class, "magical": True, "class": item_class, "stackable": True,
+                    "asset": "item.writing.scroll" if item_class == "scroll" else "item.consumable.potion",
+                    "magical": True, "class": item_class, "stackable": True,
                     "appearance_pool": "rogue." + item_class + "s",
                     delivery: {"discovery": "self_effect", "effects": [effect]}})
 
@@ -49,7 +50,7 @@ class RogueDetectionContent(unittest.TestCase):
         actors = source("catalog/actors.toml")["actors"]
         expected = {actor["creature"]["species"]: {"name": actor["creature"]["name"], "asset": actor["asset"]}
                     for actor in actors.values()}
-        expected["rogue.human"] = {"name": "human", "asset": "creature.humanoid.human"}
+        expected["rogue.human"] = {"name": "human", "asset": "creature.humanoid.human.common"}
         self.assertEqual(len(expected), 27)
         self.assertEqual(set(species), set(expected))
         self.assertEqual({key: value.get("detection_appearance") for key, value in species.items()}, expected)

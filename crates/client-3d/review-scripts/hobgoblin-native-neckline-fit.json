@@ -1,0 +1,219 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    1440,
+    840
+  ],
+  "actors": [
+    {
+      "id": "build-0",
+      "model": "Hobgoblin",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 0
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        -0.94,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "build-1",
+      "model": "Hobgoblin",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 1
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        0.0,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "build-2",
+      "model": "Hobgoblin",
+      "seed": 42,
+      "body": {
+        "woman": true,
+        "build": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        0.94,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0,
+        0.85,
+        2.5
+      ],
+      "target": [
+        0,
+        0.5,
+        0
+      ],
+      "fov_degrees": 38
+    },
+    {
+      "id": "oblique",
+      "position": [
+        1.12,
+        0.85,
+        2.3
+      ],
+      "target": [
+        0,
+        0.5,
+        0
+      ],
+      "fov_degrees": 38
+    }
+  ],
+  "events": [
+    {
+      "tick": 15,
+      "actor": "build-0",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "t-shirt"
+        ]
+      }
+    },
+    {
+      "tick": 15,
+      "actor": "build-1",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "t-shirt"
+        ]
+      }
+    },
+    {
+      "tick": 15,
+      "actor": "build-2",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "t-shirt"
+        ]
+      }
+    },
+    {
+      "tick": 30,
+      "actor": "build-0",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "plate-mail"
+        ]
+      }
+    },
+    {
+      "tick": 30,
+      "actor": "build-1",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "plate-mail"
+        ]
+      }
+    },
+    {
+      "tick": 30,
+      "actor": "build-2",
+      "operation": {
+        "type": "equipment",
+        "items": [
+          "plate-mail"
+        ]
+      }
+    },
+    {
+      "tick": 45,
+      "actor": "build-0",
+      "operation": {
+        "type": "equipment",
+        "items": []
+      }
+    },
+    {
+      "tick": 45,
+      "actor": "build-1",
+      "operation": {
+        "type": "equipment",
+        "items": []
+      }
+    },
+    {
+      "tick": 45,
+      "actor": "build-2",
+      "operation": {
+        "type": "equipment",
+        "items": []
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 8,
+      "name": "native-front",
+      "camera": "front"
+    },
+    {
+      "tick": 8,
+      "name": "native-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 19,
+      "name": "shirt-front",
+      "camera": "front"
+    },
+    {
+      "tick": 19,
+      "name": "shirt-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 34,
+      "name": "armor-front",
+      "camera": "front"
+    },
+    {
+      "tick": 34,
+      "name": "armor-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 49,
+      "name": "restored-front",
+      "camera": "front"
+    },
+    {
+      "tick": 49,
+      "name": "restored-oblique",
+      "camera": "oblique"
+    }
+  ]
+}

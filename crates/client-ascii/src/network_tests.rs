@@ -92,7 +92,7 @@ fn palette_only_changes_reach_the_ui_once_including_stale_and_recovery() {
     palette.apply(&PaletteUpdate {
         revision: 1,
         body: PaletteBody::Full {
-            assets: ["creature.equine.quagga".into()].into(),
+            assets: ["creature.animal.equine.quagga".into()].into(),
         },
     });
     changed(&palette);
@@ -108,7 +108,7 @@ fn palette_only_changes_reach_the_ui_once_including_stale_and_recovery() {
     palette.apply(&PaletteUpdate {
         revision: 4,
         body: PaletteBody::Full {
-            assets: ["creature.equine.quagga".into()].into(),
+            assets: ["creature.animal.equine.quagga".into()].into(),
         },
     });
     changed(&palette);
@@ -120,7 +120,7 @@ fn palette_publication_survives_mutation_before_reentry_and_failed_delivery() {
     palette.apply(&PaletteUpdate {
         revision: 1,
         body: PaletteBody::Full {
-            assets: ["creature.equine.quagga".into()].into(),
+            assets: ["creature.animal.equine.quagga".into()].into(),
         },
     });
     let mut shown = (Some(1), false);

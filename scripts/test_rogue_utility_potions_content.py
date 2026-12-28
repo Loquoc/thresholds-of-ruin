@@ -19,7 +19,7 @@ class RogueUtilityPotionsContent(unittest.TestCase):
         items = source("catalog/items.toml")["items"]
         self.assertIn("rogue.extra_healing", set(items))
         self.assertEqual(items["rogue.extra_healing"], {
-            "asset": "item.potion", "name": "potion of extra healing", "identity": "item.potion.extra-healing",
+            "asset": "item.consumable.potion", "name": "potion of extra healing", "identity": "item.potion.extra-healing",
             "magical": True, "class": "potion", "stackable": True, "appearance_pool": "rogue.potions",
             "consumable": {"discovery": "on_use", "effects": [
                 {"kind": "heal_per_hit_die", "sides": 8, "bonus": 0,
@@ -31,7 +31,7 @@ class RogueUtilityPotionsContent(unittest.TestCase):
         items = source("catalog/items.toml")["items"]
         self.assertIn("rogue.poison", set(items), "The approved ordinary poison potion is missing")
         self.assertEqual(items["rogue.poison"], {
-            "asset": "item.potion", "name": "potion of poison", "identity": "item.potion.poison",
+            "asset": "item.consumable.potion", "name": "potion of poison", "identity": "item.potion.poison",
             "magical": True, "class": "potion", "stackable": True, "appearance_pool": "rogue.potions",
             "consumable": {"discovery": "on_use", "descriptors": ["poison"], "effects": [{"kind": "lose_attribute",
                 "attribute": "strength", "amount": {"kind": "rolled", "dice": {
@@ -41,7 +41,7 @@ class RogueUtilityPotionsContent(unittest.TestCase):
         items = source("catalog/items.toml")["items"]
         self.assertIn("rogue.see_invisible", set(items), "The approved ordinary sight potion is missing")
         self.assertEqual(items["rogue.see_invisible"], {
-            "asset": "item.potion", "name": "potion of see invisible", "identity": "item.potion.see-invisible",
+            "asset": "item.consumable.potion", "name": "potion of see invisible", "identity": "item.potion.see-invisible",
             "magical": True, "class": "potion", "stackable": True, "appearance_pool": "rogue.potions",
             "consumable": {"discovery": "never", "effects": [
                 {"kind": "apply_condition_for_turns", "condition": "rogue.see_invisible",

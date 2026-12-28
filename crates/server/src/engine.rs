@@ -27,7 +27,7 @@ use crate::journal::{
     WizardResult,
 };
 
-pub(crate) const ARCHIVE_VERSION: u32 = 108;
+pub(crate) const ARCHIVE_VERSION: u32 = 115;
 #[path = "action_resolution.rs"]
 mod action_resolution;
 #[path = "advancement_query.rs"]
@@ -46,11 +46,11 @@ mod event_history_boundary_tests;
 mod floor_activation_audit;
 #[cfg(test)]
 #[path = "floor_activation_tests.rs"]
-mod floor_activation_tests;
+pub(crate) mod floor_activation_tests;
 #[path = "input_basis_generation.rs"]
 mod input_basis_generation;
 #[path = "intention.rs"]
-mod intention;
+pub(crate) mod intention;
 #[path = "outcome_activity.rs"]
 mod outcome_activity;
 #[cfg(feature = "rogue-loot-survey")]
@@ -7643,7 +7643,7 @@ mod earned_growth_identity_tests {
         let engine = Engine::memory(Scenario::two_room(42)).unwrap();
         Engine::replay(engine.archive.clone(), None, None).unwrap();
         assert_eq!(engine.archive.version, ARCHIVE_VERSION);
-        assert_eq!(engine.archive.ruleset, "interactions-v74");
+        assert_eq!(engine.archive.ruleset, "interactions-v75");
         for (version, ruleset) in [
             (ARCHIVE_VERSION - 1, RULESET),
             (ARCHIVE_VERSION, "interactions-v42"),
@@ -7659,6 +7659,7 @@ mod earned_growth_identity_tests {
             (ARCHIVE_VERSION, "interactions-v68"),
             (ARCHIVE_VERSION, "interactions-v69"),
             (ARCHIVE_VERSION, "interactions-v70"),
+            (ARCHIVE_VERSION, "interactions-v74"),
             (ARCHIVE_VERSION, "interactions-v72"),
             (ARCHIVE_VERSION, "interactions-v71"),
         ] {

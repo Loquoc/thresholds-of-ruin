@@ -1,0 +1,168 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    780,
+    680
+  ],
+  "actors": [
+    {
+      "id": "slender",
+      "model": "Guardian",
+      "seed": 42,
+      "body": {
+        "woman": false,
+        "build": 0
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        -0.8,
+        -0.5,
+        -0.2
+      ],
+      "yaw": 0
+    },
+    {
+      "id": "sturdy",
+      "model": "Guardian",
+      "seed": 42,
+      "body": {
+        "woman": false,
+        "build": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "position": [
+        0.8,
+        -0.5,
+        -0.2
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "slender-front",
+      "position": [
+        -0.8,
+        0.96,
+        0.82
+      ],
+      "target": [
+        -0.8,
+        0.94,
+        -0.2
+      ],
+      "fov_degrees": 35
+    },
+    {
+      "id": "slender-oblique",
+      "position": [
+        -0.18,
+        0.96,
+        0.6
+      ],
+      "target": [
+        -0.8,
+        0.94,
+        -0.2
+      ],
+      "fov_degrees": 35
+    },
+    {
+      "id": "slender-side",
+      "position": [
+        0.17,
+        0.96,
+        -0.1
+      ],
+      "target": [
+        -0.8,
+        0.94,
+        -0.2
+      ],
+      "fov_degrees": 35
+    },
+    {
+      "id": "sturdy-front",
+      "position": [
+        0.8,
+        1.05,
+        0.9
+      ],
+      "target": [
+        0.8,
+        1.03,
+        -0.2
+      ],
+      "fov_degrees": 35
+    },
+    {
+      "id": "sturdy-oblique",
+      "position": [
+        1.48,
+        1.05,
+        0.64
+      ],
+      "target": [
+        0.8,
+        1.03,
+        -0.2
+      ],
+      "fov_degrees": 35
+    },
+    {
+      "id": "sturdy-side",
+      "position": [
+        1.85,
+        1.05,
+        -0.08
+      ],
+      "target": [
+        0.8,
+        1.03,
+        -0.2
+      ],
+      "fov_degrees": 35
+    }
+  ],
+  "events": [],
+  "captures": [
+    {
+      "tick": 9,
+      "name": "slender-front",
+      "camera": "slender-front"
+    },
+    {
+      "tick": 9,
+      "name": "slender-oblique",
+      "camera": "slender-oblique"
+    },
+    {
+      "tick": 9,
+      "name": "slender-side",
+      "camera": "slender-side"
+    },
+    {
+      "tick": 9,
+      "name": "sturdy-front",
+      "camera": "sturdy-front"
+    },
+    {
+      "tick": 9,
+      "name": "sturdy-oblique",
+      "camera": "sturdy-oblique"
+    },
+    {
+      "tick": 9,
+      "name": "sturdy-side",
+      "camera": "sturdy-side"
+    }
+  ],
+  "floor_color": [
+    0.14,
+    0.16,
+    0.21
+  ]
+}

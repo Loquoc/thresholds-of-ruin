@@ -66,9 +66,26 @@ impl SceneFrame {
         context: &StreamContext,
         branch: &BranchId,
     ) -> FrameChange {
+        self.observe_landmarks(
+            cells.iter().map(|cell| (cell.key.as_str(), cell.position)),
+            context,
+            branch,
+        )
+    }
+
+    /// Align already disclosed landmarks. A journey can cross two
+    /// non-overlapping sight windows on one chart. The prior window may
+    /// include aligned map memory, while the new anchors come from sight.
+    /// The same uniqueness, translation and reset rules apply in both cases.
+    pub fn observe_landmarks<'a>(
+        &mut self,
+        landmarks: impl IntoIterator<Item = (&'a str, Position)>,
+        context: &StreamContext,
+        branch: &BranchId,
+    ) -> FrameChange {
         let mut counts = BTreeMap::<&str, (Position, usize)>::new();
-        for cell in cells {
-            let entry = counts.entry(&cell.key).or_insert((cell.position, 0));
+        for (key, position) in landmarks {
+            let entry = counts.entry(key).or_insert((position, 0));
             entry.1 += 1;
         }
         let mut shift = None;

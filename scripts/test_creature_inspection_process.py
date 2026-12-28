@@ -1441,12 +1441,17 @@ class CreatureInspectionProcesses(ProcessTestCase):
             if record["ability"] and record["ability"]["id"] == "basic_melee":
                 components = [trace_fields(step) for step in steps if step["id"] == "damage.component"]
                 if components:
-                    matching.append(components)
+                    check = next(trace_fields(step) for step in steps if step["id"] == "check")
+                    matching.append((check, components))
         self.assertTrue(matching, "no resolved natural attack was captured")
-        for components in matching:
+        for check, components in matching:
             fire = next(component for component in components if component["category"] == "energy")
             self.assertEqual(fire["descriptor"], "fire")
-            self.assertEqual((fire["amount_kind"], fire["count"], fire["sides"], fire["bonus"]), ("rolled", 2, 6, -1))
+            # The authored -1, plus the attribute and rank of this attacker's own
+            # hit check. The attack's authored +2 to hit adds no damage.
+            power = check["bonus"] - 2
+            self.assertGreater(power, 0)
+            self.assertEqual((fire["amount_kind"], fire["count"], fire["sides"], fire["bonus"]), ("rolled", 2, 6, power - 1))
             keen = next(component for component in components if component["category"] == "keen")
             self.assertEqual(keen["amount_kind"], "fixed")
             self.assertEqual(keen["raw"], 3)
@@ -1562,7 +1567,8 @@ class CreatureInspectionProcesses(ProcessTestCase):
             components = [trace_fields(step) for step in steps if step["id"] == "damage.component"]
             fire = next(component for component in components if component["category"] == "energy")
             self.assertEqual(fire["descriptor"], "fire")
-            self.assertEqual((fire["amount_kind"], fire["count"], fire["sides"], fire["bonus"]), ("rolled", 2, 6, -1))
+            # The authored -1 and the check's other 1; the fixture's +100 to hit adds no damage.
+            self.assertEqual((fire["amount_kind"], fire["count"], fire["sides"], fire["bonus"]), ("rolled", 2, 6, 0))
             keen = next(component for component in components if component["category"] == "keen")
             self.assertEqual(keen["amount_kind"], "fixed")
             self.assertEqual(keen["raw"], 3)

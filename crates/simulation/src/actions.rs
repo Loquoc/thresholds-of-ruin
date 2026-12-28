@@ -117,6 +117,26 @@ impl PreparedAction {
     }
 }
 
+/// Which AI actions a unit test makes the simulation refuse.
+#[cfg(test)]
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum RefusedAiActions {
+    None,
+    AllButWait,
+    All,
+}
+#[cfg(test)]
+impl RefusedAiActions {
+    fn refuses(self, action: &Action) -> bool {
+        self == Self::All || (self == Self::AllButWait && *action != Action::Wait)
+    }
+}
+#[cfg(test)]
+thread_local! {
+    pub(crate) static REFUSED_AI_ACTIONS: std::cell::Cell<RefusedAiActions> =
+        const { std::cell::Cell::new(RefusedAiActions::None) };
+}
+
 impl Game {
     /// Apply one valid action atomically. Invalid original requests are free;
     /// a confused stay or obstructed sample pays the validated movement cost.
@@ -239,6 +259,11 @@ impl Game {
     /// Choose and execute an admitted AI decision in one uninterrupted call.
     /// Every paid preparation receives its issued admission identity. Replay
     /// validates recorded actions through the same ordinary action boundary.
+    ///
+    /// A refused action spends no time and changes nothing, so the same actor
+    /// would choose it again forever. The actor waits instead, which keeps the
+    /// clock moving. Only a turn that cannot even wait is refused.
+    /// Verifying a recorded failure keeps the rule it was recorded under.
     pub(crate) fn act_ai_with_intention(
         &mut self,
         id: ActorId,
@@ -248,6 +273,38 @@ impl Game {
             return Err(GameError::NotActorsTurn);
         }
         let ordinary_scenes = crate::diagnostics::work_counts().ordinary_scenes;
+        let decision = self
+            .choose_executable_ai(id)?
+            .ok_or(GameError::Rule(crate::abilities::RuleError::InvalidPlan))?;
+        if self.replaying_intention_failure || decision.action == Action::Wait {
+            return self.execute_ai_decision(id, intention, decision, ordinary_scenes);
+        }
+        self.execute_ai_decision(id, intention, decision, ordinary_scenes)
+            .or_else(|refusal| {
+                // The refusal changed nothing, so this is the same decision.
+                let mut wait = self.choose_executable_ai(id)?.ok_or(refusal)?;
+                wait.action = Action::Wait;
+                wait.plan = None;
+                wait.numeric_budget_refusal = false;
+                wait.enter_lair_sleep = false;
+                wait.blocked = true;
+                wait.tactic = None;
+                self.execute_ai_decision(id, intention, wait, ordinary_scenes)
+                    .map_err(|_| refusal)
+            })
+    }
+
+    fn execute_ai_decision(
+        &mut self,
+        id: ActorId,
+        intention: crate::IntentionId,
+        decision: crate::ai::AiDecision,
+        ordinary_scenes: usize,
+    ) -> Result<(Action, ActionOutcome), GameError> {
+        #[cfg(test)]
+        if REFUSED_AI_ACTIONS.with(|refused| refused.get().refuses(&decision.action)) {
+            return Err(GameError::InvalidLocation);
+        }
         let crate::ai::AiDecision {
             action,
             ai,
@@ -255,9 +312,10 @@ impl Game {
             plan,
             numeric_budget_refusal,
             enter_lair_sleep,
-        } = self
-            .choose_executable_ai(id)?
-            .ok_or(GameError::Rule(crate::abilities::RuleError::InvalidPlan))?;
+            blocked,
+            tactic,
+        } = decision;
+        let committed = self.classify_ai_decision(id, &action, &ai, &behavior, blocked, tactic);
         if self.chosen_ai_escape(id, &action, Some(&ai)) {
             let Action::Move(direction) = action else {
                 unreachable!("chosen escape")
@@ -269,10 +327,10 @@ impl Game {
             crate::diagnostics::ai_precommit_ordinary_scenes(
                 crate::diagnostics::work_counts().ordinary_scenes - ordinary_scenes,
             );
-            return Ok((
-                action,
-                self.cancel_preparation_with_step(id, old, direction, None, Some((ai, behavior)))?,
-            ));
+            let outcome =
+                self.cancel_preparation_with_step(id, old, direction, None, Some((ai, behavior)))?;
+            crate::diagnostics::ai_committed(committed);
+            return Ok((action, outcome));
         }
         let mut prepared = self.prepare_action(id, action.clone(), plan, ActionEntry::Fresh)?;
         self.bind_preparation_owner(&mut prepared, Some(intention))?;
@@ -281,7 +339,62 @@ impl Game {
         );
         let outcome = self.commit_action(prepared, Some((ai, behavior)), enter_lair_sleep)?;
         self.record_projectile_numeric_refusal(id, numeric_budget_refusal);
+        crate::diagnostics::ai_committed(committed);
         Ok((action, outcome))
+    }
+
+    /// Classify a chosen decision for the behavior counts, comparing the
+    /// proposed state with the actor's current one. Nothing here is a
+    /// decision input.
+    fn classify_ai_decision(
+        &self,
+        id: ActorId,
+        action: &Action,
+        ai: &crate::ai::Ai,
+        behavior: &crate::behavior::Behavior,
+        blocked: bool,
+        tactic: Option<crate::diagnostics::Tactic>,
+    ) -> crate::diagnostics::AiCommitted {
+        use crate::ai::State;
+        let was_flee = self
+            .combat
+            .ai
+            .get(&id)
+            .is_some_and(|current| current.state == State::Flee);
+        let engaged = self
+            .actors
+            .get(&id)
+            .and_then(|actor| actor.engagement_at(self.actor_clock(id)));
+        let was_engaged = engaged.is_some();
+        let flee_percent = self
+            .combat
+            .ai
+            .get(&id)
+            .map_or(0, |ai| ai.profile.flee_percent);
+        let morale_flight = ai.state == State::Flee
+            && self.forced_flee_location(id).is_none()
+            && behavior.fright_at(self.actor_clock(id)).is_none()
+            && self.health(id).is_some_and(|(hp, max)| {
+                !(self.scenario_capabilities().low_health_flight
+                    && crate::ai::low_health(hp, max, flee_percent))
+            });
+        crate::diagnostics::AiCommitted {
+            attack: ai.state == State::Attack,
+            flee: ai.state == State::Flee,
+            ability: matches!(action, Action::UseAbility { .. }),
+            moved: matches!(action, Action::Move(_)),
+            waited: matches!(action, Action::Wait),
+            blocked,
+            escaped: was_flee && ai.state != State::Flee,
+            engagement_started: !was_engaged && behavior.engagement.is_some(),
+            target_changed: engaged
+                .zip(behavior.engagement)
+                .is_some_and(|(before, after)| {
+                    (before.target, before.reference) != (after.target, after.reference)
+                }),
+            morale_flight,
+            tactic,
+        }
     }
 
     /// Execution-only contention gate. The public decision preview sees physical
@@ -337,6 +450,8 @@ impl Game {
                 .preparation(actor)
                 .is_some_and(|pending| pending.plan == *plan);
             !resuming && self.item_allocation(plan) == Err(GameError::ItemUnavailable)
+        } else if let Action::SetDoor { door, open: false } = decision.action {
+            self.ai_door_close_obstructed(door)
         } else if let Action::Take { item, quantity } = &decision.action {
             // Loot selection sees physical items only. A privately held source
             // may be temporarily unavailable at this actual execution boundary.
@@ -351,6 +466,17 @@ impl Game {
             decision.enter_lair_sleep = false;
         }
         Ok(Some(decision))
+    }
+
+    /// A fleeing creature closes only a door with no disclosed body in it;
+    /// something it cannot perceive may still block the door here, and the
+    /// choice then becomes a Wait.
+    pub(crate) fn ai_door_close_obstructed(&self, door: u64) -> bool {
+        self.world.door_location(door).is_some_and(|location| {
+            self.world
+                .door(location)
+                .is_some_and(|current| self.door_obstructed(location, current.height))
+        })
     }
 
     fn record_projectile_numeric_refusal(&mut self, actor: ActorId, refused: bool) {
@@ -416,15 +542,21 @@ impl Game {
         }
         let mut additional_outcomes = Vec::with_capacity(additional.len());
         candidate.apply_action_effect(&prepared, additional, &mut additional_outcomes)?;
+        let mut shout = false;
         if let Some((ai, behavior)) = ai {
-            candidate.combat.ai.insert(id, ai);
-            candidate.install_behavior(id, behavior)?;
+            let was_engaged = candidate.install_ai_decision(id, ai, behavior)?;
             candidate.reconcile_recovery_contexts()?;
+            shout = !was_engaged
+                && candidate.engaged(id)
+                && candidate.actors[&id]
+                    .behavior_policy()
+                    .is_some_and(|policy| policy.alarm);
         }
         if enter_lair_sleep {
             candidate.commit_lair_sleep(id)?;
         }
         candidate.sync_actor_lifecycle(id)?;
+        candidate.emit_action_sounds(id, &prepared.kind, shout)?;
         let outcome = candidate.finish_action(prepared, &additional_outcomes)?;
         candidate.reconcile_passive_discovery()?;
         candidate.reconcile_awareness()?;
@@ -435,6 +567,79 @@ impl Game {
         candidate.commit_settled();
         *self = candidate;
         Ok((outcome, additional_outcomes))
+    }
+
+    /// Install a decided AI state and behavior, noting the hooks the change
+    /// means. Returns whether the creature was engaged before.
+    pub(crate) fn install_ai_decision(
+        &mut self,
+        id: ActorId,
+        ai: crate::ai::Ai,
+        behavior: crate::behavior::Behavior,
+    ) -> Result<bool, GameError> {
+        let actor = self.actors.get(&id).ok_or(GameError::UnknownActor)?;
+        let held = actor
+            .engagement_at(self.actor_clock(id))
+            .map(|entry| entry.target);
+        let stored = actor.behavior.engagement.map(|entry| entry.target);
+        let after = behavior.engagement.map(|entry| entry.target);
+        let starts_fleeing = ai.state == crate::ai::State::Flee
+            && self
+                .combat
+                .ai
+                .get(&id)
+                .is_none_or(|current| current.state != crate::ai::State::Flee);
+        self.combat.ai.insert(id, ai);
+        self.install_behavior(id, behavior)?;
+        self.note_engagement_change(id, held, stored, after);
+        if starts_fleeing {
+            let at = self.actors[&id].location;
+            self.note_ai_hook(
+                crate::scripting::HookKind::Fled,
+                id,
+                crate::scripting::FactSubject::Fled { at },
+            );
+        }
+        Ok(held.is_some())
+    }
+
+    /// Whether `id` holds an engagement at its own clock.
+    fn engaged(&self, id: ActorId) -> bool {
+        self.actors
+            .get(&id)
+            .is_some_and(|actor| actor.engagement_at(self.actor_clock(id)).is_some())
+    }
+
+    /// The sounds a committed action makes: an alarm shout when the actor
+    /// first engaged a foe, footsteps into the cell it moved to, and a door
+    /// it opened or closed. Attacks make their sound as they resolve.
+    fn emit_action_sounds(
+        &mut self,
+        id: ActorId,
+        kind: &OutcomeKind,
+        shout: bool,
+    ) -> Result<(), GameError> {
+        let Some(actor) = self.actors.get(&id).filter(|actor| actor.alive()) else {
+            return Ok(());
+        };
+        let at = actor.location;
+        let silent = actor.moves_silently();
+        if shout {
+            self.emit_sound(id, at, crate::sound::Sound::Shout)?;
+        }
+        match *kind {
+            OutcomeKind::Moved { to, .. } if to == at && !silent => {
+                self.emit_sound(id, to, crate::sound::Sound::Footsteps)
+            }
+            OutcomeKind::DoorChanged { door, .. } => {
+                let door_at = self
+                    .world
+                    .door_location(door)
+                    .ok_or(GameError::DoorUnavailable)?;
+                self.emit_sound(id, door_at, crate::sound::Sound::Door)
+            }
+            _ => Ok(()),
+        }
     }
 
     fn select_stair_landing(&mut self, prepared: &mut PreparedAction) {

@@ -13,18 +13,23 @@
 use crate::cave::CaveMaterial;
 use bevy::{
     anti_alias::fxaa::Fxaa,
+    camera::Hdr,
     core_pipeline::prepass::{DepthPrepass, NormalPrepass},
     ecs::schedule::{ScheduleLabel, SingleThreadedExecutor},
     pbr::ScreenSpaceAmbientOcclusion,
     post_process::bloom::Bloom,
     prelude::*,
 };
+pub(crate) use pacer::Pace;
 use std::time::Instant;
 
 #[cfg(any(target_os = "android", test))]
 mod android;
 mod baked;
+mod merged;
+mod pacer;
 mod pointer;
+mod post;
 #[cfg(test)]
 mod tests;
 
@@ -74,7 +79,10 @@ pub(crate) struct RenderProfile {
     pub lod: bool,
     /// Scale projected NPC mesh size independently of the drawing surface.
     pub lod_scale: f32,
-    /// Override automatic grouping of small rigid NPC surfaces for comparisons.
+    /// The same scale for the player's own body, which otherwise never drops
+    /// below the intermediate meshes.
+    pub player_lod: Option<f32>,
+    /// Override the automatic joining of rigid limbs into fewer meshes.
     pub rigid_batches: Option<bool>,
     /// Stagger the hip panels of distant resting NPCs.
     pub pace_hips: bool,
@@ -86,9 +94,32 @@ pub(crate) struct RenderProfile {
     pub adaptive_scale: bool,
     pub rock_noise: RockNoise,
     pub rock_lighting: RockLighting,
+    /// Run each rock face's recipe once into a shared texture instead of for
+    /// every pixel of every frame. Needs baked noise and diffuse lighting.
+    pub paint_rock: bool,
     pub ambient_occlusion: bool,
+    /// Draw depth alone first, so buried rock is never shaded.
+    pub depth_prepass: bool,
     pub bloom: bool,
+    /// Light the scene in sixteen bits a channel and map it to the screen in a
+    /// pass of its own. Bloom needs this; otherwise each surface can map its
+    /// own color as it is drawn.
+    pub hdr: bool,
+    /// Map colors to the screen with a formula instead of a lookup texture.
+    pub fitted_tonemap: bool,
+    /// Start frames on the display's own tick and hold each for a number of
+    /// its refreshes. Applied on Android only.
+    pub refreshes: Pace,
+    /// Frames that may wait for the display. One more hides a late frame but
+    /// can show an action one refresh later.
+    pub queue: u32,
     pub antialiasing: bool,
+    /// Smooth edges and map colors in one short pass instead of the engine's two.
+    pub quick_finish: bool,
+    /// Draw the scene in one pass, and finish it with the interface in another.
+    pub merged_passes: bool,
+    /// Keep the picture in half the memory between passes.
+    pub compact_color: bool,
     pub shadows: bool,
     /// Restrict the influence of decorative crystal and creature lights.
     pub local_glows: bool,
@@ -123,15 +154,27 @@ impl RenderProfile {
         Self {
             lod: true,
             lod_scale: 1.0,
+            player_lod: None,
             rigid_batches: None,
             pace_hips: true,
             scale: 1.0,
             adaptive_scale: false,
             rock_noise: RockNoise::Baked,
             rock_lighting: RockLighting::Full,
+            paint_rock: false,
             ambient_occlusion: true,
+            depth_prepass: true,
             bloom: true,
+            hdr: true,
+            fitted_tonemap: false,
+            refreshes: Pace::Free,
+            // A laptop lowers its clocks until each frame just fits, and a
+            // hunt then skipped a refresh several times a second.
+            queue: 3,
             antialiasing: true,
+            quick_finish: false,
+            merged_passes: false,
+            compact_color: false,
             shadows: true,
             local_glows: false,
             grounding: false,
@@ -154,15 +197,25 @@ impl RenderProfile {
         Self {
             lod: true,
             lod_scale: 0.9,
+            player_lod: None,
             rigid_batches: None,
             pace_hips: true,
             scale: 0.5,
             adaptive_scale: true,
             rock_noise: RockNoise::Baked,
             rock_lighting: RockLighting::Diffuse,
+            paint_rock: true,
             ambient_occlusion: false,
+            depth_prepass: false,
             bloom: false,
+            hdr: true,
+            fitted_tonemap: false,
+            refreshes: Pace::Free,
+            queue: 2,
             antialiasing: true,
+            quick_finish: true,
+            merged_passes: true,
+            compact_color: true,
             shadows: false,
             local_glows: true,
             grounding: true,
@@ -179,7 +232,11 @@ impl RenderProfile {
         if android {
             // Keep the NPC geometry budget within two refreshes on the
             // tablet without reducing the player's mesh or surface scale.
-            profile.lod_scale = 0.8;
+            // The panel blurs a half-size picture up, which hides facets two or
+            // three drawn pixels wide.
+            profile.lod_scale = 0.5;
+            profile.player_lod = Some(0.5);
+            profile.refreshes = Pace::Auto;
             profile.parallel_models = true;
         }
         profile
@@ -252,9 +309,52 @@ impl RenderProfile {
                         _ => return Err(invalid()),
                     };
                 }
+                "paint" => profile.paint_rock = switch()?,
                 "occlusion" => profile.ambient_occlusion = switch()?,
+                "prepass" => profile.depth_prepass = switch()?,
                 "bloom" => profile.bloom = switch()?,
+                "hdr" => profile.hdr = switch()?,
+                "tonemap" => {
+                    profile.fitted_tonemap = match value {
+                        "fitted" => true,
+                        "tony" => false,
+                        _ => return Err(invalid()),
+                    };
+                }
+                "queue" => {
+                    profile.queue = match value {
+                        "1" => 1,
+                        "2" => 2,
+                        "3" => 3,
+                        _ => return Err(invalid()),
+                    };
+                }
+                "refreshes" => {
+                    profile.refreshes = match value {
+                        "off" => Pace::Free,
+                        "auto" => Pace::Auto,
+                        "1" => Pace::Held(1),
+                        "2" => Pace::Held(2),
+                        _ => return Err(invalid()),
+                    };
+                }
+                "player_lod" => {
+                    profile.player_lod = if value == "off" {
+                        None
+                    } else {
+                        Some(
+                            value
+                                .parse()
+                                .ok()
+                                .filter(|scale| (0.5..=1.0).contains(scale))
+                                .ok_or_else(invalid)?,
+                        )
+                    };
+                }
                 "antialiasing" => profile.antialiasing = switch()?,
+                "quick_finish" => profile.quick_finish = switch()?,
+                "merged_passes" => profile.merged_passes = switch()?,
+                "compact_color" => profile.compact_color = switch()?,
                 "shadows" => profile.shadows = switch()?,
                 "local_glows" => profile.local_glows = switch()?,
                 "grounding" => profile.grounding = switch()?,
@@ -312,6 +412,17 @@ impl RenderProfile {
         )
     }
 
+    /// Whether figures use the short shader for unshadowed lights.
+    pub(crate) fn compact_figures(&self) -> bool {
+        self.rock_lighting == RockLighting::Diffuse && !self.shadows && !self.ambient_occlusion
+    }
+
+    pub(crate) fn paints_rock(&self) -> bool {
+        self.paint_rock
+            && self.rock_noise == RockNoise::Baked
+            && self.rock_lighting == RockLighting::Diffuse
+    }
+
     /// The two switches the rock shader reads from `CaveParams::light`.
     fn rock_switches(&self) -> Vec2 {
         Vec2::new(
@@ -335,6 +446,8 @@ pub(crate) struct ScaleGovernor {
     steady_frames: f64,
     /// Previous working step while trying a larger picture.
     trial_from: Option<u8>,
+    /// The last window was a stall.
+    stalled: bool,
 }
 
 impl Default for ScaleGovernor {
@@ -345,6 +458,7 @@ impl Default for ScaleGovernor {
             steady: 0.0,
             steady_frames: 0.0,
             trial_from: None,
+            stalled: false,
         }
     }
 }
@@ -360,17 +474,27 @@ impl ScaleGovernor {
     // At 25 fps or below take two steps to catch up promptly.
     const SLOW_MS: f64 = 40.0;
     const MAX_STEP: u8 = 4;
-    /// A stall this long, such as loading, says nothing about drawing.
+    /// A stall this long, such as loading, says nothing about drawing. A
+    /// second one in a row does: that is what drawing far too much looks like.
     const STALLED_MS: f64 = 100.0;
 
     pub(crate) fn scale(&self, profile: &RenderProfile) -> f32 {
         profile.scale * (1.0 - 0.05 * f32::from(self.step))
     }
 
+    /// Starts afresh at a size the pacer chose.
+    fn set_step(&mut self, step: u8) {
+        *self = Self {
+            step: step.min(Self::MAX_STEP),
+            ..Self::default()
+        };
+    }
+
     /// Takes the mean frame time over a window of `seconds`; returns whether
     /// the scale changed.
     fn observe(&mut self, mean_ms: f64, seconds: f64) -> bool {
-        if mean_ms > Self::STALLED_MS {
+        let again = std::mem::replace(&mut self.stalled, mean_ms > Self::STALLED_MS);
+        if self.stalled && !again {
             return false;
         }
         if mean_ms > Self::MISSED_MS {
@@ -468,7 +592,13 @@ impl Plugin for ProfilePlugin {
         info!("Render profile: {profile:?}");
         app.insert_resource(profile)
             .init_resource::<ScaleGovernor>()
+            .init_resource::<pacer::Pacer>()
             .init_resource::<Baked>();
+        if profile.paints_rock() {
+            if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {
+                render.insert_resource(crate::cave::atlas::paint::Wanted);
+            }
+        }
         if profile.scheduling == Scheduling::Serial {
             for schedule in [
                 First.intern(),
@@ -493,7 +623,9 @@ impl Plugin for ProfilePlugin {
         if let CloakPolicy::Interval(interval @ 1..) = profile.cloaks {
             app.insert_resource(crate::creatures::CloakPacing::every(interval));
         }
-        if !(profile.ambient_occlusion && profile.bloom && profile.antialiasing) {
+        if !(profile.ambient_occlusion && profile.bloom && profile.antialiasing)
+            || profile.quick_finish
+        {
             app.add_systems(Last, cameras);
         }
         if profile.local_glows {
@@ -532,6 +664,7 @@ impl Plugin for ProfilePlugin {
         }
         #[cfg(target_os = "android")]
         android::build(app, &profile);
+        post::build(app, &profile);
         pointer::install(app);
         #[cfg(not(target_os = "android"))]
         if profile.scale < 1.0 {
@@ -544,19 +677,30 @@ impl Plugin for ProfilePlugin {
 fn cameras(
     profile: Res<RenderProfile>,
     mut commands: Commands,
-    found: Query<Entity, (With<Camera3d>, Without<Profiled>)>,
+    found: Query<(Entity, Has<Hdr>), (With<Camera3d>, Without<Profiled>)>,
 ) {
-    for entity in &found {
+    for (entity, in_light) in &found {
         let mut camera = commands.entity(entity);
         camera.insert(Profiled);
         if !profile.ambient_occlusion {
-            camera.remove::<(ScreenSpaceAmbientOcclusion, DepthPrepass, NormalPrepass)>();
+            camera.remove::<(ScreenSpaceAmbientOcclusion, NormalPrepass)>();
+            if !profile.depth_prepass {
+                camera.remove::<DepthPrepass>();
+            }
         }
         if !profile.bloom {
             camera.remove::<Bloom>();
+            if !profile.hdr {
+                camera.remove::<Hdr>();
+            }
+        }
+        if profile.fitted_tonemap {
+            camera.insert(bevy::render::view::Tonemapping::SomewhatBoringDisplayTransform);
         }
         if !profile.antialiasing {
             camera.remove::<Fxaa>();
+        } else if profile.quick_finish && profile.hdr && !profile.fitted_tonemap && in_light {
+            post::quicken(&mut camera);
         }
     }
 }
@@ -607,6 +751,7 @@ fn rock(
     mut baked: ResMut<Baked>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<CaveMaterial>>,
+    palette: Option<ResMut<crate::Palette>>,
 ) {
     let switches = profile.rock_switches();
     let use_noise = profile.rock_noise == RockNoise::Baked;
@@ -640,6 +785,11 @@ fn rock(
             .clone()
     });
     let textures = use_noise.then(|| baked.textures(&mut images));
+    if let (Some((lattice, sums)), Some(gaps)) = (textures, &stone_gaps) {
+        if let Some(atlas) = palette.and_then(|p| p.into_inner().atlas.as_mut()) {
+            atlas.noise = Some([lattice.clone(), sums.clone(), gaps.clone()]);
+        }
+    }
     for id in stale {
         if let Some(mut material) = materials.get_mut(id) {
             material.extension.params.light.y = switches.x;

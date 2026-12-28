@@ -53,6 +53,27 @@ the same closed skin and lining as the larger pinnae. Check that the
 original covered silhouette stays intact and the exposed ears return
 when the headwear is removed.
 
+[Face pigments](face-pigments.json) compares native and skull-cap portraits
+of a male and female Leprechaun, Medusa and a Nymph control. The rosy
+cheeks and staggered temple scales are pigment on the emitted skin rather
+than raised cosmetic pieces; compare front and oblique views for continuity
+across the face and the retained headwear fit.
+
+[Braid fit](braid-fit.json) compares the shared tapered plait on a native
+Human, Leprechaun and Valkyrie. Equip skull caps on the first two and
+compare rear and oblique views at rest and through a strike; the braid
+retains its scalp/rim insertion and lower tuft, including the Valkyrie's
+winged helm. Inspect the visible strands against the cloak rather than
+assuming a rigid hair surface solves every cloth contact.
+
+[Gathered hair fit](gathered-hair-fit.json) compares retained ponytails,
+bun, braid and tied-back hair with a loose-hair control under a skull cap
+and crested helm. Follow the exposed rear scalp from the actual rim to
+the same gathered insertion used by the hairstyle. [Braid and cloak
+cycle](braid-cloak-cycle.json) equips and removes a skull cap while
+retaining the same equipped cloak; the native braid returns without
+losing the cloak.
+
 [Vampire hairline](vampire-hairline.json) compares two native faces with
 different hair pigments, then equips a closed helm and a hood and restores
 the native hair. The widow's peak is part of the fitted scalp hair rather
@@ -73,6 +94,25 @@ These are staged motion reviews, not live combat effects.
 with a free left palm, a second weapon and a shield. The free palm
 reaches the uncovered scalp, but the occupied grips stay in their
 ordinary equipment poses. Compare the front and oblique scratch frames.
+
+[Maiden skirt motion](maiden-skirt-motion.json) reviews the fitted upper
+panel and split hem on slender and sturdy bodies at rest, through a step,
+on stopping, and during the dramatic death pose.
+[Long-skirt contact](long-skirt-contact.json) checks the Juliet, Pirate,
+Sarong and Tavern wardrobes at rest and during walking on matched bodies.
+[Long-skirt equipment](long-skirt-equipment.json) repeats contact review on
+sturdy wearers with plate mail and after a live apron swap. Check the retained
+cloth against the armor, the intentional openings and the independent
+apron attachment; these are visual inspections, not image-golden assertions.
+[Apron warm stop](apron-warm-stop.json) follows one sturdy wearer from
+plate mail into an apron, walking and stopping. Inspect the front and side
+for inner-skirt contact, an anchored apron waist and settling when stopped.
+
+[Ground-bird deaths](ground-bird-deaths.json) compares the three Emu
+death performances against flying Kestrel controls. The rare dramatic
+flightless performance braces on its feet before the shared fall.
+[Ground-bird death handoff](ground-bird-death-handoff.json) isolates the
+side view of the planted-to-falling transition and settled pose.
 
 [Orc held idle](orc-held-idle.json) compares a two-handed idle fidget with
 empty hands, a primary weapon, two weapons, and a shield.
@@ -215,6 +255,10 @@ attachment stays pinned to each head while the free lower sheet trails in
 motion and keeps its edge above the floor. [Bridal veil equipment](bride-veil-equipment.json)
 adds a cloak and replaces the decorative crown with a helm mid-walk, then
 removes the helm so the veil returns without losing the equipped cloak.
+[Veil ornaments close](veil-ornaments-close.json) checks the tiny gold flowers
+and centers at extreme close range and during ordinary movement.
+[Blob detail controls](blob-scope-controls.json) checks the neighboring fur
+undercoat and equine joint covers at rest and in motion.
 
 [Ghost optical forms](ghost-optics.json) compares masculine and feminine
 translucent and solid ghosts with the same seed at rest, gliding, striking,
@@ -271,11 +315,16 @@ mesh, changing their tip silhouette while remaining rooted in the heart.
 Their motion diminishes with the existing fall; the ember aura and core
 path retain their original timing.
 
+[Floater deaths](floater-deaths.json) compares ordinary and dramatic deaths
+for Wisp and Ice. [Floater death surge](floater-death-surge.json) isolates
+the rare final surge: the core swells and aura spreads before rejoining
+the ordinary extinguished or scattered pose.
+
 [Guardian motion](guardian-motion.json) compares slender and sturdy stone
 builds at rest, in travel and in combat. The moss and mineral bands remain
 part of the original blocks, with fitted fractures on broad stone surfaces
 away from the glowing rune. Check the rune, shoulder joints and silhouette
-from the front and oblique angles as the arms move.
+from the front and oblique angles as the arms move. [Guardian face](guardian-face.json) checks the fitted stone smile from front, oblique and near-profile views.
 
 [Aquator corrosion](aquator-corrosion.json) shows both tendrils reaching
 at contact. Look at their orange tips in the recovery frame: they curl back
@@ -304,7 +353,7 @@ weapon a server-selected action actually uses.
 For a deterministic capture, set an actor's optional `"held_item"` to a model name
 such as `"LongSword"` or `"Staff"`. Biped and Centaur rigs use the same right-hand
 attachment as exploration. An optional `"held_asset"` selects a visual appearance,
-for example `"item.wand.copper"` with `"held_item": "Wand"`. The held prop stays
+for example `"item.focus.wand.copper"` with `"held_item": "Wand"`. The held prop stays
 in hand when a `dress` or `equipment` event rebuilds the rig. Live playlists do
 not support these fields. Each captured actor's `held_transform` is the
 equipped model's world matrix in column-major order, or null when absent.
@@ -360,6 +409,10 @@ on the actor.
   chance, and may first turn to fit the corridor. This does not affect
   gameplay death or corpse placement. `death-variants.json` compares all
   three motions from left to right with the same body and outfit.
+- `airborne` takes a boolean `value` matching the flight state disclosed by
+  the server. Set it on departure and clear it on approach. The root still
+  follows the specified velocity, so a stationary actor can hover over a gap.
+  See `dungeon-flight.json` for takeoff, crossing, hover and landing poses.
 - `velocity`: `value` is a world-space vector in units per second. It persists
   until changed; use `[0, 0, 0]` to stop. Root displacement drives the usual gait.
 - `teleport`: `position` and `yaw` place the actor and reset animation state.
@@ -568,7 +621,17 @@ surfaces, moving shoulder caps and spear grip with fixed cameras. Native
 acceptance checks presentation, motion, build-dependent shoulder spacing and
 preserved reach; mesh tests own arm volume and bent-joint coverage.
 
+## Shared uniform tube surfaces
+
+[Uniform tube outfits](uniform-tube-outfits.json) and [uniform tube creatures](uniform-tube-creatures.json)
+review the common constant-pigment tube sampler across garment trim, claws,
+horns, hair and different body plans. Authored knots, curvature tolerance,
+carried frames and animation are retained; only paint-only spacing is omitted.
+Fitted embroidery and other mapped-color paths use their separate sampler.
+
 ## Equipment conflicts and bounded sampling
+
+[Head slot body cache](head-slot-body-cache.json) swaps headwear on a Hobgoblin, Orc and a Human with a hooded cloak. Unchanged rigid body recipes reuse their meshes, while the Human's hood collar still changes with the head slot. Check restoration from front and oblique views.
 
 `equipment-conflicts.json` reviews four fixed conflicts in one native process:
 long hair with a breastplate, a princess crown under a helm, a mage robe with a

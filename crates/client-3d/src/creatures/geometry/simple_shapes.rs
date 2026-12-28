@@ -303,6 +303,25 @@ fn rounded_digit(b: &mut Builder, path: &[Vec3], radii: &[(f32, f32)], color: Ve
     tube(b, &centers[..=last + 2], &sections[..=last + 2], color);
 }
 
+/// Four elliptical cap rings extending from an authored profile endpoint
+/// to a pole. The adjoining tube supplies the full-radius endpoint ring.
+/// Emit in reverse for a start cap. The shared shoulder/hip or stalk pivot
+/// stays at the original ring rather than moving with its rounded end.
+pub(super) fn profile_cap(
+    center: Vec3,
+    outward: Vec3,
+    radius: Vec2,
+    depth: f32,
+) -> [(Vec3, Vec2); 4] {
+    std::array::from_fn(|i| {
+        let angle = (i + 1) as f32 * FRAC_PI_2 / 4.0;
+        (
+            center + outward * depth * angle.sin(),
+            radius * angle.cos().max(0.0),
+        )
+    })
+}
+
 /// Tufts of hair or fur: `count` tapered strands rising from around a
 /// crown at `center`, swept along `sweep` and drooping at the tips. The
 /// same strands make a fringe, a mane or a beard.
@@ -358,11 +377,11 @@ pub(super) fn tube(b: &mut Builder, path: &[Vec3], radii: &[(f32, f32)], color: 
         for (out, &(x, z)) in converted.iter_mut().zip(radii) {
             *out = Vec2::new(x, z);
         }
-        b.tube(path, &converted[..radii.len()], 10, &|_, _, _| color);
+        b.tube_uniform(path, &converted[..radii.len()], 10, color);
         return;
     }
     let radii: Vec<Vec2> = radii.iter().map(|(x, z)| Vec2::new(*x, *z)).collect();
-    b.tube(path, &radii, 10, &|_, _, _| color);
+    b.tube_uniform(path, &radii, 10, color);
 }
 
 /// A soft leaf-shaped feather from `root`, curving outward along `out`
@@ -848,9 +867,9 @@ mod hand_root_tests {
 #[cfg(test)]
 mod tube_radii_tests {
     use super::*;
-    fn original_tube(b: &mut Builder, path: &[Vec3], radii: &[(f32, f32)], color: Vec3) {
+    fn heap_tube(b: &mut Builder, path: &[Vec3], radii: &[(f32, f32)], color: Vec3) {
         let radii: Vec<Vec2> = radii.iter().map(|(x, z)| Vec2::new(*x, *z)).collect();
-        b.tube(path, &radii, 10, &|_, _, _| color);
+        b.tube_uniform(path, &radii, 10, color);
     }
 
     fn fixture(n: usize) -> (Vec<Vec3>, Vec<(f32, f32)>) {
@@ -888,7 +907,7 @@ mod tube_radii_tests {
                     expected.smooth = smooth;
                     expected.sides_mul = sides_mul;
                     tube(&mut actual, &path, &radii, Vec3::new(0.2, 0.3, 0.4));
-                    original_tube(&mut expected, &path, &radii, Vec3::new(0.2, 0.3, 0.4));
+                    heap_tube(&mut expected, &path, &radii, Vec3::new(0.2, 0.3, 0.4));
                     actual.assert_same_recipe(&expected);
                     let bits = |b: &Builder| {
                         b.surface_triangles()
@@ -924,10 +943,10 @@ mod tube_radii_tests {
             };
             for round in 0..10 {
                 let (old, new) = if round % 2 == 0 {
-                    (measure(original_tube), measure(tube))
+                    (measure(heap_tube), measure(tube))
                 } else {
                     let new = measure(tube);
-                    (measure(original_tube), new)
+                    (measure(heap_tube), new)
                 };
                 println!("tube n={n} round={round} original_ns={old} resolved_ns={new}");
             }

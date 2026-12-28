@@ -66,6 +66,34 @@ impl<'a> Compiler<'a> {
         }
         .bonus(creature.derived().attributes, creature.derived().skills))
     }
+    /// The attacker's attribute and rank behind one primary check, as they join
+    /// its damage roll. A weapon's own hit modifier affects only the check.
+    /// `None` means that no attacker skill governs the check.
+    fn damage_modifier(&self, check: &CheckDef) -> Result<Option<i64>, GameError> {
+        let derived = self.caster.derived();
+        let skill = |selector: &SkillSelector| match selector {
+            SkillSelector::SelectedWeapon if !self.natural_source => {
+                Ok(self.selected_attack.skill_modifier())
+            }
+            SkillSelector::SelectedWeapon | SkillSelector::NaturalAttack => {
+                Ok(derived.natural_attack.skill_modifier())
+            }
+            SkillSelector::Named { .. } => self.skill_bonus(selector, self.actor, CheckActor::User),
+        };
+        Ok(match (check.actor, &check.against) {
+            (CheckActor::User, _) => Some(skill(&check.skill)?),
+            (CheckActor::Target, Against::Opposed { skill: selector }) => Some(skill(selector)?),
+            (CheckActor::Target, Against::Difficulty { formula }) => {
+                let rank = formula.skill.as_ref().map(skill).transpose()?;
+                let attribute = formula
+                    .attribute
+                    .map(|attribute| i64::from(derived.attributes.get(attribute)));
+                (rank.is_some() || attribute.is_some())
+                    .then(|| rank.unwrap_or(0) + attribute.unwrap_or(0))
+            }
+            (CheckActor::Target, Against::Defense { .. }) => None,
+        })
+    }
     fn skill_edge(&self, selector: &SkillSelector, subject: ActorId) -> Result<i64, GameError> {
         Ok(match selector {
             SkillSelector::Named { skill } => self
@@ -343,7 +371,20 @@ impl<'a> Compiler<'a> {
             }
         };
         let mut on_success = capture_primary(&definition.on_success)?;
-        let on_failure = capture_primary(&definition.on_failure)?;
+        let mut on_failure = capture_primary(&definition.on_failure)?;
+        // A landed attack adds the attacker's skill to its damage roll. A miss, a
+        // successful dodge and the riders keep their authored damage.
+        if let Some(check) = &definition.check {
+            if let Some(modifier) = self.damage_modifier(check)? {
+                super::plan::add_skill_modifier(
+                    match check.actor {
+                        CheckActor::User => &mut on_success,
+                        CheckActor::Target => &mut on_failure,
+                    },
+                    modifier,
+                )?;
+            }
+        }
         for effect in &mut on_success {
             if let PlannedEffect::SearchAdjacentGuises { check } = effect {
                 *check = self.discovery_check(index)?;
@@ -478,7 +519,32 @@ impl Game {
         sight: Option<&[tor_world::SightCell]>,
         supplies: crate::supplies::SupplySelection,
     ) -> Result<Plan, GameError> {
-        self.compile_strike_plan_with_touch(actor, ability, invocation, sight, supplies, false)
+        self.compile_strike_plan_with_touch(
+            actor,
+            ability,
+            invocation,
+            sight,
+            supplies,
+            ReachProof::Required,
+        )
+    }
+    /// The creature's own attack against a foe it perceives, compiled as if
+    /// the foe were in reach. Only the combat lookahead uses this, to estimate
+    /// the attack's damage from its own operands; the plan is never admitted.
+    pub(crate) fn compile_estimate_plan(
+        &self,
+        actor: ActorId,
+        ability: &AbilityId,
+        target: ActorId,
+    ) -> Result<Plan, GameError> {
+        self.compile_strike_plan_with_touch(
+            actor,
+            ability,
+            super::AbilityInvocation::actor_target(target),
+            None,
+            crate::supplies::SupplySelection::Carried,
+            ReachProof::Estimate,
+        )
     }
     pub(crate) fn compile_touch_strike_plan(
         &self,
@@ -495,7 +561,7 @@ impl Game {
             super::AbilityInvocation::contact_target(toucher),
             None,
             crate::supplies::SupplySelection::Carried,
-            true,
+            ReachProof::Touch,
         )
     }
     fn compile_strike_plan_with_touch(
@@ -505,7 +571,7 @@ impl Game {
         invocation: super::AbilityInvocation,
         sight: Option<&[tor_world::SightCell]>,
         supplies: crate::supplies::SupplySelection,
-        physical_touch: bool,
+        proof: ReachProof,
     ) -> Result<Plan, GameError> {
         crate::diagnostics::ability_plan();
         if let super::AbilityAim::DirectionalRay { direction } = invocation.aim {
@@ -562,7 +628,7 @@ impl Game {
         // The original reference domain is an admission operand, not a hint.
         // Validate it before touching hidden faction, health or private plans.
         let disclosure = self.actor_disclosure(actor, target)?;
-        if !physical_touch
+        if proof != ReachProof::Touch
             && target != actor
             && disclosure.reference() != Some(invocation.reference())
         {
@@ -614,7 +680,9 @@ impl Game {
             .derived()
             .ability_reach(ability)
             .map_err(|_| invalid())?;
-        if !self.target_in_reach_snapshot(actor, target, &reach, sight) {
+        if proof != ReachProof::Estimate
+            && !self.target_in_reach_snapshot(actor, target, &reach, sight)
+        {
             let error = if matches!(reach, crate::rules::Reach::Melee)
                 && disclosure.reference() == Some(invocation.reference())
             {
@@ -813,4 +881,15 @@ impl Game {
         }
         Ok(effects)
     }
+}
+
+/// What proves a strike plan's target is in reach.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReachProof {
+    /// The ordinary reach check, against the scene when one is given.
+    Required,
+    /// A physical touch already proved contact.
+    Touch,
+    /// Nothing: the plan is only an estimate and is never admitted.
+    Estimate,
 }

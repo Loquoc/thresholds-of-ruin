@@ -327,6 +327,7 @@ mod tests {
                 class: ItemClass::Armor,
                 appearance: "unidentified wearable".into(),
                 asset: Some(asset),
+                ranged: false,
             };
             let visible = wearing(&palette, &[piece.clone()]);
             let actual = match look.slot() {

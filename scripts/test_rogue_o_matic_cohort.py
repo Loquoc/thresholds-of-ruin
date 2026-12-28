@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import rogue_runner as runner
-from tor_client_bot import Direction, Move, Outcome, Result
+from tor_client_bot import Direction, Move, Outcome, Result, Wait
 
 from rogue_o_matic_cohort import summarize
 
@@ -1013,6 +1013,31 @@ assert get_type_hints(play)["player"] is Adventurer
                 self.assertEqual(events, [("observe", 100), ("choose", 100)])
                 self.assertEqual(len(turns), 1)
                 bot.admitted.assert_not_called()
+
+    def test_a_refused_step_is_replanned_without_repeating_it_or_waiting_forever(self):
+        blocked = refusal(code="invalid_action")
+        report, _, turns, bot, _ = self.run_policy([blocked, blocked, Result(Outcome.CONFIRMED, "new", None)], 3)
+        # The stub alternates directions, so each refused step differs from the one before.
+        self.assertEqual([call.args[1] for call in bot.step_refused.call_args_list],
+                         [Move(Direction.EAST), Move(Direction.WEST)])
+        self.assertEqual(bot.admitted.call_count, 1)
+        self.assertEqual(report["terminal"], "action_budget")
+
+        report, _, turns, bot, _ = self.run_policy([blocked] * 8, 20)
+        # Two refused steps, then a refused wait, which nothing can improve on.
+        self.assertEqual(len(turns), 3)
+        turns[2].submit.assert_called_once_with(Wait())
+        self.assertEqual(bot.step_refused.call_count, 2)
+        bot.admitted.assert_not_called()
+
+    def test_a_player_refused_in_every_direction_waits_and_then_walks_on(self):
+        blocked, good = refusal(code="invalid_action"), Result(Outcome.CONFIRMED, "new", None)
+        report, _, turns, bot, records = self.run_policy([blocked, blocked, good, blocked, good], 5)
+        self.assertEqual([turn.submit.call_args.args[0] for turn in turns[:5]], [
+            Move(Direction.EAST), Move(Direction.WEST), Wait(), Move(Direction.WEST), Move(Direction.EAST)])
+        self.assertEqual([row["reason"] for row in records],
+                         ["explore", "explore", "wait_after_refusal", "explore", "explore"])
+        self.assertEqual(report["terminal"], "action_budget")
 
     def test_repeated_refusals_stop_at_bounded_limit(self):
         _, events, turns, bot, _ = self.run_policy([refusal()] * 6, 20)

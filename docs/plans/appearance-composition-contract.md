@@ -261,8 +261,8 @@ slice. Each disclosed creature carries a bounded, canonically ordered `worn` lis
 its actor entry, and the observer's own `self_appearance` carries the same list.
 Corpses carry an empty list. Each entry names the rules slot, its occurrence among
 that body's sockets of the slot, the disclosed item class, the unidentified
-appearance name and the palette asset. That is no more than the item would show
-lying on the ground.
+appearance name, the palette asset and whether the weapon shoots. That is no
+more than the item would show lying on the ground.
 
 - **Visibility.** Only equipped weapons and armour are disclosed. Rings, amulets
   and every other class stay hidden, so wearing or removing them changes nothing

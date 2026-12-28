@@ -64,6 +64,66 @@ impl FaceClearance {
     }
 }
 
+/// The native folded linen cap is a removable headwear recipe.
+pub(super) fn folded_cap(p: &mut Parts, linen: Vec3) {
+    // Sweep the crown gradually as the sections taper. A bend tighter than
+    // the local cloth radius folds the carried tube rings back through each
+    // other and reverses their visible faces.
+    let path = [
+        Vec3::Y * 0.211,
+        Vec3::new(-0.005, 0.270, -0.004),
+        Vec3::new(-0.019, 0.320, -0.016),
+        Vec3::new(-0.041, 0.370, -0.035),
+        Vec3::new(-0.065, 0.412, -0.055),
+    ];
+    p.matte.tube(
+        &path,
+        &[0.139, 0.127, 0.096, 0.052, 0.008].map(Vec2::splat),
+        9,
+        &|_, _, t| linen * (0.82 + 0.22 * t),
+    );
+    for k in 0..3 {
+        p.matte.torus(
+            Vec3::Y * (0.216 + k as f32 * 0.018),
+            Vec3::Y,
+            0.135 - k as f32 * 0.004,
+            0.014,
+            22,
+            5,
+            linen * (0.9 + k as f32 * 0.04),
+        );
+    }
+}
+
+#[test]
+fn folded_cap_has_closed_consistently_oriented_surfaces() {
+    use std::collections::BTreeMap;
+    for smooth in [false, true] {
+        let mut p = Parts::default();
+        p.matte.smooth = smooth;
+        folded_cap(&mut p, Vec3::ONE);
+        let mut edges = BTreeMap::new();
+        for tri in p.matte.surface_triangles() {
+            let keys = tri.map(|v| v.to_array().map(|x| (x * 1_000_000.).round() as i32));
+            for (a, b) in [(keys[0], keys[1]), (keys[1], keys[2]), (keys[2], keys[0])] {
+                assert_ne!(a, b);
+                let (key, sign) = if a < b { ((a, b), 1) } else { ((b, a), -1) };
+                let edge = edges.entry(key).or_insert((0, 0));
+                edge.0 += 1;
+                edge.1 += sign;
+            }
+        }
+        let bad = edges
+            .values()
+            .filter(|&&(count, orientation)| count != 2 || orientation != 0)
+            .count();
+        assert_eq!(
+            bad, 0,
+            "folded crown must not reverse winding at its bend (smooth={smooth})"
+        );
+    }
+}
+
 /// A three-cornered hat: a rounded crown, a brim turned up on three sides
 /// into walls dipping between their corners, and a gilt edge along them.
 pub(super) fn tricorn(p: &mut Parts, color: Vec3, trim: Vec3) {
@@ -338,6 +398,52 @@ pub(super) fn wreath(p: &mut Parts, color: Vec3) {
     closed_ring(&mut p.metal, &path, 0.003, color * 0.8);
 }
 
+/// A layered brow band and pointed central plaque.
+pub(super) fn diadem(p: &mut Parts, metal: Vec3, trim: Vec3, broad: bool) {
+    for side in [-1.0, 1.0] {
+        for row in 0..if broad { 2 } else { 1 } {
+            let edge = |i: usize, k: f32| {
+                let t = i as f32 / 14.;
+                let a = 1.71 * t;
+                let y = 0.179
+                    + 0.015 * (t * 4.1).sin()
+                    + if row == 1 {
+                        0.037 + 0.014 * (1. - t)
+                    } else {
+                        0.
+                    };
+                Vec3::new(
+                    side * 0.143 * a.sin(),
+                    y + 0.027 * k,
+                    0.143 * a.cos() + 0.005,
+                )
+            };
+            for i in 0..14 {
+                p.metal.quad_out(
+                    [edge(i, 0.), edge(i + 1, 0.), edge(i + 1, 1.), edge(i, 1.)],
+                    Vec3::Y * 0.19,
+                    metal,
+                );
+                for k in [0., 1.] {
+                    p.gold
+                        .prism(edge(i, k), edge(i + 1, k), 0.0028, 0.0028, 5, trim, 0.);
+                }
+            }
+        }
+        let tip = Vec3::new(0., 0.162, 0.163);
+        let top = Vec3::new(0., if broad { 0.246 } else { 0.219 }, 0.15);
+        let mid = Vec3::new(0., 0.196, 0.169);
+        let corner = Vec3::new(side * 0.022, 0.205, 0.15);
+        p.metal
+            .tri_out([tip, mid, corner], Vec3::ZERO, metal * 1.45);
+        p.metal
+            .tri_out([mid, top, corner], Vec3::ZERO, metal * 1.84);
+        for end in [top, tip] {
+            p.gold.prism(corner, end, 0.0035, 0.003, 6, trim, 0.);
+        }
+    }
+}
+
 /// A close-fitting brow band with an optional forehead plaque and jewel.
 pub(super) fn circlet(p: &mut Parts, color: Vec3, gem: Option<Vec3>, broad: bool) {
     let path = brow_path(p);
@@ -598,7 +704,10 @@ mod brow_attachment_tests {
                 for rise in [0.006, 0.009, 0.012] {
                     let expected = base + Vec3::Y * rise;
                     let hit = p.metal.outer_surface(expected - outward * 0.02, outward);
-                    assert!(hit.is_some_and(|at| at.distance(expected) < 0.004), "crown setting {k} needs a metal connection at rise {rise}, radius {radius}: {hit:?}");
+                    assert!(
+                        hit.is_some_and(|at| at.distance(expected) < 0.004),
+                        "crown setting {k} needs a metal connection at rise {rise}, radius {radius}: {hit:?}"
+                    );
                 }
             }
         }
@@ -724,7 +833,9 @@ mod brow_window_tests {
                         }
                     }
                     let filtered_count = support.surface_triangles().count();
-                    println!("brow support woman={woman} hair={hair_style} variation={variation}: {filtered_count}/{full_count} triangles");
+                    println!(
+                        "brow support woman={woman} hair={hair_style} variation={variation}: {filtered_count}/{full_count} triangles"
+                    );
                     assert!(
                         filtered_count * 2 < full_count,
                         "brow rays must not scan unreachable head triangles"

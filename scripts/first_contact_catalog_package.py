@@ -21,7 +21,7 @@ def prepare(test, *, missile, grant=False):
     # an ordinary derived modifier, as in the existing utility-wand fixture.
     # Copy the recipient first so its own Agility/Intellect stay unchanged.
     owner["modifiers"].append({"scope": "always", "op": {
-        "kind": "add", "stat": {"kind": "attribute", "attribute": "intellect"}, "value": 100}})
+        "kind": "add", "stat": {"kind": "attribute", "attribute": "intellect"}, "value": 30}})
     if grant:
         test.assertFalse(missile)
         owner["modifiers"].append({"scope": "always", "op": {

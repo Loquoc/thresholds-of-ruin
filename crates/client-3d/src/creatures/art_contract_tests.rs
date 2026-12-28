@@ -778,6 +778,11 @@ fn art_contract_adult_brows_have_substance_taper_and_species_expression() {
         CreatureModel::Medusa,
         CreatureModel::Vampire,
         CreatureModel::Orc,
+        CreatureModel::Giant,
+        CreatureModel::DarkElf,
+        CreatureModel::Drider,
+        CreatureModel::DarkAngel,
+        CreatureModel::HornedReaper,
     ] {
         let her = geometry::brow_profile(&appearance(model, true, 1), 1.0);
         let him = geometry::brow_profile(&appearance(model, false, 1), 1.0);

@@ -90,7 +90,7 @@ class BotApiTests(unittest.TestCase):
 
     def test_remembered_diagonal_tracks_a_door_seen_without_the_rest_of_the_corner(self):
         memory = FloorMap()
-        cells = [{"key": key, "position": {"x": x, "y": y, "z": 0}, "wall": False,
+        cells = [{"key": key, "position": {"x": x, "y": y, "z": 0}, "wall": key == "hall",
                   "stairs_up": False, "stairs_down": False}
                  for key, x, y in (("start", 0, 0), ("gate", 1, 0), ("hall", 0, 1), ("exit", 1, 1))]
 
@@ -111,8 +111,8 @@ class BotApiTests(unittest.TestCase):
                 self.assertEqual(memory.distance("exit", {"start"}), steps)
 
         observe([cells[0], {**cells[1], "key": "replacement-wall", "wall": True}, cells[3]])
-        self.assertEqual(memory.distance("start", {"exit"}), 2)
-        self.assertEqual(memory.distance("exit", {"start"}), 2)
+        self.assertIsNone(memory.distance("start", {"exit"}))
+        self.assertIsNone(memory.distance("exit", {"start"}))
         observe(cells)
         observe([cells[0], {**cells[3], "key": "different-exit"}])
         self.assertIsNone(memory.distance("start", {"different-exit"}))
@@ -132,8 +132,8 @@ class BotApiTests(unittest.TestCase):
 
         # A replacement at the same offset must update both cardinal and diagonal edges.
         replacement = {**cells[1], "key": "new-gate", "wall": True}
-        observe([cells[0], replacement, cells[2], cells[3]])
-        self.assertEqual(memory.distance("start", {"exit"}), 2)
+        observe([cells[0], replacement, {**cells[2], "wall": True}, cells[3]])
+        self.assertIsNone(memory.distance("start", {"exit"}))
         observe([{**replacement, "wall": False}])
         self.assertEqual(memory.distance("start", {"exit"}), 1)
         self.assertEqual(memory.distance("exit", {"start"}), 1)
@@ -262,8 +262,8 @@ class BotApiTests(unittest.TestCase):
                     expected = None if actors else Move(Direction.EAST)
                     self.assertEqual(memory.toward(turn, {target}), expected)
 
-    def test_distant_diagonal_cannot_cut_a_corner_occupied_by_a_creature(self):
-        cells = [{"key": f"{x},{y}", "position": {"x": x, "y": y, "z": 0}, "wall": False,
+    def test_distant_diagonal_cannot_squeeze_between_a_creature_and_a_wall(self):
+        cells = [{"key": f"{x},{y}", "position": {"x": x, "y": y, "z": 0}, "wall": (x, y) == (1, 1),
                   "stairs_up": False, "stairs_down": False}
                  for x, y in ((0, 0), (1, 0), (2, 0), (1, 1), (2, 1))]
         body = {"id": "guard", "name": "guard", "position": cells[2]["position"]}
@@ -271,18 +271,65 @@ class BotApiTests(unittest.TestCase):
                                                "self_target": "player"}}, "readiness": {}})
         memory = FloorMap()
         memory.observe(turn)
-        self.assertIsNone(memory.toward(turn, {"2,1"}, max_steps=2))
-        self.assertEqual(memory.toward(turn, {"2,1"}, max_steps=3), Move(Direction.EAST))
+        self.assertIsNone(memory.toward(turn, {"2,1"}))
+        memory.observe(Turn({"readiness": {}, "state": {"observation": {
+            "visible_cells": [{**cell, "wall": False} for cell in cells]}}}))
+        self.assertEqual(memory.toward(turn, {"2,1"}, max_steps=2), Move(Direction.EAST))
+
+    def test_a_diagonal_needs_only_one_clear_side_for_movement_routes_and_contact(self):
+        def scene(east, south):
+            tiles = {"start": (0, 0, "floor"), "east": (1, 0, east), "south": (0, 1, south), "goal": (1, 1, "floor")}
+            cells = [{"key": key, "position": {"x": x, "y": y, "z": 0}, "wall": kind == "wall",
+                      "stairs_up": False, "stairs_down": False,
+                      **({"door": {"id": key, "reachable": True, "open": False}} if kind == "door" else {})}
+                     for key, (x, y, kind) in tiles.items()]
+            bodies = [{"id": key, "name": key, "position": {"x": x, "y": y, "z": 0}}
+                      for key, (x, y, kind) in tiles.items() if kind == "body"]
+            return cells, bodies
+
+        def picture(cells, bodies):
+            player = {"id": "player", "name": "player", "position": {"x": 0, "y": 0, "z": 0}}
+            return Turn({"state": {"observation": {"visible_cells": cells, "visible_actors": [player, *bodies],
+                                                   "self_target": "player"}}, "readiness": {}})
+
+        sides = ("floor", "wall", "door", "body")
+        for east in sides:
+            for south in sides:
+                with self.subTest(east=east, south=south):
+                    open_side = "floor" in (east, south)
+                    cells, bodies = scene(east, south)
+                    turn = picture(cells, bodies)
+                    self.assertEqual(turn.step(Direction.SOUTH_EAST), Move(Direction.SOUTH_EAST) if open_side else None)
+                    memory = FloorMap()
+                    memory.observe(turn)
+                    occupied = {body["id"] for body in bodies}
+                    self.assertEqual("goal" in memory.passages("start", occupied=occupied), open_side)
+                    self.assertEqual("start" in memory.passages("goal", occupied=occupied), open_side)
+                    foe = {"id": "foe", "name": "foe", "position": {"x": 1, "y": 1, "z": 0}}
+                    meeting = picture(cells, [*bodies, foe])
+                    self.assertEqual(meeting.in_contact(next(c for c in meeting.creatures if c.target == "foe")), open_side)
+
+    def test_travel_costs_weigh_diagonals_and_skip_blocked_squares(self):
+        cells = [{"key": f"{x},{y}", "position": {"x": x, "y": y, "z": 0}, "wall": False,
+                  "stairs_up": False, "stairs_down": False}
+                 for x in range(4) for y in range(2)]
+        body = {"id": "guard", "name": "guard", "position": {"x": 3, "y": 0, "z": 0}}
+        turn = Turn({"state": {"observation": {"visible_cells": cells, "visible_actors": [body],
+                                               "self_target": "player"}}, "readiness": {}})
+        memory = FloorMap()
+        memory.observe(turn)
+        self.assertEqual(memory.travel_costs(turn, avoid={"1,1"}), {
+            "0,0": 0, "0,1": 10, "1,0": 10, "2,0": 20, "2,1": 24, "3,1": 34,
+        })
+        self.assertEqual(FloorMap().travel_costs(turn), {})
 
     def test_bounded_route_keeps_costlier_paths_that_use_fewer_steps(self):
-        rows = (".##....#G",
-                "#...#..#.",
-                "S....#...",
-                "...#.....",
-                "....#....",
-                ".........",
-                "...#..##.")
-        # The cheapest route takes eleven steps, but a ten-step detour exists.
+        rows = (".....G",
+                ".#....",
+                "S#....",
+                "....#.",
+                "....#.")
+        # The cheapest route goes north in six steps and costs 64. A five-step route south costs 66.
         cells = [{"key": f"{x},{y}", "position": {"x": x, "y": y - 2, "z": 0},
                   "wall": tile == "#"}
                  for y, row in enumerate(rows) for x, tile in enumerate(row)]
@@ -290,10 +337,10 @@ class BotApiTests(unittest.TestCase):
                                                "self_target": "player"}}, "readiness": {}})
         memory = FloorMap()
         memory.observe(turn)
-        goals = {"8,0"}
-        self.assertEqual(memory.toward(turn, goals), Move(Direction.EAST))
-        self.assertIsNone(memory.toward(turn, goals, max_steps=9))
-        self.assertEqual(memory.toward(turn, goals, max_steps=10), Move(Direction.SOUTH_EAST))
+        goals = {"5,0"}
+        self.assertEqual(memory.toward(turn, goals), Move(Direction.NORTH))
+        self.assertIsNone(memory.toward(turn, goals, max_steps=4))
+        self.assertEqual(memory.toward(turn, goals, max_steps=5), Move(Direction.SOUTH_EAST))
 
     def test_exploration_prefers_a_frontier_and_respects_excluded_routes(self):
         cells = [{"key": key, "position": {"x": x, "y": y, "z": 0}, "wall": wall,

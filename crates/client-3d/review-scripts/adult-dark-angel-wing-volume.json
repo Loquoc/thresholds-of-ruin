@@ -1,0 +1,206 @@
+{
+  "version": 1,
+  "hz": 50,
+  "viewport": [
+    1280,
+    840
+  ],
+  "floor_color": [
+    0.14,
+    0.16,
+    0.21
+  ],
+  "actors": [
+    {
+      "id": "angel",
+      "model": "DarkAngel",
+      "seed": 12,
+      "body": {
+        "woman": true,
+        "build": 1,
+        "shade": 2
+      },
+      "outfit": "native",
+      "equipment": [],
+      "held_grips": [
+        {
+          "model": "LongSword"
+        },
+        null
+      ],
+      "position": [
+        0,
+        -0.5,
+        0
+      ],
+      "yaw": 0
+    }
+  ],
+  "cameras": [
+    {
+      "id": "front",
+      "position": [
+        0,
+        1.1,
+        3.5
+      ],
+      "target": [
+        0,
+        0.55,
+        0
+      ],
+      "fov_degrees": 48
+    },
+    {
+      "id": "oblique",
+      "position": [
+        2.1,
+        1.4,
+        3.2
+      ],
+      "target": [
+        0,
+        0.55,
+        0
+      ],
+      "fov_degrees": 48
+    },
+    {
+      "id": "rear",
+      "position": [
+        0,
+        1.25,
+        -3.5
+      ],
+      "target": [
+        0,
+        0.55,
+        0
+      ],
+      "fov_degrees": 48
+    },
+    {
+      "id": "play",
+      "position": [
+        0,
+        4.1,
+        3.5
+      ],
+      "target": [
+        0,
+        0.35,
+        0
+      ],
+      "fov_degrees": 42
+    }
+  ],
+  "events": [
+    {
+      "tick": 10,
+      "actor": "angel",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0.55
+        ]
+      }
+    },
+    {
+      "tick": 28,
+      "actor": "angel",
+      "operation": {
+        "type": "velocity",
+        "value": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "tick": 33,
+      "actor": "angel",
+      "operation": {
+        "type": "action",
+        "name": "strike"
+      }
+    },
+    {
+      "tick": 70,
+      "actor": "angel",
+      "operation": {
+        "type": "death",
+        "motion": "collapse"
+      }
+    }
+  ],
+  "captures": [
+    {
+      "tick": 9,
+      "name": "rest-front",
+      "camera": "front"
+    },
+    {
+      "tick": 9,
+      "name": "rest-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 9,
+      "name": "rest-rear",
+      "camera": "rear"
+    },
+    {
+      "tick": 9,
+      "name": "rest-play",
+      "camera": "play"
+    },
+    {
+      "tick": 21,
+      "name": "stride-front",
+      "camera": "front"
+    },
+    {
+      "tick": 21,
+      "name": "stride-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 21,
+      "name": "stride-rear",
+      "camera": "rear"
+    },
+    {
+      "tick": 45,
+      "name": "strike-front",
+      "camera": "front"
+    },
+    {
+      "tick": 45,
+      "name": "strike-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 45,
+      "name": "strike-rear",
+      "camera": "rear"
+    },
+    {
+      "tick": 45,
+      "name": "strike-play",
+      "camera": "play"
+    },
+    {
+      "tick": 88,
+      "name": "fall-oblique",
+      "camera": "oblique"
+    },
+    {
+      "tick": 88,
+      "name": "fall-rear",
+      "camera": "rear"
+    }
+  ]
+}

@@ -1450,7 +1450,8 @@ impl Game {
         self.execute_next_intention_for_host_with_stair_fallback(true)
     }
 
-    /// Verify a recorded failure using the original stair and retrieval entry rules.
+    /// Verify a recorded failure using the original stair, retrieval entry
+    /// and birth Health rules.
     pub fn replay_failed_intention_for_host(
         &mut self,
     ) -> Option<CandidateStep<crate::IntentionExecution>> {
@@ -1661,7 +1662,7 @@ impl Game {
         );
         let build = choice
             .actor
-            .instantiate_build(
+            .instantiate_living_build(
                 candidate.content.clone(),
                 seed,
                 if depth.is_some() {
@@ -2316,10 +2317,9 @@ impl Game {
                             u64::from(attempt),
                             "build",
                         );
-                        let build = choice
-                            .actor
-                            .instantiate_build(
-                                self.content.clone(),
+                        let build = self
+                            .population_birth_build(
+                                &choice.actor,
                                 seed,
                                 choice.depth_growth,
                                 scope.depth,

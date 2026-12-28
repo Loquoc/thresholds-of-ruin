@@ -320,7 +320,7 @@ async fn palette_repair_scenario(carrier: Carrier) {
                 2,
                 PaletteBody::Delta {
                     base: 1,
-                    added: assets(&["item.coin"]),
+                    added: assets(&["item.currency.coin"]),
                     removed: BTreeSet::new(),
                 },
             ),
@@ -344,19 +344,32 @@ async fn palette_repair_scenario(carrier: Carrier) {
         let id = palette_request(&mut server).await;
         send(
             &mut server,
-            palette(0, Some(id), 5, full(&["terrain.floor.cave", "item.coin"])),
+            palette(
+                0,
+                Some(id),
+                5,
+                full(&["terrain.floor.cave", "item.currency.coin"]),
+            ),
         )
         .await;
         // An asset the palette lacks: one request, even when it's still
         // missing from the answer and seen again.
-        send(&mut server, update(1, &["creature.rat"], carrier)).await;
+        send(
+            &mut server,
+            update(1, &["creature.animal.rodent.rat"], carrier),
+        )
+        .await;
         let id = palette_request(&mut server).await;
         send(
             &mut server,
             palette(1, Some(id), 6, full(&["terrain.floor.cave"])),
         )
         .await;
-        send(&mut server, update(2, &["creature.rat"], carrier)).await;
+        send(
+            &mut server,
+            update(2, &["creature.animal.rodent.rat"], carrier),
+        )
+        .await;
         // Nothing more is asked before the client closes.
         assert!(receive(&mut server).await.is_none());
     });
@@ -369,18 +382,18 @@ async fn palette_repair_scenario(carrier: Carrier) {
     assert_eq!(client.palette.revision(), Some(1));
     assert!(client.palette.holds("terrain.floor.cave"));
     next_palette_message(&mut client).await;
-    assert!(client.palette.holds("item.coin"));
+    assert!(client.palette.holds("item.currency.coin"));
     next_palette_message(&mut client).await;
     assert!(client.palette.stale());
-    assert!(!client.palette.holds("item.coin"));
+    assert!(!client.palette.holds("item.currency.coin"));
     next_palette_message(&mut client).await;
     assert_eq!(client.palette.revision(), Some(5));
     assert!(!client.palette.stale());
     next_palette_message(&mut client).await;
     next_palette_message(&mut client).await;
     assert_eq!(client.palette.revision(), Some(6));
-    assert!(!client.palette.holds("creature.rat"));
-    assert!(!client.palette.holds("item.coin"));
+    assert!(!client.palette.holds("creature.animal.rodent.rat"));
+    assert!(!client.palette.holds("item.currency.coin"));
     next_palette_message(&mut client).await;
     client.close().await.unwrap();
     server.await.unwrap();

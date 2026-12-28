@@ -4,10 +4,14 @@ use tor_protocol::*;
 #[test]
 fn flight_and_grasp_creatures_have_explicit_disclosed_nouns_and_glyphs() {
     let cases = [
-        ("creature.bat", 'B', "bat"),
-        ("creature.bird.kestrel", 'K', "kestrel"),
-        ("creature.plant.venus.flytrap", 'F', "venus flytrap"),
-        ("creature.griffin", 'G', "griffin"),
+        ("creature.animal.bat.common", 'B', "bat"),
+        ("creature.animal.bird.kestrel", 'K', "kestrel"),
+        (
+            "creature.plant.carnivorous.venus-flytrap",
+            'F',
+            "venus flytrap",
+        ),
+        ("creature.magical-beast.avian.griffin", 'G', "griffin"),
     ];
     let mut palette = Palette::default();
     palette.apply(&PaletteUpdate {

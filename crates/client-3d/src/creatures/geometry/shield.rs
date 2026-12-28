@@ -10,7 +10,10 @@ pub(super) fn mount(kit: &mut Kit, grip: Entity, side: f32, look: &Look) {
     let model = model(kit.library, kit.meshes, finish);
     // Cancel the fist's exaggerated storybook scale. Keep the grip in the
     // palm even while the forearm rolls into a block.
-    let scale = super::super::anatomy::HAND_SCALE;
+    let scale = kit
+        .rig
+        .humanoid
+        .map_or(super::super::anatomy::HAND_SCALE, HumanoidBody::grip_scale);
     let at = Transform::from_xyz(0., 0., 0.11 / scale)
         .with_scale(Vec3::splat(1. / scale))
         .with_rotation(Quat::from_rotation_y(side * 0.08));

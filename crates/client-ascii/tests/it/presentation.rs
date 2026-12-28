@@ -194,6 +194,7 @@ fn ability_menu_selects_a_granted_technique_then_an_opaque_target_without_paying
         }
         let target = super::actor_target(42);
         let actor = ActorView {
+            airborne: false,
             gender: None,
             appearance_seed: None,
             worn: Vec::new(),
@@ -206,6 +207,7 @@ fn ability_menu_selects_a_granted_technique_then_an_opaque_target_without_paying
         observation.visible_actors = vec![
             actor.clone(),
             ActorView {
+                airborne: false,
                 position: Position { x: 3, y: 1, z: 0 },
                 ..actor
             },
@@ -254,6 +256,7 @@ fn ability_selection_cancels_cleanly_and_clears_when_grants_or_control_change() 
         .observation
         .visible_actors
         .push(ActorView {
+            airborne: false,
             gender: None,
             appearance_seed: None,
             worn: Vec::new(),
@@ -599,6 +602,7 @@ fn opaque_bytes_do_not_reorder_pickup_or_drop_choices() {
 fn opaque_bytes_do_not_reorder_attack_choices_or_duplicate_body_cells() {
     let mut snapshot = state().reset_snapshot().unwrap();
     let first = ActorView {
+        airborne: false,
         gender: None,
         appearance_seed: None,
         worn: Vec::new(),
@@ -1142,6 +1146,7 @@ fn rewind_clears_old_drafts() {
     app.input(Input::Key { key: Key::Note });
     assert!(app.note.is_some());
     app.attack_targets.push(ActorView {
+        airborne: false,
         gender: None,
         appearance_seed: None,
         worn: Vec::new(),
@@ -2201,6 +2206,7 @@ fn configurable_bump_attacks_use_disclosed_hostility_only() {
     ] {
         let mut view = state().state().clone();
         view.observation.visible_actors.push(ActorView {
+            airborne: false,
             gender: None,
             appearance_seed: None,
             worn: Vec::new(),
@@ -2817,6 +2823,7 @@ fn phase5_supportive_menu_lists_self_and_allies_but_never_neutrals() {
     view.visible_actors.clear();
     for (id, name) in [(ally, "companion"), (neutral, "stranger")] {
         view.visible_actors.push(ActorView {
+            airborne: false,
             gender: None,
             appearance_seed: None,
             worn: Vec::new(),

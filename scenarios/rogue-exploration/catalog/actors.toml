@@ -2,13 +2,13 @@
 namespace = "rogue"
 
 [actors."rogue.emu"]
-asset = "creature.bird.emu"
+asset = "creature.rogue.emu"
 turn_ticks = 100
 body = { cells = [[0,0,0], [0,0,1]], eye = [0,0,1], mass = 35 }
 creature = { corpse_identity = "item.corpse.persona.emu", body_package = "rogue.body.emu", species = "rogue.emu", name = "emu", faction = "dungeon_foes", binding = "awareness", starting_skills = ["light_weaponry", "athletics"], restoration = "authored", nutrition = { kind = "exempt" }, future_growth = { kind = "disabled" }, hit_dice = [{ source = "racial", purchases = [] }] }
 
 [actors."rogue.snake"]
-asset = "creature.serpent.snake"
+asset = "creature.rogue.snake"
 turn_ticks = 100
 body = { cells = [[0,0,0]], eye = [0,0,0], mass = 3 }
 creature = { corpse_identity = "item.corpse.persona.snake", body_package = "rogue.body.snake", species = "rogue.snake", name = "snake", faction = "dungeon_foes", binding = "awareness", starting_skills = ["light_weaponry", "stealth"], restoration = "authored", nutrition = { kind = "exempt" }, future_growth = { kind = "disabled" }, hit_dice = [{ source = "racial", purchases = [] }] }
@@ -16,7 +16,7 @@ creature = { corpse_identity = "item.corpse.persona.snake", body_package = "rogu
 # R owns VN1 at HD1; its second racial point is unspent. Snake body/timing
 # defaults are provisional TOR inputs, not a new species-balance claim.
 [actors."rogue.rattlesnake"]
-asset = "creature.serpent.rattlesnake"
+asset = "creature.rogue.rattlesnake"
 turn_ticks = 100
 body = { cells = [[0,0,0]], eye = [0,0,0], mass = 3 }
 creature = { corpse_identity = "item.corpse.persona.rattlesnake", body_package = "rogue.body.rattlesnake", species = "rogue.rattlesnake", name = "rattlesnake", faction = "dungeon_foes", binding = "awareness", starting_skills = ["light_weaponry", "stealth"], restoration = "authored", nutrition = { kind = "exempt" }, future_growth = { kind = "disabled" }, hit_dice = [{ source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "rogue.venomous_bite" } }] }, { source = "racial", purchases = [] }] }
@@ -24,7 +24,7 @@ creature = { corpse_identity = "item.corpse.persona.rattlesnake", body_package =
 # Complete accepted combat purchases; scenario selection controls population eligibility.
 # Species dispositions live in creatures.toml; C/Y/V birth stock belongs to population choices.
 [actors."rogue.hobgoblin"]
-asset = "creature.goblin.hobgoblin"
+asset = "creature.rogue.hobgoblin"
 turn_ticks = 100
 body = { cells = [[0,0,0], [0,0,1]], eye = [0,0,1], mass = 70 }
 [actors."rogue.hobgoblin".creature]
@@ -44,7 +44,7 @@ hit_dice = [
 ]
 
 [actors."rogue.zombie"]
-asset = "creature.undead.zombie"
+asset = "creature.rogue.zombie"
 turn_ticks = 100
 body = { cells = [[0,0,0], [0,0,1]], eye = [0,0,1], mass = 80 }
 [actors."rogue.zombie".creature]
@@ -64,7 +64,7 @@ hit_dice = [
 ]
 
 [actors."rogue.quagga"]
-asset = "creature.equine.quagga"
+asset = "creature.rogue.quagga"
 turn_ticks = 100
 body = { cells = [[0,0,0], [0,0,1]], eye = [0,0,1], mass = 250 }
 [actors."rogue.quagga".creature]
@@ -85,7 +85,7 @@ hit_dice = [
 ]
 
 [actors."rogue.centaur"]
-asset = "creature.centaur"
+asset = "creature.rogue.centaur"
 turn_ticks = 100
 body = { cells = [[0,0,0], [0,0,1]], eye = [0,0,1], mass = 400 }
 [actors."rogue.centaur".creature]
@@ -108,7 +108,7 @@ hit_dice = [
 ]
 
 [actors."rogue.yeti"]
-asset = "creature.ape.yeti"
+asset = "creature.rogue.yeti"
 turn_ticks = 100
 body = { cells = [[0,0,0], [0,0,1]], eye = [0,0,1], mass = 250 }
 [actors."rogue.yeti".creature]
@@ -132,7 +132,7 @@ hit_dice = [
 # Six actual racial rows. RG1(1), NA1(2), NA2(4) spend three points;
 # authored restoration preserves every purchase ordinal and individual HD seed.
 [actors."rogue.troll"]
-asset = "creature.troll"
+asset = "creature.rogue.troll"
 turn_ticks = 100
 body = { cells = [[0,0,0], [0,0,1]], eye = [0,0,1], mass = 250 }
 [actors."rogue.troll".creature]
@@ -156,7 +156,7 @@ hit_dice = [
 ]
 
 [actors."rogue.black_unicorn"]
-asset = "creature.equine.unicorn.black"
+asset = "creature.rogue.black-unicorn"
 turn_ticks = 100
 body = { cells = [[0,0,0], [0,0,1]], eye = [0,0,1], mass = 350 }
 [actors."rogue.black_unicorn".creature]
@@ -184,7 +184,7 @@ hit_dice = [
 # CH1 is owned by the first racial HD, not a free species grant. Body/mass and
 # action timings are provisional; this authored minion is not in floor pools.
 [actors."rogue.ice_monster"]
-asset = "creature.elemental.ice"
+asset = "creature.rogue.ice-monster"
 turn_ticks = 100
 body = { cells = [[0,0,0], [0,0,1]], eye = [0,0,1], mass = 40 }
 creature = { corpse_identity = "item.corpse.persona.ice-monster", body_package = "rogue.body.ice_monster", species = "rogue.ice_monster", name = "ice monster", faction = "dungeon_foes", binding = "awareness", starting_skills = ["light_weaponry", "athletics"], restoration = "authored", nutrition = { kind = "exempt" }, future_growth = { kind = "disabled" }, hit_dice = [{ source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "rogue.freezing_touch" } }] }] }
@@ -192,7 +192,7 @@ creature = { corpse_identity = "item.corpse.persona.ice-monster", body_package =
 # Eight actual racial rows. Only the accepted DR1(1), RG1(2) purchases are spent;
 # ordinary authored restoration retains their exact ordinals and seeded Health.
 [actors."rogue.vampire"]
-asset = "creature.undead.vampire"
+asset = "creature.rogue.vampire"
 turn_ticks = 100
 body = { cells = [[0,0,0], [0,0,1]], eye = [0,0,1], mass = 70 }
 [actors."rogue.vampire".creature]
@@ -219,7 +219,7 @@ hit_dice = [
 
 # Five actual racial rows; DR2 spends one point at HD1, four remain unspent.
 [actors."rogue.wraith"]
-asset = "creature.undead.wraith"
+asset = "creature.rogue.wraith"
 turn_ticks = 100
 body = { cells = [[0,0,0], [0,0,1]], eye = [0,0,1], mass = 70 }
 [actors."rogue.wraith".creature]
@@ -244,7 +244,7 @@ hit_dice = [
 # J owns NA1 at HD2 and NA3 at HD8; thirteen points remain unspent.
 # Body, attributes, ranks and timing reuse provisional TOR authoring inputs.
 [actors."rogue.jabberwock"]
-asset = "creature.jabberwock"
+asset = "creature.rogue.jabberwock"
 turn_ticks = 100
 body = { cells = [[0,0,0], [0,0,1]], eye = [0,0,1], mass = 250 }
 [actors."rogue.jabberwock".creature]
@@ -279,31 +279,31 @@ hit_dice = [
 # Movement/grasp cohort: source-owned HD/purchases; stock stays in population.
 
 [actors."rogue.bat"]
-asset = "creature.bat"
+asset = "creature.rogue.bat"
 turn_ticks = 100
 body = { cells = [[0, 0, 0]], eye = [0, 0, 0], mass = 1 }
 creature = { corpse_identity = "item.corpse.persona.bat", body_package = "rogue.body.bat", species = "rogue.bat", name = "bat", faction = "dungeon_foes", binding = "awareness", starting_skills = ["light_weaponry", "athletics"], restoration = "authored", nutrition = { kind = "exempt" }, future_growth = { kind = "disabled" }, hit_dice = [{ source = "racial", purchases = [] }] }
 
 [actors."rogue.kestrel"]
-asset = "creature.bird.kestrel"
+asset = "creature.rogue.kestrel"
 turn_ticks = 100
 body = { cells = [[0, 0, 0]], eye = [0, 0, 0], mass = 1 }
 creature = { corpse_identity = "item.corpse.persona.kestrel", body_package = "rogue.body.kestrel", species = "rogue.kestrel", name = "kestrel", faction = "dungeon_foes", binding = "awareness", starting_skills = ["light_weaponry", "athletics"], restoration = "authored", nutrition = { kind = "exempt" }, future_growth = { kind = "disabled" }, hit_dice = [{ source = "racial", purchases = [] }] }
 
 [actors."rogue.venus_flytrap"]
-asset = "creature.plant.venus.flytrap"
+asset = "creature.rogue.venus-flytrap"
 turn_ticks = 100
 body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 25 }
 creature = { corpse_identity = "item.corpse.persona.venus-flytrap", body_package = "rogue.body.venus_flytrap", species = "rogue.venus_flytrap", name = "venus flytrap", faction = "dungeon_foes", binding = "awareness", starting_skills = ["heavy_weaponry", "athletics"], restoration = "authored", nutrition = { kind = "exempt" }, future_growth = { kind = "disabled" }, hit_dice = [{ source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "clutch" } }] }, { source = "racial", purchases = [] }, { source = "racial", purchases = [] }, { source = "racial", purchases = [] }, { source = "racial", purchases = [] }, { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "tightening_hold" } }] }, { source = "racial", purchases = [] }, { source = "racial", purchases = [] }] }
 
 [actors."rogue.griffin"]
-asset = "creature.griffin"
+asset = "creature.rogue.griffin"
 turn_ticks = 100
 body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 160 }
 creature = { corpse_identity = "item.corpse.persona.griffin", body_package = "rogue.body.griffin", species = "rogue.griffin", name = "griffin", faction = "dungeon_foes", binding = "awareness", starting_skills = ["heavy_weaponry", "athletics"], restoration = "authored", nutrition = { kind = "exempt" }, future_growth = { kind = "disabled" }, hit_dice = [{ source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "rogue.regeneration" } }] }, { source = "racial", purchases = [{ pool = "advancement", selection = { kind = "talent", talent = "second_strike" } }] }, { source = "racial", purchases = [] }, { source = "racial", purchases = [] }, { source = "racial", purchases = [] }, { source = "racial", purchases = [] }, { source = "racial", purchases = [] }, { source = "racial", purchases = [] }, { source = "racial", purchases = [] }, { source = "racial", purchases = [] }, { source = "racial", purchases = [] }, { source = "racial", purchases = [] }, { source = "racial", purchases = [] }] }
 
 [actors."rogue.leprechaun"]
-asset = "creature.fey.leprechaun"
+asset = "creature.rogue.leprechaun"
 turn_ticks = 100
 body = { cells = [[0,0,0], [0,0,1]], eye = [0,0,1], mass = 25 }
 [actors."rogue.leprechaun".creature]
@@ -324,7 +324,7 @@ hit_dice = [
 ]
 
 [actors."rogue.nymph"]
-asset = "creature.fey.nymph"
+asset = "creature.rogue.nymph"
 turn_ticks = 100
 body = { cells = [[0,0,0], [0,0,1]], eye = [0,0,1], mass = 55 }
 [actors."rogue.nymph".creature]
@@ -345,7 +345,7 @@ hit_dice = [
 ]
 
 [actors."rogue.orc"]
-asset = "creature.humanoid.orc"
+asset = "creature.rogue.orc"
 turn_ticks = 100
 body = { cells = [[0,0,0], [0,0,1]], eye = [0,0,1], mass = 80 }
 [actors."rogue.orc".creature]
@@ -369,7 +369,7 @@ hit_dice = [
 # Incorporeal/shapechanger labels grant no immunity, wall passing or re-hiding.
 
 [actors."rogue.medusa"]
-asset = "creature.medusa"
+asset = "creature.rogue.medusa"
 turn_ticks = 100
 body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 80 }
 [actors."rogue.medusa".creature]
@@ -395,7 +395,7 @@ hit_dice = [
 ]
 
 [actors."rogue.phantom"]
-asset = "creature.undead.phantom"
+asset = "creature.rogue.phantom"
 turn_ticks = 100
 body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 40 }
 [actors."rogue.phantom".creature]
@@ -421,7 +421,7 @@ hit_dice = [
 ]
 
 [actors."rogue.xeroc"]
-asset = "creature.xeroc"
+asset = "creature.rogue.xeroc"
 turn_ticks = 100
 body = { cells = [[0, 0, 0]], eye = [0, 0, 0], mass = 40 }
 [actors."rogue.xeroc".creature]
@@ -447,7 +447,7 @@ hit_dice = [
 
 # A keeps the accepted TOR single-contact mapping; CO1 grants no free NA1.
 [actors."rogue.aquator"]
-asset = "creature.aquator"
+asset = "creature.rogue.aquator"
 turn_ticks = 100
 body = { cells = [[0, 0, 0]], eye = [0, 0, 0], mass = 40 }
 [actors."rogue.aquator".creature]
@@ -472,7 +472,7 @@ hit_dice = [
 # D: the normal HD4/8 attribute choices and HD8 skill purchase produce
 # Willpower 3 + Breath rank 2. Later population purchases are separately authored.
 [actors."rogue.dragon"]
-asset = "creature.dragon"
+asset = "creature.rogue.dragon"
 turn_ticks = 100
 body = { cells = [[0, 0, 0], [0, 0, 1]], eye = [0, 0, 1], mass = 250 }
 [actors."rogue.dragon".creature]

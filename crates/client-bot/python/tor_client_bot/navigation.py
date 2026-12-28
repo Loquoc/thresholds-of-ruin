@@ -42,7 +42,7 @@ _DIAGONAL_OFFSETS = tuple((direction, *HORIZONTAL[direction]) for direction in R
 @dataclass(frozen=True, slots=True)
 class _Link:
     destination: str
-    corners: tuple[str, ...] = ()
+    corners: tuple[str | None, ...] = ()
 
     def matches_partial_diagonal(self, destination: str, horizontal: Cell | None, vertical: Cell | None) -> bool:
         """A missing corner provides no new evidence about a previously observed diagonal."""
@@ -97,8 +97,10 @@ class FloorMap:
                 link = links.get(direction)
                 if link is not None and link.matches_partial_diagonal(neighbor.key, horizontal, vertical):
                     continue
-                if horizontal is not None and vertical is not None:
-                    links[direction] = _Link(neighbor.key, (horizontal.key, vertical.key))
+                if horizontal is not None or vertical is not None:
+                    # An unseen side stays unknown. One side seen clear is enough to pass.
+                    links[direction] = _Link(neighbor.key, tuple(
+                        side.key if side is not None else None for side in (horizontal, vertical)))
                 elif link is not None:
                     del links[direction]
 
@@ -222,14 +224,16 @@ class FloorMap:
         """Known walkable neighbor keys from key, respecting current walls, closed doors, and occupied cells."""
         return tuple(self._passages_from(key, occupied))
 
+    def _has_clear_side(self, link: _Link, occupied: Set[str]) -> bool:
+        return any(key is not None and key not in occupied
+                   and not self.cells[key].wall and not self.cells[key].closed_door for key in link.corners)
+
     def _passages_from(self, key: str, occupied: Set[str] = frozenset()) -> Iterator[str]:
-        """Use current terrain for both the destination and any diagonal corners."""
+        """Use current terrain for the destination. A diagonal also needs one of its two sides clear."""
         for link in self._links.get(key, {}).values():
             if self.cells[link.destination].wall:
                 continue
-            if link.corners and any(
-                self.cells[k].wall or self.cells[k].closed_door or k in occupied for k in link.corners
-            ):
+            if link.corners and not self._has_clear_side(link, occupied):
                 continue
             yield link.destination
 
@@ -246,6 +250,30 @@ class FloorMap:
                 if neighbor not in seen:
                     seen.add(neighbor)
                     queue.append((neighbor, distance + 1))
+
+    def travel_costs(self, turn: Turn, *, avoid: Set[str] = frozenset()) -> dict[str, int]:
+        """Cost of every known square reachable from here, at 10 per cardinal and 14 per diagonal step.
+
+        Visible bodies, excluded squares and known traps block the way, as they do for a trap-free route.
+        """
+        import heapq
+
+        here = turn.cell
+        if here is None or here.key not in self.cells:
+            return {}
+        occupied = {cell.key for actor in turn.creatures for cell in turn.cells_of(actor)}
+        blocked = {*avoid, *self._traps, *occupied} - {here.key}
+        costs = {here.key: 0}
+        heap = [(0, here.key)]
+        while heap:
+            cost, key = heapq.heappop(heap)
+            if cost > costs[key]:
+                continue
+            for neighbor, step_cost in self._passages_with_cost(key, occupied):
+                if neighbor not in blocked and cost + step_cost < costs.get(neighbor, 10**9):
+                    costs[neighbor] = cost + step_cost
+                    heapq.heappush(heap, (cost + step_cost, neighbor))
+        return costs
 
     def distance(self, start: str, goals: set[str], *, avoid: Set[str] = frozenset()) -> int | None:
         """Fewest known horizontal steps to a goal without entering an excluded cell."""
@@ -284,9 +312,7 @@ class FloorMap:
         for direction, link in self._links.get(key, {}).items():
             if self.cells[link.destination].wall:
                 continue
-            if link.corners and any(
-                self.cells[k].wall or self.cells[k].closed_door or k in occupied for k in link.corners
-            ):
+            if link.corners and not self._has_clear_side(link, occupied):
                 continue
             cost = 10 if direction in CARDINAL else 14
             yield link.destination, cost

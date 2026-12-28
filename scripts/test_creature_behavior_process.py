@@ -3,6 +3,7 @@ from scalar_wire import u64
 import shutil
 import subprocess
 import tomllib
+from pathlib import Path
 
 from arena_matrix import toml_source
 from process_harness import ProcessTestCase, WIZARD_TOKEN, creature_package, underfoot
@@ -13,6 +14,63 @@ def observation(frame):
 
 
 class CreatureBehaviorProcesses(ProcessTestCase):
+    def test_dungeon_flight_observer_sees_the_five_exploring_fliers(self):
+        hall = Path(__file__).resolve().parents[1] / "crates/client-3d/scenarios/dungeon-hall"
+        self.server(scenario=hall, seed=7)
+        player, initial = self.client()
+        names = {"dark angel", "fairy", "firefly", "fly", "magic eye"}
+
+        def positions(frame):
+            return {actor["name"]: actor["position"] for actor in observation(frame)["visible_actors"]
+                    if actor.get("airborne")}
+
+        start = positions(initial)
+        self.assertEqual(set(start), names)
+        moved = set()
+        for _ in range(6):
+            frame = self.act(player, {"type": "wait"})
+            self.assertIsNone(frame["error"])
+            for name, pos in positions(frame).items():
+                self.assertIn(name, names)
+                if pos != start[name]:
+                    moved.add(name)
+        self.assertTrue(moved, "the passive fliers should explore while the player waits")
+
+    def test_dungeon_flight_climbs_crosses_unsupported_air_and_lands(self):
+        # Drive a hall Fairy directly. Keep its packaged body and species,
+        # without granting the character a spell, item or wizard override.
+        hall = Path(__file__).resolve().parents[1] / "crates/client-3d/scenarios/dungeon-hall"
+        package = shutil.copytree(hall, self.directory / "flight",
+                                  ignore=shutil.ignore_patterns(".compiled", "validation.json", "index.json"))
+        actors = tomllib.loads((package / "catalog/actors.toml").read_text(encoding="utf-8"))
+        fairy = actors["actors"]["rogue.fairy"]
+        path = package / "scenario.toml"
+        manifest = tomllib.loads(path.read_text(encoding="utf-8"))
+        manifest["characters"] = [dict(fairy, id=1, anchor="1/start", unselected="omit")]
+        path.write_text(toml_source(manifest), encoding="utf-8", newline="\n")
+        result = subprocess.run([self.bin / ("tor-scenario" + self.suffix), "validate", package],
+                                capture_output=True, text=True, encoding="utf-8", timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.server(scenario=package, seed=7)
+        player, initial = self.client()
+        # Observation coordinates are relative to the observer. The passive
+        # Goblin waits three tiles north, providing a fixed visible landmark.
+        def landmark(frame):
+            return next(actor["position"] for actor in observation(frame)["visible_actors"]
+                        if actor["name"] == "goblin")
+
+        def airborne(frame):
+            return (observation(frame).get("motion") or {}).get("airborne", False)
+
+        self.assertFalse(airborne(initial))
+        start = landmark(initial)
+        for direction, dx, dz in (("up", 0, 1), ("east", 1, 1), ("down", 1, 0)):
+            moved = self.act(player, {"type": "move", "direction": direction})
+            self.assertIsNone(moved["error"], direction)
+            self.assertEqual(airborne(moved), bool(dz), direction)
+            self.assertEqual(landmark(moved),
+                             dict(start, x=start["x"] - dx, z=start["z"] - dz), direction)
+
     def package(self):
         package = creature_package(self, "typed-creature-behavior", abilities=())
         path = package / "scenario.toml"

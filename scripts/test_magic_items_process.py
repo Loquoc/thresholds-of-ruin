@@ -3476,7 +3476,10 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertEqual(items(completed, "wand")[0]["identified"], missile)
         if missile:
             loss = actor_creature(after, 2)["injury"]
-            self.assertIn(loss, (2, 3, 4, 5))
+            # 1d4 + 1, and the zapper's own Intellect and Lore from the save contest.
+            power = owner_stats["attributes"]["intellect"] + rank(owner_stats, "lore")
+            self.assertEqual(owner_stats["attributes"]["intellect"], 30)
+            self.assertIn(loss - power, (2, 3, 4, 5))
             self.assertEqual(int(observation(self.snapshot(peer))["combat"]["hp"]), 50 - loss)
             self.assertFalse(actor_creature(after, 2)["cancelled"])
         else:
@@ -3863,7 +3866,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertEqual(first_saved["game"]["draws"], before["game"]["draws"])
         _, _, factual = self.detection_pages(owner, "monsters")
         self.assertEqual(detection.rows(factual)[0]["mark"],
-                         {"kind": "monster", "name": "human", "asset": "creature.humanoid.human"})
+                         {"kind": "monster", "name": "human", "asset": "creature.humanoid.human.common"})
         hallucinating = self.detection_use(owner, peer, ids["hallucination"])
         phase0, _, first_chart = self.detection_pages(owner, "monsters")
         detection.assert_monster_sample(self, phase0, first_chart, 0)
@@ -3914,7 +3917,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertIsNotNone(hallucination_condition(cured, "rogue.detecting_monsters"))
         _, _, factual_after_cure = self.detection_pages(owner, "monsters")
         self.assertEqual(detection.rows(factual_after_cure)[0]["mark"],
-                         {"kind": "monster", "name": "human", "asset": "creature.humanoid.human"})
+                         {"kind": "monster", "name": "human", "asset": "creature.humanoid.human.common"})
         self.assertEqual({row["id"] for row in observation(cured)["visible_actors"]
                           if row["id"] != observation(cured)["self_target"]}, actual)
 

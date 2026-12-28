@@ -6,11 +6,17 @@ from dataclasses import dataclass, field
 from typing import NamedTuple, Self
 
 from rogue_activity import receipt_history_expired
+from rogue_layout import frontier_scores
 from tor_client_bot import ActivityPhase, Cell, FloorMap, RememberedCell, Result, Turn
 
 
 ORDINARY_WALL_SEARCHES = 3
 DEAD_END_SEARCHES = 6
+# Secret entrances open into rooms, so a corridor's side walls are worth searching only as a last resort.
+CORRIDOR_SIDE_SEARCHES = 9
+LIKELY_WALL_SEARCHES = 6
+# Site distances are compared in bands of this many steps, so a better site in the same band wins.
+ROOM_BEARING_STEPS = 6
 
 
 class SearchCoverage(NamedTuple):
@@ -153,6 +159,7 @@ class SearchRank(NamedTuple):
     is_dead_end: bool
     has_under_searched_walls: bool
     faces_unmapped: bool
+    toward_missing_room: int
     prefer_room_or_end: bool
     stay_and_finish: bool
     value_after_travel: int
@@ -225,6 +232,8 @@ class SearchHistory:
         for site, _ in memory.reachable(origin):
             if self.attempts_at(site.key) >= limit:
                 continue
+            if limit < CORRIDOR_SIDE_SEARCHES and _is_corridor_side(site, memory):
+                continue
             neighbors = memory.adjacent(site.key)
             if len(neighbors) < 4 or any(
                 cell.wall and self.direct_wall_searches[cell.key] < limit
@@ -262,7 +271,8 @@ class SearchHistory:
 
     def ranked_search_sites(self, turn: Turn, memory: FloorMap, *, returning: bool,
                            allow_unseen: bool, wall_limit: int,
-                           avoid: Set[str] = frozenset()) -> Iterator[set[str]]:
+                           avoid: Set[str] = frozenset(),
+                           likely: Set[str] | None = None) -> Iterator[set[str]]:
         sites_by_rank: dict[SearchRank, set[str]] = {}
         seen: set[str] = set()
         safe_avoid = set(avoid) | memory.known_traps
@@ -270,6 +280,12 @@ class SearchHistory:
         traversals = [memory.reachable(turn.cell.key, avoid=safe_avoid)]
         if safe_avoid:
             traversals.append(memory.reachable(turn.cell.key))
+        # A hidden passage matters most where the layout still has space for the room with the missing stairs.
+        beyond: dict[str, float] = {}
+        if not returning and turn.cell is not None and (here := memory.coordinates(turn.cell.key)) is not None:
+            traversals = [list(reachable) for reachable in traversals]
+            beyond = frontier_scores(memory, here[0], {site.key for reachable in traversals for site, _ in reachable})
+        farthest = max(beyond.values(), default=0.0)
         for fallback, reachable in enumerate(traversals):
             for site, distance in reachable:
                 if site.key in seen:
@@ -277,7 +293,8 @@ class SearchHistory:
                 seen.add(site.key)
                 effective_distance = distance + (1000 if fallback else 0)
                 rank = self.search_site_rank(turn, memory, site, effective_distance, returning=returning,
-                                             allow_unseen=allow_unseen, wall_limit=wall_limit)
+                                             allow_unseen=allow_unseen, wall_limit=wall_limit,
+                                             beyond=beyond.get(site.key, farthest), likely=likely)
                 if rank is None:
                     continue
                 sites_by_rank.setdefault(rank, set()).add(site.key)
@@ -286,7 +303,8 @@ class SearchHistory:
             yield sites_by_rank[rank]
 
     def search_site_rank(self, turn: Turn, memory: FloorMap, site: RememberedCell, distance: int, *,
-                         returning: bool, allow_unseen: bool, wall_limit: int) -> SearchRank | None:
+                         returning: bool, allow_unseen: bool, wall_limit: int,
+                         beyond: float = 0.0, likely: Set[str] | None = None) -> SearchRank | None:
         neighbors = memory.adjacent(site.key)
         can_search_unseen = allow_unseen and len(neighbors) < 4
         wall_keys = {cell.key for cell in neighbors if cell.wall}
@@ -306,6 +324,12 @@ class SearchHistory:
             is_dead_end = True
             under_searched = True
         else:
+            if likely is not None:
+                wall_keys &= likely
+                if not wall_keys:
+                    return None
+            elif wall_limit < CORRIDOR_SIDE_SEARCHES and _is_corridor_side(site, memory):
+                return None
             attempts = self.attempts_at(site.key)
             # A missing cardinal neighbor allows one final search after the wall budget runs out.
             site_limit = wall_limit + int(can_search_unseen)
@@ -335,6 +359,7 @@ class SearchHistory:
             is_dead_end=is_dead_end,
             has_under_searched_walls=under_searched or (distance == 0 and len(candidate_walls) >= 2),
             faces_unmapped=faces_unmapped,
+            toward_missing_room=-round(beyond / ROOM_BEARING_STEPS),
             prefer_room_or_end=(distance == 0) or (not under_searched) or (not _is_corridor_side(site, memory)),
             stay_and_finish=(distance == 0) and under_searched,
             value_after_travel=value - distance * 4,

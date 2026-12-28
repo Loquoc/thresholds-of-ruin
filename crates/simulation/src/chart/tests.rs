@@ -93,7 +93,7 @@ fn each_budget_overflow_is_unavailable_never_positive_prefix() {
 fn monster_tuple_bound_covers_json_escaping_and_component_row_overhead() {
     let appearance = crate::appearance_catalog::CreatureAppearance {
         name: Arc::from("\\\"é🦇".repeat(20)),
-        asset: Some(Arc::from("creature.bat")),
+        asset: Some(Arc::from("creature.animal.bat.common")),
     };
     let row = Row {
         component: 0,
@@ -123,7 +123,7 @@ fn monster_tuple_grammar_reuses_existing_cosmetic_contract() {
             false,
         ),
         ("bad\nname".to_owned(), None, false),
-        ("bat".to_owned(), Some("creature.bat"), true),
+        ("bat".to_owned(), Some("creature.animal.bat.common"), true),
         ("bat".to_owned(), Some("Creature.bat"), false),
         ("bat".to_owned(), Some("creature..bat"), false),
     ] {
@@ -149,7 +149,7 @@ fn monster_tuple_grammar_reuses_existing_cosmetic_contract() {
 fn duplicate_monster_occurrences_preserve_count_and_charge_every_row() {
     let appearance = crate::appearance_catalog::CreatureAppearance {
         name: Arc::from("bat"),
-        asset: Some(Arc::from("creature.bat")),
+        asset: Some(Arc::from("creature.animal.bat.common")),
     };
     let row = Row {
         component: 0,

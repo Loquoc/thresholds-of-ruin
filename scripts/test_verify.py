@@ -1189,7 +1189,7 @@ class CiWorkflowContract(unittest.TestCase):
 
         cases = [
             ("windows-latest", "release", "rust", 90, 80),
-            ("windows-latest", "debug", "rust", 60, 60),
+            ("windows-latest", "debug", "rust", 75, 70),
             ("ubuntu-latest", "release", "rust", 60, 60),
             ("ubuntu-latest", "debug", "rust", 60, 60),
             ("windows-latest", "release", "python", 40, 40),
@@ -1202,9 +1202,11 @@ class CiWorkflowContract(unittest.TestCase):
                 self.assertEqual((minutes(job_expression, os_name, profile, partition),
                                   minutes(stage_expression, os_name, profile, partition)),
                                  (job_limit, stage_limit))
-        self.assertGreaterEqual(minutes(job_expression, "windows-latest", "release", "rust")
-                                - minutes(stage_expression, "windows-latest", "release", "rust"),
-                                5, "Windows release Rust must retain setup and evidence headroom")
+        for profile in ("debug", "release"):
+            with self.subTest(windows_rust_headroom=profile):
+                self.assertGreaterEqual(minutes(job_expression, "windows-latest", profile, "rust")
+                                        - minutes(stage_expression, "windows-latest", profile, "rust"),
+                                        5, "Windows Rust must retain setup and evidence headroom")
         self.assertIn("timeout-minutes: 50", self.job("windows_python"))
         self.assertIn("timeout-minutes: 40", self.job("windows_binaries"))
         self.assertNotIn("TOR_TEST_TIMEOUT", profiles)

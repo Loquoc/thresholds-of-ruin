@@ -1,10 +1,12 @@
 //! Distance detail for rigid and soft body surfaces on live creature rigs.
 //! Fitting, picking, animation and joint placement always use the authored model.
+mod merge;
 pub(super) mod rigid;
 use super::{BodySurface, Rig};
 use bevy::{
     asset::{AssetId, RenderAssetUsages},
-    camera::primitives::Aabb,
+    camera::{primitives::Aabb, visibility::VisibilityClass},
+    math::DVec3,
     mesh::{
         skinning::SkinnedMesh, AttributeQuantization, PrimitiveTopology, VertexAttributeValues,
     },
@@ -70,10 +72,27 @@ fn far_grid(mesh: &Mesh, compact: bool) -> Grid {
 
 #[derive(Default)]
 struct Cluster {
-    position: Vec3,
+    position: DVec3,
+    // A source point is a witness for the original quantized cell.
+    reference: Vec3,
     normal: Vec3,
     color: Vec4,
     count: f32,
+}
+
+impl Cluster {
+    fn representative(&self, cell: f32) -> Vec3 {
+        // Accumulating position in single precision can move the average of
+        // repeated half-cell coordinates into an adjacent cell. Accumulate
+        // in double precision, then retain a source coordinate if even the
+        // final rounded average does not quantize to its original cell.
+        let mean = (self.position / f64::from(self.count)).as_vec3();
+        let same = (mean / cell)
+            .round()
+            .as_ivec3()
+            .cmpeq((self.reference / cell).round().as_ivec3());
+        Vec3::select(same, mean, self.reference)
+    }
 }
 
 struct Reduced {
@@ -86,7 +105,7 @@ struct Reduced {
 /// Pack only final render copies. The worker keeps full precision for
 /// fitting and simplification. Half-float colors preserve dark gradients
 /// and bright pigments outside the normalized range.
-pub(super) fn pack_shading(mesh: &mut Mesh) {
+pub(crate) fn pack_shading(mesh: &mut Mesh) {
     if mesh.asset_usage != RenderAssetUsages::RENDER_WORLD {
         return;
     }
@@ -170,10 +189,60 @@ impl Clustering {
     }
 }
 
+/// How far compact levels may stray where a surface is plain. At a small
+/// device's usual zoom both stay under half a drawn pixel.
+const COMPACT_FAR_MERGE: f32 = 0.01;
+const COMPACT_MID_MERGE: f32 = 0.004;
+/// Welds what is finer than the merge needs, and little else: a wider cell
+/// would average a collar into the neck under it.
+const MERGE_GRID: Grid = Grid {
+    cell: 0.006,
+    min_reduction: 1,
+    min_triangles: 2048,
+    guard_islands: false,
+};
+/// Cloth keeps every vertex, but draws fewer triangles between them.
+const COMPACT_CLOTH_REACH: f32 = 0.05;
+/// Below this a part costs more to draw than its triangles do.
+const MERGE_TRIANGLES: usize = 256;
+
+/// Loose parts below this are left whole: each lighter copy takes memory.
+const COMPACT_PART_TRIANGLES: usize = 1024;
+
+fn clustered_levels(mesh: &Mesh, compact: bool) -> Option<Clustered> {
+    if !compact {
+        return grid_levels(mesh, false);
+    }
+    let full = mesh.indices()?.len() / 3;
+    if full < MERGE_TRIANGLES {
+        return None;
+    }
+    let started = std::time::Instant::now();
+    let base = clustered_mesh(mesh, MERGE_GRID);
+    let base = base.as_ref().unwrap_or(mesh);
+    let [mid, far] = merge::levels(base, [COMPACT_MID_MERGE, COMPACT_FAR_MERGE])?;
+    // A copy that saves less than half is not worth its memory.
+    let far = far.filter(|far| far.indices().unwrap().len() * 2 <= full * 3)?;
+    let far_indices = far.indices()?.len();
+    if crate::props::profile_builds() {
+        eprintln!(
+            "3d_merge triangles={full} base={} far={} mid={} ms={:.2}",
+            base.indices()?.len() / 3,
+            far_indices / 3,
+            mid.as_ref().map_or(0, |m| m.indices().unwrap().len() / 3),
+            started.elapsed().as_secs_f32() * 1000.0
+        );
+    }
+    Some(Clustered {
+        mid: mid.filter(|m| m.indices().unwrap().len() > far_indices),
+        far,
+    })
+}
+
 /// Reduce each joint in its original space before any joining or packing.
 /// Both grids sample the source. The far pass estimates whether the
 /// intermediate grid can be widened without losing dense features.
-fn clustered_levels(mesh: &Mesh, compact: bool) -> Option<Clustered> {
+fn grid_levels(mesh: &Mesh, compact: bool) -> Option<Clustered> {
     let far_policy = far_grid(mesh, compact);
     let far = clustered_mesh(mesh, far_policy)?;
     let full_triangles = mesh.indices()?.len() / 3;
@@ -263,13 +332,17 @@ fn clustered_mesh(mesh: &Mesh, grid: Grid) -> Option<Mesh> {
     let mut clusters = Vec::<Cluster>::new();
     let mut remap = Vec::with_capacity(positions.len());
     for ((&p, &n), &c) in positions.iter().zip(normals).zip(colors) {
-        if c[3] != 1.0 {
+        // Above one is a solid's contact shade; below it is seen through.
+        if c[3] < 1.0 {
             return None;
         }
         let p = Vec3::from_array(p);
         let key = (p / grid.cell).round().as_ivec3();
         let index = *cells.entry(key).or_insert_with(|| {
-            clusters.push(Cluster::default());
+            clusters.push(Cluster {
+                reference: p,
+                ..default()
+            });
             clusters.len() - 1
         });
         // A finer grid can exceed the savings threshold early. No later
@@ -278,7 +351,7 @@ fn clustered_mesh(mesh: &Mesh, grid: Grid) -> Option<Mesh> {
             return None;
         }
         let bin = &mut clusters[index];
-        bin.position += p;
+        bin.position += p.as_dvec3();
         bin.normal += Vec3::from_array(n);
         bin.color += Vec4::from_array(c);
         bin.count += 1.0;
@@ -326,7 +399,7 @@ fn clustered_mesh(mesh: &Mesh, grid: Grid) -> Option<Mesh> {
             if *slot == u32::MAX {
                 *slot = positions.len() as u32;
                 let bin = &clusters[index as usize];
-                positions.push((bin.position / bin.count).to_array());
+                positions.push(bin.representative(grid.cell).to_array());
                 normals.push(bin.normal.normalize_or(Vec3::Y).to_array());
                 colors.push((bin.color / bin.count).to_array());
                 if let Some(sums) = &blends {
@@ -384,6 +457,8 @@ pub(super) struct Candidate {
     nodes: Vec<Entity>,
     geometry: Geometry,
     batch: Option<rigid::Key>,
+    /// The limbs that a joined figure stands in for, or none.
+    limbs: Vec<Entity>,
 }
 
 struct Reductions {
@@ -437,6 +512,39 @@ pub(super) struct Sources {
     pub(super) batches: rigid::Cache,
 }
 
+/// Shorten the triangle lists of cloth that belongs to one rig alone. `shared`
+/// meshes serve several rigs and stay as they are.
+pub(super) fn thin_cloth(
+    world: &World,
+    meshes: &mut Assets<Mesh>,
+    rig: &Rig,
+    shared: &HashSet<AssetId<Mesh>>,
+) {
+    let mut waiting: Vec<_> = rig
+        .drape_roots()
+        .filter(|(_, kind)| *kind == "drapes")
+        .map(|(entity, _)| entity)
+        .collect();
+    let mut seen = HashSet::new();
+    while let Some(entity) = waiting.pop() {
+        if let Some(children) = world.get::<Children>(entity) {
+            waiting.extend(children.iter());
+        }
+        let Some(id) = world.get::<Mesh3d>(entity).map(|mesh| mesh.0.id()) else {
+            continue;
+        };
+        if shared.contains(&id) || !seen.insert(id) {
+            continue;
+        }
+        let thin = meshes
+            .get(id)
+            .and_then(|mesh| merge::thinned(mesh, COMPACT_FAR_MERGE, COMPACT_CLOTH_REACH));
+        if let (Some(indices), Some(mut mesh)) = (thin, meshes.get_mut(id)) {
+            mesh.insert_indices(indices);
+        }
+    }
+}
+
 /// Run inside the existing generation job, before renderer extraction.
 pub(super) fn prepare(
     world: &mut World,
@@ -457,13 +565,23 @@ pub(super) fn prepare(
     let mut nodes = HashMap::<_, Vec<Entity>>::new();
     // Unlike rigid batching, this only swaps mesh handles on existing
     // entities. Shadowless bodies keep their material and draw order.
-    let mut surfaces = world.query_filtered::<(Entity, &Mesh3d, Option<&SkinnedMesh>), (
-        With<BodySurface>,
-        With<Aabb>,
-        Without<bevy::camera::visibility::DynamicSkinnedMeshBounds>,
-        Without<crate::picking::LooseBounds>,
-    )>();
-    for (entity, mesh, skin) in surfaces.iter(world) {
+    // Compact devices also simplify hands, rags and leaves, which no body
+    // batch holds.
+    let mut surfaces = world
+        .query_filtered::<(Entity, &Mesh3d, Option<&SkinnedMesh>, Has<BodySurface>), (
+            With<Aabb>,
+            Without<rigid::Joined>,
+            Without<bevy::camera::visibility::DynamicSkinnedMeshBounds>,
+            Without<crate::picking::LooseBounds>,
+        )>();
+    for (entity, mesh, skin, body) in surfaces.iter(world) {
+        let dense = || {
+            let indices = meshes.get(&mesh.0).and_then(|mesh| mesh.indices());
+            indices.is_some_and(|i| i.len() / 3 >= COMPACT_PART_TRIANGLES)
+        };
+        if !body && !(clustering.compact && skin.is_none() && dense()) {
+            continue;
+        }
         // Only cached ModelParts carry the fixed soft-body palette.
         if cached.get(&mesh.0.id()) == Some(&skin.is_some())
             && skin.is_none_or(|skin| skin.joints.len() == 4)
@@ -493,6 +611,7 @@ pub(super) fn prepare(
                 nodes,
                 geometry,
                 batch: None,
+                limbs: Vec::new(),
             })
         })
         .collect();
@@ -596,6 +715,16 @@ pub(crate) struct Levels {
     fixed: Vec<Arc<Handle<Mesh>>>,
     parts: Vec<(Entity, Arc<Variants>)>,
     level: Level,
+    figures: Vec<Figure>,
+    /// Whether the joined figures are drawn now, and not their limbs.
+    joined: bool,
+}
+
+/// A joined mesh and the limbs that draw themselves in its place up close.
+struct Figure {
+    node: Entity,
+    variants: Arc<Variants>,
+    limbs: Vec<(Entity, Handle<Mesh>)>,
 }
 
 impl Levels {
@@ -628,8 +757,17 @@ impl Levels {
                 nodes,
                 geometry,
                 batch,
+                limbs,
             } in candidates
             {
+                // Rigs start close up. Without a mesh nothing draws a node.
+                if !limbs.is_empty() {
+                    for node in &nodes {
+                        world
+                            .entity_mut(entities[node])
+                            .remove::<(Mesh3d, VisibilityClass)>();
+                    }
+                }
                 let full = &meshes[&source];
                 let variants = match geometry {
                     Geometry::Fixed(cached) => {
@@ -682,6 +820,18 @@ impl Levels {
                 } else {
                     sources.parts.insert(source, Arc::downgrade(&variants));
                 }
+                if !limbs.is_empty() {
+                    let drawn = |limb| {
+                        let limb = entities[&limb];
+                        let mesh = world.get::<Mesh3d>(limb).expect("drawn limb");
+                        (limb, mesh.0.clone())
+                    };
+                    self.figures.push(Figure {
+                        node: entities[&nodes[0]],
+                        variants: variants.clone(),
+                        limbs: limbs.into_iter().map(drawn).collect(),
+                    });
+                }
                 self.parts.extend(
                     nodes
                         .into_iter()
@@ -694,10 +844,11 @@ impl Levels {
     pub(crate) fn distant(&self) -> bool {
         self.level == Level::Far
             || (self.level != Level::Full
-                && self
-                    .parts
-                    .iter()
-                    .any(|(_, v)| v.handle(self.level) != &v.full))
+                && (!self.figures.is_empty()
+                    || self
+                        .parts
+                        .iter()
+                        .any(|(_, v)| v.handle(self.level) != &v.full)))
     }
 
     pub(super) fn select(&mut self, pixels_per_unit: f32, meshes: &mut Query<&mut Mesh3d>) {
@@ -721,6 +872,33 @@ impl Levels {
             }
         }
         self.level = next;
+    }
+
+    /// Draw a joined figure or its limbs, as the level asks. A limb without a
+    /// mesh still moves its joint and answers to the pointer.
+    pub(super) fn dress(&mut self, commands: &mut Commands) {
+        let joined = self.level != Level::Full;
+        if self.joined == joined {
+            return;
+        }
+        self.joined = joined;
+        let mut show = |entity: Entity, mesh: Option<&Handle<Mesh>>| {
+            let Ok(mut entity) = commands.get_entity(entity) else {
+                return;
+            };
+            if let Some(mesh) = mesh {
+                entity.try_insert(Mesh3d(mesh.clone()));
+            } else {
+                entity.try_remove::<(Mesh3d, VisibilityClass)>();
+            }
+        };
+        for figure in &self.figures {
+            let mesh = figure.variants.handle(self.level);
+            show(figure.node, joined.then_some(mesh));
+            for (limb, mesh) in &figure.limbs {
+                show(*limb, (!joined).then_some(mesh));
+            }
+        }
     }
 }
 
@@ -754,6 +932,7 @@ impl ScreenScale {
 }
 
 pub(crate) fn update(
+    mut commands: Commands,
     view: Query<(&Camera, &GlobalTransform), crate::portrait::ExplorationCamera>,
     portrait: Option<Res<crate::portrait::Portrait>>,
     profile: Option<Res<crate::render_profile::RenderProfile>>,
@@ -762,6 +941,7 @@ pub(crate) fn update(
 ) {
     let projection = view.single().ok().and_then(ScreenScale::new);
     let lod_scale = profile.as_deref().map_or(1.0, |p| p.lod_scale);
+    let player_lod = profile.as_deref().and_then(|p| p.player_lod);
     let owner = portrait.and_then(|p| p.owner);
     for (id, mut rig, transform, body) in &mut actors {
         if rig.detail.parts.is_empty() {
@@ -774,12 +954,15 @@ pub(crate) fn update(
                 pixels = view.pixels(center, rig.scale);
             }
         }
-        if body.own {
-            let next = rig.detail.level.player(pixels);
-            rig.detail.apply(next, &mut meshes);
-        } else {
-            rig.detail.select(pixels * lod_scale, &mut meshes);
+        match player_lod {
+            None if body.own => {
+                let next = rig.detail.level.player(pixels);
+                rig.detail.apply(next, &mut meshes);
+            }
+            Some(scale) if body.own => rig.detail.select(pixels * scale, &mut meshes),
+            _ => rig.detail.select(pixels * lod_scale, &mut meshes),
         }
+        rig.detail.dress(&mut commands);
     }
 }
 

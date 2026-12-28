@@ -56,7 +56,7 @@ pub mod stats;
 pub mod status;
 pub mod surfaces;
 pub use connection::{Connection, ConnectionError, RogueQuitAttempt};
-pub use palette::{observation_assets, AssetTable, Palette};
+pub use palette::{observation_assets, AssetTable, Palette, ROGUE_CREATURE_ALIASES};
 pub use pending_request::{ConfirmedReply, PendingRequest, RequestCompletion};
 pub use state::{ClientSessionState, ClientState, CombatUpdate, RememberedCell};
 

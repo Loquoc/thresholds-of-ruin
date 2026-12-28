@@ -4,24 +4,48 @@ This record preserves earlier save-format changes and recovery links. See
 [current compatibility](status.md#current-compatibility) for supported formats.
 Finish an older game with a build that wrote its format.
 
+Save format 114 records each species' `lookahead` and `hoard` behavior. Finish
+existing format-113 games with the [format-113 build](https://github.com/Loquoc/thresholds-of-ruin/blob/6523ac8509d51c81b2581078d1b1e1a1abb7b837/README.md#play-from-source).
+
+Save format 113 records each species' `home_range` and `pack` behavior, each
+creature's home, pack and patrol, and the run's faction relations. Finish
+existing format-112 games with the [format-112 build](https://github.com/Loquoc/thresholds-of-ruin/blob/b028c31e1136c1fd9df47a44cc0ac7f651d911ac/README.md#play-from-source).
+
+Save format 112 records a fright that a script gave a creature. Finish
+existing format-111 games with the [format-111 build](https://github.com/Loquoc/thresholds-of-ruin/blob/4b1ba7913ddbde18941b4474fe6a8c3746ba6977/README.md#play-from-source).
+
+Save format 111 records each species' `threat_targeting`, `bravery`,
+`danger_percent`, `use_ground`, `ambush` and `ranged_style` behavior, and each
+creature's morale and memory of foes that struck it. Finish existing
+format-110 games with the [format-110 build](https://github.com/Loquoc/thresholds-of-ruin/blob/f1320f949a2b6b426eec56aba7a520761d1c17f8/README.md#play-from-source).
+
+Save format 110 records each species' `group_tactics` behavior. Finish
+existing format-109 games with the [format-109 build](https://github.com/Loquoc/thresholds-of-ruin/blob/9b7713c51ff2fdf1fa8e6c0b8ed1de11c93ea3e9/README.md#play-from-source).
+
+Save format 109 records each species' `investigate` and `alarm` behavior.
+Finish existing format-108 games with the [format-108 build](https://github.com/Loquoc/thresholds-of-ruin/blob/ae6dcecc814d405e8212f5dbe302e5648dee2548/README.md#play-from-source).
+
+Save format 108 separates future item recipes from realized stacks. Finish
+existing format-107 games with the [format-107 build](https://github.com/Loquoc/thresholds-of-ruin/blob/1aa48cbf9b380bbf47eccf8d6d5eb0b588e5b8b1/README.md#play-from-source).
+
 Save format 107 issues queued-intention identities from the region of
 the actor that queued them and records each region's counter. Finish existing
 format-106 games with the [format-106 build](https://github.com/Loquoc/thresholds-of-ruin/blob/2e2f6004150dcb0c4f2ee97de4aaff825ad5cd3d/README.md#play-from-source).
 
 Save format 106
-retains scenario livery recipes and assignments. Protocol 96 carries the visible
-finishes through ordinary asset names. Finish existing format-105 games with the
+retains scenario livery recipes and assignments. The protocol of that build
+carries the visible finishes through ordinary asset names. Finish existing format-105 games with the
 [format-105 build](https://github.com/Loquoc/thresholds-of-ruin/blob/422d6253/README.md#play-from-source).
 
 Save format 105
 persists the reasons characters could perceive when queued actions failed.
-Protocol 96 is unchanged. Finish existing format-104 games with the
+The protocol was unchanged. Finish existing format-104 games with the
 [format-104 build](https://github.com/Loquoc/thresholds-of-ruin/blob/b6412da92997d47d27339dd530814d7fea3d49e2/README.md#play-from-source).
 
 Save format 104
 retains perceptible follow-up strike reasons, sanitized manual transfer
 refusals, and item facts from a character’s last view of remembered floor items.
-Protocol 96 carries the strike reason in authorized outcomes and the remembered
+The protocol of that build carries the strike reason in authorized outcomes and the remembered
 item qualifiers in authorized map pages. Update clients with the server and
 finish format-103 games with the
 [format-103 build](https://github.com/Loquoc/thresholds-of-ruin/blob/428aff8c09fc9902cd4e594ebe766d9b48cd1dae/README.md#play-from-source).

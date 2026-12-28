@@ -534,6 +534,7 @@ mod tests {
         assert_projection(&view, true);
         let subject = s::ActorId(900);
         view.visible_actors.push(s::ActorView {
+            airborne: false,
             id: subject,
             location: view.location,
             disclosure: s::perception::ActorDisclosure::Creature,
@@ -543,7 +544,7 @@ mod tests {
             worn: Vec::new(),
             presentation: Some(s::appearance_catalog::CreaturePresentation {
                 name: "apparent creature".into(),
-                asset: Some("creature.jabberwock".into()),
+                asset: Some("creature.dragon.fantastic.jabberwock".into()),
                 seed: 3,
             }),
         });
@@ -640,7 +641,10 @@ mod tests {
             .iter()
             .find(|actor| actor.name == "apparent creature")
             .unwrap();
-        assert_eq!(disclosed.asset.as_deref(), Some("creature.jabberwock"));
+        assert_eq!(
+            disclosed.asset.as_deref(),
+            Some("creature.dragon.fantastic.jabberwock")
+        );
         assert!(compact
             .visible_actors
             .iter()

@@ -16,8 +16,8 @@ class RogueLocomotionContent(unittest.TestCase):
         actors = source("catalog/actors.toml")["actors"]
         assets = source("scenario.toml")["assets"]["dungeon"]
         for name, expected in (
-                ("bat", "creature.bat"), ("kestrel", "creature.bird.kestrel"),
-                ("venus_flytrap", "creature.plant.venus.flytrap"), ("griffin", "creature.griffin")):
+                ("bat", "creature.rogue.bat"), ("kestrel", "creature.rogue.kestrel"),
+                ("venus_flytrap", "creature.rogue.venus-flytrap"), ("griffin", "creature.rogue.griffin")):
             asset = actors["rogue." + name]["asset"]
             self.assertLessEqual(len(asset), 80)
             self.assertRegex(asset, r"\A[a-z0-9-]+(?:\.[a-z0-9-]+)*\Z")

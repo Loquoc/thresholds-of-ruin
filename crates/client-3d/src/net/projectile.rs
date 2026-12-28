@@ -1,10 +1,10 @@
 //! Choosing a projectile delivery. The session owns the shared menu so each
 //! query is bound to its own reply; the window sees only a prompt.
-use super::{publish, transact, transact_with, Error, Event, Outlet};
+use super::{publish, settle, transact_with, Error, Event, Outlet, Until};
 use tor_client_3d_model::ProjectileStep;
 use tor_client_common::projectiles::{ProjectileMenu, Step};
 use tor_client_common::Connection;
-use tor_protocol::{Command, ServerMessage};
+use tor_protocol::{Action, Command, ServerMessage};
 
 /// What the window shows of a projectile choice in progress.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -96,27 +96,15 @@ pub(super) async fn step(
             let Some(chosen) = menu.take() else {
                 return abandon(menu, "Choose a projectile ability first.".into(), tx);
             };
-            publish(tx, Event::Projectile(None))?;
-            return match chosen.cell_action(state, offset) {
-                Ok(action) => {
-                    let request = state.command_request(Command::Act { action });
-                    transact(connection, request, tx).await
-                }
-                Err(reason) => publish(tx, Event::Status(reason)),
-            };
+            let action = chosen.cell_action(state, offset);
+            return fire(connection, action, tx).await;
         }
         ProjectileStep::Fire(direction) => {
             let Some(chosen) = menu.take() else {
                 return abandon(menu, "Choose a projectile ability first.".into(), tx);
             };
-            publish(tx, Event::Projectile(None))?;
-            return match chosen.action(state, direction) {
-                Ok(action) => {
-                    let request = state.command_request(Command::Act { action });
-                    transact(connection, request, tx).await
-                }
-                Err(reason) => publish(tx, Event::Status(reason)),
-            };
+            let action = chosen.action(state, direction);
+            return fire(connection, action, tx).await;
         }
         ProjectileStep::Choose(index) => match menu.as_mut() {
             None => Err("Choose a projectile ability first.".into()),
@@ -140,6 +128,23 @@ pub(super) async fn step(
         Err(reason) => return abandon(menu, reason, tx),
     };
     query(connection, menu, command, tx).await
+}
+
+/// Choosing a delivery is free. Firing spends a turn, so let the session
+/// publish its one Ready only after the shot and its picture have settled.
+async fn fire(
+    connection: &mut Connection,
+    action: Result<Action, String>,
+    tx: &Outlet<'_>,
+) -> Result<(), Error> {
+    publish(tx, Event::Projectile(None))?;
+    let action = match action {
+        Ok(action) => action,
+        Err(reason) => return publish(tx, Event::Status(reason)),
+    };
+    let request = connection.state.command_request(Command::Act { action });
+    settle(connection, request, Until::Acted, tx).await?;
+    Ok(())
 }
 
 /// Ask for a page of choices and accept only the reply to this request.
