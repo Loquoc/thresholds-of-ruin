@@ -129,34 +129,6 @@ pub(super) fn attach(kit: &mut Kit, f: &Figure, hips: Entity) {
             |p| train(p, f, leaf, trim),
         );
     }
-    if gear.shirt.is_some() {
-        return;
-    }
-    for (side, fore) in [(1., J::ForeL), (-1., J::ForeR)] {
-        if gear.hands.is_none() {
-            let elbow = kit.rig.joint(fore).expect("fairy forearm");
-            kit.attach(
-                elbow,
-                Transform::IDENTITY,
-                &format!("vine-cuff{side}"),
-                |p| {
-                    for i in 0..3 {
-                        let a = i as f32 * 0.86;
-                        let d = V::new(a.sin() * side, 0., a.cos());
-                        blade(
-                            p,
-                            d * 0.049 - V::Y * 0.277,
-                            d * 0.049 + V::Y * (0.168 + 0.071 * a.sin()),
-                            d.cross(V::Y),
-                            0.034,
-                            leaf * 0.66,
-                            trim,
-                        );
-                    }
-                },
-            );
-        }
-    }
 }
 
 #[test]

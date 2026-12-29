@@ -4081,3 +4081,29 @@ spending a turn. Reopen the client and check the time and inventory after
 continuing. Save modification times alone identified the wrong game in
 this case. A rendering test checks that changing the selected adventure's
 name or seed also changes the Continue button.
+
+## Fitted Fairy forearm foliage and worn-layer ownership
+
+Local paired 3D views revealed that the native leaf cuffs were separate
+unscaled joint children rather than composed forearm pieces. In a solid
+equipped robe, their leaves visibly broke through the sleeve. The shared
+forearm plan now owns the fitted cuff and its wrist fastening. The
+[mesh witness](../../crates/client-3d/src/creatures/geometry/foliage_parts.rs)
+checks all six body variants on Fairy and Human recipients, both sides,
+actual retained arm contact, the complete band and clearance from the
+hand pivot. The
+[slot witnesses](../../crates/client-3d/src/creatures/outfit/slots.rs)
+check removal by shirts, gloves, sleeves and bracers, retention under an
+ordinary breastplate or cape, restoration and independent livery.
+
+Three distinct test issues arose during this change: one existing pigment
+test still referenced the former leather-only structure; the new wrist
+witness looked at the palm pivot instead of the authored bracelet seat
+(two failed executions); and an existing source-boundary check assumed
+the independent bracelet was the only possible band owner. These were
+fixture/oracle issues, not three production defects. The corrected tests
+retain the independent pigment checks, the full actual bracelet witness
+and the single resolved forearm emitter's layer-order checks. The paired
+local robe, glove, cloak, plate and sword-grip views independently check
+that apparel replacement does not erase a native cuff when it should
+remain visible or let hidden leaves protrude.

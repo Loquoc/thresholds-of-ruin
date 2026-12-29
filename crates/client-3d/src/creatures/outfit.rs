@@ -1121,17 +1121,23 @@ pub(crate) struct FittedRobe {
 
 /// The authored cut, fitted in the owning forearm frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum ForearmBindingCut {
+pub(crate) enum LeatherBindingCut {
     ThreeBands,
     StuddedBracer,
 }
 
-/// Fitted leather bindings and their independent metal fasteners.
+/// Fitted forearm adornment, with independent pigment and fastening material.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct ForearmBindings {
-    pub cut: ForearmBindingCut,
-    pub leather: Vec3,
-    pub metal: Vec3,
+pub(crate) enum ForearmBindings {
+    Leather {
+        cut: LeatherBindingCut,
+        leather: Vec3,
+        metal: Vec3,
+    },
+    LeafFan {
+        leaf: Vec3,
+        trim: Vec3,
+    },
 }
 
 /// A rigid accessory carried at the rear-side belt mount, independent of

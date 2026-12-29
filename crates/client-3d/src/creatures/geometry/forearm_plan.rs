@@ -3,7 +3,7 @@
 //! sleeves, scallops and translucent drapes retain all their existing pieces.
 use super::*;
 use crate::creatures::outfit::{
-    outerwear::OuterwearAppearance, ForearmBindingCut, ForearmBindings,
+    outerwear::OuterwearAppearance, ForearmBindings, LeatherBindingCut,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -160,10 +160,23 @@ impl Plan {
                 },
             })
         };
+        // A foliage cuff has its own fitted wrist seat. Reuse the single
+        // bracelet construction instead of stacking a second coincident
+        // band; an independent bracelet returns when the cuff is covered.
+        let bracelet_color = match cuff {
+            Some(Cuff::FittedBindings(ForearmBindings::LeafFan { trim, .. })) => {
+                // Seat the fastening on the continuous wrist itself; the
+                // roots of the leaves tuck beneath this band. Sampling the
+                // raised leaf tips as sleeve support can reject the ring.
+                bracelet_support = BraceletSupport::Forearm;
+                Some(trim)
+            }
+            _ => outfit.trimmings.bracelets,
+        };
         Self {
             surface,
             cuff,
-            bracelet: outfit.trimmings.bracelets.map(|color| Bracelet {
+            bracelet: bracelet_color.map(|color| Bracelet {
                 color,
                 support: bracelet_support,
             }),
@@ -175,9 +188,15 @@ impl Plan {
         }
     }
 
-    /// Elbow wings and seeded fur give each forearm a different surface.
+    /// Elbow wings, foliage fans and seeded fur give each forearm a
+    /// different surface, so they must keep independent cache identities.
     pub(super) fn is_sided(self) -> bool {
-        matches!(self.surface, Surface::Metal(_)) || self.fur.is_some()
+        matches!(self.surface, Surface::Metal(_))
+            || self.fur.is_some()
+            || matches!(
+                self.cuff,
+                Some(Cuff::FittedBindings(ForearmBindings::LeafFan { .. }))
+            )
     }
 
     fn glove_under_cloth_bell(self) -> bool {
@@ -310,7 +329,25 @@ impl Plan {
                 color,
                 color * 0.86,
             ),
-            Some(Cuff::FittedBindings(bindings)) => fitted_bindings(p, body, bindings),
+            Some(Cuff::FittedBindings(bindings)) => match bindings {
+                ForearmBindings::Leather {
+                    cut: LeatherBindingCut::ThreeBands,
+                    leather,
+                    metal,
+                } => {
+                    fitted_leather_bands(p, body, leather, metal);
+                }
+                ForearmBindings::Leather {
+                    cut: LeatherBindingCut::StuddedBracer,
+                    leather,
+                    metal,
+                } => {
+                    fitted_studded_bracer(p, body, leather, metal);
+                }
+                ForearmBindings::LeafFan { leaf, trim } => {
+                    foliage_parts::forearm_fan(p, side, b, length, leaf, trim);
+                }
+            },
             Some(Cuff::RetainedMetal(color)) => metal_forearm_cuff(&mut p.metal, b, length, color),
             Some(Cuff::FittedMetal { color, finish }) => {
                 if let Some(shell) = fitted_forearm_cuff(&p.matte, b, length, color) {
@@ -355,11 +392,7 @@ impl Plan {
 
 /// Fit all three independently to the same emitted forearm surface. No
 /// runtime contact work and no solid disk through the wrist.
-fn fitted_bindings(p: &mut Parts, body: HumanoidBody, binding: ForearmBindings) {
-    if binding.cut == ForearmBindingCut::StuddedBracer {
-        fitted_studded_bracer(p, body, binding);
-        return;
-    }
+fn fitted_leather_bands(p: &mut Parts, body: HumanoidBody, leather: Vec3, metal: Vec3) {
     let mut bands = Vec::with_capacity(3);
     for i in 0..3 {
         let center = -(0.169 + 0.036 * i as f32) * body.arm_length;
@@ -379,8 +412,8 @@ fn fitted_bindings(p: &mut Parts, body: HumanoidBody, binding: ForearmBindings) 
                     .outer_surface(origin, out)
                     .map(|point| (point - origin).length())
             },
-            binding.leather,
-            binding.leather * 0.85,
+            leather,
+            leather * 0.85,
             true,
         );
         if let Some(shell) = shell {
@@ -395,7 +428,7 @@ fn fitted_bindings(p: &mut Parts, body: HumanoidBody, binding: ForearmBindings) 
                 Vec3::splat(radius),
                 3,
                 0.,
-                binding.metal,
+                metal,
             );
         }
         p.matte.absorb_fitted(band, |at| at);
@@ -404,7 +437,7 @@ fn fitted_bindings(p: &mut Parts, body: HumanoidBody, binding: ForearmBindings) 
 
 /// The continuous leather vambrace is its own support for the crossed
 /// bindings and end studs. Fit all layers in the same forearm frame.
-fn fitted_studded_bracer(p: &mut Parts, body: HumanoidBody, binding: ForearmBindings) {
+fn fitted_studded_bracer(p: &mut Parts, body: HumanoidBody, leather: Vec3, metal: Vec3) {
     let radius = |surface: &Builder, height, angle: f32| {
         let origin = Vec3::Y * height;
         let direction = Vec3::new(angle.sin(), 0., angle.cos());
@@ -423,8 +456,8 @@ fn fitted_studded_bracer(p: &mut Parts, body: HumanoidBody, binding: ForearmBind
     };
     let Some(mut bracer) = shell.resolve(
         &|height, angle| radius(&p.matte, height, angle),
-        binding.leather,
-        binding.leather * 0.85,
+        leather,
+        leather * 0.85,
         true,
     ) else {
         return;
@@ -446,8 +479,8 @@ fn fitted_studded_bracer(p: &mut Parts, body: HumanoidBody, binding: ForearmBind
         };
         let Some(band) = profile.resolve_sloped(
             &|height, angle| radius(&bracer, height, angle),
-            binding.leather * 1.56,
-            binding.leather * 1.32,
+            leather * 1.56,
+            leather * 1.32,
             true,
             slope * length,
         ) else {
@@ -465,7 +498,7 @@ fn fitted_studded_bracer(p: &mut Parts, body: HumanoidBody, binding: ForearmBind
                         Vec3::splat(stud),
                         2,
                         0.,
-                        binding.metal,
+                        metal,
                     );
                 }
             }

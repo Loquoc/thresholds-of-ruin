@@ -42,6 +42,7 @@ pub(super) enum Slot {
     TorsoTrim,
     Regalia,
     Cuffs,
+    ForearmBinding,
     ShoulderFringe,
     ShoulderSleeve,
     ShoulderDisc,
@@ -166,6 +167,7 @@ impl GearPiece {
                     ArmholeTrim,
                     TorsoTrim,
                     Cuffs,
+                    ForearmBinding,
                     ForearmCloth,
                 ],
                 &[],
@@ -190,11 +192,11 @@ impl GearPiece {
                 if body.articulated_limbs() {
                     result.merge(Claims::new(
                         &[ArmPlate, ThighPlate, KneePlate],
-                        &[Cuffs],
+                        &[Cuffs, ForearmBinding],
                         &[ForearmCloth, CalfBindings],
                     ));
                 } else if body.bracer().is_some() {
-                    result.merge(Claims::new(&[Cuffs], &[Cuffs], &[]));
+                    result.merge(Claims::new(&[Cuffs], &[Cuffs, ForearmBinding], &[]));
                 }
                 if super::super::geometry::body_armor_has_shoulder_caps(body) {
                     result.merge(Claims::new(
@@ -218,7 +220,7 @@ impl GearPiece {
                 }
                 result
             }
-            Self::Hands(_) => Claims::new(&[Hands], &[Hands], &[]),
+            Self::Hands(_) => Claims::new(&[Hands], &[Hands], &[ForearmBinding]),
             Self::Feet(_) => Claims::new(&[Feet], &[Feet], &[BootTrim, CalfBindings]),
             Self::Back(item) => {
                 let mut claims = match item {
@@ -237,6 +239,7 @@ impl GearPiece {
                 claims.covers.add(BackAccessory);
                 if matches!(item, BackItem::Appearance(kind) if kind.has_sleeves()) {
                     claims.covers.add(ShoulderSleeve);
+                    claims.covers.add(ForearmBinding);
                 }
                 claims
             },
@@ -403,10 +406,8 @@ fn inventory(o: &Outfit) -> Slots {
         (ArmholeTrim, o.armhole_edge.is_some()),
         (TorsoTrim, o.torso_ornament.is_some()),
         (Regalia, o.regalia.is_some()),
-        (
-            Cuffs,
-            o.cuffs.is_some() || o.details.forearm_bindings.is_some(),
-        ),
+        (Cuffs, o.cuffs.is_some()),
+        (ForearmBinding, o.details.forearm_bindings.is_some()),
         (ShoulderFringe, o.trimmings.shoulders.is_some()),
         (ShoulderDisc, o.details.shoulder_discs.is_some()),
         (ShoulderSleeve, o.details.shoulder_sleeve.is_some()),
@@ -515,6 +516,8 @@ pub(super) fn apply_preset_conflicts(o: &mut Outfit, claims: Claims) {
     }
     if removed.has(Cuffs) {
         o.cuffs = None;
+    }
+    if removed.has(ForearmBinding) {
         o.details.forearm_bindings = None;
     }
     if removed.has(ArmholeTrim) {
@@ -652,6 +655,50 @@ mod tests {
                     let resolved = Outfit::worn(&restored);
                     assert_eq!(resolved.details.shoulder_sleeve, Some(sleeve));
                     assert_eq!(resolved.trimmings.armlets.is_some(), !woman);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn foliage_forearm_bindings_follow_slot_coverage_and_livery() {
+        use tor_protocol::livery::Livery;
+        for woman in [false, true] {
+            let native = study(CreatureModel::Fairy, Wardrobe::Native, woman);
+            let binding = Outfit::worn(&native).details.forearm_bindings.unwrap();
+            assert!(matches!(binding, ForearmBindings::LeafFan { .. }));
+            let dyed = native.clone().liveried(Some(Livery::ROYAL));
+            assert_eq!(
+                Outfit::worn(&dyed).details.forearm_bindings,
+                Some(ForearmBindings::LeafFan {
+                    leaf: super::super::super::geometry::insignia::rgb(Livery::ROYAL.primary.unwrap()),
+                    trim: super::super::super::geometry::insignia::rgb(Livery::ROYAL.trim.unwrap()),
+                })
+            );
+            let mut recipient = study(CreatureModel::Human, Wardrobe::Commoner, woman);
+            let mut outfit = Outfit::worn(&recipient);
+            outfit.details.forearm_bindings = Some(binding);
+            recipient.outfit = Some(outfit);
+            for base in [native, recipient] {
+                for (name, retained) in [
+                    ("t-shirt", false),
+                    ("plate-mail", false),
+                    ("leather", false),
+                    ("robe", false),
+                    ("mummy-wrapping", false),
+                    ("riding-gloves", false),
+                    ("breastplate", true),
+                    ("cloak", true),
+                    ("helm", true),
+                ] {
+                    let equipped = base.clone().equipped(gear(&[name]));
+                    assert_eq!(
+                        Outfit::worn(&equipped).details.forearm_bindings,
+                        retained.then_some(binding),
+                        "{name}"
+                    );
+                    let restored = equipped.equipped(Equipment::default());
+                    assert_eq!(Outfit::worn(&restored).details.forearm_bindings, Some(binding));
                 }
             }
         }
