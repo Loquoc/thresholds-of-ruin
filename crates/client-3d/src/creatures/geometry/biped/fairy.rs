@@ -132,55 +132,7 @@ pub(super) fn attach(kit: &mut Kit, f: &Figure, hips: Entity) {
     if gear.shirt.is_some() {
         return;
     }
-    for (side, arm, fore) in [(1., J::ArmL, J::ForeL), (-1., J::ArmR, J::ForeR)] {
-        let upper = kit.rig.joint(arm).expect("fairy arm");
-        if f.fem {
-            kit.attach(
-                upper,
-                Transform::IDENTITY,
-                &format!("gossamer{side}"),
-                |p| {
-                    arm_drape::emit(
-                        p,
-                        crate::creatures::outfit::Sleeve {
-                            color: IVORY,
-                            cut: SleeveCut::Draped,
-                            puff: false,
-                            puff_lining: None,
-                            sheer: true,
-                            flare: None,
-                        },
-                        side,
-                        f.build,
-                        f.arm_len,
-                        f.body.profile.muscle,
-                        trim,
-                    );
-                },
-            );
-        } else {
-            kit.attach(
-                upper,
-                Transform::IDENTITY,
-                &format!("leaf-cap{side}"),
-                |p| {
-                    for i in 0..6 {
-                        let a = i as f32 * 0.58;
-                        let d = V::new(side * a.sin(), 0., a.cos());
-                        blade(
-                            p,
-                            V::new(-side * 0.047, 0.077, 0.),
-                            d * 0.143 - V::Y * 0.142,
-                            d.cross(V::Y),
-                            0.057,
-                            leaf * (0.78 + 0.24 * a.sin()),
-                            trim,
-                        );
-                    }
-                    blossom(p, V::new(0., 0.037, 0.103), 0.046, trim);
-                },
-            );
-        }
+    for (side, fore) in [(1., J::ForeL), (-1., J::ForeR)] {
         if gear.hands.is_none() {
             let elbow = kit.rig.joint(fore).expect("fairy forearm");
             kit.attach(

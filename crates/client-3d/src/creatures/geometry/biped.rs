@@ -2625,6 +2625,7 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
         && !furry
         && (metal || light_cap.is_none())
         && styled.is_none()
+        && outfit.details.shoulder_sleeve.is_none()
         && outfit.trimmings.shoulders.is_none()
         && outfit.trimmings.armlets.is_none()
         && outfit.trimmings.peaks.is_none()
@@ -2742,6 +2743,16 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
             }
             if let Some(color) = outfit.trimmings.peaks {
                 accessory_parts::peak(p, color, side, b);
+            }
+            if let Some(sleeve) = outfit.details.shoulder_sleeve {
+                match sleeve {
+                    outfit::ShoulderSleeve::LeafCap { leaf, trim } => {
+                        foliage_parts::shoulder_cap(p, side, b, arm_len, leaf, trim);
+                    }
+                    outfit::ShoulderSleeve::Drape { sleeve, trim } => {
+                        arm_drape::emit(p, sleeve, side, b, arm_len, body.profile.muscle, trim);
+                    }
+                }
             }
             if let Some(outerwear) = outer_sleeve {
                 equipment_outerwear::emit_robe_sleeve_dyed(

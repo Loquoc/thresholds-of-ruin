@@ -233,6 +233,16 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
         wrap.metal = dye.metal.map(metal).or(trim).unwrap_or(wrap.metal);
     }
     tint(&mut outfit.details.shoulder_discs, trim);
+    match &mut outfit.details.shoulder_sleeve {
+        Some(ShoulderSleeve::LeafCap { leaf, trim: edge }) => {
+            *leaf = field.unwrap_or(*leaf);
+            *edge = trim.unwrap_or(*edge);
+        }
+        Some(ShoulderSleeve::Drape { trim: edge, .. }) => {
+            *edge = trim.unwrap_or(*edge);
+        }
+        None => {}
+    }
     tint(&mut outfit.details.sleeve_tatters, cloth);
     if let Some(RearBeltAccessory::BoltCase { leather: hide, metal }) =
         &mut outfit.details.rear_belt

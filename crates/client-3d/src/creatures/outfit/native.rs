@@ -349,6 +349,24 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             o.bodice.edge = l.trim;
             o.trimmings.armlets = Some(l.trim);
             o.trimmings.bracelets = Some(l.trim);
+            o.details.shoulder_sleeve = Some(if l.v.woman {
+                ShoulderSleeve::Drape {
+                    sleeve: Sleeve {
+                        color: Vec3::new(1., 0.873, 0.634),
+                        cut: SleeveCut::Draped,
+                        puff: false,
+                        puff_lining: None,
+                        sheer: true,
+                        flare: None,
+                    },
+                    trim: l.trim,
+                }
+            } else {
+                ShoulderSleeve::LeafCap {
+                    leaf: l.cloth,
+                    trim: l.trim,
+                }
+            });
             o.belt = true;
             o.details.hip = Some(HipDecoration::Leaves {
                 cloth: l.cloth,
@@ -846,6 +864,7 @@ pub(super) fn compose(l: &Look) -> Outfit {
             rear_belt: None,
             back_accessory: None,
             shoulder_discs: (style == Style::Medusa).then_some(l.trim),
+            shoulder_sleeve: None,
             forearm_bindings: None,
             sleeve_tatters: match style {
                 Style::Phantom => Some(l.cloth * 0.9 * 0.95),

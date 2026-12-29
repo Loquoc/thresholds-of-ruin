@@ -1151,6 +1151,13 @@ pub(crate) enum BackAccessory {
     },
 }
 
+/// Detached clothing at the upper arm, distinct from the tunic's sleeves.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum ShoulderSleeve {
+    LeafCap { leaf: Vec3, trim: Vec3 },
+    Drape { sleeve: Sleeve, trim: Vec3 },
+}
+
 /// Independently composable sewn or attached garment details. The wearer
 /// supplies fitting dimensions; these recipes retain authored pigments and cut.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -1159,6 +1166,7 @@ pub(crate) struct GarmentDetails {
     pub rear_belt: Option<RearBeltAccessory>,
     pub back_accessory: Option<BackAccessory>,
     pub shoulder_discs: Option<Vec3>,
+    pub shoulder_sleeve: Option<ShoulderSleeve>,
     pub sleeve_tatters: Option<Vec3>,
     pub forearm_bindings: Option<ForearmBindings>,
 }

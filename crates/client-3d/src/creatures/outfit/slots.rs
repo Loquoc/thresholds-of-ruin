@@ -43,6 +43,7 @@ pub(super) enum Slot {
     Regalia,
     Cuffs,
     ShoulderFringe,
+    ShoulderSleeve,
     ShoulderDisc,
     ShoulderPeaks,
     Armlets,
@@ -161,6 +162,7 @@ impl GearPiece {
                     Sleeves,
                     ArmPlate,
                     ShoulderArmor,
+                    ShoulderSleeve,
                     ArmholeTrim,
                     TorsoTrim,
                     Cuffs,
@@ -172,7 +174,14 @@ impl GearPiece {
                 let mut result = Claims::new(
                     &[TorsoPlate],
                     &[TorsoPlate, ArmPlate, ShoulderArmor, ThighPlate, KneePlate],
-                    &[TorsoTrim, Regalia, RearBelt, FrontBeltPanel, RearBeltPanel],
+                    &[
+                        TorsoTrim,
+                        Regalia,
+                        RearBelt,
+                        FrontBeltPanel,
+                        RearBeltPanel,
+                        ShoulderSleeve,
+                    ],
                 );
                 if body.tassets().is_some() {
                     result.occupied.add(WaistPanels);
@@ -226,6 +235,9 @@ impl GearPiece {
                 // Keep rigid rear-belt containers clear of equipped back layers.
                 claims.covers.add(RearBelt);
                 claims.covers.add(BackAccessory);
+                if matches!(item, BackItem::Appearance(kind) if kind.has_sleeves()) {
+                    claims.covers.add(ShoulderSleeve);
+                }
                 claims
             },
         }
@@ -397,6 +409,7 @@ fn inventory(o: &Outfit) -> Slots {
         ),
         (ShoulderFringe, o.trimmings.shoulders.is_some()),
         (ShoulderDisc, o.details.shoulder_discs.is_some()),
+        (ShoulderSleeve, o.details.shoulder_sleeve.is_some()),
         (ShoulderPeaks, o.trimmings.peaks.is_some()),
         (Armlets, o.trimmings.armlets.is_some()),
         (Bracelets, o.trimmings.bracelets.is_some()),
@@ -483,6 +496,9 @@ pub(super) fn apply_preset_conflicts(o: &mut Outfit, claims: Claims) {
     }
     if removed.has(ShoulderDisc) {
         o.details.shoulder_discs = None;
+    }
+    if removed.has(ShoulderSleeve) {
+        o.details.shoulder_sleeve = None;
     }
     if removed.has(ShoulderFringe) {
         o.trimmings.shoulders = None;
@@ -593,6 +609,52 @@ mod tests {
             gear.select(item).unwrap();
         }
         gear
+    }
+
+    #[test]
+    fn detached_shoulder_sleeves_follow_shared_equipment_claims() {
+        for woman in [false, true] {
+            let native = study(CreatureModel::Fairy, Wardrobe::Native, woman);
+            let preset = Outfit::worn(&native);
+            let sleeve = preset.details.shoulder_sleeve.expect("native sleeve");
+            assert!(inventory(&preset).has(Slot::ShoulderSleeve));
+            assert_eq!(preset.trimmings.armlets.is_some(), !woman);
+            let mut recipient = study(CreatureModel::Human, Wardrobe::Commoner, woman);
+            let mut transferred = Outfit::worn(&recipient);
+            transferred.details.shoulder_sleeve = Some(sleeve);
+            transferred.trimmings.armlets = Some(Vec3::ONE);
+            recipient.outfit = Some(transferred);
+            for base in [native, recipient] {
+                for (name, retained) in [
+                    ("t-shirt", false),
+                    ("breastplate", false),
+                    ("plate-mail", false),
+                    ("robe", false),
+                    ("mummy-wrapping", false),
+                    ("cloak", true),
+                    ("riding-gloves", true),
+                    ("helm", true),
+                ] {
+                    let equipped = base.clone().equipped(gear(&[name]));
+                    assert_eq!(
+                        Outfit::worn(&equipped).details.shoulder_sleeve,
+                        retained.then_some(sleeve),
+                        "{name}"
+                    );
+                    if woman {
+                        assert_eq!(
+                            Outfit::worn(&equipped).trimmings.armlets.is_some(),
+                            !retained,
+                            "the fitted drape owns its band only while worn: {name}"
+                        );
+                    }
+                    let restored = equipped.equipped(Equipment::default());
+                    let resolved = Outfit::worn(&restored);
+                    assert_eq!(resolved.details.shoulder_sleeve, Some(sleeve));
+                    assert_eq!(resolved.trimmings.armlets.is_some(), !woman);
+                }
+            }
+        }
     }
 
     #[test]

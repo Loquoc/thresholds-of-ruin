@@ -200,6 +200,15 @@ impl Composition {
         let mut outfit = look
             .equipment
             .compose_with_clearance(outfit, HoodClearance::for_style(look.style));
+        // A detached drape has its own fitted upper-arm seam band. Resolve
+        // this after equipped replacements so an independent armlet returns
+        // when the drape is removed, instead of drawing coincident rings.
+        if matches!(
+            outfit.details.shoulder_sleeve,
+            Some(ShoulderSleeve::Drape { .. })
+        ) {
+            outfit.trimmings.armlets = None;
+        }
         // A recipe may deliberately omit its belt; dependent pieces then
         // have no mounting surface, even without an equipped replacement.
         if !outfit.belt {
