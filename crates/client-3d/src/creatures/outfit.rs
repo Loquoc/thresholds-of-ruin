@@ -1098,6 +1098,33 @@ pub(crate) struct GarmentDetails {
     pub forearm_bindings: Option<ForearmBindings>,
 }
 
+/// The two independent surfaces of a hanging belt decoration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BeltPanelSides {
+    Front,
+    Rear,
+    Both,
+}
+
+impl BeltPanelSides {
+    pub(crate) fn front(self) -> bool {
+        matches!(self, Self::Front | Self::Both)
+    }
+
+    pub(crate) fn rear(self) -> bool {
+        matches!(self, Self::Rear | Self::Both)
+    }
+
+    pub(super) fn retaining(self, front: bool, rear: bool) -> Option<Self> {
+        match (self.front() && front, self.rear() && rear) {
+            (true, true) => Some(Self::Both),
+            (true, false) => Some(Self::Front),
+            (false, true) => Some(Self::Rear),
+            (false, false) => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum HipDecoration {
     /// A torn edge on the existing tunic drape, tinted after shirt resolution.
@@ -1128,16 +1155,25 @@ pub(crate) enum HipDecoration {
     /// Paired narrow, ragged panels hanging separately from a belt.
     HideTails {
         cloth: Vec3,
+        sides: BeltPanelSides,
+    },
+    /// A tapered hide apron bearing a crossed-pick insignia.
+    PickApron {
+        hide: Vec3,
+        ink: Vec3,
     },
 }
 
 impl HipDecoration {
-    /// An overlapping foliage panel hangs from the pelvis independently of
-    /// the cloth beneath it. That cloth may tuck into the fitted torso belt.
-    /// Keep the existing independent seam for other fitted hip details.
+    pub(super) fn requires_belt(self) -> bool {
+        matches!(self, Self::HideTails { .. } | Self::PickApron { .. })
+    }
+
+    /// Independent foliage or belt panels allow the skirt to tuck into the
+    /// fitted torso belt. Other hip details retain their separate seam.
     pub(super) fn permits_tucked_skirt(self) -> bool {
         match self {
-            Self::Leaves { .. } | Self::HideTails { .. } => true,
+            Self::Leaves { .. } | Self::HideTails { .. } | Self::PickApron { .. } => true,
             Self::TunicTatters { .. }
             | Self::Loincloth { .. }
             | Self::RaggedApron { .. }

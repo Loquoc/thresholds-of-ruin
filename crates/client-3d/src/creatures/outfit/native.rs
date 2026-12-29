@@ -169,6 +169,7 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             });
             o.details.hip = Some(HipDecoration::HideTails {
                 cloth: Vec3::new(0.56, 0.245, 0.114),
+                sides: BeltPanelSides::Both,
             });
         }
         Imp | Drider => {
@@ -200,6 +201,10 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
                     cut: ForearmBindingCut::ThreeBands,
                     leather: LEATHER * 0.76,
                     metal: l.trim,
+                });
+                o.details.hip = Some(HipDecoration::PickApron {
+                    hide: Vec3::new(0.874, 0.659, 0.397),
+                    ink: LEATHER * 0.53,
                 });
                 // Cut the side pieces high to free the hip in a deep crouch.
                 o.pouch = Some(Pouch { color: LEATHER });

@@ -468,6 +468,31 @@ pub(super) fn emit_belt_static(
     }
 }
 
+/// The stitched root of a hanging panel, sampled once along the fitted
+/// waist. Pattern features between columns interpolate the same root.
+fn belt_panel_roots(
+    body: HumanoidBody,
+    waist_support: &crate::sdf::Sculpt,
+    side: f32,
+    half_angle: f32,
+) -> [Vec3; 25] {
+    std::array::from_fn(|i| {
+        let u = i as f32 / 12. - 1.;
+        let angle = if side > 0. {
+            u * half_angle
+        } else {
+            PI - u * half_angle
+        };
+        waist_parts::point(body, waist_support, BELT_BOTTOM_Y + 0.003, angle, 0.007)
+    })
+}
+
+fn interpolate_panel_root(roots: &[Vec3; 25], u: f32) -> Vec3 {
+    let column = (u.clamp(-1., 1.) + 1.) * 12.;
+    let i = (column.floor() as usize).min(23);
+    roots[i].lerp(roots[i + 1], column - i as f32)
+}
+
 /// Two folded, tapered hides stitched to the actual belt rather than a
 /// nominal pelvis radius. Preserve the irregular hem and narrow silhouette.
 pub(super) fn hide_tails(
@@ -475,16 +500,13 @@ pub(super) fn hide_tails(
     body: HumanoidBody,
     waist_support: &crate::sdf::Sculpt,
     cloth: Vec3,
+    sides: outfit::BeltPanelSides,
 ) {
-    for side in [-1., 1.] {
-        // One waist sample per column, reused for all six stations.
-        let roots: Vec<_> = (0..=24)
-            .map(|i| {
-                let u = i as f32 / 12. - 1.;
-                let angle = if side > 0. { u * 0.62 } else { PI - u * 0.62 };
-                waist_parts::point(body, waist_support, BELT_BOTTOM_Y + 0.003, angle, 0.007)
-            })
-            .collect();
+    for (side, retained) in [(-1., sides.rear()), (1., sides.front())] {
+        if !retained {
+            continue;
+        }
+        let roots = belt_panel_roots(body, waist_support, side, 0.62);
         let sample = |i: usize, j: usize| {
             let u = i as f32 / 12. - 1.;
             let t = j as f32 / 6.;
@@ -509,6 +531,52 @@ pub(super) fn hide_tails(
                     cloth * (0.93 + 0.09 * (i as f32).cos()),
                 );
             }
+        }
+    }
+}
+
+/// The miner insignia is drawn over the same folded surface as its apron.
+/// Root fit and badge placement therefore cannot drift apart.
+pub(super) fn pick_apron(
+    p: &mut Parts,
+    body: HumanoidBody,
+    waist_support: &crate::sdf::Sculpt,
+    hide: Vec3,
+    ink: Vec3,
+) {
+    let roots = belt_panel_roots(body, waist_support, 1., 0.9);
+    let at = |u: f32, t: f32| {
+        let cut = (0.337 - 0.08 * u.abs() - 0.033 * (u * 9.).sin().abs())
+            * if body.woman { 0.94 } else { 1. };
+        let root = interpolate_panel_root(&roots, u);
+        Vec3::new(
+            root.x * (1. - 0.66 * t * t),
+            root.y - cut * t,
+            root.z + 0.103 * (t * 1.96).sin() + 0.009 * (u * 7.).cos() * t,
+        )
+    };
+    for i in 0..24 {
+        let u = i as f32 / 12. - 1.;
+        let v = u + 1. / 12.;
+        for j in 0..10 {
+            let t = j as f32 * 0.1;
+            let q = [at(u, t), at(v, t), at(v, t + 0.1), at(u, t + 0.1)];
+            p.matte
+                .quad_out(q, Vec3::ZERO, hide * (0.91 + 0.073 * (u * 7.).cos()));
+            p.matte.quad_out(q, Vec3::Z, hide * 0.62);
+        }
+    }
+    // Trace handles and beaks on the same parameterized surface.
+    for s in [-1., 1.] {
+        let line = |u, t| at(u, t) + Vec3::Z * 0.009;
+        for i in 0..9 {
+            let handle = |n: f32| line(s * (0.48 - 0.102 * n), 0.245 + 0.035 * n);
+            let blade = |n: f32| line(s * (0.23 + 0.048 * n), 0.147 + 0.018 * n + 0.0012 * n * n);
+            let n = i as f32;
+            p.matte
+                .prism(handle(n), handle(n + 1.), 0.007, 0.007, 5, ink, 0.);
+            p.matte
+                .prism(blade(n), blade(n + 1.), 0.009, 0.009, 5, ink, 0.);
         }
     }
 }
@@ -697,14 +765,24 @@ pub(super) fn spawn(
                 );
             }
         }
-        Some(HipDecoration::HideTails { cloth }) => {
+        Some(HipDecoration::HideTails { cloth, sides }) => {
             kit.drape_scaled(
                 hips,
                 Transform::IDENTITY,
                 Drape::Skirt(0.36),
                 "hide-tails",
                 storybook_part(kit.rig.plan, J::Hips),
-                |p| hide_tails(p, body, waist_support, cloth),
+                |p| hide_tails(p, body, waist_support, cloth, sides),
+            );
+        }
+        Some(HipDecoration::PickApron { hide, ink }) => {
+            kit.drape_scaled(
+                hips,
+                Transform::IDENTITY,
+                Drape::Skirt(0.335),
+                "pick-apron",
+                storybook_part(kit.rig.plan, J::Hips),
+                |p| pick_apron(p, body, waist_support, hide, ink),
             );
         }
         Some(HipDecoration::TunicTatters { .. } | HipDecoration::BucklePouch { .. }) | None => {}

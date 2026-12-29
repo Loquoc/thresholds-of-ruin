@@ -56,7 +56,8 @@ pub(super) enum Slot {
     HipDetail,
     ForearmCloth,
     RearBelt,
-    BeltPanels,
+    FrontBeltPanel,
+    RearBeltPanel,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -170,7 +171,7 @@ impl GearPiece {
                 let mut result = Claims::new(
                     &[TorsoPlate],
                     &[TorsoPlate, ArmPlate, ShoulderArmor, ThighPlate, KneePlate],
-                    &[TorsoTrim, Regalia, RearBelt, BeltPanels],
+                    &[TorsoTrim, Regalia, RearBelt, FrontBeltPanel, RearBeltPanel],
                 );
                 if body.tassets().is_some() {
                     result.occupied.add(WaistPanels);
@@ -215,7 +216,9 @@ impl GearPiece {
                     BackItem::Appearance(kind) => match kind.recipe().cut {
                         OuterwearCut::Drape(_) => Claims::new(&[Cape], &[Cape], &[]),
                         OuterwearCut::Robe => Claims::new(&[Robe], &[Cape, Robe], &[]),
-                        OuterwearCut::Apron { .. } => Claims::new(&[Apron], &[Cape], &[]),
+                        OuterwearCut::Apron { .. } => {
+                            Claims::new(&[Apron], &[Cape], &[FrontBeltPanel])
+                        }
                         OuterwearCut::Wraps { .. } => Claims::new(&[Wrap], &[Cape], &[]),
                     },
                 };
@@ -300,15 +303,41 @@ impl HoodMount {
 
 /// The leaf skirt decoration forms its own overlapping outer panels, not a
 /// belt accessory. Other hip details use their own fitted drape or mount.
-fn hip_detail_slot(detail: HipDecoration) -> Slot {
+fn hip_detail_slots(detail: HipDecoration) -> Slots {
+    use Slot::*;
     match detail {
-        HipDecoration::Leaves { .. } => Slot::WaistPanels,
-        HipDecoration::HideTails { .. } => Slot::BeltPanels,
+        HipDecoration::Leaves { .. } => Slots::of(&[WaistPanels]),
+        HipDecoration::HideTails { sides, .. } => {
+            let mut slots = Slots::default();
+            if sides.front() {
+                slots.add(FrontBeltPanel);
+            }
+            if sides.rear() {
+                slots.add(RearBeltPanel);
+            }
+            slots
+        }
+        HipDecoration::PickApron { .. } => Slots::of(&[FrontBeltPanel]),
         HipDecoration::TunicTatters { .. }
         | HipDecoration::Loincloth { .. }
         | HipDecoration::RaggedApron { .. }
         | HipDecoration::BucklePouch { .. }
-        | HipDecoration::TornHem { .. } => Slot::HipDetail,
+        | HipDecoration::TornHem { .. } => Slots::of(&[HipDetail]),
+    }
+}
+
+/// Retain only uncovered surfaces of a paired decoration. A single-panel
+/// decoration is removed rather than protruding through an equipped apron.
+fn retained_hip_detail(detail: HipDecoration, removed: Slots) -> Option<HipDecoration> {
+    match detail {
+        HipDecoration::HideTails { cloth, sides } => sides
+            .retaining(
+                !removed.has(Slot::FrontBeltPanel),
+                !removed.has(Slot::RearBeltPanel),
+            )
+            .map(|sides| HipDecoration::HideTails { cloth, sides }),
+        _ if hip_detail_slots(detail).common(removed) != Slots::default() => None,
+        _ => Some(detail),
     }
 }
 
@@ -383,7 +412,7 @@ fn inventory(o: &Outfit) -> Slots {
         }
     }
     if let Some(detail) = o.details.hip {
-        present.add(hip_detail_slot(detail));
+        present = present.join(hip_detail_slots(detail));
     }
     present
 }
@@ -418,7 +447,8 @@ fn conflicts(o: &Outfit, claims: Claims) -> Conflicts {
         ),
         (Peplum, Some(OuterTop)),
         (RearBelt, Some(Belt)),
-        (BeltPanels, Some(Belt)),
+        (FrontBeltPanel, Some(Belt)),
+        (RearBeltPanel, Some(Belt)),
         (ShoulderFringe, shoulder_mount),
         (ShoulderPeaks, shoulder_mount),
         (Cuffs, present.has(ArmPlate).then_some(ArmPlate)),
@@ -471,12 +501,10 @@ pub(super) fn apply_preset_conflicts(o: &mut Outfit, claims: Claims) {
     if removed.has(ArmholeTrim) {
         o.armhole_edge = None;
     }
-    if o.details
+    o.details.hip = o
+        .details
         .hip
-        .is_some_and(|detail| removed.has(hip_detail_slot(detail)))
-    {
-        o.details.hip = None;
-    }
+        .and_then(|detail| retained_hip_detail(detail, removed));
     if removed.has(RearBelt) {
         o.details.rear_belt = None;
     }

@@ -5,6 +5,7 @@ mod brutes;
 mod champions;
 mod fairy;
 mod giant;
+#[cfg(test)]
 mod miner;
 #[cfg(test)]
 mod rangers;
@@ -613,9 +614,6 @@ pub(super) fn biped(kit: &mut Kit, lift: Entity, look: &Look) {
     }
     if look.model == CreatureModel::Fairy && look.wardrobe == Wardrobe::Native {
         fairy::attach(kit, &figure, hips, head);
-    }
-    if look.model == CreatureModel::Imp && look.wardrobe == Wardrobe::Native {
-        miner::attach(kit, &figure, hips);
     }
     reaper::attach(kit, &figure);
     if look.model == CreatureModel::DarkAngel && look.wardrobe == Wardrobe::Native {

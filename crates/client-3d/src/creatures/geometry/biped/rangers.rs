@@ -47,7 +47,13 @@ fn dungeon_ranger_cuts_and_hardware() {
                     o.details.rear_belt.expect("native belt case"),
                 )
             } else {
-                garment_details::hide_tails(&mut p, f.body, &f.waist_support, LEATHER)
+                garment_details::hide_tails(
+                    &mut p,
+                    f.body,
+                    &f.waist_support,
+                    LEATHER,
+                    outfit::BeltPanelSides::Both,
+                )
             }
             assert!(p.matte.surface_triangles().count() > 30);
             assert!(p.matte.surface_triangles().flatten().all(|v| v.is_finite()));

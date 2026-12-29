@@ -204,7 +204,7 @@ impl Composition {
         // have no mounting surface, even without an equipped replacement.
         if !outfit.belt {
             outfit.details.rear_belt = None;
-            if matches!(outfit.details.hip, Some(HipDecoration::HideTails { .. })) {
+            if outfit.details.hip.is_some_and(HipDecoration::requires_belt) {
                 outfit.details.hip = None;
             }
         }

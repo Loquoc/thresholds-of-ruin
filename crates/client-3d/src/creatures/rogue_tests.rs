@@ -6933,22 +6933,24 @@ fn native_ranger_cross_straps_are_owned_by_the_torso_recipe() {
     );
 }
 
+fn drape_triangle_count(look: &Look, length: f32) -> usize {
+    let (world, rig, _, meshes) = spawn_one(look);
+    rig.drapes
+        .iter()
+        .filter(|(_, kind)| *kind == Drape::Skirt(length))
+        .flat_map(|(entity, _)| world.get::<Children>(*entity).unwrap().iter())
+        .filter_map(|entity| world.get::<Mesh3d>(entity))
+        .map(|mesh| {
+            let mesh = meshes.get(&mesh.0).unwrap();
+            mesh.indices().map_or(mesh.count_vertices(), |i| i.len()) / 3
+        })
+        .sum()
+}
+
 #[test]
 fn ragged_hide_tails_follow_the_outfit() {
     use outfit::Outfit;
-    let tail_count = |look: &Look| {
-        let (world, rig, _, meshes) = spawn_one(look);
-        rig.drapes
-            .iter()
-            .filter(|(_, kind)| *kind == Drape::Skirt(0.36))
-            .flat_map(|(entity, _)| world.get::<Children>(*entity).unwrap().iter())
-            .filter_map(|entity| world.get::<Mesh3d>(entity))
-            .map(|mesh| {
-                let mesh = meshes.get(&mesh.0).unwrap();
-                mesh.indices().map_or(mesh.count_vertices(), |i| i.len()) / 3
-            })
-            .sum::<usize>()
-    };
+    let tail_count = |look: &Look| drape_triangle_count(look, 0.36);
     let native = Look::preview_adjusted(CreatureModel::Goblin, 42, |v| {
         v.woman = true;
         v.build = 1;
@@ -6968,32 +6970,133 @@ fn ragged_hide_tails_follow_the_outfit() {
     let explicit_count = tail_count(&explicit);
     let plain_count = tail_count(&plain);
     let recipient_count = tail_count(&recipient);
-    println!("ragged tails native {expected}, explicit {explicit_count}, plain {plain_count}, recipient {recipient_count}");
+    println!(
+        "ragged tails native {expected}, explicit {explicit_count}, plain {plain_count}, recipient {recipient_count}"
+    );
     assert_eq!(explicit_count, expected, "same outfit, same drape");
     assert_eq!(plain_count, 0, "plain recipe must not inherit the tails");
     // Fitting changes the number of welded vertices across body shapes;
     // the two authored panels keep their exact triangle topology.
-    assert_eq!(recipient_count, expected, "the tails travel with the recipe");
+    assert_eq!(
+        recipient_count, expected,
+        "the tails travel with the recipe"
+    );
     let mut no_skirt = native.clone();
     let mut tails_only = recipe;
     tails_only.skirt = None;
     no_skirt.outfit = Some(tails_only);
-    assert_eq!(tail_count(&no_skirt), expected, "separate belt panels do not need a skirt");
+    assert_eq!(
+        tail_count(&no_skirt),
+        expected,
+        "separate belt panels do not need a skirt"
+    );
     let mut no_belt = native.clone();
     tails_only.belt = false;
     no_belt.outfit = Some(tails_only);
     assert_eq!(tail_count(&no_belt), 0, "the tails need their belt");
     assert!(Outfit::worn(&no_belt).details.hip.is_none());
 
-    for (name, retained) in [("t-shirt", true), ("breastplate", false), ("plate-mail", false)] {
+    // An apron occupies the front. Keep the independently visible back tail.
+    let mut apron = Equipment::default();
+    apron.select("apron").unwrap();
+    let covered = native.clone().equipped(apron);
+    assert_eq!(tail_count(&covered), expected / 2);
+    assert!(matches!(
+        Outfit::worn(&covered).details.hip,
+        Some(outfit::HipDecoration::HideTails {
+            sides: outfit::BeltPanelSides::Rear,
+            ..
+        })
+    ));
+    let (world, rig, _, meshes) = spawn_one(&covered);
+    let &(panel, _) = rig
+        .drapes
+        .iter()
+        .find(|(_, k)| *k == Drape::Skirt(0.36))
+        .unwrap();
+    assert!(points_under(&world, &meshes, panel).iter().all(|p| p.z < 0.));
+    assert_eq!(tail_count(&covered.equipped(Equipment::default())), expected);
+
+    for (name, retained) in [
+        ("t-shirt", true),
+        ("breastplate", false),
+        ("plate-mail", false),
+    ] {
         let mut gear = Equipment::default();
         gear.select(name).unwrap();
-        assert_eq!(tail_count(&native.clone().equipped(gear)) > 0, retained, "{name}");
+        assert_eq!(
+            tail_count(&native.clone().equipped(gear)) > 0,
+            retained,
+            "{name}"
+        );
     }
 }
 
 #[test]
-fn ragged_hide_tail_roots_touch_their_worn_belt() {
+fn miner_apron_and_badge_follow_the_outfit() {
+    use outfit::Outfit;
+    let apron_count = |look: &Look| drape_triangle_count(look, 0.335);
+    let native = Look::preview_adjusted(CreatureModel::Imp, 42, |v| {
+        v.woman = true;
+        v.build = 1;
+    });
+    let recipe = Outfit::native(&native);
+    let expected = apron_count(&native);
+    assert_eq!(expected, 2400, "both cloth faces and the badge");
+    let mut explicit = native.clone().dressed(Wardrobe::Adventurer);
+    explicit.outfit = Some(recipe);
+    let mut plain = native.clone();
+    plain.outfit = Some(Outfit::base(&plain));
+    let mut recipient = Look::preview_adjusted(CreatureModel::Human, 42, |v| {
+        v.woman = true;
+        v.build = 1;
+    });
+    recipient.outfit = Some(recipe);
+    let explicit_count = apron_count(&explicit);
+    let plain_count = apron_count(&plain);
+    let recipient_count = apron_count(&recipient);
+    println!(
+        "miner apron native {expected}, explicit {explicit_count}, plain {plain_count}, recipient {recipient_count}"
+    );
+    assert_eq!(explicit_count, expected, "same outfit, same apron");
+    assert_eq!(
+        plain_count, 0,
+        "plain recipe must not inherit apron or badge"
+    );
+    assert_eq!(recipient_count, expected, "apron and badge travel together");
+    let mut no_skirt = native.clone();
+    let mut apron_only = recipe;
+    apron_only.skirt = None;
+    no_skirt.outfit = Some(apron_only);
+    assert_eq!(apron_count(&no_skirt), expected);
+    let mut no_belt = native.clone();
+    apron_only.belt = false;
+    no_belt.outfit = Some(apron_only);
+    assert_eq!(apron_count(&no_belt), 0);
+    assert!(Outfit::worn(&no_belt).details.hip.is_none());
+    for (name, retained) in [
+        ("t-shirt", true),
+        ("cloak", true),
+        ("apron", false),
+        ("breastplate", false),
+        ("plate-mail", false),
+    ] {
+        let mut gear = Equipment::default();
+        gear.select(name).unwrap();
+        assert_eq!(
+            apron_count(&native.clone().equipped(gear)) > 0,
+            retained,
+            "{name}"
+        );
+    }
+}
+
+fn fitted_belt_panel_roots_touch_worn_belt(
+    source: CreatureModel,
+    length: f32,
+    sides: &[f32],
+    expected: outfit::HipDecoration,
+) {
     use geometry::test_support::triangle_distance;
     use tor_protocol::livery::{Livery, Rgb};
     let livery = Livery {
@@ -7002,11 +7105,11 @@ fn ragged_hide_tail_roots_touch_their_worn_belt() {
         trim: Some(Rgb::hex(0xff0000)),
         ..Default::default()
     };
-    let donor = Look::preview_adjusted(CreatureModel::Goblin, 42, |v| v.woman = true);
+    let donor = Look::preview_adjusted(source, 42, |v| v.woman = true);
     let donor = outfit::Outfit::native(&donor);
     for (model, woman, build) in [true, false]
         .into_iter()
-        .flat_map(|woman| (0..3).map(move |build| (CreatureModel::Goblin, woman, build)))
+        .flat_map(|woman| (0..3).map(move |build| (source, woman, build)))
         .chain([(CreatureModel::Human, true, 1)])
     {
         let mut look = Look::preview_adjusted(model, 42, |v| {
@@ -7018,37 +7121,106 @@ fn ragged_hide_tail_roots_touch_their_worn_belt() {
             look.outfit = Some(donor);
         }
         let (world, rig, _, meshes) = spawn_one(&look);
-        let &(entity, _) = rig.drapes.iter()
-            .find(|(_, kind)| *kind == Drape::Skirt(0.36))
-            .expect("recipe emits tails");
+        let &(entity, _) = rig
+            .drapes
+            .iter()
+            .find(|(_, kind)| *kind == Drape::Skirt(length))
+            .expect("recipe emits belt panel");
         let points = points_under(&world, &meshes, entity);
         let top = points.iter().map(|p| p.y).fold(f32::NEG_INFINITY, f32::max);
         let hips = marked_joint_layers(&world, &rig, &meshes, J::Hips);
         let torso = marked_joint_layers(&world, &rig, &meshes, J::Torso);
-        let torso_frame = world.get::<Transform>(rig.joint(J::Torso).unwrap())
-            .unwrap().compute_affine();
-        let belt: Vec<_> = hips.primary.into_iter().chain(
-            torso.primary.into_iter().map(|t| t.map(|v| torso_frame.transform_point3(v))))
+        let torso_frame = world
+            .get::<Transform>(rig.joint(J::Torso).unwrap())
+            .unwrap()
+            .compute_affine();
+        let belt: Vec<_> = hips
+            .primary
+            .into_iter()
+            .chain(
+                torso
+                    .primary
+                    .into_iter()
+                    .map(|t| t.map(|v| torso_frame.transform_point3(v))),
+            )
             .filter(|t| {
                 let y = (t[0].y + t[1].y + t[2].y) / 3.;
                 y > 0.025 && y < 0.12
-            }).collect();
+            })
+            .collect();
         assert!(!belt.is_empty(), "actual belt triangles");
-        assert_eq!(
-            outfit::Outfit::worn(&look).details.hip,
-            Some(outfit::HipDecoration::HideTails { cloth: Vec3::Y })
-        );
-        for side in [-1., 1.] {
-            let roots: Vec<_> = points.iter().copied()
+        assert_eq!(outfit::Outfit::worn(&look).details.hip, Some(expected));
+        if matches!(expected, outfit::HipDecoration::PickApron { .. }) {
+            use bevy::mesh::VertexAttributeValues;
+            let mut counts = [0; 2];
+            for child in world.get::<Children>(entity).unwrap().iter() {
+                let Some(mesh) = world.get::<Mesh3d>(child).and_then(|m| meshes.get(&m.0)) else {
+                    continue;
+                };
+                let Some(VertexAttributeValues::Float32x4(colors)) =
+                    mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+                else {
+                    panic!("apron pigment");
+                };
+                for c in colors {
+                    let color = Vec3::new(c[0], c[1], c[2]).normalize_or_zero();
+                    counts[0] += usize::from(color.distance(Vec3::Z) < 0.001);
+                    counts[1] += usize::from(color.distance(Vec3::X) < 0.001);
+                }
+            }
+            assert!(
+                counts.iter().all(|&n| n > 100),
+                "cloth and badge pigment: {counts:?}"
+            );
+        }
+        for &side in sides {
+            let roots: Vec<_> = points
+                .iter()
+                .copied()
                 .filter(|p| p.y > top - 0.0001 && p.z * side > 0.)
                 .collect();
             assert!(roots.len() >= 24);
-            let max = roots.iter().map(|&p| belt.iter().map(|&tri| triangle_distance(p, tri))
-                .fold(f32::INFINITY, f32::min)).fold(0_f32, f32::max);
-            println!("hide roots {model:?}/{woman}/{build}/{side}: max gap {max:.4}, {} vertices", roots.len());
+            let max = roots
+                .iter()
+                .map(|&p| {
+                    belt.iter()
+                        .map(|&tri| triangle_distance(p, tri))
+                        .fold(f32::INFINITY, f32::min)
+                })
+                .fold(0_f32, f32::max);
+            println!(
+                "belt panel roots {source:?}/{model:?}/{woman}/{build}/{side}: max gap {max:.4}, {} vertices",
+                roots.len()
+            );
             assert!(max < 0.018, "the entire root follows the worn belt");
         }
     }
+}
+
+#[test]
+fn ragged_hide_tail_roots_touch_their_worn_belt() {
+    fitted_belt_panel_roots_touch_worn_belt(
+        CreatureModel::Goblin,
+        0.36,
+        &[-1., 1.],
+        outfit::HipDecoration::HideTails {
+            cloth: Vec3::Y,
+            sides: outfit::BeltPanelSides::Both,
+        },
+    );
+}
+
+#[test]
+fn miner_apron_roots_touch_their_worn_belt() {
+    fitted_belt_panel_roots_touch_worn_belt(
+        CreatureModel::Imp,
+        0.335,
+        &[1.],
+        outfit::HipDecoration::PickApron {
+            hide: Vec3::Z,
+            ink: Vec3::X,
+        },
+    );
 }
 
 #[test]
