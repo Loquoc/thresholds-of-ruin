@@ -1084,52 +1084,6 @@ fn dungeon_horn_tapers_and_diadem_clears_the_eyes() {
 fn dungeon_face_anatomy(p: &mut Parts, l: &Look, side: f32, wear: Headwear) {
     let v = |x, y, z| V::new(x * side, y, z);
     match l.model {
-        Goblin => {
-            if wear.covers_eyes() {
-                return;
-            }
-            oval(
-                &mut p.satin,
-                v(0.049, 0.144, 0.111),
-                V::new(0.041, 0.026, 0.018),
-                V::new(1., 0.9, 0.51),
-            );
-            oval(
-                &mut p.chitin,
-                v(0.041, 0.143, 0.128),
-                V::new(0.009, 0.014, 0.005),
-                INK,
-            );
-            claw(
-                &mut p.skin,
-                v(0.009, 0.156, 0.13),
-                v(0.056, 0.177, 0.119),
-                v(0.112, 0.183, 0.054),
-                0.017,
-                l.skin * 0.67,
-            );
-            if wear.covers_face() {
-                return;
-            }
-            claw(
-                &mut p.matte,
-                v(0.055, 0.052, 0.111),
-                v(0.059, 0.075, 0.136),
-                v(0.045, 0.093, 0.134),
-                0.013,
-                BONE,
-            );
-            if side > 0. {
-                claw(
-                    &mut p.skin,
-                    v(0., 0.128, 0.117),
-                    v(0., 0.105, 0.234),
-                    v(0., 0.073, 0.225),
-                    0.027,
-                    l.skin,
-                );
-            }
-        }
         BileDemon if !wear.covers_face() => {
             claw(
                 &mut p.chitin,
@@ -1415,53 +1369,66 @@ pub(super) fn head(p: &mut Parts, l: &Look, wear: Headwear) -> bool {
 }
 
 #[test]
-fn dungeon_face_geometry_survives_open_headwear_and_yields_to_face_coverage() {
+fn bile_demon_face_geometry_survives_open_headwear_and_yields_to_face_coverage() {
     use equipment_headwear::HeadwearKind;
 
-    for model in [Goblin, BileDemon] {
-        let look = Look::preview_adjusted(model, 31, |_| {});
-        let mut bare = Parts::default();
-        head(&mut bare, &look, Headwear::Bare);
-        let front = |parts: &Parts| {
-            // Measure only the actual mouth/nose anatomy, independent of ears,
-            // fabric crowns, horns or jewelry.
-            [0.085, 0.105, 0.125].map(|y| parts.skin.outer_surface(V::new(0.0, y, -0.25), V::Z))
-        };
-        let bare_front = front(&bare);
-        assert!(bare_front.iter().any(Option::is_some), "{model:?}");
-        for wear in [
-            Headwear::Equipment(HeadwearKind::Fedora),
-            Headwear::Equipment(HeadwearKind::Plumed),
-            Headwear::Equipment(HeadwearKind::Visored),
-            Headwear::Helm,
-        ] {
-            let mut worn = Parts::default();
-            head(&mut worn, &look, wear);
-            if wear.covers_face() {
-                // The closed face plate replaces the lower facial silhouette;
-                // the underlying common head is assembled by the head recipe.
-                assert!(
-                    front(&worn).iter().all(Option::is_none),
-                    "{model:?}: {wear:?}"
-                );
-            } else {
-                assert_eq!(front(&worn), bare_front, "{model:?}: {wear:?}");
-            }
-            if model == Goblin {
-                assert_eq!(
-                    worn.satin.surface_triangles().next().is_none(),
-                    wear.covers_eyes(),
-                    "{wear:?}: only an opaque eye plate owns exposed eye detail"
-                );
-            }
-            if model == Goblin && wear.covers_ears() {
-                assert!(worn
-                    .skin
-                    .surface_triangles()
-                    .flatten()
-                    .all(|at| at.x.abs() < 0.20));
-            }
+    let model = BileDemon;
+    let look = Look::preview_adjusted(model, 31, |_| {});
+    let mut bare = Parts::default();
+    head(&mut bare, &look, Headwear::Bare);
+    let front = |parts: &Parts| {
+        // Measure only the actual mouth/nose anatomy, independent of ears,
+        // fabric crowns, horns or jewelry.
+        [0.085, 0.105, 0.125].map(|y| parts.skin.outer_surface(V::new(0.0, y, -0.25), V::Z))
+    };
+    let bare_front = front(&bare);
+    assert!(bare_front.iter().any(Option::is_some), "{model:?}");
+    for wear in [
+        Headwear::Equipment(HeadwearKind::Fedora),
+        Headwear::Equipment(HeadwearKind::Plumed),
+        Headwear::Equipment(HeadwearKind::Visored),
+        Headwear::Helm,
+    ] {
+        let mut worn = Parts::default();
+        head(&mut worn, &look, wear);
+        if wear.covers_face() {
+            // The closed face plate replaces the lower facial silhouette;
+            // the underlying common head is assembled by the head recipe.
+            assert!(
+                front(&worn).iter().all(Option::is_none),
+                "{model:?}: {wear:?}"
+            );
+        } else {
+            assert_eq!(front(&worn), bare_front, "{model:?}: {wear:?}");
         }
+    }
+}
+
+#[test]
+fn goblin_face_has_one_owner_for_eyes_and_hooked_nose() {
+    for woman in [false, true] {
+        let look = Look::preview_adjusted(Goblin, 42, |v| v.woman = woman);
+        let mut inserts = Parts::default();
+        head(&mut inserts, &look, Headwear::Bare);
+        let mut shared = Parts::default();
+        human_face(&mut shared, &look, true);
+        // The separate head detail path must not add another set of
+        // eyeballs or a disconnected nose over the shared facial anatomy.
+        let eye_region = |v: &V| {
+            (0.014..0.086).contains(&v.x.abs())
+                && (0.12..0.19).contains(&v.y)
+                && v.z > 0.075
+        };
+        let inset_eyes = inserts.satin.surface_triangles().flatten().filter(eye_region).count();
+        let shared_eye = shared.matte.surface_triangles().flatten().filter(eye_region).count();
+        let inset_nose = inserts.skin.surface_triangles().flatten()
+            .filter(|v| v.x.abs() < 0.03 && v.z > 0.18).count();
+        let shared_nose = shared.skin.surface_triangles().flatten()
+            .filter(|v| v.x.abs() < 0.03 && v.z > 0.18).count();
+        println!("Goblin {woman}: separate eye {inset_eyes}, shared eye {shared_eye}, separate nose {inset_nose}, shared nose {shared_nose}");
+        assert!(shared_eye > 0);
+        assert_eq!((inset_eyes, inset_nose), (0, 0), "secondary facial geometry must not overlap the face");
+        assert!(shared_nose > 0, "retain the recognizable hooked nose in the face sculpt");
     }
 }
 

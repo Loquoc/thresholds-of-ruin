@@ -665,26 +665,7 @@ fn hobgoblin_ears(p: &mut Parts, look: &Look, headwear: Headwear) -> [Option<Ear
 
 fn hobgoblin_tusks(p: &mut Parts, look: &Look) {
     let face = face_shape(look, false).form;
-    for side in [-1.0f32, 1.0] {
-        let (seat, normal) = torso_surface_frame(&face, Vec2::new(side * 0.030, 0.087), true);
-        let root = seat - normal * 0.004;
-        tube(
-            &mut p.matte,
-            &[
-                root,
-                seat + Vec3::new(side * 0.003, 0.013, 0.006),
-                seat + Vec3::new(side * 0.002, 0.026, 0.008),
-                seat + Vec3::new(-side * 0.002, 0.036, 0.005),
-            ],
-            &[
-                (0.008, 0.007),
-                (0.007, 0.006),
-                (0.0045, 0.004),
-                (0.0007, 0.0007),
-            ],
-            BONE,
-        );
-    }
+    fitted_lower_tusks(&mut p.matte, &face, Vec2::new(0.030, 0.087), 1.0);
 }
 
 fn hobgoblin_mohawk(b: &mut Builder) {
@@ -1981,14 +1962,16 @@ mod native_helm_rim_controls {
     fn dungeon_closed_helmets_clear_retained_face_geometry() {
         for species in [CreatureModel::BileDemon, CreatureModel::Goblin] {
             let look = Look::preview_adjusted(species, 31, |_| {});
-            let mut face = Parts::default();
-            dungeon_parts::head(&mut face, &look, Headwear::Helm);
-            human_face(&mut face, &look, look.style != Style::Troll);
-            rogue::head_details(&mut face, &look);
             for helmet in ["helm", "visored-helmet"] {
                 let mut equipment = Equipment::default();
                 equipment.select(helmet).unwrap();
                 let equipped = look.clone().equipped(equipment);
+                // Test the anatomy retained by this actual equipment, not
+                // the uncovered face dressed in an unrelated headwear enum.
+                let mut face = Parts::default();
+                dungeon_parts::head(&mut face, &equipped, Outfit::worn(&equipped).head);
+                human_face(&mut face, &equipped, equipped.style != Style::Troll);
+                rogue::head_details(&mut face, &equipped);
                 let mut worn = Parts::default();
                 Recipe::resolve(&equipped).emit(
                     &mut worn,

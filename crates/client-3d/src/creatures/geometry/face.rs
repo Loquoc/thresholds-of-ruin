@@ -23,6 +23,9 @@ pub(super) fn eyes(p: &mut Parts, accent: Option<Accent>, center: Vec3, spread: 
 /// A sculpted human head and the mouth it carries.
 pub(in crate::creatures) struct FaceShape {
     pub form: crate::sdf::Sculpt,
+    /// Some projecting anatomy (such as a hooked nose) overhangs the
+    /// underlying face. Mouth, eyes and brows still belong to that plane.
+    attachment_plane: Option<crate::sdf::Sculpt>,
     pub mouth_width: f32,
     /// How far the mouth corners lift, and how far one side does.
     pub smile: f32,
@@ -31,11 +34,53 @@ pub(in crate::creatures) struct FaceShape {
     front_bound: f32,
 }
 
+impl FaceShape {
+    pub(super) fn face_plane(&self) -> &crate::sdf::Sculpt {
+        self.attachment_plane.as_ref().unwrap_or(&self.form)
+    }
+}
+
+/// The face sculpt, static eye and animated lid share one anatomical
+/// layout. Other heads retain their established proportions.
+#[derive(Clone, Copy)]
+pub(super) struct FaceEyeLayout {
+    pub center: Vec3,
+    pub spread: f32,
+    pub size: f32,
+}
+
+impl FaceEyeLayout {
+    pub(super) fn of(l: &Look) -> Self {
+        if l.model == CreatureModel::Goblin {
+            Self {
+                center: Vec3::new(0., 0.159, 0.088),
+                spread: 0.044,
+                size: if l.v.woman { 0.0195 } else { 0.0185 },
+            }
+        } else {
+            Self {
+                center: Vec3::new(0., 0.16, 0.088),
+                spread: 0.038,
+                size: if l.v.woman { 0.0158 } else { 0.0145 },
+            }
+        }
+    }
+
+    pub(super) fn at(self, side: f32) -> Vec3 {
+        self.center + Vec3::X * side * self.spread
+    }
+}
+
+fn goblin_face_visible(l: &Look) -> bool {
+    l.model == CreatureModel::Goblin && !Outfit::worn(l).head.covers_face()
+}
+
 const TROLL_NOSE_CENTER: Vec3 = Vec3::new(0.0, 0.126, 0.122);
 const TROLL_NOSE_RADII: Vec3 = Vec3::new(0.034, 0.025, 0.036);
 
 pub(in crate::creatures) fn face_shape(l: &Look, nose: bool) -> FaceShape {
     let fem = l.v.woman;
+    let projecting_nose = goblin_face_visible(l);
     // The head is sculpted as one surface: cranium and jaw blended,
     // cheekbones and a brow over carved eye sockets, a nose that grows out of
     // the face with its wings, lips with a fitted mouth line, a chin, ears.
@@ -149,7 +194,9 @@ pub(in crate::creatures) fn face_shape(l: &Look, nose: bool) -> FaceShape {
         ),
         0.012,
     );
-    if l.style == Style::Troll {
+    if projecting_nose {
+        front_bound = 0.246;
+    } else if l.style == Style::Troll {
         // A broad bulb still gives the troll its recognizable ruddy nose,
         // but the bridge and wings grow out of the sculpted face. The same
         // surface now supports the nostrils, skin pigment and headwear fit.
@@ -374,16 +421,59 @@ pub(in crate::creatures) fn face_shape(l: &Look, nose: bool) -> FaceShape {
             );
         }
         // Eye sockets under the brow.
-        head.carve(
-            Ellipsoid(
-                Vec3::new(side * 0.038, 0.16, 0.1),
-                Vec3::new(0.023, 0.017, 0.016),
+        let eye = FaceEyeLayout::of(l);
+        let radius = if l.model == CreatureModel::Goblin {
+            Vec3::new(0.023, 0.017, 0.016) * (eye.size / 0.0158)
+        } else {
+            Vec3::new(0.023, 0.017, 0.016)
+        };
+        head.carve(Ellipsoid(eye.at(side).with_z(0.1), radius), 0.01);
+    }
+    let attachment_plane = projecting_nose.then(|| head.clone());
+    if projecting_nose {
+        // Join the extended nose after the facial side planes and socket
+        // carve. Those planes shape the cheeks, not the protruding nose.
+        let width = if fem { 0.90 } else { 1.0 };
+        head.add(
+            Capsule(
+                Vec3::new(0., 0.168, 0.091),
+                Vec3::new(0., 0.127, 0.135),
+                0.013 * width,
+                0.023 * width,
             ),
-            0.01,
+            0.012,
+        )
+        .add(
+            Capsule(
+                Vec3::new(0., 0.127, 0.135),
+                Vec3::new(0., 0.106, 0.215),
+                0.023 * width,
+                0.012 * width,
+            ),
+            0.010,
+        )
+        .add(
+            Capsule(
+                Vec3::new(0., 0.106, 0.215),
+                Vec3::new(0., 0.084, 0.210),
+                0.012 * width,
+                0.0045 * width,
+            ),
+            0.008,
         );
+        for side in [-1., 1.] {
+            head.carve(
+                Ellipsoid(
+                    Vec3::new(side * 0.014 * width, 0.111, 0.149),
+                    Vec3::new(0.009, 0.006, 0.014) * width,
+                ),
+                0.003,
+            );
+        }
     }
     FaceShape {
         form: head,
+        attachment_plane,
         mouth_width,
         smile: if reaper { -0.006 } else { smile },
         smirk: if reaper { 0.001 } else { smirk },
@@ -416,6 +506,37 @@ fn fitted_upper_canines(
             ],
             &[(0.004, 0.0035), (0.0027, 0.0025), (0.0005, 0.0005)],
             BONE.lerp(Vec3::ONE, 0.24),
+        );
+    }
+}
+
+/// Lower tusks seat against the actual lip and cheek support. The
+/// authored site and scale express the wearer's anatomy; the same sweep
+/// carries each rooted tooth rather than adding a free-floating claw.
+pub(super) fn fitted_lower_tusks(
+    b: &mut Builder,
+    head: &crate::sdf::Sculpt,
+    site: Vec2,
+    scale: f32,
+) {
+    for side in [-1.0f32, 1.0] {
+        let (seat, normal) = torso_surface_frame(head, Vec2::new(side * site.x, site.y), true);
+        let root = seat - normal * (0.004 * scale);
+        tube(
+            b,
+            &[
+                root,
+                seat + Vec3::new(side * 0.003, 0.013, 0.006) * scale,
+                seat + Vec3::new(side * 0.002, 0.026, 0.008) * scale,
+                seat + Vec3::new(-side * 0.002, 0.036, 0.005) * scale,
+            ],
+            &[
+                (0.008 * scale, 0.007 * scale),
+                (0.007 * scale, 0.006 * scale),
+                (0.0045 * scale, 0.004 * scale),
+                (0.0007 * scale, 0.0007 * scale),
+            ],
+            BONE,
         );
     }
 }
@@ -581,13 +702,11 @@ pub(super) fn human_face(p: &mut Parts, l: &Look, nose: bool) {
         l.style,
         Style::Zombie | Style::Vampire | Style::Phantom | Style::Wraith
     );
-    let FaceShape {
-        form: head,
-        mouth_width,
-        smile,
-        smirk,
-        front_bound,
-    } = face_shape(l, nose);
+    let shape = face_shape(l, nose);
+    let head = &shape.form;
+    let face_plane = shape.face_plane();
+    let (mouth_width, smile, smirk, front_bound) =
+        (shape.mouth_width, shape.smile, shape.smirk, shape.front_bound);
     let mouth_height = |x: f32| {
         let span = (x.abs() / mouth_width).min(1.0);
         0.091 + (0.001 + smile) * span.powi(2) + smirk * (x / mouth_width).clamp(0.0, 1.0)
@@ -625,6 +744,13 @@ pub(super) fn human_face(p: &mut Parts, l: &Look, nose: bool) {
                 (1.2 - (at.x / (mouth_width + 0.002)).powi(2) - ((at.y - mouth_y) / 0.016).powi(2))
                     .clamp(0.0, 1.0)
                     * front;
+            // Lip pigment belongs to the mouth support, not a feature
+            // occluding it in a front projection.
+            let lip = if lip > 0.0 && shape.attachment_plane.is_some() {
+                lip * (1.0 - super::surface::pigment_edge(face_plane.distance(at), 0.006, 0.004))
+            } else {
+                lip
+            };
             let cheek = (1.0 - Vec2::new(at.x.abs() - 0.055, at.y - 0.122).length() / 0.03)
                 .clamp(0.0, 1.0)
                 * f32::from(u8::from(at.z > 0.05));
@@ -693,7 +819,7 @@ pub(super) fn human_face(p: &mut Parts, l: &Look, nose: bool) {
                 &mut p.skin,
                 &under_eye,
                 0.0015,
-                &|at| torso_surface_frame(&head, at, true),
+                &|at| torso_surface_frame(face_plane, at, true),
                 face * 0.79,
             );
         }
@@ -720,11 +846,19 @@ pub(super) fn human_face(p: &mut Parts, l: &Look, nose: bool) {
         } else {
             0.0014
         },
-        &|at| torso_surface_frame(&head, at, true),
+        &|at| torso_surface_frame(face_plane, at, true),
         if slack { DARK * 2.0 } else { lips * 0.6 },
     );
     if l.style == Style::Vampire || (l.model == CreatureModel::HornedReaper && !fem) {
-        fitted_upper_canines(&mut p.matte, &head, mouth_width, mouth_height);
+        fitted_upper_canines(&mut p.matte, face_plane, mouth_width, mouth_height);
+    }
+    if goblin_face_visible(l) {
+        fitted_lower_tusks(
+            &mut p.matte,
+            face_plane,
+            Vec2::new(mouth_width * 0.90, 0.081),
+            0.90,
+        );
     }
     let iris = [
         Vec3::new(0.36, 0.22, 0.11),
@@ -735,17 +869,24 @@ pub(super) fn human_face(p: &mut Parts, l: &Look, nose: bool) {
     ][((l.v.pattern + l.v.skin) % 5) as usize];
     // Her eyes are a little larger, as on the concept sheets. Eyes that glow
     // keep their lids and lashes, the light held in the iris.
-    soft_eyes(
-        p,
-        Vec3::new(0.0, 0.16, 0.088),
-        0.038,
-        if fem { 0.0158 } else { 0.0145 },
-        iris,
-        l,
-        &head,
-    );
+    let eye = FaceEyeLayout::of(l);
+    if l.model != CreatureModel::Goblin || !Outfit::worn(l).head.covers_eyes() {
+        soft_eyes(
+            p,
+            eye.center,
+            eye.spread,
+            eye.size,
+            if l.model == CreatureModel::Goblin {
+                Vec3::new(0.44, 0.28, 0.08)
+            } else {
+                iris
+            },
+            l,
+            face_plane,
+        );
+    }
     if !expression::animated(l) {
-        face_brows(p, l, &head);
+        face_brows(p, l, face_plane);
     }
 }
 
@@ -755,9 +896,13 @@ pub(super) fn face_brows(p: &mut Parts, l: &Look, head: &crate::sdf::Sculpt) {
     }
 }
 pub(super) fn single_brow(p: &mut Parts, l: &Look, head: &crate::sdf::Sculpt, side: f32) {
-    let brow = hair_color(l) * if portrait(l).is_some() { 0.50 } else { 0.85 };
+    let brow = if l.model == CreatureModel::Goblin {
+        l.skin * 0.36
+    } else {
+        hair_color(l) * if portrait(l).is_some() { 0.50 } else { 0.85 }
+    };
     let profile = brow_profile(l, side);
-    if l.v.woman || l.style == Style::Hobgoblin {
+    if l.v.woman || l.style == Style::Hobgoblin || l.model == CreatureModel::Goblin {
         fitted_brow(&mut p.matte, head, &profile, brow);
         return;
     }
@@ -840,6 +985,14 @@ pub(super) fn fitted_brow(
 /// expressions lower the inner end; actual forehead fitting supplies depth.
 pub(in crate::creatures) fn brow_profile(l: &Look, side: f32) -> Vec<(Vec3, (f32, f32))> {
     let fem = l.v.woman;
+    if l.model == CreatureModel::Goblin {
+        let (width, height) = if fem { (0.0055, 0.003) } else { (0.0075, 0.004) };
+        return vec![
+            (Vec3::new(side * 0.020, 0.185, 0.10), (width * 0.72, height)),
+            (Vec3::new(side * 0.043, 0.196, 0.095), (width, height)),
+            (Vec3::new(side * 0.073, 0.187, 0.083), (width * 0.25, height * 0.5)),
+        ];
+    }
     let scowl = match l.style {
         Style::Hobgoblin | Style::Sentinel | Style::Orc | Style::Troll => 0.009,
         Style::Vampire | Style::Medusa | Style::Wraith => 0.005,
@@ -1010,11 +1163,14 @@ pub(super) enum EyeOpening {
     Almond,
     Swept,
     Squint,
+    Alert,
 }
 
 impl EyeOpening {
     pub(super) fn for_look(l: &Look) -> Self {
-        if portrait(l).is_some() {
+        if l.model == CreatureModel::Goblin {
+            Self::Alert
+        } else if portrait(l).is_some() {
             Self::Swept
         } else if l.style == Style::Hobgoblin {
             Self::Squint
@@ -1040,6 +1196,7 @@ impl EyeOpening {
             Self::Swept => Vec2::new(-0.375, 0.49),
             Self::Almond => Vec2::new(-0.39, 0.58),
             Self::Squint => Vec2::new(-0.30, 0.43),
+            Self::Alert => Vec2::new(-0.45, 0.63),
         }
     }
 
@@ -1048,6 +1205,7 @@ impl EyeOpening {
             Self::Swept => 0.28,
             Self::Almond => 0.10,
             Self::Squint => 0.18,
+            Self::Alert => 0.16,
         }
     }
 }
@@ -1234,10 +1392,16 @@ pub(super) fn eye_lid(b: &mut Builder, eye: &EyeSurface, upper: bool, color: Vec
 
 const IRIS_RIM: Vec3 = Vec3::new(0.20, 0.14, 0.13);
 
+#[derive(Clone, Copy)]
+struct EyePigment {
+    iris: Vec3,
+    sclera: Vec3,
+}
+
 fn fitted_eye(
     p: &mut Parts,
     eye: &EyeSurface,
-    iris: Vec3,
+    pigment: EyePigment,
     pupil: Vec2,
     face: Vec3,
     glow: Option<Accent>,
@@ -1251,7 +1415,7 @@ fn fitted_eye(
         if glow.is_some() {
             face * 0.3
         } else {
-            Vec3::new(0.82, 0.81, 0.76)
+            pigment.sclera
         },
     );
     // A dark rim sets the iris off from the white at any distance.
@@ -1271,7 +1435,7 @@ fn fitted_eye(
         eye,
         Some((Vec2::splat(eye.size * 0.7), -eye.size * 0.04)),
         0.0005,
-        if glow.is_some() { Vec3::ONE } else { iris },
+        if glow.is_some() { Vec3::ONE } else { pigment.iris },
     );
     eye_patch(
         &mut p.matte,
@@ -1352,7 +1516,7 @@ pub(super) fn soft_eyes(
     }
     for side in [-1.0f32, 1.0] {
         let at = center + Vec3::X * side * spread;
-        if lashes || l.style == Style::Hobgoblin {
+        if lashes || l.style == Style::Hobgoblin || l.model == CreatureModel::Goblin {
             let pupil = if l.style == Style::Medusa {
                 Vec2::new(0.26, 0.43)
             } else {
@@ -1361,7 +1525,14 @@ pub(super) fn soft_eyes(
             fitted_eye(
                 p,
                 &EyeSurface::fitted(head, at, size, side, l),
-                iris,
+                EyePigment {
+                    iris,
+                    sclera: if l.model == CreatureModel::Goblin {
+                        Vec3::new(0.97, 0.87, 0.54)
+                    } else {
+                        Vec3::new(0.82, 0.81, 0.76)
+                    },
+                },
                 pupil,
                 face,
                 glow,
@@ -1526,6 +1697,62 @@ mod hobgoblin_portrait_tests {
 #[cfg(test)]
 mod fitted_canine_tests {
     use super::*;
+
+    #[test]
+    fn goblin_hook_and_tusks_follow_shared_anatomy_and_headwear_coverage() {
+        for woman in [false, true] {
+            for build in 0..3 {
+                let look = Look::with_choice(
+                    CreatureModel::Goblin,
+                    42,
+                    Some(Variant { woman, build, ..default() }),
+                );
+                let shape = face_shape(&look, true);
+                assert!(shape.form.distance(Vec3::new(0., 0.145, 0.117)) < 0.);
+                assert!(shape.form.distance(Vec3::new(0., 0.117, 0.174)) < 0.);
+                let (tip, _) = torso_surface_frame(&shape.form, Vec2::new(0., 0.106), true);
+                assert!((0.205..0.24).contains(&tip.z), "{woman}/{build}: {tip:?}");
+                assert!(shape.front_bound > tip.z + 0.0055);
+                let actual_mouth = torso_surface(shape.face_plane(), 0., 0.091, true);
+                let occluding_nose = torso_surface(&shape.form, 0., 0.091, true);
+                assert!(actual_mouth.z < 0.13 && occluding_nose.z > 0.19);
+                let mouth_path = [-shape.mouth_width, 0., shape.mouth_width].map(|x| Vec2::new(x, 0.091));
+                let mut seam = Builder::default();
+                surface_stroke(
+                    &mut seam,
+                    &mouth_path,
+                    0.00155,
+                    &|at| torso_surface_frame(shape.face_plane(), at, true),
+                    DARK,
+                );
+                assert!(seam.surface_triangles().flatten().all(|v| v.z < 0.14));
+                let mut teeth = Builder::default();
+                fitted_lower_tusks(
+                    &mut teeth, shape.face_plane(), Vec2::new(shape.mouth_width * 0.90, 0.081), 0.90,
+                );
+                let samples: Vec<_> = teeth.surface_triangles().flatten().collect();
+                for side in [-1., 1.] {
+                    let vertices: Vec<_> = samples.iter().copied().filter(|v| v.x * side > 0.).collect();
+                    assert!(vertices.iter().any(|v| shape.form.distance(*v) < 0.), "tusk root");
+                    assert!(vertices.iter().any(|v| shape.form.distance(*v) > 0.001), "tusk tip");
+                }
+                for name in ["fedora", "plumed-helmet", "visored-helmet", "helm"] {
+                    let mut gear = Equipment::default();
+                    gear.select(name).unwrap();
+                    let worn = look.clone().equipped(gear);
+                    let covered = Outfit::worn(&worn).head.covers_face();
+                    let worn_shape = face_shape(&worn, true);
+                    let (current, _) = torso_surface_frame(&worn_shape.form, Vec2::new(0., 0.106), true);
+                    if covered {
+                        assert!(current.z < 0.15 && !goblin_face_visible(&worn),
+                            "{name}: extended nose must yield to lower face guard");
+                    } else {
+                        assert_eq!(current, tip, "{name}: retain actual nose");
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn upper_canines_remain_short_and_seated_across_vampire_faces() {
