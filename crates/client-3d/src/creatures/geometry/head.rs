@@ -512,6 +512,9 @@ impl Recipe {
                     Headwear::WitchHat { color, band } => headwear_parts::witch_hat(p, color, band),
                     Headwear::Wreath(color) => headwear_parts::wreath(p, color),
                     Headwear::LeafCrown(color) => headwear_parts::leaf_crown(p, color),
+                    Headwear::FlowerSprig { leaf, trim } => {
+                        headwear_parts::flower_sprig(p, leaf, trim)
+                    }
                     Headwear::Circlet { color, gem, broad } => {
                         headwear_parts::circlet(p, color, gem, broad)
                     }
@@ -1452,6 +1455,82 @@ mod earring_tests {
                 Recipe::resolve(&native).key(&native),
                 Recipe::resolve(&royal).key(&royal)
             );
+        }
+    }
+
+    #[test]
+    fn fairy_flower_sprig_is_fitted_replaceable_and_transferable() {
+        use crate::creatures::geometry::test_support::triangle_distance;
+        for woman in [false, true] {
+            for build in 0..3 {
+                let native = Look::preview_adjusted(CreatureModel::Fairy, 42, |v| {
+                    v.woman = woman;
+                    v.build = build;
+                    v.hair = build + 1;
+                });
+                let recipe = Outfit::worn(&native).head;
+                assert!(matches!(recipe, Headwear::FlowerSprig { .. }));
+                assert!(recipe.exposes_scalp() && !recipe.covers_ears() && !recipe.covers_face());
+
+                // Compare actual emitted head triangles under the same
+                // presentation, not the nominal joint-space anchor.
+                let emit = |look: &Look| {
+                    let mut p = Parts::default();
+                    Recipe::resolve(look).emit(&mut p, look, HumanoidBody::resolve(look));
+                    p
+                };
+                for base in [
+                    native.clone(),
+                    Look::preview_adjusted(CreatureModel::Human, 42, |v| {
+                        v.woman = woman;
+                        v.build = build;
+                        v.hair = build + 1;
+                    }),
+                ] {
+                    let mut bare = base.clone();
+                    let mut outfit = Outfit::native(&base);
+                    outfit.head = Headwear::Bare;
+                    bare.outfit = Some(outfit);
+                    let mut dressed = bare.clone();
+                    outfit.head = recipe;
+                    dressed.outfit = Some(outfit);
+                    let bare_parts = emit(&bare);
+                    let dressed_parts = emit(&dressed);
+                    let leaves: Vec<_> = dressed_parts.satin.surface_triangles().collect();
+                    let bare_leaves = bare_parts.satin.surface_triangles().count();
+                    assert!(leaves.len() >= bare_leaves + 400, "visible leaf and petal fan");
+                    let surface: Vec<_> = [&bare_parts.skin, &bare_parts.matte]
+                        .into_iter()
+                        .flat_map(Builder::surface_triangles)
+                        .collect();
+                    let min = leaves[bare_leaves..]
+                        .iter()
+                        .take(8)
+                        .flatten()
+                        .map(|&v| {
+                            surface.iter().map(|&tri| triangle_distance(v, tri))
+                                .fold(f32::INFINITY, f32::min)
+                        })
+                        .fold(f32::INFINITY, f32::min);
+                    assert!(min < 0.012, "sprig must touch the worn head: {min}");
+                    assert_ne!(
+                        Recipe::resolve(&bare).key(&bare),
+                        Recipe::resolve(&dressed).key(&dressed)
+                    );
+                }
+
+                let mut equipment = Equipment::default();
+                equipment.select("helm").unwrap();
+                let covered = native.clone().equipped(equipment);
+                assert_eq!(Outfit::worn(&covered).head, Headwear::Helm);
+                let restored = covered.equipped(Equipment::default());
+                assert_eq!(
+                    Recipe::resolve(&native).key(&native),
+                    Recipe::resolve(&restored).key(&restored)
+                );
+                let commoner = native.clone().dressed(Wardrobe::Commoner);
+                assert_ne!(Outfit::worn(&commoner).head, recipe);
+            }
         }
     }
 

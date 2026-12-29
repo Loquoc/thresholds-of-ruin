@@ -558,7 +558,7 @@ pub(super) fn biped(kit: &mut Kit, lift: Entity, look: &Look) {
     let figure = Figure::resolve_with_surfaces(body, look, kit.library.surfaces.clone());
     let &Figure { body, outfit, .. } = &figure;
     kit.fit_arm_details = outfit.details.shoulder_discs.is_some();
-    kit.rig.scalp_exposed = matches!(outfit.head, Headwear::Bare | Headwear::HoodDown(_));
+    kit.rig.scalp_exposed = outfit.head.exposes_scalp();
     if look.model == CreatureModel::BileDemon {
         brutes::bile(kit, lift, &figure);
         return;
@@ -618,7 +618,7 @@ pub(super) fn biped(kit: &mut Kit, lift: Entity, look: &Look) {
         }
     }
     if look.model == CreatureModel::Fairy && look.wardrobe == Wardrobe::Native {
-        fairy::attach(kit, &figure, hips, head);
+        fairy::attach(kit, &figure, hips);
     }
     reaper::attach(kit, &figure);
     if look.model == CreatureModel::DarkAngel && look.wardrobe == Wardrobe::Native {

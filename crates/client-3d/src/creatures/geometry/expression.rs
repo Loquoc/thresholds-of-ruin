@@ -32,7 +32,7 @@ pub(super) fn attach(kit: &mut Kit, head: Entity, l: &Look, woman: bool, wear: H
         * Affine3A::from_translation(Vec3::Y * 0.08)
         * Affine3A::from_scale(Vec3::splat(if woman { 1.1 } else { 1.14 }))
         * Affine3A::from_translation(-Vec3::Y * 0.08);
-    let bare = matches!(wear, Headwear::Bare | Headwear::HoodDown(_));
+    let bare = wear.exposes_scalp();
     for (s, j, name) in [(1., J::BrowL, "brow-l"), (-1., J::BrowR, "brow-r")] {
         let x = match l.model {
             Imp => 0.078,

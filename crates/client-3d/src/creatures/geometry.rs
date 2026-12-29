@@ -60,6 +60,7 @@ mod equipment_shirts;
 mod expression;
 mod face;
 mod feather_parts;
+mod foliage_parts;
 mod fringe_parts;
 mod fur_parts;
 mod garment_details;

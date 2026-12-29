@@ -318,6 +318,10 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             });
         }
         Fairy => {
+            o.head = Headwear::FlowerSprig {
+                leaf: l.cloth,
+                trim: l.trim,
+            };
             let evergreen = l.cloth * 0.55;
             o.tunic = evergreen;
             o.bodice.cut = Neckline::fitted(l.v.woman, Neckline::WRAP);

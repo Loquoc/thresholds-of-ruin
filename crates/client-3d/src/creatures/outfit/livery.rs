@@ -155,6 +155,10 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
             tint(gem, field);
         }
         Headwear::LeafCrown(leaves) => *leaves = field.unwrap_or(*leaves),
+        Headwear::FlowerSprig { leaf, trim: edge } => {
+            *leaf = field.unwrap_or(*leaf);
+            *edge = trim.unwrap_or(*edge);
+        }
         Headwear::Wreath(leaves) => *leaves = trim.unwrap_or(*leaves),
         Headwear::Crown { metal, gem } => {
             *metal = trim.unwrap_or(*metal);
@@ -541,6 +545,14 @@ mod tests {
         }
         let fey = Outfit::worn(&wearer(CreatureModel::Nymph, true).liveried(Some(dye)));
         assert_eq!(fey.head, Headwear::LeafCrown(field));
+        let fairy = Outfit::worn(&wearer(CreatureModel::Fairy, true).liveried(Some(dye)));
+        assert_eq!(
+            fairy.head,
+            Headwear::FlowerSprig {
+                leaf: field,
+                trim: rim,
+            }
+        );
         let small = Outfit::worn(&wearer(CreatureModel::Leprechaun, false).liveried(Some(dye)));
         let hide = rgb(dye.leather.unwrap());
         assert!(

@@ -231,6 +231,11 @@ pub(crate) enum Headwear {
     Wreath(Vec3),
     /// Native leafy crown, replaceable independently of species anatomy.
     LeafCrown(Vec3),
+    /// A pinned leaf fan and blossom; the rest of the hair remains exposed.
+    FlowerSprig {
+        leaf: Vec3,
+        trim: Vec3,
+    },
     /// A band round the brow, narrow or broad, perhaps with a jewel.
     Circlet {
         color: Vec3,
@@ -245,9 +250,18 @@ pub(crate) enum Headwear {
 }
 
 impl Headwear {
+    /// A bare scalp or a small ornament leaves the haircut and its gestures
+    /// intact; this is independent of ear and face coverage.
+    pub(crate) const fn exposes_scalp(self) -> bool {
+        matches!(
+            self,
+            Self::Bare | Self::HoodDown(_) | Self::FlowerSprig { .. }
+        )
+    }
+
     /// Crown coverings leave no exposed horn mount in the current head fits.
     pub(crate) const fn exposes_horn_mounts(self) -> bool {
-        matches!(self, Self::Bare | Self::HoodDown(_))
+        self.exposes_scalp()
     }
 
     /// Coverage around the sides of the head is independent of the crown
