@@ -1,54 +1,5 @@
-//! Ragged goblin hides.
+//! Ranger outfit geometry contracts.
 use super::*;
-use bevy::prelude::Vec3 as V;
-
-fn tails(p: &mut Parts, r: V, cloth: V) {
-    for s in [-1., 1.] {
-        let sample = |i: usize, j: usize| {
-            let u = i as f32 / 12. - 1.;
-            let t = j as f32 / 6.;
-            let fold = (u * 12.).cos();
-            V::new(
-                u * 0.118 * (1. - 0.32 * t),
-                0.023 - t * (0.361 - 0.082 * u.abs() + 0.023 * fold),
-                s * (r.z + 0.044 + 0.092 * (t * 2.).sin() + 0.01 * fold * t - 0.019 * u * u),
-            )
-        };
-        for i in 0..24 {
-            for j in 0..6 {
-                p.matte.quad_out(
-                    [
-                        sample(i, j),
-                        sample(i + 1, j),
-                        sample(i + 1, j + 1),
-                        sample(i, j + 1),
-                    ],
-                    V::ZERO,
-                    cloth * (0.93 + 0.09 * (i as f32).cos()),
-                );
-            }
-        }
-    }
-}
-
-pub(super) fn attach(kit: &mut Kit, f: &Figure, hips: Entity) {
-    let gear = &f.look.equipment;
-    if gear.body.is_some() {
-        return;
-    }
-    let dye = f.look.livery.unwrap_or_default();
-    let r = f.body.pelvis_radii();
-    let cloth = dye
-        .primary
-        .map_or(V::new(0.56, 0.245, 0.114), insignia::rgb);
-    kit.drape(
-        hips,
-        Transform::IDENTITY,
-        Drape::Skirt(0.36),
-        "torn-hide",
-        |p| tails(p, r, cloth),
-    );
-}
 
 #[test]
 fn dungeon_ranger_cuts_and_hardware() {
@@ -88,7 +39,6 @@ fn dungeon_ranger_cuts_and_hardware() {
                     );
                 }
             }
-            let r = f.body.pelvis_radii();
             if model == CreatureModel::DarkElf {
                 waist_parts::rear_belt(
                     &mut p,
@@ -97,7 +47,7 @@ fn dungeon_ranger_cuts_and_hardware() {
                     o.details.rear_belt.expect("native belt case"),
                 )
             } else {
-                tails(&mut p, r, LEATHER)
+                garment_details::hide_tails(&mut p, f.body, &f.waist_support, LEATHER)
             }
             assert!(p.matte.surface_triangles().count() > 30);
             assert!(p.matte.surface_triangles().flatten().all(|v| v.is_finite()));

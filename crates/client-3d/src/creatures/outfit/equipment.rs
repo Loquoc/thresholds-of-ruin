@@ -200,6 +200,14 @@ impl Composition {
         let mut outfit = look
             .equipment
             .compose_with_clearance(outfit, HoodClearance::for_style(look.style));
+        // A recipe may deliberately omit its belt; dependent pieces then
+        // have no mounting surface, even without an equipped replacement.
+        if !outfit.belt {
+            outfit.details.rear_belt = None;
+            if matches!(outfit.details.hip, Some(HipDecoration::HideTails { .. })) {
+                outfit.details.hip = None;
+            }
+        }
         let body = look.equipment.body;
         let mut armor_panel = None;
         let mut tasset_item = None;

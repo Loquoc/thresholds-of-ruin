@@ -1125,6 +1125,10 @@ pub(crate) enum HipDecoration {
         length: f32,
         cloth: Vec3,
     },
+    /// Paired narrow, ragged panels hanging separately from a belt.
+    HideTails {
+        cloth: Vec3,
+    },
 }
 
 impl HipDecoration {
@@ -1133,7 +1137,7 @@ impl HipDecoration {
     /// Keep the existing independent seam for other fitted hip details.
     pub(super) fn permits_tucked_skirt(self) -> bool {
         match self {
-            Self::Leaves { .. } => true,
+            Self::Leaves { .. } | Self::HideTails { .. } => true,
             Self::TunicTatters { .. }
             | Self::Loincloth { .. }
             | Self::RaggedApron { .. }

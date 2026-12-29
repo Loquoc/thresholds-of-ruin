@@ -56,6 +56,7 @@ pub(super) enum Slot {
     HipDetail,
     ForearmCloth,
     RearBelt,
+    BeltPanels,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -169,7 +170,7 @@ impl GearPiece {
                 let mut result = Claims::new(
                     &[TorsoPlate],
                     &[TorsoPlate, ArmPlate, ShoulderArmor, ThighPlate, KneePlate],
-                    &[TorsoTrim, Regalia, RearBelt],
+                    &[TorsoTrim, Regalia, RearBelt, BeltPanels],
                 );
                 if body.tassets().is_some() {
                     result.occupied.add(WaistPanels);
@@ -302,6 +303,7 @@ impl HoodMount {
 fn hip_detail_slot(detail: HipDecoration) -> Slot {
     match detail {
         HipDecoration::Leaves { .. } => Slot::WaistPanels,
+        HipDecoration::HideTails { .. } => Slot::BeltPanels,
         HipDecoration::TunicTatters { .. }
         | HipDecoration::Loincloth { .. }
         | HipDecoration::RaggedApron { .. }
@@ -416,6 +418,7 @@ fn conflicts(o: &Outfit, claims: Claims) -> Conflicts {
         ),
         (Peplum, Some(OuterTop)),
         (RearBelt, Some(Belt)),
+        (BeltPanels, Some(Belt)),
         (ShoulderFringe, shoulder_mount),
         (ShoulderPeaks, shoulder_mount),
         (Cuffs, present.has(ArmPlate).then_some(ArmPlate)),

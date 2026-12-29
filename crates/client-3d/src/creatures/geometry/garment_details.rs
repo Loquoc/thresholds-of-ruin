@@ -468,6 +468,51 @@ pub(super) fn emit_belt_static(
     }
 }
 
+/// Two folded, tapered hides stitched to the actual belt rather than a
+/// nominal pelvis radius. Preserve the irregular hem and narrow silhouette.
+pub(super) fn hide_tails(
+    p: &mut Parts,
+    body: HumanoidBody,
+    waist_support: &crate::sdf::Sculpt,
+    cloth: Vec3,
+) {
+    for side in [-1., 1.] {
+        // One waist sample per column, reused for all six stations.
+        let roots: Vec<_> = (0..=24)
+            .map(|i| {
+                let u = i as f32 / 12. - 1.;
+                let angle = if side > 0. { u * 0.62 } else { PI - u * 0.62 };
+                waist_parts::point(body, waist_support, BELT_BOTTOM_Y + 0.003, angle, 0.007)
+            })
+            .collect();
+        let sample = |i: usize, j: usize| {
+            let u = i as f32 / 12. - 1.;
+            let t = j as f32 / 6.;
+            let fold = (u * 12.).cos();
+            let root = roots[i];
+            Vec3::new(
+                root.x * (1. - 0.32 * t),
+                root.y - t * (0.361 - 0.082 * u.abs() + 0.023 * fold),
+                root.z + side * (0.082 * (t * 2.).sin() + 0.01 * fold * t),
+            )
+        };
+        for i in 0..24 {
+            for j in 0..6 {
+                p.matte.quad_out(
+                    [
+                        sample(i, j),
+                        sample(i + 1, j),
+                        sample(i + 1, j + 1),
+                        sample(i, j + 1),
+                    ],
+                    Vec3::ZERO,
+                    cloth * (0.93 + 0.09 * (i as f32).cos()),
+                );
+            }
+        }
+    }
+}
+
 pub(super) fn spawn(
     kit: &mut Kit,
     details: GarmentDetails,
@@ -651,6 +696,16 @@ pub(super) fn spawn(
                     build,
                 );
             }
+        }
+        Some(HipDecoration::HideTails { cloth }) => {
+            kit.drape_scaled(
+                hips,
+                Transform::IDENTITY,
+                Drape::Skirt(0.36),
+                "hide-tails",
+                storybook_part(kit.rig.plan, J::Hips),
+                |p| hide_tails(p, body, waist_support, cloth),
+            );
         }
         Some(HipDecoration::TunicTatters { .. } | HipDecoration::BucklePouch { .. }) | None => {}
     }

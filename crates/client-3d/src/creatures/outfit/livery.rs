@@ -253,6 +253,7 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
             *ring = trim.unwrap_or(*ring);
         }
         Some(HipDecoration::TornHem { cloth: fabric, .. }) => *fabric = cloth.unwrap_or(*fabric),
+        Some(HipDecoration::HideTails { cloth }) => *cloth = field.unwrap_or(*cloth),
         Some(HipDecoration::RaggedApron {
             cloth: fabric,
             apron,

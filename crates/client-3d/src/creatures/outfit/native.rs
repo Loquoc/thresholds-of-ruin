@@ -167,6 +167,9 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             o.pouch = Some(Pouch {
                 color: LEATHER * 1.3,
             });
+            o.details.hip = Some(HipDecoration::HideTails {
+                cloth: Vec3::new(0.56, 0.245, 0.114),
+            });
         }
         Imp | Drider => {
             o.tunic = hide;
