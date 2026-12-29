@@ -18,6 +18,10 @@ pub(super) struct Pinna {
     pub half_width: f32,
     pub depth: f32,
     pub thickness: f32,
+    /// Additional convex back depth for a fleshy pinna. Zero retains the
+    /// thinner sheet used by smaller ears; positive depth tapers the rim
+    /// and tip while the back rounds into the skull.
+    pub back_fullness: f32,
 }
 
 impl Pinna {
@@ -33,14 +37,30 @@ impl Pinna {
         let envelope = (1.0 - t).powf(0.55) * (0.45 + 0.85 * (PI * t).sin());
         let width = 0.002 + (self.half_width - 0.002) * envelope;
         let depth = self.depth * (PI * t).sin().max(0.0).powf(0.7) * (1.0 - u * u);
-        let side = if front { 0.5 } else { -0.5 };
+        let side = if self.back_fullness > 0.0 {
+            // Thickness follows the same tapered envelope as the rim.
+            // A rounded back supports the cupped front without giving the
+            // ear a blunt slab edge or another intersecting shell.
+            let across_round = (1.0 - u * u).max(0.0).sqrt();
+            let thickness = 0.003 + (self.thickness - 0.003) * envelope
+                * (0.25 + 0.75 * across_round);
+            if front {
+                0.5 * thickness
+            } else {
+                -0.5 * thickness - self.back_fullness * envelope * across_round
+            }
+        } else if front {
+            0.5 * self.thickness
+        } else {
+            -0.5 * self.thickness
+        };
         let center = self.root.lerp(self.tip, t);
         let center = if self.bend == Vec3::ZERO {
             center
         } else {
             center + self.bend * (4.0 * t * (1.0 - t))
         };
-        center + across * (width * u) + outward * (self.thickness * side - depth)
+        center + across * (width * u) + outward * (side - depth)
     }
 
     fn normal(self, t: f32, u: f32, front: bool) -> Vec3 {
@@ -67,6 +87,21 @@ impl Pinna {
         outer.lerp(inner * (0.77 + 0.23 * t), interior)
     }
 
+    /// A front-facing piercing at a sampled lower rim of the full pinna.
+    /// Its position follows the same swept skin profile, including an
+    /// alternate under-hat bend. Both coordinates land on emitted grid nodes.
+    pub(super) fn lower_lobe(self) -> EarAttachment {
+        let (across, _) = self.basis();
+        // Mirror the lower side of the rim, not the numerical column.
+        let u = -0.75 * across.y.signum();
+        EarAttachment {
+            surface: self.point(0.375, u, true),
+            outward: Vec3::Z,
+            hoop_axis: Vec3::Z,
+            hoop_standoff: 0.35,
+        }
+    }
+
     pub(super) fn emit(self, b: &mut Builder, outer: Vec3, inner: Vec3) {
         self.emit_grid(b, outer, inner, ROWS, COLS);
     }
@@ -79,7 +114,12 @@ impl Pinna {
 
     fn emit_grid(self, b: &mut Builder, outer: Vec3, inner: Vec3, rows: usize, cols: usize) {
         debug_assert!(self.root.is_finite() && self.tip.is_finite());
-        debug_assert!(self.half_width > 0.002 && self.thickness > 0.0 && self.depth >= 0.0);
+        debug_assert!(
+            self.half_width > 0.002
+                && self.thickness > 0.0
+                && self.depth >= 0.0
+                && self.back_fullness >= 0.0
+        );
         let sample = |row: usize, col: usize, front| {
             (
                 row as f32 / rows as f32,
@@ -153,6 +193,30 @@ mod tests {
             half_width: width,
             depth: width * 0.35,
             thickness: 0.007,
+            back_fullness: 0.0,
+        }
+    }
+
+    #[test]
+    fn fleshy_pinna_rounds_its_back_and_tapers_the_tip() {
+        let sheet = example(1.0, 0.14, 0.04);
+        let fleshy = Pinna {
+            thickness: 0.024,
+            back_fullness: 0.040,
+            ..sheet
+        };
+        let outward = fleshy.basis().1;
+        let thickness = |t, u| {
+            (fleshy.point(t, u, true) - fleshy.point(t, u, false)).dot(outward)
+        };
+        assert!(thickness(0.35, 0.0) > 0.050);
+        assert!(thickness(0.35, 1.0) < 0.010);
+        assert!((thickness(1.0, 0.0) - 0.003).abs() < 1e-6);
+        assert!(thickness(0.86, 0.0) < thickness(0.35, 0.0));
+        for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            for u in [-1.0, 0.0, 1.0] {
+                assert!(thickness(t, u) > 0.0);
+            }
         }
     }
 

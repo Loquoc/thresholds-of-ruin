@@ -205,6 +205,44 @@ pub(super) fn storybook_part(plan: Plan, joint: J) -> Vec3 {
     }
 }
 
+/// Shared limits of the Salamander's articulated back. Garment fitting
+/// consumes these same motion amplitudes to reserve the swept tail opening.
+pub(super) mod salamander_motion {
+    pub const CHEST_BREATH: f32 = 0.021;
+    pub const CHEST_HIT: f32 = 0.169;
+    pub const CHEST_GATHER: f32 = 0.163;
+    pub const CHEST_YAW: f32 = 0.13;
+    pub const TAIL_IDLE: f32 = 0.197;
+    pub const TAIL_TRAVEL: f32 = 0.26;
+    pub const TAIL_GATHER: f32 = 0.34;
+    pub const TAIL_HIT: f32 = 0.29;
+    pub const CHEST_PITCH_LIMIT: f32 = CHEST_BREATH
+        + if CHEST_HIT > CHEST_GATHER {
+            CHEST_HIT
+        } else {
+            CHEST_GATHER
+        };
+    pub const TAIL_YAW_LIMIT: f32 = TAIL_IDLE
+        + TAIL_TRAVEL
+        + if TAIL_GATHER > TAIL_HIT {
+            TAIL_GATHER
+        } else {
+            TAIL_HIT
+        };
+}
+
+/// Compact support samples of a rendered rigid part in its joint frame.
+#[derive(Clone)]
+pub(super) struct JointFloorSupport {
+    pub joint: J,
+    pub points: Vec<Vec3>,
+}
+
+/// The middle of the hound's short, shared ruff-to-skull attachment.
+pub(super) fn hound_ruff_pivot(side: f32) -> Vec3 {
+    Vec3::new(side * 0.135, 0.163, 0.34)
+}
+
 /// A rigid suspended ornament and a spherical support, with the mount and
 /// support joints sharing a local parent frame. Definitions come from the
 /// emitted anatomy and accessory recipe rather than animation magic numbers.

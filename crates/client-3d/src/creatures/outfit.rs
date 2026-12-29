@@ -39,6 +39,30 @@ impl Pigment {
     }
 }
 
+/// Hand-slot ownership and finish are independent of the arm armor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Handwear {
+    Bare(f32),
+    Soft(Vec3),
+    Plate(Vec3),
+}
+
+impl Handwear {
+    pub fn resolve(self, skin: Vec3) -> Vec3 {
+        match self {
+            Self::Bare(shade) => skin * shade,
+            Self::Soft(color) | Self::Plate(color) => color,
+        }
+    }
+}
+
+/// Lower-arm ornament material is authored independently of the arm covering.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum CuffWear {
+    Soft(Vec3),
+    Metal(Vec3),
+}
+
 /// What covers the arms below the shoulder.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Arms {
@@ -139,8 +163,16 @@ pub(crate) struct Shoes {
     pub straps: f32,
 }
 
+/// Material belongs to the footwear recipe, independently of the leg armor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum BootMaterial {
+    Soft,
+    Plate,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Boots {
+    pub material: BootMaterial,
     /// Authored leather/metal or a wearer-owned anatomy pigment.
     pub color: Pigment,
     /// Knee-high rather than mid-calf.
@@ -199,6 +231,11 @@ pub(crate) enum Headwear {
     Wreath(Vec3),
     /// Native leafy crown, replaceable independently of species anatomy.
     LeafCrown(Vec3),
+    /// A pinned leaf fan and blossom; the rest of the hair remains exposed.
+    FlowerSprig {
+        leaf: Vec3,
+        trim: Vec3,
+    },
     /// A band round the brow, narrow or broad, perhaps with a jewel.
     Circlet {
         color: Vec3,
@@ -213,9 +250,18 @@ pub(crate) enum Headwear {
 }
 
 impl Headwear {
+    /// A bare scalp or a small ornament leaves the haircut and its gestures
+    /// intact; this is independent of ear and face coverage.
+    pub(crate) const fn exposes_scalp(self) -> bool {
+        matches!(
+            self,
+            Self::Bare | Self::HoodDown(_) | Self::FlowerSprig { .. }
+        )
+    }
+
     /// Crown coverings leave no exposed horn mount in the current head fits.
     pub(crate) const fn exposes_horn_mounts(self) -> bool {
-        matches!(self, Self::Bare | Self::HoodDown(_))
+        self.exposes_scalp()
     }
 
     /// Coverage around the sides of the head is independent of the crown
@@ -421,6 +467,43 @@ pub(crate) enum Straps {
     Panels { width: f32 },
 }
 
+/// The cut of a continuous fitted cup band. It belongs to the garment, so
+/// a change of wearer or wardrobe provenance cannot change its neckline.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BikiniBand {
+    pub rise: f32,
+    pub dip: f32,
+    pub lower_drop: f32,
+    pub back_rise: f32,
+}
+
+impl BikiniBand {
+    pub const SHALLOW_DIP: Self = Self {
+        rise: 0.75,
+        dip: 0.48,
+        lower_drop: 0.016,
+        back_rise: 0.041,
+    };
+    pub const HIGH_BACK: Self = Self {
+        rise: 0.95,
+        dip: 0.71,
+        lower_drop: 0.013,
+        back_rise: 0.055,
+    };
+    pub const DEEP_DIP: Self = Self {
+        rise: 0.74,
+        dip: 1.18,
+        lower_drop: 0.022,
+        back_rise: 0.041,
+    };
+    pub const DEEP_RISE: Self = Self {
+        rise: 0.82,
+        dip: 1.14,
+        lower_drop: 0.019,
+        back_rise: 0.041,
+    };
+}
+
 /// The front of a torso garment, composed as one: how it opens, how that
 /// edge is finished, whether it is laced across, and how it carries a chest.
 /// Any wardrobe recipe can wear any bodice; the cut resolves on the wearer.
@@ -428,6 +511,8 @@ pub(crate) enum Straps {
 pub(crate) struct Bodice {
     /// How much of the torso the garment covers.
     pub cover: Cover,
+    /// A continuous cutaway band rather than individually bound cups.
+    pub bikini_band: Option<BikiniBand>,
     pub cut: Neckline,
     /// The binding along the opening.
     pub edge: Vec3,
@@ -464,6 +549,7 @@ impl Bodice {
     /// A plain closed front; recipes set what differs.
     pub const PLAIN: Bodice = Bodice {
         cover: Cover::Full,
+        bikini_band: None,
         cut: Neckline::Closed,
         edge: Vec3::ZERO,
         lacing: None,
@@ -676,7 +762,7 @@ pub(crate) struct Skirt {
     pub trim: Option<Vec3>,
     pub cutaway: bool,
     /// Extra room that opens over the upper fronts as the thighs swing.
-    pub swing_ease: f32,
+    pub(super) swing_ease: skirt_motion::FrontEase,
     /// Long cloth that yields to the knees and shins without shifting its seam.
     pub(super) leg_relief: Option<skirt_motion::LegRelief>,
     /// Narrow central drape between a pair of thigh openings, angular half-width.
@@ -696,6 +782,10 @@ pub(crate) struct Skirt {
 }
 
 impl Skirt {
+    /// Extra front ease for a closed tabard skirt over articulated cuisses.
+    pub(super) const ARMORED_SWING_EASE: skirt_motion::FrontEase =
+        skirt_motion::FrontEase::ThroughHem(0.12);
+
     pub fn waist_height(self, angle: f32) -> f32 {
         match self.waist {
             SkirtWaist::Level(height) => height,
@@ -715,7 +805,7 @@ impl Skirt {
         split: 0.0,
         trim: None,
         cutaway: false,
-        swing_ease: 0.0,
+        swing_ease: skirt_motion::FrontEase::None,
         leg_relief: None,
         center_panel: None,
         waist: SkirtWaist::Natural,
@@ -867,6 +957,13 @@ impl Garter {
     }
 }
 
+/// Authored calf ornaments. Both recipes fit the same retained limb surface.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum CalfBindings {
+    Bands { leather: Vec3 },
+    StuddedWrap { leather: Vec3, metal: Vec3 },
+}
+
 /// The small things an outfit adds, each fitted to any wearer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Trimmings {
@@ -879,9 +976,9 @@ pub(crate) struct Trimmings {
     /// Bands round the upper arms.
     pub armlets: Option<Vec3>,
     pub bracelets: Option<Vec3>,
-    /// Two fitted leather bands on an exposed, non-furry calf.
-    /// Bare-foot recipes only; footwear keeps its own calf details.
-    pub calf_bindings: Option<Vec3>,
+    /// Fitted bindings on an exposed, non-furry calf.
+    /// Bare-foot recipes only; footwear owns its own calf details.
+    pub calf_bindings: Option<CalfBindings>,
     pub earrings: Option<Earrings>,
     pub face_jewelry: Option<FaceJewelry>,
     pub horn_adornment: Option<HornAdornment>,
@@ -950,6 +1047,11 @@ pub(crate) enum TorsoOrnament {
         strap: Vec3,
         ring: Vec3,
         shoulder_straps: Option<Vec3>,
+    },
+    /// Paired shoulder straps with mounted rings and crossed back bindings.
+    CrossStraps {
+        leather: Vec3,
+        metal: Vec3,
     },
     StockAndButtons {
         stock: Vec3,
@@ -1032,14 +1134,68 @@ pub(crate) struct ForearmBindings {
     pub metal: Vec3,
 }
 
+/// A rigid accessory carried at the rear-side belt mount, independent of
+/// the front pouch and the garment's hanging panels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum RearBeltAccessory {
+    BoltCase { leather: Vec3, metal: Vec3 },
+}
+
+/// A rigid carried object with its own fitted support and finish.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum BackAccessory {
+    MinerSack {
+        leather: Vec3,
+        stitch: Vec3,
+        metal: Vec3,
+    },
+}
+
+/// Detached clothing at the upper arm, distinct from the tunic's sleeves.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum ShoulderSleeve {
+    LeafCap { leaf: Vec3, trim: Vec3 },
+    Drape { sleeve: Sleeve, trim: Vec3 },
+}
+
 /// Independently composable sewn or attached garment details. The wearer
 /// supplies fitting dimensions; these recipes retain authored pigments and cut.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct GarmentDetails {
     pub hip: Option<HipDecoration>,
+    pub rear_belt: Option<RearBeltAccessory>,
+    pub back_accessory: Option<BackAccessory>,
     pub shoulder_discs: Option<Vec3>,
+    pub shoulder_sleeve: Option<ShoulderSleeve>,
     pub sleeve_tatters: Option<Vec3>,
     pub forearm_bindings: Option<ForearmBindings>,
+}
+
+/// The two independent surfaces of a hanging belt decoration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BeltPanelSides {
+    Front,
+    Rear,
+    Both,
+}
+
+impl BeltPanelSides {
+    pub(crate) fn front(self) -> bool {
+        matches!(self, Self::Front | Self::Both)
+    }
+
+    pub(crate) fn rear(self) -> bool {
+        matches!(self, Self::Rear | Self::Both)
+    }
+
+    pub(super) fn retaining(self, front: bool, rear: bool) -> Option<Self> {
+        match (self.front() && front, self.rear() && rear) {
+            (true, true) => Some(Self::Both),
+            (true, false) => Some(Self::Front),
+            (false, true) => Some(Self::Rear),
+            (false, false) => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1069,15 +1225,28 @@ pub(crate) enum HipDecoration {
         length: f32,
         cloth: Vec3,
     },
+    /// Paired narrow, ragged panels hanging separately from a belt.
+    HideTails {
+        cloth: Vec3,
+        sides: BeltPanelSides,
+    },
+    /// A tapered hide apron bearing a crossed-pick insignia.
+    PickApron {
+        hide: Vec3,
+        ink: Vec3,
+    },
 }
 
 impl HipDecoration {
-    /// An overlapping foliage panel hangs from the pelvis independently of
-    /// the cloth beneath it. That cloth may tuck into the fitted torso belt.
-    /// Keep the existing independent seam for other fitted hip details.
+    pub(super) fn requires_belt(self) -> bool {
+        matches!(self, Self::HideTails { .. } | Self::PickApron { .. })
+    }
+
+    /// Independent foliage or belt panels allow the skirt to tuck into the
+    /// fitted torso belt. Other hip details retain their separate seam.
     pub(super) fn permits_tucked_skirt(self) -> bool {
         match self {
-            Self::Leaves { .. } => true,
+            Self::Leaves { .. } | Self::HideTails { .. } | Self::PickApron { .. } => true,
             Self::TunicTatters { .. }
             | Self::Loincloth { .. }
             | Self::RaggedApron { .. }
@@ -1130,8 +1299,8 @@ pub(crate) struct Outfit {
     pub trimmings: Trimmings,
     pub baldric: Option<Baldric>,
     pub arms: Arms,
-    pub cuffs: Option<Vec3>,
-    pub hands: Pigment,
+    pub cuffs: Option<CuffWear>,
+    pub hands: Handwear,
     pub legs: Legs,
     pub feet: Feet,
     pub outer: Option<Outer>,
@@ -1341,7 +1510,7 @@ impl Outfit {
             baldric: None,
             arms: Arms::Bare,
             cuffs: None,
-            hands: Pigment::Skin(1.0),
+            hands: Handwear::Bare(1.0),
             legs: Legs::Bare(Pigment::Skin(1.0)),
             feet: Feet::Bare(Pigment::Skin(1.0)),
             outer: None,

@@ -61,6 +61,40 @@ fn motion_points(points: &[[f32; 3]]) -> (Vec<Vec3>, Option<Box<[u32]>>) {
     }
 }
 
+/// Where extra forward room extends on a garment. Both cuts retain the
+/// existing thigh follow and precompute their weights during construction.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) enum FrontEase {
+    #[default]
+    None,
+    /// A local release above the free hem (e.g. a short tunic).
+    Upper(f32),
+    /// Continuous front ease into the hanging hem, avoiding a transverse
+    /// fold across a longer sewn tongue or tabard.
+    ThroughHem(f32),
+}
+
+impl FrontEase {
+    fn weight(self, length: f32, point: Vec3) -> f32 {
+        let (amount, through_hem) = match self {
+            Self::None => return 0.0,
+            Self::Upper(amount) => (amount, false),
+            Self::ThroughHem(amount) => (amount, true),
+        };
+        let t = (0.04 - point.y) / (0.04 + length);
+        let front = Vec2::new(point.x * 0.8, point.z)
+            .normalize_or_zero()
+            .y
+            .max(0.0);
+        let lower = if through_hem {
+            1.0
+        } else {
+            animation::ease((0.62 - t) / 0.35)
+        };
+        amount * front.sqrt() * animation::ease((t - 0.045) / 0.095) * lower
+    }
+}
+
 /// Which part of the wearer's pose owns the cloth below its attachment.
 /// A waist-only drape has no thigh pressure, even if another layer does.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -74,15 +108,17 @@ pub(super) enum PanelMotion {
 pub(super) struct PanelFit {
     pub motion: PanelMotion,
     pub belt: bool,
-    pub swing_ease: f32,
+    pub swing_ease: FrontEase,
+    pub shin_mesh_contact: bool,
 }
 
 impl PanelFit {
-    pub fn thigh(belt: bool, swing_ease: f32) -> Self {
+    pub fn thigh(belt: bool, swing_ease: FrontEase) -> Self {
         Self {
             motion: PanelMotion::Thigh,
             belt,
             swing_ease,
+            shin_mesh_contact: false,
         }
     }
 
@@ -90,7 +126,15 @@ impl PanelFit {
         Self {
             motion: PanelMotion::Relief(profile),
             belt,
-            swing_ease: 0.0,
+            swing_ease: FrontEase::None,
+            shin_mesh_contact: false,
+        }
+    }
+
+    pub fn with_shin_mesh_contact(self, enabled: bool) -> Self {
+        Self {
+            shin_mesh_contact: enabled,
+            ..self
         }
     }
 
@@ -98,7 +142,8 @@ impl PanelFit {
         Self {
             motion: PanelMotion::FreeDrape,
             belt: true,
-            swing_ease: 0.0,
+            swing_ease: FrontEase::None,
+            shin_mesh_contact: false,
         }
     }
 }
@@ -118,6 +163,8 @@ pub(super) struct Panel {
     belt: Option<BeltBounds>,
     thighs: [Option<LegBounds>; 2],
     front_swing: Option<Vec<f32>>,
+    wants_shin_profiles: bool,
+    shin_profiles: Option<std::sync::Arc<super::visual_contact::ShinProfiles>>,
 }
 impl Panel {
     pub fn new(entity: Entity, mesh: Handle<Mesh>, scale: Vec3, meshes: &Assets<Mesh>) -> Self {
@@ -166,6 +213,8 @@ impl Panel {
             belt: None,
             thighs,
             front_swing: None,
+            wants_shin_profiles: false,
+            shin_profiles: None,
         }
     }
     fn rest_vertices(&self) -> impl ExactSizeIterator<Item = Vec3> + '_ {
@@ -216,6 +265,35 @@ impl Panel {
         }
     }
 
+    pub fn with_shin_profile_dependency(mut self, enabled: bool) -> Self {
+        self.wants_shin_profiles = enabled;
+        self
+    }
+
+    pub fn wants_shin_profiles(&self) -> bool {
+        self.wants_shin_profiles
+    }
+
+    pub fn has_shin_contact(&self) -> bool {
+        self.shin_profiles.is_some() || self.leg_relief().is_some_and(LegRelief::has_knee_contact)
+    }
+
+    pub fn attach_shin_profiles(
+        &mut self,
+        profiles: &std::sync::Arc<super::visual_contact::ShinProfiles>,
+    ) {
+        if self.wants_shin_profiles() {
+            self.shin_profiles = Some(profiles.clone());
+        }
+    }
+
+    #[cfg(test)]
+    pub fn has_shin_profiles(&self) -> bool {
+        self.shin_profiles
+            .as_ref()
+            .is_some_and(|profiles| profiles.iter().all(|p| !p.is_empty()))
+    }
+
     /// A separate front overlay must see the retained skirt in its displayed
     /// pose, not the cached authored cut. Only relief panels are active inner
     /// supports for that overlay, and their private meshes remain CPU-readable.
@@ -258,24 +336,15 @@ impl Panel {
         });
         self
     }
-    pub fn with_front_swing(mut self, kind: Drape, amount: f32) -> Self {
+    pub fn with_front_swing(mut self, kind: Drape, ease: FrontEase) -> Self {
         let Drape::Skirt(length) = kind else {
             return self;
         };
-        if amount > 0.0 {
+        if ease != FrontEase::None {
             self.front_swing = Some(
                 self.rest
                     .iter()
-                    .map(|p| {
-                        // Retain waist seam and hem, and release only the
-                        // upper panels in front of the thighs.
-                        let t = (0.04 - p.y) / (0.04 + length);
-                        let front = Vec2::new(p.x * 0.8, p.z).normalize_or_zero().y.max(0.0);
-                        amount
-                            * front.sqrt()
-                            * animation::ease((t - 0.045) / 0.095)
-                            * animation::ease((0.62 - t) / 0.35)
-                    })
+                    .map(|point| ease.weight(length, *point))
                     .collect(),
             );
         }
@@ -346,6 +415,7 @@ impl Panel {
         self.entity == entity && self.belt.is_some()
     }
 
+    #[cfg(test)]
     pub fn last_relief(&self) -> Option<ReliefLegs> {
         self.relief_last
     }
@@ -408,8 +478,27 @@ pub(super) struct ReliefLegs {
     pub ankle_y: f32,
     pub knee: [Vec3; 2],
     pub ankle: [Vec3; 2],
-    /// Inverse of actual posed shin frames, needed only by an armored relief panel.
-    pub hip_to_shin: Option<[Affine3A; 2]>,
+    /// This pose's contact frames and independent settling strength.
+    pub shin: Option<ShinPose>,
+}
+
+/// Geometric contact is not a leg-pressure profile. It can settle even
+/// when a standing figure had no travel pressure at the death cue.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct ShinPose {
+    pub frames: [Affine3A; 2],
+    pub strength: f32,
+}
+
+impl ShinPose {
+    fn blend(self, point: Vec3, corrected: Vec3) -> Vec3 {
+        // Preserve the established live-pose solution bit for bit.
+        if self.strength == 1.0 {
+            corrected
+        } else {
+            point.lerp(corrected, self.strength)
+        }
+    }
 }
 
 impl ReliefLegs {
@@ -417,19 +506,27 @@ impl ReliefLegs {
 
     /// Carry the last travel shape briefly into a fall; the feet can lose
     /// their locks at the death cue, but the sewn layers should not snap shut.
-    pub fn settling(self, dt: f32) -> Option<Self> {
+    pub fn settling(self, dt: f32, frames: Option<[Affine3A; 2]>) -> Option<Self> {
         let remain = (-dt * 24.0).exp();
+        let shin = self.shin.zip(frames).and_then(|(old, frames)| {
+            let strength = old.strength * remain;
+            // At this point less than one twentieth of the outward
+            // correction remains. Keep the original pressure cutoff.
+            (strength > 0.05).then_some(ShinPose { frames, strength })
+        });
         let settled = Self {
             knee: self.knee.map(|d| d * remain),
             ankle: self.ankle.map(|d| d * remain),
+            shin,
             ..self
         };
-        settled
-            .knee
-            .into_iter()
-            .chain(settled.ankle)
-            .any(|d| d.with_y(0.0).length_squared() > Self::PRESSURE_THRESHOLD.powi(2))
-            .then_some(settled)
+        (settled.shin.is_some()
+            || settled
+                .knee
+                .into_iter()
+                .chain(settled.ankle)
+                .any(|d| d.with_y(0.0).length_squared() > Self::PRESSURE_THRESHOLD.powi(2)))
+        .then_some(settled)
     }
 }
 
@@ -568,8 +665,8 @@ impl LegRelief {
             + out
                 * (pressure[0].max(pressure[1]) * hanging * self.lower_gain
                     + near * upper * self.upper_gain);
-        if let (Some(contact), Some(frames)) = (self.knee_contact, legs.hip_to_shin) {
-            contact.clearance(moved, frames)
+        if let (Some(contact), Some(shin)) = (self.knee_contact, legs.shin) {
+            shin.blend(moved, contact.clearance(moved, shin.frames))
         } else {
             moved
         }
@@ -670,7 +767,14 @@ pub(super) fn place(
                 let mut worn = match (panel.motion, relief) {
                     (PanelMotion::Thigh, _) => follow(rest, roots, legs),
                     (PanelMotion::Relief(profile), Some(relief)) => {
-                        profile.clearance(transform.transform_point3(rest), relief)
+                        let point = profile.clearance(transform.transform_point3(rest), relief);
+                        match (&panel.shin_profiles, relief.shin) {
+                            (Some(profiles), Some(shin)) => shin.blend(
+                                point,
+                                super::visual_contact::shin_clearance(point, profiles, shin.frames),
+                            ),
+                            _ => point,
+                        }
                     }
                     _ if panel.belt.is_some() => transform.transform_point3(rest),
                     _ => return p.to_array(),
@@ -782,7 +886,7 @@ mod tests {
         let handle = meshes.add(mesh);
         let mut panel = Panel::new(Entity::PLACEHOLDER, handle.clone(), Vec3::ONE, &meshes)
             .with_belt_anchor(true)
-            .with_front_swing(Drape::Skirt(0.4), 0.06);
+            .with_front_swing(Drape::Skirt(0.4), FrontEase::Upper(0.06));
         let still = Affine3A::IDENTITY;
         let fit = place(
             std::slice::from_mut(&mut panel),
@@ -808,6 +912,24 @@ mod tests {
     }
 
     #[test]
+    fn through_hem_front_ease_keeps_the_tabard_tongue_continuous() {
+        let upper = FrontEase::Upper(0.12);
+        let continuous = FrontEase::ThroughHem(0.12);
+        let front = |y| Vec3::new(0.04, y, 0.23);
+        assert_eq!(continuous.weight(0.26, front(0.05)), 0.0);
+        assert_eq!(continuous.weight(0.26, Vec3::new(0.04, -0.12, -0.23)), 0.0);
+        assert_eq!(
+            continuous.weight(0.26, front(-0.04)),
+            upper.weight(0.26, front(-0.04))
+        );
+        assert_eq!(upper.weight(0.26, front(-0.26)), 0.0);
+        assert_eq!(
+            continuous.weight(0.26, front(-0.12)),
+            continuous.weight(0.26, front(-0.35))
+        );
+    }
+
+    #[test]
     fn static_knee_swing_can_reuse_a_panel_but_a_moving_knee_needs_a_fit() {
         let mut meshes = Assets::<Mesh>::default();
         let mut panel = Panel::new(
@@ -816,7 +938,7 @@ mod tests {
             Vec3::ONE,
             &meshes,
         )
-        .with_front_swing(Drape::Skirt(0.8), 0.1);
+        .with_front_swing(Drape::Skirt(0.8), FrontEase::Upper(0.1));
         let still = Affine3A::IDENTITY;
         let raised = Affine3A::from_quat(Quat::from_rotation_x(-0.4));
         panel.last = Some([still, raised, still, still]);
@@ -908,7 +1030,7 @@ mod tests {
             ankle_y: -0.68,
             knee: [Vec3::Z * 0.13; 2],
             ankle: [Vec3::Z * 0.09; 2],
-            hip_to_shin: None,
+            shin: None,
         };
         for anchored in [true, false] {
             let mut meshes = Assets::<Mesh>::default();
@@ -990,7 +1112,7 @@ mod tests {
             ankle_y: -0.68,
             knee: [Vec3::Z * 0.2; 2],
             ankle: [Vec3::Z * 0.12; 2],
-            hip_to_shin: None,
+            shin: None,
         };
         let fit = |panel: &mut Panel, meshes: &mut Assets<Mesh>, shift, relief, tolerance| {
             place(
@@ -1207,7 +1329,7 @@ mod tests {
             ankle_y: -0.68,
             knee: [Vec3::Z * 0.129 * weight, Vec3::Z * 0.089 * weight],
             ankle: [Vec3::Z * 0.04 * weight; 2],
-            hip_to_shin: None,
+            shin: None,
         };
         let knee = Vec3::new(0.08, -0.35, 0.13);
         assert!(profile.clearance(knee, legs).z > knee.z + 0.08);
@@ -1218,13 +1340,41 @@ mod tests {
     }
 
     #[test]
+    fn shin_contact_settles_from_idle_in_current_pose() {
+        let before = [Affine3A::IDENTITY; 2];
+        let now = [Affine3A::from_translation(Vec3::new(0.0, 0.0, 0.12)); 2];
+        let idle = ReliefLegs {
+            knee_y: -0.35,
+            ankle_y: -0.68,
+            knee: [Vec3::ZERO; 2],
+            ankle: [Vec3::ZERO; 2],
+            shin: Some(ShinPose {
+                frames: before,
+                strength: 1.0,
+            }),
+        };
+        let first = idle
+            .settling(0.02, Some(now))
+            .expect("decay even without stride pressure");
+        let first_shin = first.shin.unwrap();
+        assert_eq!(
+            first_shin.frames, now,
+            "never carry a stale stride frame into a fall"
+        );
+        assert!(first_shin.strength > 0.0 && first_shin.strength < 1.0);
+        let second = first.settling(0.02, Some(now)).unwrap();
+        assert!(second.shin.unwrap().strength < first_shin.strength);
+        assert!(second.settling(0.16, Some(now)).is_none());
+    }
+
+    #[test]
     fn wraith_shroud_shares_pressure_without_lifting_or_moving_the_waist() {
         let neutral = ReliefLegs {
             knee_y: -0.35,
             ankle_y: -0.68,
             knee: [Vec3::ZERO; 2],
             ankle: [Vec3::ZERO; 2],
-            hip_to_shin: None,
+            shin: None,
         };
         let stepping = ReliefLegs {
             knee: [Vec3::new(0.0, 0.05, 0.18), Vec3::NEG_Z * 0.12],
@@ -1241,7 +1391,7 @@ mod tests {
         assert_eq!(LegRelief::SHROUD.clearance(knee, stepping).y, knee.y);
         assert_eq!(LegRelief::SHROUD.clearance(seam, stepping).y, seam.y);
         let settling = stepping
-            .settling(0.02)
+            .settling(0.02, None)
             .expect("the first fall frame retains relief");
         assert!(LegRelief::SHROUD.clearance(seam, settling).z > seam.z);
         assert!(
@@ -1249,7 +1399,7 @@ mod tests {
                 < LegRelief::SHROUD.clearance(seam, stepping).z
         );
         assert!(
-            stepping.settling(0.16).is_none(),
+            stepping.settling(0.16, None).is_none(),
             "rest geometry resumes once pressure clears"
         );
         let fringe_root = seam + Vec3::new(0.006, -0.009, 0.005);

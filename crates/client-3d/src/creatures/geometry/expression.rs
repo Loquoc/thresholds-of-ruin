@@ -32,7 +32,7 @@ pub(super) fn attach(kit: &mut Kit, head: Entity, l: &Look, woman: bool, wear: H
         * Affine3A::from_translation(Vec3::Y * 0.08)
         * Affine3A::from_scale(Vec3::splat(if woman { 1.1 } else { 1.14 }))
         * Affine3A::from_translation(-Vec3::Y * 0.08);
-    let bare = matches!(wear, Headwear::Bare | Headwear::HoodDown(_));
+    let bare = wear.exposes_scalp();
     for (s, j, name) in [(1., J::BrowL, "brow-l"), (-1., J::BrowR, "brow-r")] {
         let x = match l.model {
             Imp => 0.078,
@@ -77,15 +77,6 @@ fn brow(p: &mut Parts, l: &Look, s: f32, bare: bool) {
                 l.skin * 0.62,
             )
         }
-        Goblin => (
-            [
-                v(0.013, 0.163, 0.141),
-                v(0.054, 0.179, 0.131),
-                v(0.09, 0.18, 0.094),
-            ],
-            0.009,
-            l.skin * 0.36,
-        ),
         HornedReaper if !l.v.woman && bare => (
             [
                 v(0.011, 0.161, 0.156),
@@ -96,12 +87,8 @@ fn brow(p: &mut Parts, l: &Look, s: f32, bare: bool) {
             l.skin * 0.36,
         ),
         _ => {
-            single_brow(
-                p,
-                l,
-                &face_shape(l, !matches!(l.style, Style::Hobgoblin | Style::Troll)).form,
-                s,
-            );
+            let shape = face_shape(l, !matches!(l.style, Style::Hobgoblin | Style::Troll));
+            single_brow(p, l, shape.face_plane(), s);
             return;
         }
     };
@@ -110,19 +97,15 @@ fn brow(p: &mut Parts, l: &Look, s: f32, bare: bool) {
 }
 
 fn lids(p: &mut Parts, l: &Look, bare: bool) {
-    let fitted = (l.v.woman || l.style == Style::Hobgoblin) && !matches!(l.model, Imp | Goblin);
+    let fitted = (l.v.woman || l.style == Style::Hobgoblin || l.model == Goblin)
+        && l.model != Imp;
     let head =
-        fitted.then(|| face_shape(l, !matches!(l.style, Style::Hobgoblin | Style::Troll)).form);
+        fitted.then(|| face_shape(l, !matches!(l.style, Style::Hobgoblin | Style::Troll)));
     for s in [-1., 1.] {
         let v = |x, y, z| Vec3::new(s * x, y, z);
         let seam = if let Some(head) = &head {
-            let eye = EyeSurface::fitted(
-                head,
-                v(0.038, 0.16, 0.088),
-                if l.v.woman { 0.0158 } else { 0.0145 },
-                s,
-                l,
-            );
+            let layout = FaceEyeLayout::of(l);
+            let eye = EyeSurface::fitted(head.face_plane(), layout.at(s), layout.size, s, l);
             eye_patch(&mut p.skin, &eye, None, 0.003, l.skin * 0.96);
             std::array::from_fn::<_, 13, _>(|k| {
                 let x = eye.at.x + (k as f32 / 6. - 1.) * eye.half_width();
@@ -137,7 +120,6 @@ fn lids(p: &mut Parts, l: &Look, bare: bool) {
                     v(0.078, 0.15, if bare { 0.14 } else { 0.097 }),
                     Vec3::new(0.074, 0.049, 0.043),
                 ),
-                Goblin => (v(0.049, 0.144, 0.111), Vec3::new(0.044, 0.029, 0.026)),
                 HornedReaper if bare => (v(0.049, 0.152, 0.126), Vec3::new(0.038, 0.019, 0.023)),
                 _ => (v(0.038, 0.16, 0.088), Vec3::new(0.021, 0.012, 0.017)),
             };
@@ -186,7 +168,12 @@ fn dungeon_expression_meshes_cover_glints_and_keep_separate_brows() {
             let (min, max) = p.skin.bounds();
             assert!(min.x < -0.038 && max.x > 0.038 && min.y < 0.16 && max.y > 0.16);
             let glint = match model {
-                Goblin => Vec3::new(0.041, 0.143, 0.133),
+                Goblin => {
+                    let head = face_shape(&l, true);
+                    let layout = FaceEyeLayout::of(&l);
+                    let eye = EyeSurface::fitted(head.face_plane(), layout.at(1.), layout.size, 1., &l);
+                    eye.point(eye.at.truncate() + Vec2::new(-0.18, 0.1) * layout.size, 0.00265)
+                }
                 Imp => Vec3::new(0.066, 0.165, 0.177),
                 HornedReaper if !l.v.woman => Vec3::new(0.049, 0.152, 0.146),
                 _ if l.v.woman => {

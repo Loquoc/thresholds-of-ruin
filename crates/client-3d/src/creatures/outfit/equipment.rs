@@ -143,6 +143,9 @@ pub(crate) struct Composition {
     pub body: Option<BodyItem>,
     /// An independent armor panel over an authored skirt stack.
     pub tassets: Option<Skirt>,
+    /// The owner of the actual outer hip panel, whether independent or
+    /// composed into a short skirt. Covered or suppressed panels own nothing.
+    pub tasset_item: Option<BodyItem>,
     /// Retain both pieces while fitting the footwear below the knee.
     pub footwear_below_knee: bool,
 }
@@ -197,8 +200,26 @@ impl Composition {
         let mut outfit = look
             .equipment
             .compose_with_clearance(outfit, HoodClearance::for_style(look.style));
+        // A detached drape has its own fitted upper-arm seam band. Resolve
+        // this after equipped replacements so an independent armlet returns
+        // when the drape is removed, instead of drawing coincident rings.
+        if matches!(
+            outfit.details.shoulder_sleeve,
+            Some(ShoulderSleeve::Drape { .. })
+        ) {
+            outfit.trimmings.armlets = None;
+        }
+        // A recipe may deliberately omit its belt; dependent pieces then
+        // have no mounting surface, even without an equipped replacement.
+        if !outfit.belt {
+            outfit.details.rear_belt = None;
+            if outfit.details.hip.is_some_and(HipDecoration::requires_belt) {
+                outfit.details.hip = None;
+            }
+        }
         let body = look.equipment.body;
         let mut armor_panel = None;
+        let mut tasset_item = None;
         if look.equipment.wrap_robe(look.v.woman) {
             // The long wrap conceals short tunic tails and armor panels.
             // Their flared hem would otherwise widen the moving robe all
@@ -207,6 +228,7 @@ impl Composition {
                 .skirt
                 .filter(|skirt| skirt.length > 0.26 || skirt.layers.iter().any(Option::is_some));
         } else if let Some((item, color)) = body.zip(body.and_then(BodyItem::tassets)) {
+            tasset_item = Some(item);
             if outfit.skirt.is_some_and(needs_independent_panel) {
                 armor_panel = Some(tassets(item, color, None, look.v.woman));
             } else {
@@ -225,6 +247,7 @@ impl Composition {
             outfit,
             body,
             tassets: armor_panel,
+            tasset_item,
         }
     }
 }
@@ -440,12 +463,12 @@ impl Equipment {
                 base.legs = Legs::Plate;
             } else if let Some(color) = item.bracer() {
                 let dye = self.finishes.body.unwrap_or_default();
-                base.cuffs = Some(match item {
+                base.cuffs = Some(CuffWear::Soft(match item {
                     BodyItem::Leather | BodyItem::StuddedLeather | BodyItem::RingMail => {
                         dye.leather.map_or(color, insignia::rgb)
                     }
                     _ => dye.metal.map_or(color, insignia::metal),
-                });
+                }));
             }
         }
         if let Some(item) = self.head {
@@ -453,6 +476,7 @@ impl Equipment {
         }
         if let Some(item) = self.feet {
             base.feet = Feet::Boots(Boots {
+                material: BootMaterial::Soft,
                 color: Pigment::Fixed(
                     self.finishes
                         .feet
@@ -466,6 +490,7 @@ impl Equipment {
             });
             if let FootItem::Appearance(kind) = item {
                 base.feet = Feet::Boots(Boots {
+                    material: BootMaterial::Soft,
                     color: Pigment::Fixed(kind.colors(self.finishes.feet).0),
                     tall: false,
                     heel: kind.heeled(),
@@ -475,7 +500,7 @@ impl Equipment {
             }
         }
         if let Some(kind) = self.hands {
-            base.hands = Pigment::Fixed(kind.dyed_color(self.finishes.hands));
+            base.hands = Handwear::Soft(kind.dyed_color(self.finishes.hands));
         }
         match self.back {
             Some(BackItem::TravelCloak) => {
@@ -528,7 +553,7 @@ impl Equipment {
 fn needs_independent_panel(skirt: Skirt) -> bool {
     skirt.length > 0.30
         || skirt.cutaway
-        || skirt.swing_ease != 0.0
+        || skirt.swing_ease != skirt_motion::FrontEase::None
         || skirt.leg_relief.is_some()
         || skirt.center_panel.is_some()
         || skirt.waist != SkirtWaist::Natural
@@ -610,6 +635,7 @@ mod tests {
                 let dressed = Composition::resolve(&base.clone().equipped(gear));
                 assert_eq!(dressed.outfit.skirt, Some(skirt), "{outfit:?} under {name}");
                 assert_eq!(dressed.tassets.is_some(), item.tassets().is_some());
+                assert_eq!(dressed.tasset_item, item.tassets().map(|_| item));
                 if let Some(panel) = dressed.tassets {
                     assert!(panel.length < skirt.length && panel.fullness <= 1.25);
                 }
@@ -631,10 +657,37 @@ mod tests {
         look.equipment.select("plate-mail").unwrap();
         let armored = Composition::resolve(&look);
         assert!(armored.outfit.skirt.is_some());
+        assert_eq!(armored.tasset_item, Some(BodyItem::PlateMail));
         look.equipment.select("robe").unwrap();
         let covered = Composition::resolve(&look);
         assert_eq!(covered.body, armored.body);
         assert!(covered.tassets.is_none() && covered.outfit.skirt.is_none());
+        assert_eq!(covered.tasset_item, None);
+        look.equipment.back = None;
+        assert_eq!(Composition::resolve(&look), armored);
+    }
+
+    #[test]
+    fn a_retained_long_skirt_is_not_an_armored_panel_under_a_wrap_robe() {
+        let mut look = Look::with_choice(
+            CreatureModel::Human,
+            18,
+            Some(Variant {
+                woman: true,
+                ..default()
+            }),
+        )
+        .dressed(Wardrobe::Courtier);
+        let original = Composition::resolve(&look).outfit.skirt.unwrap();
+        look.equipment.select("plate-mail").unwrap();
+        let armored = Composition::resolve(&look);
+        assert_eq!(armored.tasset_item, Some(BodyItem::PlateMail));
+        assert!(armored.tassets.is_some());
+        look.equipment.select("robe").unwrap();
+        let covered = Composition::resolve(&look);
+        assert_eq!(covered.body, armored.body);
+        assert!(covered.tassets.is_none() && covered.tasset_item.is_none());
+        assert_eq!(covered.outfit.skirt, Some(original));
         look.equipment.back = None;
         assert_eq!(Composition::resolve(&look), armored);
     }
@@ -651,7 +704,7 @@ mod tests {
         assert_eq!(recipe.pants(recipient_skin), recipient_skin);
         assert_eq!(recipe.boot(recipient_skin), recipient_skin * 0.88);
         let mut fixed = recipe;
-        fixed.hands = Pigment::Fixed(donor.skin);
+        fixed.hands = Handwear::Soft(donor.skin);
         fixed.legs = Legs::Fitted(Pigment::Fixed(donor.skin));
         fixed.feet = Feet::Bare(Pigment::Fixed(donor.skin));
         assert_eq!(fixed.hands.resolve(recipient_skin), donor.skin);
@@ -790,7 +843,11 @@ mod tests {
 
     #[test]
     fn native_earrings_follow_outfit_ownership_and_helm_removal() {
-        for model in [CreatureModel::Nymph, CreatureModel::Medusa] {
+        for model in [
+            CreatureModel::Nymph,
+            CreatureModel::Medusa,
+            CreatureModel::Hobgoblin,
+        ] {
             let native = Look::with_choice(
                 model,
                 17,
@@ -811,6 +868,12 @@ mod tests {
                     .trimmings
                     .earrings
             );
+            let commoner = native.clone().dressed(Wardrobe::Commoner);
+            assert!(Composition::resolve(&commoner)
+                .outfit
+                .trimmings
+                .earrings
+                .is_none());
             let mut equipment = Equipment::default();
             equipment.select("helm").unwrap();
             let helmed = native.clone().equipped(equipment);
@@ -827,6 +890,12 @@ mod tests {
                 earrings
             );
         }
+        let male = Look::preview_adjusted(CreatureModel::Hobgoblin, 17, |v| v.woman = false);
+        assert!(Composition::resolve(&male)
+            .outfit
+            .trimmings
+            .earrings
+            .is_none());
     }
 
     #[test]

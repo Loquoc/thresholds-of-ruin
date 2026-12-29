@@ -15,7 +15,7 @@ fn look() -> Look {
 fn cuff_variants_name_the_existing_fit_policy() {
     let look = look();
     let mut outfit = Outfit::base(&look);
-    outfit.cuffs = Some(Vec3::X);
+    outfit.cuffs = Some(CuffWear::Soft(Vec3::X));
     let bare = Plan::resolve(&look, &outfit);
     assert_eq!(bare.surface, Surface::Bare(look.skin));
     // Even a bare visible forearm retains the existing eased-sleeve fit field.
@@ -24,6 +24,20 @@ fn cuff_variants_name_the_existing_fit_policy() {
     assert_eq!(
         Plan::resolve(&look, &outfit).surface,
         Surface::Sleeve(Vec3::Y)
+    );
+    outfit.arms = Arms::Plate;
+    assert_eq!(
+        Plan::resolve(&look, &outfit).cuff,
+        Some(Cuff::EasedSleeve(Vec3::X))
+    );
+    outfit.arms = Arms::Bare;
+    outfit.cuffs = Some(CuffWear::Metal(Vec3::X));
+    assert_eq!(
+        Plan::resolve(&look, &outfit).cuff,
+        Some(Cuff::FittedMetal {
+            color: Vec3::X,
+            finish: None
+        })
     );
     outfit.arms = Arms::Plate;
     let plate = Plan::resolve(&look, &outfit);
@@ -60,7 +74,7 @@ fn every_styled_cut_preserves_base_material_scale_and_precedence() {
             flare: Some(Vec3::Z),
         });
         outfit.robe = Some(robe);
-        outfit.cuffs = Some(Vec3::X);
+        outfit.cuffs = Some(CuffWear::Soft(Vec3::X));
         let plan = Plan::resolve(&look, &outfit);
         assert_eq!(
             plan.surface,
@@ -112,7 +126,7 @@ fn every_styled_cut_preserves_base_material_scale_and_precedence() {
     let mut outfit = Outfit::base(&look);
     outfit.arms = Arms::Plate;
     outfit.robe = Some(robe);
-    outfit.cuffs = Some(Vec3::X);
+    outfit.cuffs = Some(CuffWear::Soft(Vec3::X));
     assert_eq!(
         Plan::resolve(&look, &outfit).cuff,
         Some(Cuff::AuthoredBell {
@@ -131,7 +145,7 @@ fn stone_early_return_and_metal_plus_fur_are_preserved() {
     look.equipment.select("padded-gloves").unwrap();
     let mut outfit = Outfit::base(&look);
     outfit.arms = Arms::Plate;
-    outfit.cuffs = Some(Vec3::X);
+    outfit.cuffs = Some(CuffWear::Metal(Vec3::X));
     outfit.trimmings.bracelets = Some(Vec3::Z);
     look.style = Style::Guardian;
     let stone = Plan::resolve(&look, &outfit);
@@ -351,7 +365,9 @@ fn preplan_forearm(p: &mut Parts, body: HumanoidBody, l: &Look, outfit: &Outfit,
             });
         organic_forearm(m, b, arm_len, body.profile.muscle, fore_bare, fore_color);
     }
-    let cuff = outfit.cuffs;
+    let cuff = outfit.cuffs.map(|wear| match wear {
+        CuffWear::Soft(color) | CuffWear::Metal(color) => color,
+    });
     if let Some(styled) =
         styled.filter(|styled| matches!(styled.cut, SleeveCut::Bell | SleeveCut::Gauntlet))
     {

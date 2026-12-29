@@ -2,7 +2,7 @@
 use super::*;
 use bevy::mesh::VertexAttributeValues;
 use std::time::Duration;
-fn triangles(world: &World, entity: Entity, inverse: Affine3A) -> Vec<[Vec3; 3]> {
+pub(super) fn triangles(world: &World, entity: Entity, inverse: Affine3A) -> Vec<[Vec3; 3]> {
     let meshes = world.resource::<Assets<Mesh>>();
     world
         .get::<Children>(entity)
@@ -89,7 +89,7 @@ fn edge_hit(a: Vec3, b: Vec3, tri: [Vec3; 3]) -> Option<Vec3> {
     let t = e2.dot(q) / det;
     (u > 1e-5 && v > 1e-5 && u + v < 0.99999 && t > 1e-5 && t < 0.99999).then_some(a + d * t)
 }
-fn crossing(a: [Vec3; 3], b: [Vec3; 3]) -> Option<Vec3> {
+pub(super) fn crossing(a: [Vec3; 3], b: [Vec3; 3]) -> Option<Vec3> {
     let bounds = |t: [Vec3; 3]| {
         (
             t.into_iter().fold(Vec3::splat(f32::INFINITY), Vec3::min),
@@ -627,6 +627,72 @@ fn native_short_skirt_and_tassets_do_not_cross_actual_thigh_faces() {
 }
 
 #[test]
+fn articulated_tassets_clear_emitted_thighs_and_retained_skirt_layers() {
+    let mut failures = Vec::new();
+    for model in [CreatureModel::Giant, CreatureModel::Human] {
+        let mut look = Look::preview_adjusted(model, 42, |body| {
+            body.woman = true;
+            body.build = 2;
+        });
+        look.equipment.select("plate-mail").unwrap();
+        let (mut world, root) = spawn_fixture(&look, 42);
+        let mut advance = crate::review_script::animation_schedule();
+        for tick in 0..=38 {
+            world.resource_mut::<Time>().advance_by(if tick == 0 {
+                Duration::ZERO
+            } else {
+                Duration::from_millis(20)
+            });
+            if (1..=24).contains(&tick) {
+                world.get_mut::<Transform>(root).unwrap().translation += Vec3::Z * 0.8 / 50.;
+            }
+            if tick == 26 {
+                world.get_mut::<Anim>(root).unwrap().act(Move::Strike);
+            }
+            advance.run(&mut world);
+            if ![0, 13, 38].contains(&tick) {
+                continue;
+            }
+            let rig = world.get::<Rig>(root).unwrap();
+            let hips = world
+                .get::<GlobalTransform>(rig.joint(J::Hips).unwrap())
+                .unwrap()
+                .affine()
+                .inverse();
+            let thighs: Vec<_> = [J::LegL, J::LegR]
+                .into_iter()
+                .flat_map(|j| triangles(&world, rig.joint(j).unwrap(), hips))
+                .collect();
+            let layers: Vec<_> = rig
+                .skirt_layers
+                .iter()
+                .map(|&entity| triangles(&world, entity, hips))
+                .collect();
+            assert!(!layers.is_empty() && thighs.len() > 100 && layers[0].len() > 100);
+            let outer = &layers[0];
+            let hits = |support: &[[Vec3; 3]]| {
+                outer
+                    .iter()
+                    .flat_map(|&face| {
+                        support.iter().filter_map(move |&other| {
+                            crossing(face, other).filter(|p| p.y < -0.055)
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let body = hits(&thighs);
+            let retained: Vec<_> = layers[1..].iter().flatten().copied().collect();
+            let layers_hit = hits(&retained);
+            eprintln!("{model:?} tick={tick} layers={} thigh hits={} under hits={} first body={:?} first under={:?}", layers.len(), body.len(), layers_hit.len(), &body[..body.len().min(4)], &layers_hit[..layers_hit.len().min(4)]);
+            if !body.is_empty() || !layers_hit.is_empty() {
+                failures.push((model, tick, body.len(), layers_hit.len()));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "articulated outer tasset crosses the actual plate thighs or retained underlayers: {failures:?}");
+}
+
+#[test]
 fn paired_gown_lining_clears_sturdy_bare_thighs_at_rest() {
     let mut equipment = Equipment::default();
     equipment.select("cloak").unwrap();
@@ -931,32 +997,55 @@ fn leprechaun_cutaway_clears_thighs_behind_the_opening() {
 }
 
 #[test]
-fn native_wraith_shroud_covers_upper_leg_during_travel() {
-    for (woman, build) in [false, true]
-        .into_iter()
-        .flat_map(|woman| [0, 1, 2].map(|build| (woman, build)))
-    {
-        let look = Look::preview_adjusted(CreatureModel::Wraith, 42, |v| {
+fn wraith_shroud_covers_legs_and_boot_shafts_during_travel() {
+    let mut failures = Vec::new();
+    for (woman, build, riding) in [false, true].into_iter().flat_map(|woman| {
+        [0, 1, 2]
+            .into_iter()
+            .flat_map(move |build| [false, true].map(|riding| (woman, build, riding)))
+    }) {
+        let mut look = Look::preview_adjusted(CreatureModel::Wraith, 42, |v| {
             v.woman = woman;
             v.hair = 2;
             v.build = build;
         });
+        if riding {
+            look.equipment.select("riding-boots").unwrap();
+        }
         let (mut world, root) = spawn_fixture(&look, 42);
+        let rig = world.get::<Rig>(root).unwrap();
+        assert!(
+            rig.skirt_layers.len() >= 2,
+            "retain the shroud and its torn hem"
+        );
+        let profiles: Vec<_> = rig
+            .hip_garments
+            .iter()
+            .filter_map(skirt_motion::Panel::leg_relief)
+            .collect();
+        assert!(profiles.len() >= 2, "both layers retain articulated relief");
+        assert!(
+            rig.hip_garments
+                .iter()
+                .filter(|panel| panel.leg_relief().is_some())
+                .all(skirt_motion::Panel::has_shin_profiles),
+            "both layers use the composed shin profiles"
+        );
         let mut advance = crate::review_script::animation_schedule();
-        let mut peaks = [0.0_f32; 2];
-        let mut samples = [0; 2];
-        let mut worst = [(0, 0.0, 0.0); 2];
+        let mut peaks = [0.0_f32; 3];
+        let mut samples = [0; 3];
+        let mut worst = [(0, 0.0, 0.0); 3];
         for tick in 0..=50 {
             world.resource_mut::<Time>().advance_by(if tick == 0 {
                 Duration::ZERO
             } else {
                 Duration::from_millis(20)
             });
-            if tick > 1 {
+            if tick > 0 {
                 world.get_mut::<Transform>(root).unwrap().translation += Vec3::Z * 0.85 / 50.0;
             }
             advance.run(&mut world);
-            if ![0, 10, 14, 20, 25, 32, 38, 45, 50].contains(&tick) {
+            if ![0, 8, 10, 12, 14, 16, 18, 20, 25, 32, 38, 45, 50].contains(&tick) {
                 continue;
             }
             let rig = world.get::<Rig>(root).unwrap();
@@ -971,10 +1060,14 @@ fn native_wraith_shroud_covers_upper_leg_during_travel() {
                 .collect();
             let cloth = triangles(&world, rig.skirt_layers[0], inverse);
             assert!(body.len() > 100 && cloth.len() > 100);
-            // Sample only below the waist and above the torn hem, across each
-            // front thigh. Measure the emitted geometry in hip coordinates.
+            // Sample all three covered bands, including the upper boot
+            // shaft. A tear with no front surface deliberately exposes
+            // part of the boot; do not require cloth there.
             for xi in [-16, -13, -10, -7, 7, 10, 13, 16] {
-                for yi in [-5, -8, -12, -16, -20, -24, -28, -32, -36] {
+                for yi in [
+                    -5, -8, -12, -16, -20, -24, -28, -32, -36, -39, -42, -45, -48, -51, -54, -57,
+                    -60, -63, -66, -69, -72,
+                ] {
                     let x = xi as f32 * 0.01 + 0.0003;
                     let y = yi as f32 * 0.01 + 0.0004;
                     let Some(leg) = front_depth(&body, x, y) else {
@@ -983,7 +1076,7 @@ fn native_wraith_shroud_covers_upper_leg_during_travel() {
                     let Some(skirt) = front_depth(&cloth, x, y).filter(|z| *z > 0.0) else {
                         continue;
                     };
-                    let band = usize::from(yi < -16);
+                    let band = usize::from(yi < -16) + usize::from(yi < -36);
                     samples[band] += 1;
                     if leg - skirt > peaks[band] {
                         peaks[band] = leg - skirt;
@@ -994,11 +1087,248 @@ fn native_wraith_shroud_covers_upper_leg_during_travel() {
         }
         assert!(samples.iter().all(|&n| n > 50));
         // The original shroud lets the thigh protrude by 0.023–0.033
-        // scene units just under the belt. Limit both bands independently,
+        // scene units just under the belt. Limit each band independently,
         // without requiring a particular cloth silhouette or pixel match.
-        assert!(
-            peaks.iter().all(|&peak| peak <= 0.015),
-            "woman={woman} build={build} peaks={peaks:?} worst={worst:?} samples={samples:?}"
+        if peaks.iter().any(|&peak| peak > 0.015) {
+            failures.push(format!(
+                "woman={woman} build={build} riding={riding} peaks={peaks:?} worst={worst:?} samples={samples:?}"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+fn closed_shroud_depth(world: &World, root: Entity) -> (f32, (i32, f32, f32), usize) {
+    let mut peak = 0.0_f32;
+    let mut worst = (0, 0.0, 0.0);
+    let mut samples = 0;
+    let rig = world.get::<Rig>(root).unwrap();
+    let inverse = world
+        .get::<GlobalTransform>(rig.joint(J::Hips).unwrap())
+        .unwrap()
+        .affine()
+        .inverse();
+    let body: Vec<_> = [J::LegL, J::LegR]
+        .into_iter()
+        .flat_map(|j| triangles(world, rig.joint(j).unwrap(), inverse))
+        .collect();
+    let cloth = triangles(world, rig.skirt_layers[0], inverse);
+    assert!(body.len() > 100 && cloth.len() > 100);
+    // Actual rendered surfaces, from front and oblique side
+    // directions. The closed upper skirt is distinct from
+    // intentionally ragged holes below the knee.
+    for angle in [-90_i32, -45, 0, 45, 90] {
+        let rot = Quat::from_rotation_y((angle as f32).to_radians());
+        let rotate = |faces: &[[Vec3; 3]]| {
+            faces
+                .iter()
+                .map(|face| face.map(|p| rot * p))
+                .collect::<Vec<_>>()
+        };
+        let body = rotate(&body);
+        let cloth = rotate(&cloth);
+        for xi in [-18, -15, -12, -9, -6, -3, 3, 6, 9, 12, 15, 18] {
+            for yi in [-7, -10, -13, -16, -19, -22, -25, -28, -31] {
+                let x = xi as f32 * 0.01 + 0.0003;
+                let y = yi as f32 * 0.01 + 0.0004;
+                let Some(leg) = front_depth(&body, x, y).filter(|z| *z > 0.) else {
+                    continue;
+                };
+                let Some(skirt) = front_depth(&cloth, x, y).filter(|z| *z > 0.) else {
+                    continue;
+                };
+                samples += 1;
+                let protrusion = leg - skirt;
+                if protrusion > peak {
+                    peak = protrusion;
+                    worst = (angle, x, y);
+                }
+            }
+        }
+    }
+    (peak, worst, samples)
+}
+
+#[test]
+fn closed_shroud_covers_actual_thighs_during_idle_antics() {
+    let mut failures = Vec::new();
+    for woman in [false, true] {
+        for build in 0..3 {
+            for gag in [0, 1] {
+                let look = Look::preview_adjusted(CreatureModel::Wraith, 42, |v| {
+                    v.woman = woman;
+                    v.build = build;
+                    v.hair = 2;
+                });
+                let (mut world, root) = spawn_fixture(&look, 42);
+                world.get_mut::<Anim>(root).unwrap().antic = Some(gag);
+                let mut advance = crate::review_script::animation_schedule();
+                let mut peak = 0.0_f32;
+                let mut rest = 0.0_f32;
+                let mut worst = (0, 0, 0.0, 0.0);
+                let mut samples = 0;
+                for tick in 0..=168 {
+                    world.resource_mut::<Time>().advance_by(if tick == 0 {
+                        Duration::ZERO
+                    } else {
+                        Duration::from_millis(50)
+                    });
+                    advance.run(&mut world);
+                    if ![10, 24, 29, 34, 50, 80, 110, 146, 153, 160, 168].contains(&tick) {
+                        continue;
+                    }
+                    let (depth, (angle, x, y), count) = closed_shroud_depth(&world, root);
+                    samples += count;
+                    if tick < 20 {
+                        rest = rest.max(depth);
+                    } else if depth > peak {
+                        peak = depth;
+                        worst = (tick, angle, x, y);
+                    }
+                }
+                assert!(samples > 500);
+                println!("woman={woman} build={build} gag={gag} rest={rest:.4} peak={peak:.4} worst={worst:?} samples={samples}");
+                if peak > 0.015_f32.max(rest + 0.004) {
+                    failures.push(format!("woman={woman} build={build} gag={gag}: rest={rest:.4}, peak={peak:.4}, worst={worst:?}"));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn closed_shroud_covers_actual_thighs_during_stationary_reactions() {
+    let mut failures = Vec::new();
+    let mut fixtures = Vec::new();
+    for woman in [false, true] {
+        for build in 0..3 {
+            for dodge in [false, true] {
+                fixtures.push((woman, build, dodge, 42));
+            }
+        }
+    }
+    // Keep the strongest original witness's appearance but reverse its
+    // animation seed, exercising the opposite leading foot.
+    fixtures.push((true, 1, true, 17));
+    for (woman, build, dodge, seed) in fixtures {
+        let look = Look::preview_adjusted(CreatureModel::Wraith, 42, |v| {
+            v.woman = woman;
+            v.build = build;
+            v.hair = 2;
+        });
+        let (mut world, root) = spawn_fixture(&look, seed);
+        let mut advance = crate::review_script::animation_schedule();
+        let mut peak = 0.0_f32;
+        let mut worst = (0, 0, 0.0, 0.0);
+        let mut samples = 0;
+        let mut rest = 0.0_f32;
+        for tick in 0..=42 {
+            world.resource_mut::<Time>().advance_by(if tick == 0 {
+                Duration::ZERO
+            } else {
+                Duration::from_millis(20)
+            });
+            if tick == 12 {
+                let mut anim = world.get_mut::<Anim>(root).unwrap();
+                if dodge {
+                    anim.miss(0.0);
+                } else {
+                    anim.hit(0.0);
+                }
+            }
+            advance.run(&mut world);
+            let handoff = woman && build == 1 && dodge && (30..=38).contains(&tick);
+            if !handoff && ![8, 14, 17, 20, 22, 25, 30, 34, 41].contains(&tick) {
+                continue;
+            }
+            let (depth, (angle, x, y), count) = closed_shroud_depth(&world, root);
+            samples += count;
+            if tick < 12 {
+                rest = rest.max(depth);
+            } else if depth > peak {
+                peak = depth;
+                worst = (tick, angle, x, y);
+            }
+        }
+        assert!(samples > 500);
+        println!("woman={woman} build={build} dodge={dodge} seed={seed} rest={rest:.4} peak={peak:.4} worst={worst:?} samples={samples}");
+        if peak > 0.015_f32.max(rest + 0.004) {
+            failures.push(format!("woman={woman} build={build} dodge={dodge} seed={seed}: rest={rest:.4}, peak={peak:.4}, worst={worst:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn wraith_shin_relief_tracks_current_pose_while_settling_from_stride_or_idle() {
+    for moving in [false, true] {
+        let look = Look::preview_adjusted(CreatureModel::Wraith, 42, |v| {
+            v.woman = true;
+            v.hair = 2;
+            v.build = 0;
+        });
+        let (mut world, root) = spawn_fixture(&look, 42);
+        let mut advance = crate::review_script::animation_schedule();
+        let mut strength = 1.0_f32;
+        for tick in 0..=28 {
+            world.resource_mut::<Time>().advance_by(if tick == 0 {
+                Duration::ZERO
+            } else {
+                Duration::from_millis(20)
+            });
+            if moving && (1..15).contains(&tick) {
+                world.get_mut::<Transform>(root).unwrap().translation += Vec3::Z * 0.85 / 50.0;
+            }
+            if tick == 15 {
+                world
+                    .get_mut::<Anim>(root)
+                    .unwrap()
+                    .preview_death(DeathMotion::Collapse);
+            }
+            advance.run(&mut world);
+            let rig = world.get::<Rig>(root).unwrap();
+            let contact = rig.hip_relief.and_then(|relief| relief.shin);
+            if tick == 0 {
+                // The held zero-time schedule intentionally publishes no pose.
+                assert!(contact.is_none());
+            } else if tick < 15 {
+                assert_eq!(contact.expect("live cloth contact").strength, 1.0);
+            } else if let Some(shin) = contact {
+                assert!(
+                    shin.strength < strength,
+                    "contact decay must advance each pose"
+                );
+                strength = shin.strength;
+                let hip = world
+                    .get::<GlobalTransform>(rig.joint(J::Hips).unwrap())
+                    .unwrap()
+                    .affine();
+                for (frame, joint) in shin.frames.into_iter().zip([J::ShinL, J::ShinR]) {
+                    let actual = world
+                        .get::<GlobalTransform>(rig.joint(joint).unwrap())
+                        .unwrap()
+                        .affine()
+                        .inverse()
+                        * hip;
+                    for p in [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z] {
+                        assert!(
+                            frame
+                                .transform_point3(p)
+                                .distance(actual.transform_point3(p))
+                                < 1e-4,
+                            "moving={moving} tick={tick} contact must track the actual posed shin"
+                        );
+                    }
+                }
+            } else {
+                assert!(tick > 15, "idle and stride retain a brief settling contact");
+                strength = 0.0;
+            }
+        }
+        assert_eq!(
+            strength, 0.0,
+            "contact fully settles rather than retaining a ghost pose"
         );
     }
 }
@@ -1043,4 +1373,221 @@ fn armored_long_medusa_skirt_clears_the_actual_knee_cop_through_a_turn() {
             }
         }
     }
+}
+
+#[test]
+fn leather_armor_apron_clears_retained_skirt_faces() {
+    let mut failures = Vec::new();
+    for (model, seed, build) in [
+        (CreatureModel::DarkElf, 42, 1),
+        (CreatureModel::Nymph, 17, 0),
+        (CreatureModel::Hobgoblin, 42, 2),
+    ] {
+        let mut look = Look::preview_adjusted(model, seed, |body| {
+            body.woman = true;
+            body.build = build;
+        });
+        for item in ["leather", "hooded-cloak", "riding-boots"] {
+            look.equipment.select(item).unwrap();
+        }
+        let (mut world, root) = spawn_fixture(&look, seed);
+        let mut advance = crate::review_script::animation_schedule();
+        for tick in 0..=38 {
+            world.resource_mut::<Time>().advance_by(if tick == 0 {
+                Duration::ZERO
+            } else {
+                Duration::from_millis(20)
+            });
+            if (1..=24).contains(&tick) {
+                world.get_mut::<Transform>(root).unwrap().translation += Vec3::Z * 0.8 / 50.;
+            }
+            if tick == 26 {
+                world.get_mut::<Anim>(root).unwrap().act(Move::Strike);
+            }
+            advance.run(&mut world);
+            if ![0, 13, 38].contains(&tick) {
+                continue;
+            }
+            let rig = world.get::<Rig>(root).unwrap();
+            let hips = world
+                .get::<GlobalTransform>(rig.joint(J::Hips).unwrap())
+                .unwrap()
+                .affine()
+                .inverse();
+            let layers: Vec<_> = rig
+                .skirt_layers
+                .iter()
+                .map(|&entity| triangles(&world, entity, hips))
+                .collect();
+            assert!(layers.len() >= 2 && layers[0].len() > 100);
+            let under: Vec<_> = layers[1..].iter().flatten().copied().collect();
+            let hits: Vec<_> = layers[0]
+                .iter()
+                .flat_map(|&face| under.iter().filter_map(move |&other| crossing(face, other)))
+                .collect();
+            let free_hits: Vec<_> = hits.iter().filter(|p| p.y < -0.055).collect();
+            eprintln!(
+                "{model:?} tick={tick} layers={} crossings={} free={} sample={:?}",
+                layers.len(),
+                hits.len(),
+                free_hits.len(),
+                &hits[..hits.len().min(8)]
+            );
+            if !free_hits.is_empty() {
+                failures.push((model, tick, free_hits.len()));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "leather armor aprons cross retained skirt faces below the waistband: {failures:?}"
+    );
+}
+
+#[test]
+fn fitted_skirt_keeps_thigh_clearance_when_strike_interrupts_travel() {
+    let mut failures = Vec::new();
+    for (build, moving, action) in [
+        (0, true, Move::Strike),
+        (1, true, Move::Strike),
+        (2, true, Move::Strike),
+        (1, false, Move::Strike),
+        (1, false, Move::Gaze),
+    ] {
+        let look = Look::preview_adjusted(CreatureModel::Medusa, 7, |v| {
+            v.woman = true;
+            v.build = build;
+        });
+        let (mut world, root) = spawn_fixture(&look, 7);
+        let mut advance = crate::review_script::animation_schedule();
+        let mut peak = 0.0_f32;
+        let mut worst = (0, 0.0, 0.0);
+        let mut samples = 0;
+        for tick in 0..=34 {
+            world.resource_mut::<Time>().advance_by(if tick == 0 {
+                Duration::ZERO
+            } else {
+                Duration::from_millis(20)
+            });
+            if moving && (1..16).contains(&tick) {
+                world.get_mut::<Transform>(root).unwrap().translation += Vec3::Z * 0.6 / 50.;
+            }
+            if tick == 18 {
+                world.get_mut::<Anim>(root).unwrap().act(action);
+            }
+            advance.run(&mut world);
+            if ![0, 10, 18, 22, 26, 28, 30, 32, 34].contains(&tick) {
+                continue;
+            }
+            let rig = world.get::<Rig>(root).unwrap();
+            let inverse = world
+                .get::<GlobalTransform>(rig.joint(J::Hips).unwrap())
+                .unwrap()
+                .affine()
+                .inverse();
+            let body: Vec<_> = [J::LegL, J::LegR, J::ShinL, J::ShinR]
+                .into_iter()
+                .flat_map(|j| triangles(&world, rig.joint(j).unwrap(), inverse))
+                .collect();
+            let cloth = triangles(&world, rig.skirt_layers[0], inverse);
+            assert!(body.len() > 100 && cloth.len() > 100);
+            let mut pose_peak = 0.0_f32;
+            for xi in [-15_i32, -12, -9, -6, 6, 9, 12, 15] {
+                for yi in [-38, -35, -32, -29, -26, -23, -20, -17, -14, -11, -8] {
+                    let x = xi as f32 * 0.01 + 0.0003;
+                    let y = yi as f32 * 0.01 + 0.0004;
+                    let Some(leg) = front_depth(&body, x, y) else {
+                        continue;
+                    };
+                    let Some(skirt) = front_depth(&cloth, x, y).filter(|z| *z > 0.0) else {
+                        continue;
+                    };
+                    samples += 1;
+                    pose_peak = pose_peak.max(leg - skirt);
+                    if leg - skirt > peak {
+                        peak = leg - skirt;
+                        worst = (tick, x, y);
+                    }
+                }
+            }
+            let pressure = rig.hip_relief.map(|relief| relief.knee);
+            eprintln!(
+                "build={build} moving={moving} action={action:?} tick={tick} net penetration={pose_peak:.4} pressure={pressure:?}"
+            );
+        }
+        assert!(samples >= 200, "exercise the actual covered thigh and knee");
+        if peak > 0.015 {
+            failures.push(format!("build={build} moving={moving} action={action:?}: penetration {peak:.4} at {worst:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn closed_armored_skirt_clears_covered_thigh_during_strike() {
+    let mut failures = Vec::new();
+    for (model, wardrobe) in [
+        (CreatureModel::Sentinel, Wardrobe::Native),
+        (CreatureModel::Human, Wardrobe::Knight),
+    ] {
+        for (woman, build, moving) in [
+            (true, 0, true),
+            (true, 1, true),
+            (true, 2, true),
+            (true, 1, false),
+            (false, 1, true),
+        ] {
+            let look = Look::preview_adjusted(model, 42, |v| {
+                v.woman = woman;
+                v.build = build;
+            })
+            .dressed(wardrobe);
+            let (mut world, root) = spawn_fixture(&look, 42);
+            let mut advance = crate::review_script::animation_schedule();
+            for tick in 0..=34 {
+                world.resource_mut::<Time>().advance_by(if tick == 0 {
+                    Duration::ZERO
+                } else {
+                    Duration::from_millis(20)
+                });
+                if moving && (1..16).contains(&tick) {
+                    world.get_mut::<Transform>(root).unwrap().translation += Vec3::Z * 0.6 / 50.;
+                }
+                if tick == 18 {
+                    world.get_mut::<Anim>(root).unwrap().act(Move::Strike);
+                }
+                advance.run(&mut world);
+                if ![0, 10, 18, 22, 26, 28, 30, 32, 34].contains(&tick) {
+                    continue;
+                }
+                let rig = world.get::<Rig>(root).unwrap();
+                let inverse = world
+                    .get::<GlobalTransform>(rig.joint(J::Hips).unwrap())
+                    .unwrap()
+                    .affine()
+                    .inverse();
+                let body: Vec<_> = [J::LegL, J::LegR]
+                    .into_iter()
+                    .flat_map(|j| triangles(&world, rig.joint(j).unwrap(), inverse))
+                    .collect();
+                let cloth = triangles(&world, rig.skirt_layers[0], inverse);
+                assert!(body.len() > 100 && cloth.len() > 100);
+                // Actual triangle crossings distinguish a pierced garment from
+                // a ray hitting only its back after the free hem swings aside.
+                let hits: Vec<_> = cloth
+                    .iter()
+                    .flat_map(|&face| {
+                        body.iter()
+                            .filter_map(move |&support| crossing(face, support))
+                    })
+                    .filter(|p| p.y < -0.035 && p.z > 0.0)
+                    .collect();
+                eprintln!("{model:?} woman={woman} build={build} moving={moving} tick={tick} crossings={} examples={:?}", hits.len(), &hits[..hits.len().min(5)]);
+                if !hits.is_empty() {
+                    failures.push(format!("{model:?} woman={woman} build={build} moving={moving} tick={tick}: {} crossings at {:?}", hits.len(), hits[0]));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

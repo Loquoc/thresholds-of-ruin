@@ -736,3 +736,42 @@ fn hobgoblin_eye_aperture_reads_as_a_squint_in_both_body_cuts() {
         }
     }
 }
+
+#[test]
+fn fitted_lower_lid_settles_into_the_cheek_toward_its_outer_edge() {
+    for kind in [
+        CreatureModel::Medusa,
+        CreatureModel::Orc,
+        CreatureModel::Human,
+        CreatureModel::Hobgoblin,
+        CreatureModel::Vampire,
+        CreatureModel::DarkElf,
+    ] {
+        for build in 0..3 {
+            let (look, eyes, head) = fixture(kind, build, false, true);
+            let form = face_shape(&look, true).form;
+            let lower = painted(
+                &eyes,
+                super::face::EyeOpening::for_look(&look).lid_pigment(look.skin, false),
+            );
+            for side in [-1.0, 1.0] {
+                let at = Vec3::new(side * 0.038, 0.16, 0.088);
+                let size = 0.0158;
+                let eye = super::face::EyeSurface::fitted(&form, at, size, side, &look);
+                let inner = eye.opening(at.x).0;
+                let outer = at.y - size * 0.9;
+                let xy = Vec2::new(at.x, inner * 0.25 + outer * 0.75);
+                let cheek = front(&head, xy).expect("under-eye cheek surface");
+                let lid = front(&lower, xy).expect("lower lid covers its cheek bridge");
+                let clearance = lid - cheek;
+                eprintln!(
+                    "{kind:?} build={build} side={side}: outer lower lid clearance={clearance:.6}"
+                );
+                assert!(
+                    (-0.00025..=0.003).contains(&clearance),
+                    "{kind:?} build={build} side={side}: lower lid stands apart from cheek by {clearance:.6}"
+                );
+            }
+        }
+    }
+}

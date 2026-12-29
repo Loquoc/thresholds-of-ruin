@@ -28,6 +28,7 @@ pub(super) mod transition;
 // Posing.
 
 mod dungeon_motion;
+mod fall_contact;
 mod pendant;
 mod salamander;
 fn fwd(a: f32) -> Quat {
@@ -90,6 +91,9 @@ struct Pose {
     /// Fraction of each hand already occupied by a resting gesture this frame.
     /// Action and contact solves are independent of this idle-only budget.
     idle_hand_claim: [f32; 2],
+    /// An active lower-body solve owns the posed legs even without travel.
+    /// Fitted clothing must follow those already-interpolated landmarks.
+    posed_leg_support: bool,
 }
 
 impl Pose {
@@ -98,7 +102,25 @@ impl Pose {
             rot: [Quat::IDENTITY; JOINTS],
             off: [Vec3::ZERO; JOINTS],
             idle_hand_claim: [0.; 2],
+            posed_leg_support: false,
         }
+    }
+    /// A gesture may move the legs without going through a locomotion or
+    /// action solve. Keep its already-eased contact for fitted clothing, but
+    /// leave an upper-body-only gesture on the ordinary idle/travel blend.
+    fn with_gesture_leg_support(&mut self, rig: &Rig, apply: impl FnOnce(&mut Self)) {
+        if self.posed_leg_support || rig.plan != Plan::Biped || rig.hip_garments.is_empty() {
+            apply(self);
+            return;
+        }
+        let legs = |p: &Self| {
+            BIPED_LEGS.map(|(leg, shin, foot)| {
+                [leg, shin, foot].map(|j| (p.rot[j as usize], p.off[j as usize]))
+            })
+        };
+        let before = legs(self);
+        apply(self);
+        self.posed_leg_support = legs(self) != before;
     }
     fn claim_idle_hand(&mut self, side: GripSide, weight: f32) {
         let claim = &mut self.idle_hand_claim[side.index()];
@@ -1030,18 +1052,35 @@ fn present_pose(
         // Ease out with the last supported step, including when an action
         // interrupts it. An action cue alone must not snap the skirt shut.
         let cloth_travel = ease((anim.speed - 0.006) * 10.0).max(ease(anim.contacts.blend));
+        // Active supported actions, reactions and gestures already ease the leg pose.
+        // Do not fade that contact a second time with locomotion speed.
+        let cloth_motion = if pose.posed_leg_support {
+            1.0
+        } else {
+            cloth_travel
+        };
         let pressure = rig
             .hip_garments
             .iter()
             .filter_map(skirt_motion::Panel::leg_relief)
-            .map(|profile| profile.pose_weight(cloth_travel))
+            .map(|profile| profile.pose_weight(cloth_motion))
             .fold(0.0_f32, f32::max);
-        let knee_contact = rig
+        let shin_contact = rig
             .hip_garments
             .iter()
-            .filter_map(skirt_motion::Panel::leg_relief)
-            .any(skirt_motion::LegRelief::has_knee_contact);
-        let relief = (anim.dead.is_none() && (pressure > 0.0 || knee_contact)).then(|| {
+            .any(skirt_motion::Panel::has_shin_contact);
+        let shin_frames = || {
+            [0, 1].map(|i| {
+                let (_, shin, _) = BIPED_LEGS[i];
+                (legs[i]
+                    * Affine3A::from_rotation_translation(
+                        pose.rot[shin as usize],
+                        rig.rest[shin as usize] + pose.off[shin as usize],
+                    ))
+                .inverse()
+            })
+        };
+        let relief = (anim.dead.is_none() && (pressure > 0.0 || shin_contact)).then(|| {
             let leg_points = |i: usize| {
                 let (_, shin, foot) = BIPED_LEGS[i];
                 let sk = rig.rest[shin as usize];
@@ -1060,27 +1099,22 @@ fn present_pose(
                 ankle_y: knee_y + rig.rest[J::FootL as usize].y,
                 knee: [left.0, right.0].map(|d| d * pressure),
                 ankle: [left.1, right.1].map(|d| d * pressure),
-                hip_to_shin: knee_contact.then(|| {
-                    [0, 1].map(|i| {
-                        let (_, shin, _) = BIPED_LEGS[i];
-                        (legs[i]
-                            * Affine3A::from_rotation_translation(
-                                pose.rot[shin as usize],
-                                rig.rest[shin as usize] + pose.off[shin as usize],
-                            ))
-                        .inverse()
-                    })
+                shin: shin_contact.then(|| super::skirt_motion::ShinPose {
+                    frames: shin_frames(),
+                    strength: 1.0,
                 }),
             }
         });
         let relief = if anim.dead.is_some() {
-            rig.hip_garments
-                .iter()
-                .find_map(skirt_motion::Panel::last_relief)
-                .and_then(|last| last.settling(dt))
+            rig.hip_relief.and_then(|last| {
+                last.settling(dt, (shin_contact && last.shin.is_some()).then(shin_frames))
+            })
         } else {
             relief
         };
+        // Decay logical relief even when a distant fit reuses the last
+        // uploaded mesh. The publication cache is not an animation clock.
+        rig.hip_relief = relief;
         let fit = super::skirt_motion::place(
             &mut rig.hip_garments,
             roots,
@@ -1419,7 +1453,7 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
         }
     }
     if let Some((progress, weight)) = dance {
-        macarena::perform(&mut p, rig, progress, weight);
+        p.with_gesture_leg_support(rig, |p| macarena::perform(p, rig, progress, weight));
     }
     if rig.shield.is_some() {
         // Carry the weight on a bent elbow. Counter the arm's rotation at
@@ -1467,6 +1501,7 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
         }
     }
     dungeon_motion::dungeon_motion(&mut p, rig, a);
+    fall_contact::fit_heads(&mut p, rig, a.death_fall());
     pendant::fit(&mut p, rig);
     p
 }
@@ -2484,6 +2519,7 @@ fn uses_walk_support(rig: &Rig, a: &Anim) -> bool {
 
 fn grounded_jump(p: &mut Pose, rig: &Rig, t: f32, base_y: f32) {
     let weight = envelope(t, 0.0, ACTION_SUPPORT_IN, ACTION_SUPPORT_OUT, 1.0);
+    p.posed_leg_support |= weight > 0.0;
     // The body drops into the crouch, springs and flies; the feet stay
     // planted until takeoff and tuck beneath it in the air.
     let (gather, rise, tuck) = jump_profile(t);
@@ -2531,6 +2567,9 @@ fn grounded_action(p: &mut Pose, rig: &Rig, a: &Anim, m: Move, t: f32) {
         // solving her already planted ankles into a new knee bend.
         return;
     }
+    // This path solves the grounded action's leg contacts. Cues that
+    // preserve the standing or fading-walk pose return above instead.
+    p.posed_leg_support |= weight > 0.0 || (m == Move::Strike && a.strike_entry.is_some());
     let walking = biped_walk_contacts(rig, a);
     if matches!(m, Move::Step | Move::Mend) {
         let (mut planned, foot_angle) = if m == Move::Mend {
@@ -4686,6 +4725,7 @@ fn place_segments(
                     transform.scale = Vec3::splat(size * alive);
                 }
             }
+            fall_contact::fit_floater_core(rig, joints, d);
         }
         _ => {}
     }
@@ -6488,6 +6528,55 @@ mod support_tests {
     }
 
     #[test]
+    fn gesture_leg_support_tracks_ownership_not_antic_presence() {
+        let wraith = Look::with_choice(
+            CreatureModel::Wraith,
+            42,
+            Some(Variant {
+                woman: true,
+                ..default()
+            }),
+        );
+        let (_, shroud, _, _) = spawn_one(&wraith);
+        let (_, dancer, _, _) = spawn_one(
+            &Look::with_choice(
+                CreatureModel::Human,
+                42,
+                Some(Variant {
+                    woman: true,
+                    ..default()
+                }),
+            )
+            .dressed(Wardrobe::SylvanDuelist),
+        );
+        for rig in [&shroud, &dancer] {
+            assert!(!rig.hip_garments.is_empty());
+        }
+        assert!(macarena::eligible(&dancer, &Anim::new(42, Vec3::ZERO)));
+        let sample = |rig: &Rig, gag, fun, time| {
+            let mut a = Anim::new(42, Vec3::ZERO);
+            a.antic = gag;
+            a.time = time;
+            a.rest = 1.0;
+            pose(rig, &mut a, fun, 0.0, false, false)
+        };
+        assert!(sample(&shroud, Some(0), 1., 4.5).posed_leg_support);
+        assert!(!sample(&shroud, Some(1), 1., 4.5).posed_leg_support);
+        assert!(!sample(&shroud, Some(0), 1., 8.5).posed_leg_support);
+        assert!(!sample(&shroud, None, 0., 4.5).posed_leg_support);
+        assert!(sample(&dancer, Some(2), 1., 4.5).posed_leg_support);
+        assert!(sample(&dancer, Some(macarena::ID), 1., 4.5).posed_leg_support);
+
+        let mut p = Pose::new();
+        p.posed_leg_support = true;
+        p.with_gesture_leg_support(&shroud, |p| p.r(J::ArmL, fwd(0.2)));
+        assert!(
+            p.posed_leg_support,
+            "a gesture cannot erase another contact solve"
+        );
+    }
+
+    #[test]
     fn flirt_preserves_occupied_grips_and_other_gesture_beats() {
         let base = Look::with_choice(
             CreatureModel::Human,
@@ -7098,7 +7187,10 @@ mod support_tests {
                 a.held_props[GripSide::Left.index()] = left_busy;
                 let mut p = Pose::new();
                 // A composed resting hand on the hip, not a neutral rig.
-                p.r(J::ArmL, Quat::from_rotation_z(0.59) * fwd(-0.13) * Quat::from_rotation_y(-1.19));
+                p.r(
+                    J::ArmL,
+                    Quat::from_rotation_z(0.59) * fwd(-0.13) * Quat::from_rotation_y(-1.19),
+                );
                 p.r(J::ForeL, fwd(1.35));
                 p.r(J::HandL, Quat::from_rotation_z(0.55));
                 p.r(J::ArmR, fwd(0.7));
@@ -7111,7 +7203,8 @@ mod support_tests {
                 if left_busy {
                     assert_eq!(p.rot, resting, "occupied palm leaves the pose unchanged");
                 }
-                let wrist = rig.rest[arm] + p.off[arm]
+                let wrist = rig.rest[arm]
+                    + p.off[arm]
                     + p.rot[arm] * (rig.rest[fore] + p.rot[fore] * rig.rest[hand]);
                 let orientation = p.rot[arm] * p.rot[fore] * p.rot[hand];
                 (wrist, orientation)

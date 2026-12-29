@@ -758,10 +758,11 @@ pub(super) fn death(p: &mut Pose, rig: &Rig, d: f32, side: f32) {
             } else {
                 (J::WingL, J::WingR)
             };
-            // Both wings yield into the fall, with the lower wing already
-            // lying across the ground when the body bears its own weight.
+            // Both wings yield into the fall. The lower wing spreads flat;
+            // the higher shoulder lets its wing sag beyond horizontal so
+            // the tip rests near the floor rather than remaining aloft.
             p.r(lower, roll(-side * 1.54 * d));
-            p.r(upper, roll(-side * 1.03 * d));
+            p.r(upper, roll(-side * 1.65 * d));
             p.r(J::Neck, bow(0.6 * d) * turn(side * 0.5 * d));
             p.r(J::Head, bow(0.3 * d));
             for leg in [J::LegL, J::LegR] {

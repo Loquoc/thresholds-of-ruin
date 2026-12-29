@@ -105,15 +105,17 @@ pub(super) fn apply(
         }
         frame
     };
-    if frame.gag == 2
-        && rig.plan == Plan::Biped
-        && rig.humanoid.is_some_and(|body| body.bust.is_some())
-        && rig.style != Style::Zombie
-    {
-        flirt(p, rig, a, &frame);
-    } else if !rogue::antics(p, rig, &mut frame) {
-        antics(p, rig, &mut frame);
-    }
+    p.with_gesture_leg_support(rig, |p| {
+        if frame.gag == 2
+            && rig.plan == Plan::Biped
+            && rig.humanoid.is_some_and(|body| body.bust.is_some())
+            && rig.style != Style::Zombie
+        {
+            flirt(p, rig, a, &frame);
+        } else if !rogue::antics(p, rig, &mut frame) {
+            antics(p, rig, &mut frame);
+        }
+    });
     a.trick = Some(frame);
     None
 }

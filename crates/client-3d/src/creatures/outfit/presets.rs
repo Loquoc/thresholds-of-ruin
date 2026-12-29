@@ -4,6 +4,7 @@ use super::*;
 pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
     let fem = l.v.woman;
     let plain_boots = Boots {
+        material: BootMaterial::Soft,
         color: Pigment::Fixed(LEATHER * 0.75),
         tall: false,
         heel: false,
@@ -48,6 +49,7 @@ pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
                 }),
                 legs: Legs::Trousers(Vec3::new(0.3, 0.2, 0.12)),
                 feet: Feet::Boots(Boots {
+                    material: BootMaterial::Soft,
                     color: Pigment::Fixed(LEATHER * 1.05),
                     tall: true,
                     heel: false,
@@ -103,7 +105,7 @@ pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
                 baldric: None,
                 arms: Arms::Sleeves(tunic),
                 cuffs: None,
-                hands: Pigment::Skin(1.0),
+                hands: Handwear::Bare(1.0),
                 legs: Legs::Trousers(Vec3::new(0.3, 0.24, 0.17)),
                 feet: Feet::Boots(plain_boots),
                 outer: None,
@@ -111,7 +113,7 @@ pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
                     color: tunic * 0.98,
                     length: if fem { 0.24 } else { 0.22 },
                     split: if fem { 0.055 } else { 0.0 },
-                    swing_ease: 0.046,
+                    swing_ease: skirt_motion::FrontEase::Upper(0.046),
                     trim: None,
                     cutaway: false,
                     ..Skirt::PLAIN
@@ -150,10 +152,11 @@ pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
                     buckle: true,
                 }),
                 arms: Arms::Sleeves(tunic),
-                cuffs: Some(LEATHER),
-                hands: Pigment::Fixed(LEATHER),
+                cuffs: Some(CuffWear::Soft(LEATHER)),
+                hands: Handwear::Soft(LEATHER),
                 legs: Legs::Trousers(Vec3::new(0.22, 0.2, 0.15)),
                 feet: Feet::Boots(Boots {
+                    material: BootMaterial::Soft,
                     color: Pigment::Fixed(LEATHER * 0.7),
                     tall: true,
                     heel: fem,
@@ -232,10 +235,11 @@ pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
                 buckle: true,
             }),
             arms: Arms::Plate,
-            cuffs: Some(STEEL * 0.85),
-            hands: Pigment::Fixed(STEEL),
+            cuffs: Some(CuffWear::Metal(STEEL * 0.85)),
+            hands: Handwear::Plate(STEEL),
             legs: Legs::Plate,
             feet: Feet::Boots(Boots {
+                material: BootMaterial::Plate,
                 color: Pigment::Fixed(STEEL),
                 tall: false,
                 heel: false,
@@ -246,6 +250,7 @@ pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
             skirt: Some(Skirt {
                 color: CREAM * 0.86,
                 length: 0.26,
+                swing_ease: Skirt::ARMORED_SWING_EASE,
                 split: 0.0,
                 trim: None,
                 cutaway: false,
@@ -280,10 +285,11 @@ pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
                 trimmings: Trimmings::NONE,
                 baldric: None,
                 arms: Arms::Sleeves(gown),
-                cuffs: Some(l.trim),
-                hands: Pigment::Skin(1.0),
+                cuffs: Some(CuffWear::Soft(l.trim)),
+                hands: Handwear::Bare(1.0),
                 legs: Legs::Fitted(Pigment::Fixed(DARK * 2.0)),
                 feet: Feet::Boots(Boots {
+                    material: BootMaterial::Soft,
                     color: Pigment::Fixed(DARK * 1.6),
                     tall: false,
                     heel: fem,
@@ -340,7 +346,7 @@ pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
                 baldric: None,
                 arms: Arms::Bare,
                 cuffs: None,
-                hands: Pigment::Skin(1.0),
+                hands: Handwear::Bare(1.0),
                 legs: Legs::Bare(Pigment::Skin(1.0)),
                 feet: Feet::Bare(Pigment::Skin(1.0)),
                 outer: None,
@@ -377,7 +383,7 @@ pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
                 baldric: None,
                 arms: Arms::Bare,
                 cuffs: None,
-                hands: Pigment::Skin(1.0),
+                hands: Handwear::Bare(1.0),
                 legs: Legs::Bare(Pigment::Skin(1.0)),
                 feet: Feet::Bare(Pigment::Skin(1.0)),
                 outer: None,
@@ -429,10 +435,11 @@ pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
                 trimmings: Trimmings::NONE,
                 baldric: None,
                 arms: Arms::Sleeves(chemise),
-                cuffs: Some(chemise * 0.85),
-                hands: Pigment::Skin(1.0),
+                cuffs: Some(CuffWear::Soft(chemise * 0.85)),
+                hands: Handwear::Bare(1.0),
                 legs: Legs::Fitted(Pigment::Fixed(DARK * 2.2)),
                 feet: Feet::Boots(Boots {
+                    material: BootMaterial::Soft,
                     color: Pigment::Fixed(LEATHER * 0.7),
                     tall: false,
                     heel: fem,
@@ -523,6 +530,7 @@ pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
                     ..Skirt::PLAIN
                 }),
                 feet: Feet::Boots(Boots {
+                    material: BootMaterial::Soft,
                     color: Pigment::Fixed(black * 1.4),
                     tall: true,
                     heel: fem,
@@ -761,7 +769,7 @@ pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
                     sheer: true,
                     flare: None,
                 }),
-                cuffs: Some(GILT),
+                cuffs: Some(CuffWear::Soft(GILT)),
                 trimmings: Trimmings {
                     neck: Some(Neck::Jewel {
                         band: silk * 0.8,
@@ -910,6 +918,7 @@ pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
                     ..Skirt::PLAIN
                 }),
                 feet: Feet::Boots(Boots {
+                    material: BootMaterial::Soft,
                     color: Pigment::Fixed(velvet * 1.4),
                     tall: true,
                     heel: fem,
@@ -941,7 +950,7 @@ pub(super) fn compose(w: Wardrobe, l: &Look) -> Outfit {
                     reverse: false,
                     buckle: true,
                 }),
-                cuffs: Some(LEATHER * 0.6),
+                cuffs: Some(CuffWear::Soft(LEATHER * 0.6)),
                 skirt: Some(Skirt {
                     color: teal,
                     length: 0.8,

@@ -468,6 +468,251 @@ pub(super) fn emit_belt_static(
     }
 }
 
+/// The stitched root of a hanging panel, sampled once along the fitted
+/// waist. Pattern features between columns interpolate the same root.
+fn belt_panel_roots(
+    body: HumanoidBody,
+    waist_support: &crate::sdf::Sculpt,
+    side: f32,
+    half_angle: f32,
+) -> [Vec3; 25] {
+    std::array::from_fn(|i| {
+        let u = i as f32 / 12. - 1.;
+        let angle = if side > 0. {
+            u * half_angle
+        } else {
+            PI - u * half_angle
+        };
+        waist_parts::point(body, waist_support, BELT_BOTTOM_Y + 0.003, angle, 0.007)
+    })
+}
+
+fn interpolate_panel_root(roots: &[Vec3; 25], u: f32) -> Vec3 {
+    let column = (u.clamp(-1., 1.) + 1.) * 12.;
+    let i = (column.floor() as usize).min(23);
+    roots[i].lerp(roots[i + 1], column - i as f32)
+}
+
+/// Two folded, tapered hides stitched to the actual belt rather than a
+/// nominal pelvis radius. Preserve the irregular hem and narrow silhouette.
+pub(super) fn hide_tails(
+    p: &mut Parts,
+    body: HumanoidBody,
+    waist_support: &crate::sdf::Sculpt,
+    cloth: Vec3,
+    sides: outfit::BeltPanelSides,
+) {
+    for (side, retained) in [(-1., sides.rear()), (1., sides.front())] {
+        if !retained {
+            continue;
+        }
+        let roots = belt_panel_roots(body, waist_support, side, 0.62);
+        let sample = |i: usize, j: usize| {
+            let u = i as f32 / 12. - 1.;
+            let t = j as f32 / 6.;
+            let fold = (u * 12.).cos();
+            let root = roots[i];
+            Vec3::new(
+                root.x * (1. - 0.32 * t),
+                root.y - t * (0.361 - 0.082 * u.abs() + 0.023 * fold),
+                root.z + side * (0.082 * (t * 2.).sin() + 0.01 * fold * t),
+            )
+        };
+        for i in 0..24 {
+            for j in 0..6 {
+                p.matte.quad_out(
+                    [
+                        sample(i, j),
+                        sample(i + 1, j),
+                        sample(i + 1, j + 1),
+                        sample(i, j + 1),
+                    ],
+                    Vec3::ZERO,
+                    cloth * (0.93 + 0.09 * (i as f32).cos()),
+                );
+            }
+        }
+    }
+}
+
+/// The miner insignia is drawn over the same folded surface as its apron.
+/// Root fit and badge placement therefore cannot drift apart.
+pub(super) fn pick_apron(
+    p: &mut Parts,
+    body: HumanoidBody,
+    waist_support: &crate::sdf::Sculpt,
+    hide: Vec3,
+    ink: Vec3,
+) {
+    let roots = belt_panel_roots(body, waist_support, 1., 0.9);
+    let at = |u: f32, t: f32| {
+        let cut = (0.337 - 0.08 * u.abs() - 0.033 * (u * 9.).sin().abs())
+            * if body.woman { 0.94 } else { 1. };
+        let root = interpolate_panel_root(&roots, u);
+        Vec3::new(
+            root.x * (1. - 0.66 * t * t),
+            root.y - cut * t,
+            root.z + 0.103 * (t * 1.96).sin() + 0.009 * (u * 7.).cos() * t,
+        )
+    };
+    for i in 0..24 {
+        let u = i as f32 / 12. - 1.;
+        let v = u + 1. / 12.;
+        for j in 0..10 {
+            let t = j as f32 * 0.1;
+            let q = [at(u, t), at(v, t), at(v, t + 0.1), at(u, t + 0.1)];
+            p.matte
+                .quad_out(q, Vec3::ZERO, hide * (0.91 + 0.073 * (u * 7.).cos()));
+            p.matte.quad_out(q, Vec3::Z, hide * 0.62);
+        }
+    }
+    // Trace handles and beaks on the same parameterized surface.
+    for s in [-1., 1.] {
+        let line = |u, t| at(u, t) + Vec3::Z * 0.009;
+        for i in 0..9 {
+            let handle = |n: f32| line(s * (0.48 - 0.102 * n), 0.245 + 0.035 * n);
+            let blade = |n: f32| line(s * (0.23 + 0.048 * n), 0.147 + 0.018 * n + 0.0012 * n * n);
+            let n = i as f32;
+            p.matte
+                .prism(handle(n), handle(n + 1.), 0.007, 0.007, 5, ink, 0.);
+            p.matte
+                .prism(blade(n), blade(n + 1.), 0.009, 0.009, 5, ink, 0.);
+        }
+    }
+}
+
+/// The strap loop lies on the composed torso and closes around its flank.
+pub(super) fn sack_strap(
+    body: HumanoidBody,
+    support: &crate::sdf::Sculpt,
+    side: f32,
+) -> Option<FittedShoulderLoop> {
+    let core = super::super::anatomy::TorsoCoreProfile::biped(body);
+    let shoulder = core.shoulder_seat(side);
+    let width = 0.018 * body.build;
+    let path = [
+        (Vec2::new(side * core.waist.1.x * 0.78, 0.155), width),
+        (Vec2::new(side * core.chest.upper.1.x * 0.77, 0.33), width),
+        (Vec2::new(shoulder.x * 0.70, shoulder.y - 0.01), width),
+    ];
+    FittedShoulderLoop::fit(support, &path, 0.014, side)
+}
+
+/// A sampled support surface for a rigid back-mounted volume. The inner
+/// face follows the wearer, while its rear remains a rounded authored shell.
+struct BackMountedVolume {
+    center: Vec2,
+    radii: Vec2,
+    depth: f32,
+    back: [[f32; 9]; 9],
+}
+
+impl BackMountedVolume {
+    fn fit(support: &crate::sdf::Sculpt, center: Vec2, radii: Vec2, depth: f32) -> Self {
+        let back = std::array::from_fn(|row| {
+            let y = center.y + (row as f32 / 4. - 1.) * radii.y;
+            // At the neck or hem a bag can overhang the torso. Keep the last
+            // real supported height along the actual back instead of inventing
+            // a ray hit or assigning a species-specific neckline limit.
+            let y = if torso_surface_hit(support, center.x, y, false).is_some() {
+                y
+            } else {
+                let (mut inside, mut outside) = (center.y, y);
+                for _ in 0..10 {
+                    let mid = (inside + outside) * 0.5;
+                    if torso_surface_hit(support, center.x, mid, false).is_some() {
+                        inside = mid;
+                    } else {
+                        outside = mid;
+                    }
+                }
+                inside
+            };
+            let middle = torso_surface(support, center.x, y, false).z;
+            std::array::from_fn(|column| {
+                let x = center.x + (column as f32 / 4. - 1.) * radii.x;
+                torso_surface(support, x, y, false)
+                    .z
+                    .min(middle + depth * 0.25)
+            })
+        });
+        Self {
+            center,
+            radii,
+            depth,
+            back,
+        }
+    }
+
+    fn point(&self, at: Vec2, unit_depth: f32) -> Vec3 {
+        let uv =
+            ((at - self.center) / self.radii + Vec2::ONE).clamp(Vec2::ZERO, Vec2::splat(2.)) * 4.;
+        let ix = (uv.x.floor() as usize).min(7);
+        let iy = (uv.y.floor() as usize).min(7);
+        let x = uv.x - ix as f32;
+        let y = uv.y - iy as f32;
+        let [a, b] =
+            [iy, iy + 1].map(|row| self.back[row][ix] * (1. - x) + self.back[row][ix + 1] * x);
+        let z = a * (1. - y) + b * y;
+        // Compress only the broad inner shell by the thickness of its back
+        // pad; the visible side and outer shell retain depth and curvature.
+        let relief = unit_depth * if unit_depth > 0. { 0.009 } else { self.depth };
+        at.extend(z + relief)
+    }
+}
+
+/// A portable sack mounted to the actual retained back rather than a
+/// creature-specific transform. All sewn details follow its fitted volume.
+pub(super) fn back_accessory(
+    p: &mut Parts,
+    body: HumanoidBody,
+    support: &crate::sdf::Sculpt,
+    accessory: outfit::BackAccessory,
+) {
+    let outfit::BackAccessory::MinerSack {
+        leather,
+        stitch,
+        metal,
+    } = accessory;
+    let center = Vec2::new(0., 0.255);
+    let radii = Vec2::new(body.shoulder(1.).x * 0.76, 0.270);
+    let fitted = BackMountedVolume::fit(support, center, radii, 0.175 * body.build);
+    p.matte.blob_shaped(
+        center.extend(0.),
+        radii.extend(1.),
+        7,
+        0.,
+        |at| fitted.point(at.truncate(), at.z),
+        &|_, _| leather,
+    );
+    // The stitched seam follows the exact same folded outer surface.
+    for i in 0..11 {
+        let a = (i as f32 - 5.) * 0.171;
+        let at = center + Vec2::Y * radii.y * a.sin();
+        let seam = fitted.point(at, -a.cos()) - Vec3::Z * 0.002;
+        let half = Vec3::X * radii.x * 0.074;
+        p.matte
+            .prism(seam - half, seam + half, 0.005, 0.005, 5, stitch, 0.);
+    }
+    // The cinch sits on the gathered upper leather rather than floating.
+    let collar = fitted.point(center + Vec2::Y * radii.y * 0.82, -0.42);
+    let neck = radii.x * 0.40;
+    p.matte.blob(
+        collar,
+        Vec3::new(neck, radii.y * 0.16, neck),
+        3,
+        0.,
+        leather * 1.12,
+    );
+    p.metal
+        .torus(collar, Vec3::Y, neck * 0.94, 0.010, 15, 5, metal);
+    for side in [-1., 1.] {
+        if let Some(loop_) = sack_strap(body, support, side) {
+            loop_.emit(&mut p.matte, leather * 0.62);
+        }
+    }
+}
+
 pub(super) fn spawn(
     kit: &mut Kit,
     details: GarmentDetails,
@@ -637,7 +882,8 @@ pub(super) fn spawn(
                     Drape::Skirt(length),
                     "tatters",
                     Vec3::ONE,
-                    skirt_motion::PanelFit::relief(skirt_motion::LegRelief::SHROUD, false),
+                    skirt_motion::PanelFit::relief(skirt_motion::LegRelief::SHROUD, false)
+                        .with_shin_mesh_contact(true),
                     build,
                 );
                 kit.rig.skirt_layers.push(tatters);
@@ -650,6 +896,26 @@ pub(super) fn spawn(
                     build,
                 );
             }
+        }
+        Some(HipDecoration::HideTails { cloth, sides }) => {
+            kit.drape_scaled(
+                hips,
+                Transform::IDENTITY,
+                Drape::Skirt(0.36),
+                "hide-tails",
+                storybook_part(kit.rig.plan, J::Hips),
+                |p| hide_tails(p, body, waist_support, cloth, sides),
+            );
+        }
+        Some(HipDecoration::PickApron { hide, ink }) => {
+            kit.drape_scaled(
+                hips,
+                Transform::IDENTITY,
+                Drape::Skirt(0.335),
+                "pick-apron",
+                storybook_part(kit.rig.plan, J::Hips),
+                |p| pick_apron(p, body, waist_support, hide, ink),
+            );
         }
         Some(HipDecoration::TunicTatters { .. } | HipDecoration::BucklePouch { .. }) | None => {}
     }

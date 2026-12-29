@@ -5,6 +5,12 @@ use bevy::prelude::Vec3 as V;
 
 mod wear;
 
+const CHEST_MOUNT: V = V::new(0., 0.058, 0.032);
+const TAIL_MOUNT: V = V::new(0., 0., -0.178);
+const TAIL_FRONT: f32 = 0.074;
+const TAIL_ROOT_RADII: (f32, f32) = (0.167, 0.183);
+const TAIL_RIDGE: f32 = 0.035;
+
 // Seat each overlapping shield in the finished skin of this joint. Sampling
 // only this surface keeps the ridge independent of armor and adjacent bones.
 fn ridge(p: &mut Parts, l: &Look, start: V, end: V, count: u32, outward: V, size: f32) {
@@ -243,7 +249,7 @@ pub(super) fn build(kit: &mut Kit, lift: Entity, f: &Figure) {
             V::NEG_Y,
         );
     });
-    let chest = kit.joint(J::Torso, hips, V::new(0., 0.058, 0.032), "barrel", |p| {
+    let chest = kit.joint(J::Torso, hips, CHEST_MOUNT, "barrel", |p| {
         if wear::coat(p, f, mass) {
             return;
         }
@@ -303,25 +309,25 @@ pub(super) fn build(kit: &mut Kit, lift: Entity, f: &Figure) {
         skull(p, l)
     });
     kit.joint(J::Jaw, head, JAW_HINGE, "lower jaw", |p| jaw(p, l));
-    let tail = kit.joint(J::Tail, hips, -V::Z * 0.178, "tail base", |p| {
+    let tail = kit.joint(J::Tail, hips, TAIL_MOUNT, "tail base", |p| {
         hide(
             p,
             l,
             [
-                V::Z * 0.074,
+                V::Z * TAIL_FRONT,
                 V::Z * -0.128,
                 V::new(0., -0.022, -0.363),
                 V::new(0., -0.028, -0.704),
             ],
             [
-                (0.167, 0.183),
+                TAIL_ROOT_RADII,
                 (0.144, 0.151),
                 (0.118, 0.111),
                 (0.074, 0.077),
             ],
             V::NEG_Y,
         );
-        ridge(p, l, -V::Z * 0.085, -V::Z * 0.609, 9, V::Y, 0.035);
+        ridge(p, l, -V::Z * 0.085, -V::Z * 0.609, 9, V::Y, TAIL_RIDGE);
     });
     kit.joint(
         J::TailTip,

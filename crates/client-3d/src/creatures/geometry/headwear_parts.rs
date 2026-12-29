@@ -330,13 +330,21 @@ impl BrowAttachmentProfile {
         )
     }
 
-    fn point(self, support: &Builder, angle: f32) -> Vec3 {
+    fn fitted_point(self, support: &Builder, angle: f32) -> Option<Vec3> {
         let out = Vec3::new(angle.sin(), 0.0, angle.cos());
         let origin = self.center - Vec3::Y * (self.front_drop * angle.cos());
         support
             .outer_surface(origin, out)
-            .unwrap_or(origin + out * self.fallback_radius)
-            + out * self.clearance
+            .map(|hit| hit + out * self.clearance)
+    }
+
+    fn point(self, support: &Builder, angle: f32) -> Vec3 {
+        self.fitted_point(support, angle).unwrap_or_else(|| {
+            let out = Vec3::new(angle.sin(), 0.0, angle.cos());
+            self.center - Vec3::Y * (self.front_drop * angle.cos())
+                + out * self.fallback_radius
+                + out * self.clearance
+        })
     }
 }
 
@@ -364,6 +372,48 @@ pub(super) fn leaf_crown(p: &mut Parts, color: Vec3) {
         let shade = 0.85 + 0.3 * rand(97, k as u32);
         ornament_parts::leaf(&mut p.matte, root, dir, 0.06, 0.022, color * shade);
     }
+}
+
+/// A light flower clip grows from the actual radial surface at the temple.
+/// The leaf fan opens away from the hair instead of cutting across it.
+pub(super) fn flower_sprig(p: &mut Parts, leaf: Vec3, trim: Vec3) {
+    use foliage_parts::{blade, blossom_on_plane};
+    let profile = BrowAttachmentProfile {
+        center: Vec3::new(0.0, 0.244, -0.012),
+        front_drop: 0.0,
+        clearance: 0.003,
+        ..BrowAttachmentProfile::default()
+    };
+    let support = profile.support(p, 0.0);
+    let angle = 0.94_f32;
+    let Some(root) = profile.fitted_point(&support, angle) else {
+        return; // No actual surface to pin the sprig to.
+    };
+    let outward = Vec3::new(angle.sin(), 0.0, angle.cos());
+    let tangent = Vec3::Y.cross(outward);
+    // The plate is pinned into hair (or against the scalp when bare).
+    p.gold.blob(root, Vec3::splat(0.009), 4, 0., trim);
+    for i in 0..5 {
+        let a = -0.38 + i as f32 * 0.46;
+        let dir = tangent * a.cos() + Vec3::Y * a.sin();
+        let cross = Vec3::Y * a.cos() - tangent * a.sin();
+        blade(
+            p,
+            root,
+            dir * (0.092 + 0.032 * a.sin()) + outward * 0.044,
+            cross,
+            0.026,
+            leaf,
+            trim,
+        );
+    }
+    // Turn the bloom slightly forward for a clear silhouette from the front
+    // as well as the side; its central stem is part of the same clip.
+    let normal = (outward + Vec3::Z * 0.45).normalize();
+    let across = Vec3::Y.cross(normal);
+    let center = root + outward * 0.027;
+    p.gold.prism(root, center, 0.005, 0.004, 5, trim, 0.0);
+    blossom_on_plane(p, center, 0.049, trim, across, normal);
 }
 
 fn brow_path(p: &Parts) -> Vec<Vec3> {

@@ -43,6 +43,7 @@ pub(super) enum Slot {
     Regalia,
     Cuffs,
     ShoulderFringe,
+    ShoulderSleeve,
     ShoulderDisc,
     ShoulderPeaks,
     Armlets,
@@ -55,6 +56,10 @@ pub(super) enum Slot {
     Garter,
     HipDetail,
     ForearmCloth,
+    RearBelt,
+    FrontBeltPanel,
+    RearBeltPanel,
+    BackAccessory,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -157,6 +162,7 @@ impl GearPiece {
                     Sleeves,
                     ArmPlate,
                     ShoulderArmor,
+                    ShoulderSleeve,
                     ArmholeTrim,
                     TorsoTrim,
                     Cuffs,
@@ -168,7 +174,14 @@ impl GearPiece {
                 let mut result = Claims::new(
                     &[TorsoPlate],
                     &[TorsoPlate, ArmPlate, ShoulderArmor, ThighPlate, KneePlate],
-                    &[TorsoTrim, Regalia],
+                    &[
+                        TorsoTrim,
+                        Regalia,
+                        RearBelt,
+                        FrontBeltPanel,
+                        RearBeltPanel,
+                        ShoulderSleeve,
+                    ],
                 );
                 if body.tassets().is_some() {
                     result.occupied.add(WaistPanels);
@@ -178,7 +191,7 @@ impl GearPiece {
                     result.merge(Claims::new(
                         &[ArmPlate, ThighPlate, KneePlate],
                         &[Cuffs],
-                        &[ForearmCloth],
+                        &[ForearmCloth, CalfBindings],
                     ));
                 } else if body.bracer().is_some() {
                     result.merge(Claims::new(&[Cuffs], &[Cuffs], &[]));
@@ -206,15 +219,26 @@ impl GearPiece {
                 result
             }
             Self::Hands(_) => Claims::new(&[Hands], &[Hands], &[]),
-            Self::Feet(_) => Claims::new(&[Feet], &[Feet], &[BootTrim]),
-            Self::Back(item) => match item {
-                BackItem::TravelCloak => Claims::new(&[Cape], &[Cape], &[]),
-                BackItem::Appearance(kind) => match kind.recipe().cut {
-                    OuterwearCut::Drape(_) => Claims::new(&[Cape], &[Cape], &[]),
-                    OuterwearCut::Robe => Claims::new(&[Robe], &[Cape, Robe], &[]),
-                    OuterwearCut::Apron { .. } => Claims::new(&[Apron], &[Cape], &[]),
-                    OuterwearCut::Wraps { .. } => Claims::new(&[Wrap], &[Cape], &[]),
-                },
+            Self::Feet(_) => Claims::new(&[Feet], &[Feet], &[BootTrim, CalfBindings]),
+            Self::Back(item) => {
+                let mut claims = match item {
+                    BackItem::TravelCloak => Claims::new(&[Cape], &[Cape], &[]),
+                    BackItem::Appearance(kind) => match kind.recipe().cut {
+                        OuterwearCut::Drape(_) => Claims::new(&[Cape], &[Cape], &[]),
+                        OuterwearCut::Robe => Claims::new(&[Robe], &[Cape, Robe], &[]),
+                        OuterwearCut::Apron { .. } => {
+                            Claims::new(&[Apron], &[Cape], &[FrontBeltPanel])
+                        }
+                        OuterwearCut::Wraps { .. } => Claims::new(&[Wrap], &[Cape], &[]),
+                    },
+                };
+                // Keep rigid rear-belt containers clear of equipped back layers.
+                claims.covers.add(RearBelt);
+                claims.covers.add(BackAccessory);
+                if matches!(item, BackItem::Appearance(kind) if kind.has_sleeves()) {
+                    claims.covers.add(ShoulderSleeve);
+                }
+                claims
             },
         }
     }
@@ -293,14 +317,41 @@ impl HoodMount {
 
 /// The leaf skirt decoration forms its own overlapping outer panels, not a
 /// belt accessory. Other hip details use their own fitted drape or mount.
-fn hip_detail_slot(detail: HipDecoration) -> Slot {
+fn hip_detail_slots(detail: HipDecoration) -> Slots {
+    use Slot::*;
     match detail {
-        HipDecoration::Leaves { .. } => Slot::WaistPanels,
+        HipDecoration::Leaves { .. } => Slots::of(&[WaistPanels]),
+        HipDecoration::HideTails { sides, .. } => {
+            let mut slots = Slots::default();
+            if sides.front() {
+                slots.add(FrontBeltPanel);
+            }
+            if sides.rear() {
+                slots.add(RearBeltPanel);
+            }
+            slots
+        }
+        HipDecoration::PickApron { .. } => Slots::of(&[FrontBeltPanel]),
         HipDecoration::TunicTatters { .. }
         | HipDecoration::Loincloth { .. }
         | HipDecoration::RaggedApron { .. }
         | HipDecoration::BucklePouch { .. }
-        | HipDecoration::TornHem { .. } => Slot::HipDetail,
+        | HipDecoration::TornHem { .. } => Slots::of(&[HipDetail]),
+    }
+}
+
+/// Retain only uncovered surfaces of a paired decoration. A single-panel
+/// decoration is removed rather than protruding through an equipped apron.
+fn retained_hip_detail(detail: HipDecoration, removed: Slots) -> Option<HipDecoration> {
+    match detail {
+        HipDecoration::HideTails { cloth, sides } => sides
+            .retaining(
+                !removed.has(Slot::FrontBeltPanel),
+                !removed.has(Slot::RearBeltPanel),
+            )
+            .map(|sides| HipDecoration::HideTails { cloth, sides }),
+        _ if hip_detail_slots(detail).common(removed) != Slots::default() => None,
+        _ => Some(detail),
     }
 }
 
@@ -345,7 +396,7 @@ fn inventory(o: &Outfit) -> Slots {
         (FaceJewelry, o.trimmings.face_jewelry.is_some()),
         (HornAdornment, o.trimmings.horn_adornment.is_some()),
         (Necklace, o.trimmings.neck.is_some()),
-        (Hands, matches!(o.hands, Pigment::Fixed(_))),
+        (Hands, !matches!(o.hands, Handwear::Bare(_))),
         (Feet, !matches!(o.feet, super::Feet::Bare(_))),
         (BootTrim, o.trimmings.boot_tops.is_some()),
         (CalfBindings, o.trimmings.calf_bindings.is_some()),
@@ -358,6 +409,7 @@ fn inventory(o: &Outfit) -> Slots {
         ),
         (ShoulderFringe, o.trimmings.shoulders.is_some()),
         (ShoulderDisc, o.details.shoulder_discs.is_some()),
+        (ShoulderSleeve, o.details.shoulder_sleeve.is_some()),
         (ShoulderPeaks, o.trimmings.peaks.is_some()),
         (Armlets, o.trimmings.armlets.is_some()),
         (Bracelets, o.trimmings.bracelets.is_some()),
@@ -366,6 +418,8 @@ fn inventory(o: &Outfit) -> Slots {
         (Belt, o.belt),
         (Baldric, o.baldric.is_some()),
         (Pouch, o.pouch.is_some()),
+        (RearBelt, o.details.rear_belt.is_some()),
+        (BackAccessory, o.details.back_accessory.is_some()),
         (Garter, o.trimmings.garter.is_some()),
         (ForearmCloth, o.details.sleeve_tatters.is_some()),
     ] {
@@ -374,7 +428,7 @@ fn inventory(o: &Outfit) -> Slots {
         }
     }
     if let Some(detail) = o.details.hip {
-        present.add(hip_detail_slot(detail));
+        present = present.join(hip_detail_slots(detail));
     }
     present
 }
@@ -408,6 +462,9 @@ fn conflicts(o: &Outfit, claims: Claims) -> Conflicts {
             o.neck_drape.and_then(|d| d.hood_mount).map(HoodMount::slot),
         ),
         (Peplum, Some(OuterTop)),
+        (RearBelt, Some(Belt)),
+        (FrontBeltPanel, Some(Belt)),
+        (RearBeltPanel, Some(Belt)),
         (ShoulderFringe, shoulder_mount),
         (ShoulderPeaks, shoulder_mount),
         (Cuffs, present.has(ArmPlate).then_some(ArmPlate)),
@@ -440,6 +497,9 @@ pub(super) fn apply_preset_conflicts(o: &mut Outfit, claims: Claims) {
     if removed.has(ShoulderDisc) {
         o.details.shoulder_discs = None;
     }
+    if removed.has(ShoulderSleeve) {
+        o.details.shoulder_sleeve = None;
+    }
     if removed.has(ShoulderFringe) {
         o.trimmings.shoulders = None;
     }
@@ -460,11 +520,15 @@ pub(super) fn apply_preset_conflicts(o: &mut Outfit, claims: Claims) {
     if removed.has(ArmholeTrim) {
         o.armhole_edge = None;
     }
-    if o.details
+    o.details.hip = o
+        .details
         .hip
-        .is_some_and(|detail| removed.has(hip_detail_slot(detail)))
-    {
-        o.details.hip = None;
+        .and_then(|detail| retained_hip_detail(detail, removed));
+    if removed.has(RearBelt) {
+        o.details.rear_belt = None;
+    }
+    if removed.has(BackAccessory) {
+        o.details.back_accessory = None;
     }
     if removed.has(ForearmCloth) {
         o.details.sleeve_tatters = None;
@@ -496,6 +560,9 @@ pub(super) fn apply_preset_conflicts(o: &mut Outfit, claims: Claims) {
     }
     if removed.has(BootTrim) {
         o.trimmings.boot_tops = None;
+    }
+    if removed.has(CalfBindings) {
+        o.trimmings.calf_bindings = None;
     }
     if removed.has(Cape) {
         o.cloak = None;
@@ -542,6 +609,52 @@ mod tests {
             gear.select(item).unwrap();
         }
         gear
+    }
+
+    #[test]
+    fn detached_shoulder_sleeves_follow_shared_equipment_claims() {
+        for woman in [false, true] {
+            let native = study(CreatureModel::Fairy, Wardrobe::Native, woman);
+            let preset = Outfit::worn(&native);
+            let sleeve = preset.details.shoulder_sleeve.expect("native sleeve");
+            assert!(inventory(&preset).has(Slot::ShoulderSleeve));
+            assert_eq!(preset.trimmings.armlets.is_some(), !woman);
+            let mut recipient = study(CreatureModel::Human, Wardrobe::Commoner, woman);
+            let mut transferred = Outfit::worn(&recipient);
+            transferred.details.shoulder_sleeve = Some(sleeve);
+            transferred.trimmings.armlets = Some(Vec3::ONE);
+            recipient.outfit = Some(transferred);
+            for base in [native, recipient] {
+                for (name, retained) in [
+                    ("t-shirt", false),
+                    ("breastplate", false),
+                    ("plate-mail", false),
+                    ("robe", false),
+                    ("mummy-wrapping", false),
+                    ("cloak", true),
+                    ("riding-gloves", true),
+                    ("helm", true),
+                ] {
+                    let equipped = base.clone().equipped(gear(&[name]));
+                    assert_eq!(
+                        Outfit::worn(&equipped).details.shoulder_sleeve,
+                        retained.then_some(sleeve),
+                        "{name}"
+                    );
+                    if woman {
+                        assert_eq!(
+                            Outfit::worn(&equipped).trimmings.armlets.is_some(),
+                            !retained,
+                            "the fitted drape owns its band only while worn: {name}"
+                        );
+                    }
+                    let restored = equipped.equipped(Equipment::default());
+                    let resolved = Outfit::worn(&restored);
+                    assert_eq!(resolved.details.shoulder_sleeve, Some(sleeve));
+                    assert_eq!(resolved.trimmings.armlets.is_some(), !woman);
+                }
+            }
+        }
     }
 
     #[test]
