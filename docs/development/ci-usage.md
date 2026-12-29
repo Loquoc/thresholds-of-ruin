@@ -674,3 +674,26 @@ The workflow hash update covers only these two limits and their explanation.
 All test deadlines, other job budgets, triggers, runners, permissions, network
 destinations, caches, artifacts and retention stay the same. Both platform
 checks still require complete evidence for the new PR head.
+
+## December 28 Python dependency refresh
+
+Dependabot PR #257 updates the pinned arena-test environment from PyYAML 6.0.4
+and tqdm 4.70.1 to 6.0.5 and 4.70.2, respectively, and the tooling linter from
+Ruff 0.17.7 to 0.17.8. PyYAML's patch corrects merge-key regressions and limits
+base-60 integer parsing; tqdm's patch addresses environment overrides and
+logging. Ruff updates the existing lint implementation. Published PyPI metadata
+confirms the replacement hashes for all non-yanked wheels; source-distribution
+hashes are excluded, retaining the existing wheel-only, hash-verified policy.
+The published licenses remain MIT for PyYAML and Ruff, and MPL-2.0/MIT for tqdm.
+The sampler's strict version allowlist matches the manifest; tests reject
+retained sampling histories and environments with either superseded version.
+
+The review considered the current Actions terms and acceptable use policies
+linked above, the existing pip installations, `ruff check scripts`, and bounded
+arena-test contracts. The update adds no workload, changes no workflow command,
+trigger, runner, network destination, permission, timeout, cache, or artifact
+retention, and does not introduce hosted arena searches. The initial CI run
+stopped at the manifest review check; the tooling lint passed. The maintainer
+approved this scoped dependency and CI review on December 28. Only the two
+requirements hashes are refreshed; the final PR head must still pass its
+automatic CI qualification.
