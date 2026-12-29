@@ -4334,6 +4334,20 @@ This corrects a mistake and is not a proven gain. Of 480 games, the 82 that reac
 Contacts fell from 81 to 8. The mean floor over all 480 changed by +0.04 ± 0.05: 13 games went deeper, 14 less
 deep and 55 ended on the same floor. Ten games instead of six took the Amulet, and four instead of five won.
 
+### Waiting for a monster that has just appeared
+
+A monster first seen two squares away usually closes in and strikes a bot that goes on exploring. A trial had the
+bot wait one turn instead. Over seeds 108001 to 108120 and 109001 to 109120 the mean floor fell by 0.65 ± 0.22, so
+the rule was dropped and the other two sets were not played. In the 158 games that changed, waiting cost no more
+Health in the next 1,500 ticks. It led to more fights: 131 of the games had one soon after, against 104.
+
+### Changing weapons between blows
+
+A weapon change takes 100 ticks and the footwork planner treats it like a 72-tick blow. A third of the changes made
+just after stepping clear were still hit. Planning them at their true length would rarely help. After a step clear
+the next blow lands about 72 ticks later, so a full change almost never fits. The planner agreed at nearly every
+timing tried, and no change was made.
+
 ### Paired games that were not paired
 
 A trial compared the policy before and after the pace and follower fixes above, on seeds 102001 to 102120.
