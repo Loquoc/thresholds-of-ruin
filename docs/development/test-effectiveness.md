@@ -4161,3 +4161,25 @@ now also measures the native Human and Vampire in both sexes through
 rest, walk and strike, checking the outer panel against retained
 cloth rather than only the leg anatomy. The same upper-leg sample
 counts and poses are preserved with and without the apron.
+
+## Conservative projected cloth-contact indexing
+
+The same projected contact calculation serves dynamic aprons and
+fitted garment ribbons. Real apron requests collected from four
+native Human and Vampire wearers at four motion ticks contained
+1,710–1,810 cloth faces and 36,080–44,380 support faces per request.
+The [candidate-selection oracle](../../crates/client-3d/src/creatures/projected_contact.rs)
+compares the indexed result with exhaustive narrow-phase evaluation:
+80 deterministic cases mix positive and empty contacts, negative
+coordinates, shared output nodes, duplicate cell membership, both
+windings, degenerate faces and supports crossing the projection
+boundary.
+
+Whole-garment rejection uses the existing conservative face bound;
+cell ranges intersect before indexing, and a per-face visit stamp
+prevents processing a support twice. Neither change modifies exact
+triangle clipping, depth interpolation or the outward-only maximum.
+All sixteen recorded workload results matched the old indexed
+algorithm bit for bit. This is a contact-kernel correctness comparison,
+not a requirement for camera-dependent pixel equality or a frame-rate
+benchmark.
