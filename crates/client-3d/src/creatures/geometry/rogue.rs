@@ -285,6 +285,7 @@ fn pointed_ear(p: &mut Parts, look: &Look, side: f32, tip: Vec3, width: f32) {
             half_width: width,
             depth: width * 0.42,
             thickness: 0.010,
+            back_fullness: 0.0,
         }
         .emit_compact(&mut p.matte, color, color * Vec3::new(0.91, 0.67, 0.61));
         return;
@@ -1413,6 +1414,7 @@ fn bat_head(p: &mut Parts, l: &Look) {
             half_width: 0.068,
             depth: 0.024,
             thickness: 0.008,
+            back_fullness: 0.0,
         }
         .emit(&mut p.matte, fur, Vec3::new(0.86, 0.5, 0.46));
         // A small fang.

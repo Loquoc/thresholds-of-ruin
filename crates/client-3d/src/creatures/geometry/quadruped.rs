@@ -941,6 +941,7 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                     half_width: 0.036,
                     depth: 0.012,
                     thickness: 0.010,
+                    back_fullness: 0.0,
                 }
                 .emit(&mut p.matte, l.skin, l.skin * 0.55);
             }

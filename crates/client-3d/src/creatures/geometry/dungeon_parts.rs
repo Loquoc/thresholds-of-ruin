@@ -1156,14 +1156,54 @@ fn dungeon_face_anatomy(p: &mut Parts, l: &Look, side: f32, wear: Headwear) {
     }
 }
 
-/// Lower lobe coordinates for authored pointed pinnae. Their actual depth
-/// is measured from the emitted skin so build and mesh variations are fitted.
-pub(super) fn ear_lobe_site(l: &Look) -> Option<Vec2> {
-    match l.model {
-        Goblin | Drider | DarkElf | Fairy => Some(Vec2::new(0.155, 0.134)),
-        Imp => Some(Vec2::new(0.153, 0.116)),
-        _ => None,
+/// The pointed dungeon ears share the cupped skin and lower rim used by
+/// other pinnae. Preserve each species' authored sweep and tip, independent
+/// of the outfit, rather than adding a second cone for the darker interior.
+fn pointed_pinna(model: CreatureModel, side: f32) -> Option<super::ear_parts::Pinna> {
+    let tip_x = match model {
+        Goblin => 0.33,
+        DarkElf | Fairy | Drider => 0.237,
+        _ => return None,
+    };
+    let mirror = |v: V| v * V::new(side, 1., 1.);
+    let root = EarAnatomy::default().pointed_root(1.0);
+    let tip = V::new(tip_x, 0.224, -0.053);
+    let midpoint = V::new(0.164, 0.154, -0.014);
+    Some(super::ear_parts::Pinna {
+        root: mirror(root),
+        tip: mirror(tip),
+        bend: mirror(midpoint - root.lerp(tip, 0.5)),
+        outward: V::Z,
+        half_width: if model == Goblin { 0.044 } else { 0.038 },
+        depth: 0.023,
+        thickness: 0.024,
+        back_fullness: 0.041,
+    })
+}
+
+/// Resolve every dungeon ear's jewelry mount from its owning anatomy.
+/// The Imp still has a short sculpted ear; its mount is sampled on the
+/// emitted skin. Covered ears own neither a visible mount nor a fallback.
+pub(super) fn ear_mounts(
+    p: &Parts,
+    l: &Look,
+    wear: Headwear,
+) -> Option<[Option<EarAttachment>; 2]> {
+    let pinnae = [-1., 1.].map(|side| pointed_pinna(l.model, side));
+    if pinnae[0].is_some() {
+        return Some(if wear.covers_ears() {
+            [None; 2]
+        } else {
+            pinnae.map(|pinna| pinna.map(|ear| ear.lower_lobe()))
+        });
     }
+    (l.model == Imp).then(|| {
+        if wear.covers_ears() {
+            [None; 2]
+        } else {
+            [-1., 1.].map(|side| EarAttachment::front_lobe(&p.skin, Vec2::new(0.153, 0.116), side))
+        }
+    })
 }
 
 pub(super) fn head(p: &mut Parts, l: &Look, wear: Headwear) -> bool {
@@ -1273,27 +1313,10 @@ pub(super) fn head(p: &mut Parts, l: &Look, wear: Headwear) -> bool {
     for s in [-1.0_f32, 1.] {
         dungeon_face_anatomy(p, l, s, wear);
         let v = |x, y, z| V::new(x * s, y, z);
+        if let Some(pinna) = pointed_pinna(l.model, s).filter(|_| !wear.covers_ears()) {
+            pinna.emit(&mut p.skin, l.skin, l.skin * V::new(0.82, 0.73, 0.71));
+        }
         match l.model {
-            DarkElf | Goblin | Fairy | Drider if !wear.covers_ears() => {
-                let x = if l.model == Goblin { 0.33 } else { 0.237 };
-                let tip = v(x, 0.224, -0.053);
-                claw(
-                    &mut p.skin,
-                    v(0.088, 0.13, 0.0),
-                    v(0.164, 0.154, -0.014),
-                    tip,
-                    0.047,
-                    l.skin,
-                );
-                claw(
-                    &mut p.matte,
-                    v(0.124, 0.139, 0.031),
-                    v(0.161, 0.16, 0.025),
-                    tip,
-                    0.02,
-                    l.skin * 0.69,
-                );
-            }
             HornedReaper if uncovered => reaper_crown(p, l, s),
             BileDemon if uncovered => {
                 sweep(
@@ -1443,40 +1466,89 @@ fn dungeon_face_geometry_survives_open_headwear_and_yields_to_face_coverage() {
 }
 
 #[test]
-fn dungeon_ear_mounts_use_the_visible_emitted_pinnae() {
-    for species in [Goblin, Drider, Imp] {
-        let look = Look::preview_adjusted(species, 31, |_| {});
-        let site = ear_lobe_site(&look).unwrap();
-        let recipe = Outfit::native(&look).trimmings.earrings.unwrap();
-        for wear in [
-            Headwear::Bare,
-            Headwear::Equipment(equipment_headwear::HeadwearKind::Fedora),
-        ] {
-            let mut parts = Parts::default();
-            head(&mut parts, &look, wear);
-            let mounts = [-1.0, 1.0].map(|side| {
-                EarAttachment::front_lobe(&parts.skin, site, side)
-                    .expect("visible native ear mount")
-            });
-            assert_eq!(parts.gold.surface_triangles().count(), 0);
-            accessory_parts::mesh_earrings(&mut parts, recipe, site);
-            for mount in mounts {
-                let ray_origin = mount.surface - V::Z * 0.02;
-                let back = parts
-                    .gold
-                    .inner_surface(ray_origin, V::Z)
-                    .expect("ring attaches to the retained ear");
-                let front = parts.gold.outer_surface(ray_origin, V::Z).unwrap();
-                assert!(
-                    back.z < mount.surface.z && front.z > mount.surface.z,
-                    "{species:?} {wear:?} {mount:?}: {back:?} {front:?}"
-                );
+fn dungeon_pointed_pinnae_keep_their_silhouette_without_a_separate_insert() {
+    for model in [DarkElf, Goblin, Fairy, Drider] {
+        for woman in [false, true] {
+            let look = Look::preview_adjusted(model, 42, |v| v.woman = woman);
+            for wear in [
+                Headwear::Bare,
+                Headwear::Equipment(equipment_headwear::HeadwearKind::Fedora),
+            ] {
+                let mut p = Parts::default();
+                head(&mut p, &look, wear);
+                let tip = if model == Goblin { 0.33 } else { 0.237 };
+                for side in [-1., 1.] {
+                    let extent = p
+                        .skin
+                        .surface_triangles()
+                        .flatten()
+                        .map(|v| side * v.x)
+                        .fold(0.0, f32::max);
+                    assert!((extent - tip).abs() < 0.01, "{model:?}/{woman}/{wear:?}");
+                    // Beyond the cheek, the darker interior must share the
+                    // ear skin's surface, not occupy an independent cone.
+                    let insert = p
+                        .matte
+                        .surface_triangles()
+                        .flatten()
+                        .filter(|v| side * v.x > 0.14 && v.y > 0.12 && v.z < 0.08)
+                        .count();
+                    assert_eq!(insert, 0, "{model:?}/{woman}/{wear:?}: separate inset");
+                }
             }
         }
-        let mut covered = Parts::default();
-        head(&mut covered, &look, Headwear::Helm);
-        assert!(EarAttachment::front_lobe(&covered.skin, site, 1.0).is_none());
-        assert_eq!(covered.gold.surface_triangles().count(), 0);
+    }
+}
+
+#[test]
+fn dungeon_ear_mounts_use_the_visible_emitted_pinnae() {
+    let donor = Look::preview_adjusted(Drider, 31, |_| {});
+    let hoop = Outfit::native(&donor).trimmings.earrings.unwrap();
+    for species in [Goblin, DarkElf, Fairy, Drider, Imp] {
+        for woman in [false, true] {
+            let look = Look::preview_adjusted(species, 31, |v| v.woman = woman);
+            let recipe = Outfit::native(&look).trimmings.earrings.unwrap_or(hoop);
+            for wear in [
+                Headwear::Bare,
+                Headwear::Equipment(equipment_headwear::HeadwearKind::Fedora),
+            ] {
+                let mut parts = Parts::default();
+                head(&mut parts, &look, wear);
+                let mounts = ear_mounts(&parts, &look, wear).unwrap();
+                let triangles: Vec<_> = parts.skin.surface_triangles().collect();
+                for mount in mounts.into_iter().flatten() {
+                    let distance = triangles
+                        .iter()
+                        .map(|&triangle| super::test_support::triangle_distance(mount.surface, triangle))
+                        .fold(f32::INFINITY, f32::min);
+                    assert!(distance < 0.00001, "{species:?}/{woman}/{wear:?}: {distance}");
+                }
+                assert!(mounts.iter().all(Option::is_some));
+                assert_eq!(parts.gold.surface_triangles().count(), 0);
+                accessory_parts::earrings_on_mounts(&mut parts, recipe, mounts);
+                for mount in mounts.into_iter().flatten() {
+                    let ray_origin = mount.surface - V::Z * 0.02;
+                    let back = parts
+                        .gold
+                        .inner_surface(ray_origin, V::Z)
+                        .expect("ring attaches to the retained ear");
+                    let front = parts.gold.outer_surface(ray_origin, V::Z).unwrap();
+                    assert!(
+                        back.z < mount.surface.z && front.z > mount.surface.z,
+                        "{species:?}/{woman}/{wear:?} {mount:?}: {back:?} {front:?}"
+                    );
+                }
+            }
+            let mut covered = Parts::default();
+            head(&mut covered, &look, Headwear::Helm);
+            assert!(
+                ear_mounts(&covered, &look, Headwear::Helm)
+                    .unwrap()
+                    .iter()
+                    .all(Option::is_none)
+            );
+            assert_eq!(covered.gold.surface_triangles().count(), 0);
+        }
     }
 }
 

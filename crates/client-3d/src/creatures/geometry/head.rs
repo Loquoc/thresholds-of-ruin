@@ -520,10 +520,10 @@ impl Recipe {
                 let pinna_mounts =
                     (style == Style::Hobgoblin).then(|| hobgoblin_ears(p, l, headwear));
                 if let Some(recipe) = earrings {
-                    if let Some(mounts) = pinna_mounts {
+                    if let Some(mounts) =
+                        pinna_mounts.or_else(|| dungeon_parts::ear_mounts(p, l, headwear))
+                    {
                         accessory_parts::earrings_on_mounts(p, recipe, mounts);
-                    } else if let Some(site) = dungeon_parts::ear_lobe_site(l) {
-                        accessory_parts::mesh_earrings(p, recipe, site);
                     } else {
                         accessory_parts::earrings(
                             p,
@@ -656,6 +656,7 @@ fn hobgoblin_ears(p: &mut Parts, look: &Look, headwear: Headwear) -> [Option<Ear
             half_width: 0.032,
             depth: 0.013,
             thickness: 0.014,
+            back_fullness: 0.0,
         };
         pinna.emit(&mut p.matte, skin, skin * Vec3::new(0.91, 0.67, 0.61));
         Some(pinna.lower_lobe())

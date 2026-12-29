@@ -589,11 +589,6 @@ pub(super) fn earrings(
     earrings_on_mounts(p, recipe, mounts);
 }
 
-pub(super) fn mesh_earrings(p: &mut Parts, recipe: Earrings, site: Vec2) {
-    let mounts = [-1.0, 1.0].map(|side| EarAttachment::front_lobe(&p.skin, site, side));
-    earrings_on_mounts(p, recipe, mounts);
-}
-
 /// The resolved outfit supplies jewelry; the resolved anatomy supplies
 /// mount and orientation. All designs use the same attachment frame.
 pub(super) fn earrings_on_mounts(
