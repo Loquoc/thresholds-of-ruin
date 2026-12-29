@@ -3436,7 +3436,8 @@ fn replacement_tunics_do_not_inherit_native_torso_ornaments() {
     );
 }
 
-const TORSO_COSTUME_MODELS: [CreatureModel; 7] = [
+const TORSO_COSTUME_MODELS: [CreatureModel; 8] = [
+    CreatureModel::Fairy,
     CreatureModel::Orc,
     CreatureModel::Troll,
     CreatureModel::Leprechaun,
@@ -3549,6 +3550,7 @@ fn torso_costume_witness(model: CreatureModel, woman: bool) -> (Look, Vec3, f32,
         }
         CreatureModel::Leprechaun => (GILT, 0.1, 0.34), // Waistcoat buttons.
         CreatureModel::Nymph => (look.trim, 0.07, 0.13), // Leaf-bodice pin.
+        CreatureModel::Fairy => (look.trim, 0.10, 0.275), // Sewn vine scrolls.
         CreatureModel::Medusa => (look.trim, 0.035, 0.11), // Gilt waist disc.
         CreatureModel::Phantom => (LEATHER * 0.7, 0.025, 0.065), // Knotted sash.
         CreatureModel::Wraith => (look.trim, 0.025, 0.065), // Knotted sash.

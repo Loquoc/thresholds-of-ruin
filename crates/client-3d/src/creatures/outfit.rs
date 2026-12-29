@@ -1062,6 +1062,11 @@ pub(crate) enum TorsoOrnament {
         leaves: Vec3,
         pin: Vec3,
     },
+    /// Sewn front scrolls and an optional separately layered court collar.
+    VineScrolls {
+        thread: Vec3,
+        court_collar: Option<Vec3>,
+    },
     NeckBandAndDisc {
         metal: Vec3,
     },

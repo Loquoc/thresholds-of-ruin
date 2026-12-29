@@ -1,6 +1,6 @@
 //! Fitted pieces which are not shoulder capes: strips, apron and closures.
 use super::*;
-use crate::creatures::outfit::outerwear::{OuterwearAppearance, OuterwearCut, OuterwearNeck};
+use crate::creatures::outfit::outerwear::{OuterwearAppearance, OuterwearCut};
 
 /// Shared torso-local winding recipe. Attachment consumers select a winding,
 /// never reconstruct its slope, station or support clearance independently.
@@ -290,7 +290,7 @@ pub(super) fn emit_torso_fitted_dyed(
     }
     // The open wrap has its own bound lapels. Crossing the opening
     // with the gathered front would cover both the V and its facing.
-    if r.neck == OuterwearNeck::Cowl && !body.woman {
+    if r.front_cowl(body.woman) {
         for layer in 0..3 {
             let path: Vec<_> = (0..17)
                 .map(|i| {

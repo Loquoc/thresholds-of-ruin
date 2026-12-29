@@ -347,6 +347,10 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             }
             o.armhole_edge = Some(l.trim);
             o.bodice.edge = l.trim;
+            o.torso_ornament = Some(TorsoOrnament::VineScrolls {
+                thread: l.trim,
+                court_collar: (!l.v.woman).then_some(l.cloth),
+            });
             o.trimmings.armlets = Some(l.trim);
             o.trimmings.bracelets = Some(l.trim);
             o.details.forearm_bindings = Some(ForearmBindings::LeafFan {

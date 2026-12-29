@@ -4107,3 +4107,30 @@ and the single resolved forearm emitter's layer-order checks. The paired
 local robe, glove, cloak, plate and sword-grip views independently check
 that apparel replacement does not erase a native cuff when it should
 remain visible or let hidden leaves protrude.
+
+## Sewn Fairy torso details retain their garment's layer
+
+Local 3D inspection showed native gold vine scrolls drawn over an equipped
+robe and apron, and the native court collar protruding through the robe's
+cowl. Both are layer-ownership defects, not failures of the ribbon fitter.
+The [emitted-mesh regressions](../../crates/client-3d/src/creatures/geometry/biped/fairy.rs)
+first failed on the unchanged renderer: all mid-torso scroll vertices
+(766–776 per wearer) moved when either the robe or apron was equipped,
+across six body variants. The first male robe fixture retained all
+266 sampled upper collar-rim vertices when none should remain. The open
+cloak did not move the embroidery.
+
+The transferred torso-ornament recipe now emits the scrolls against the
+inner garment before unrelated outer pieces, and resolves the separate
+collar against the neck layer. The same cowl predicate determines robe
+emission and collar coverage when a hat displaces the hood. The original
+native attachment check now reads the actual retained gold mesh instead
+of reconstructing ornament positions from the completed matte surface,
+which would repeat the original wrong-layer fit. Both Fairy and Human
+recipients retain the collar under an open cloak or apron and yield it
+to the robe; the shared Vampire collar tests include the hat combination.
+The costume-transfer, slot replacement and independent dye checks
+cover the recipe rather than the wearer's species.
+The actual collar-root witness also checks all three builds on both
+species against the recipient's retained torso support, independent of
+the upper-rim ownership check.

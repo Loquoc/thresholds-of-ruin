@@ -1599,6 +1599,9 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
             }
         }
     }
+    if let Some(ornament) = outfit.torso_ornament {
+        ornament_parts::emit_inner(p, ornament, body, &body_shape);
+    }
     // This is the same resolved surface used by the lower seam.
     let shell = shell_shape.as_ref();
     emit_torso_shell(p, figure);
@@ -1956,13 +1959,6 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
         }
     }
     reaper::gorget(p, figure);
-    if l.model == CreatureModel::Fairy
-        && l.wardrobe == Wardrobe::Native
-        && l.equipment.body.is_none()
-        && l.equipment.shirt.is_none()
-    {
-        fairy::torso_trim(p, figure);
-    }
     if l.model == CreatureModel::Giant
         && l.wardrobe == Wardrobe::Native
         && l.equipment.body.is_none()

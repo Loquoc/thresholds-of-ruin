@@ -360,6 +360,13 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
             *leaves = field.unwrap_or(*leaves);
             *pin = trim.unwrap_or(*pin);
         }
+        Some(TorsoOrnament::VineScrolls {
+            thread,
+            court_collar,
+        }) => {
+            *thread = trim.unwrap_or(*thread);
+            tint(court_collar, field);
+        }
         Some(TorsoOrnament::NeckBandAndDisc { metal }) => *metal = trim.unwrap_or(*metal),
         None => {}
     }
