@@ -4371,6 +4371,12 @@ Only those 20 games could change, and they were replayed. They fired 67 rays aga
 hit on the player. Together they went 4 floors deeper, with one more victory. That is far too few games to call a
 gain. The rule stays because it uses something the bot was carrying to its grave.
 
+Trying an unidentified wand in the same costly fights, above 25 Health, did not help. Over 480 pairs on the same seeds
+the mean depth changed by -0.04 ± 0.08, with six victories either way, so that rule was not added.
+
+Of the wands dead players still carried, magic missile was the most common, in 37 games. The bot is right to leave it
+alone in a fight. Its bolt does only 1d4+1 damage, and foes resisted 62 of the 106 fired.
+
 ### Waiting for a monster that has just appeared
 
 A monster first seen two squares away usually closes in and strikes a bot that goes on exploring. A trial had the
