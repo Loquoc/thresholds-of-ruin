@@ -182,9 +182,45 @@ impl Game {
     }
 
     fn ward_denies_entry(&self, at: tor_world::Location, actor: ActorId) -> bool {
+        self.ward_denies(at, actor, false)
+    }
+
+    /// Whether a ward protects `target` from `actor`'s melee attacks: the target
+    /// stands in a square that such a ward keeps the actor out of.
+    pub(crate) fn ward_bars_melee(&self, actor: ActorId, target: ActorId) -> bool {
+        self.actors.get(&target).is_some_and(|target| {
+            self.body_cells(target.location, target.orientation, &target.body)
+                .is_some_and(|cells| {
+                    self.ward_bars_melee_at(actor, cells.iter().map(|(cell, _)| *cell))
+                })
+        })
+    }
+
+    /// [`Self::ward_bars_melee`] for a target whose body is already resolved.
+    /// Reads only those squares: asking whether any ward exists would make every
+    /// melee check depend on the whole item table.
+    pub(crate) fn ward_bars_melee_at(
+        &self,
+        actor: ActorId,
+        target: impl IntoIterator<Item = tor_world::Location>,
+    ) -> bool {
+        target
+            .into_iter()
+            .filter(|cell| self.ward_denies(*cell, actor, true))
+            .any(|cell| {
+                // A ward keeps nobody out of a square they already fill.
+                let own = &self.actors[&actor];
+                self.body_cells(own.location, own.orientation, &own.body)
+                    .is_none_or(|own| !own.iter().any(|(at, _)| *at == cell))
+            })
+    }
+
+    fn ward_denies(&self, at: tor_world::Location, actor: ActorId, melee: bool) -> bool {
         self.items.at(ItemLocation::Ground(at)).any(|id| {
-            self.items[&id].ward.as_ref().is_some_and(|ward| {
-                self.tick < ward.expires_at
+            let item = &self.items[&id];
+            item.ward.as_ref().is_some_and(|ward| {
+                (!melee || item.spec.drop_ward_bars_melee)
+                    && self.tick < ward.expires_at
                     && actor != ward.dropper
                     && !ward.faction.as_ref().is_some_and(|faction| {
                         self.actors[&actor]
@@ -259,6 +295,10 @@ pub struct ItemSpec {
     pub ground_scare: Option<crate::control_scrolls::ScareSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drop_ward_ticks: Option<std::num::NonZeroU32>,
+    /// The drop ward also stops melee attacks by anyone it keeps out against
+    /// whoever stands in it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub drop_ward_bars_melee: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub suspends_baseline_hunger: bool,
     #[serde(deserialize_with = "crate::bounded::required_option")]
@@ -301,6 +341,8 @@ impl<'de> serde::Deserialize<'de> for ItemSpec {
             #[serde(default, skip_serializing_if = "Option::is_none")]
             drop_ward_ticks: Option<std::num::NonZeroU32>,
             #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+            drop_ward_bars_melee: bool,
+            #[serde(default, skip_serializing_if = "std::ops::Not::not")]
             suspends_baseline_hunger: bool,
             #[serde(deserialize_with = "crate::bounded::required_option")]
             device: Option<crate::DeviceSpec>,
@@ -329,6 +371,7 @@ impl<'de> serde::Deserialize<'de> for ItemSpec {
             readable: fields.readable,
             ground_scare: fields.ground_scare,
             drop_ward_ticks: fields.drop_ward_ticks,
+            drop_ward_bars_melee: fields.drop_ward_bars_melee,
             suspends_baseline_hunger: fields.suspends_baseline_hunger,
             device: fields.device,
             edible: fields.edible,
@@ -364,6 +407,7 @@ impl Clone for ItemSpec {
             readable: self.readable.clone(),
             ground_scare: self.ground_scare.clone(),
             drop_ward_ticks: self.drop_ward_ticks,
+            drop_ward_bars_melee: self.drop_ward_bars_melee,
             suspends_baseline_hunger: self.suspends_baseline_hunger,
             device: self.device.clone(),
             edible: self.edible.clone(),
@@ -418,6 +462,7 @@ impl ItemSpec {
             readable: None,
             ground_scare: None,
             drop_ward_ticks: None,
+            drop_ward_bars_melee: false,
             suspends_baseline_hunger: false,
             device: None,
             edible: None,

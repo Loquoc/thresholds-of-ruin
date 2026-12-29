@@ -3960,3 +3960,8 @@ No test covered a disguised item. The first regression passed while the fix did 
 the disguise a known identity that the server never sends. A paired trial exposed that, and also that the bot
 then walked into the maces while exploring. The regressions now use the item as the server shows it, and cover
 both collecting and exploring.
+
+While fixing the scare-monster ward, two existing simulation tests caught faults in the first drafts before any
+game was played. `a_pass_without_a_settled_record_reads_the_owner_index_and_every_owner` failed because the new
+check read the whole item table, and `warm_contact_endpoints_reuse_source_geometry_but_resolve_live_target`
+failed because it worked out the target's body twice. Both drafts gave the right gameplay answer.

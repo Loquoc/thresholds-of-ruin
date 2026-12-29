@@ -3837,6 +3837,12 @@ curses it and a cursed copy ends fear. The guide to [Rogue
 mechanics](../play/rogue-mechanics.md#monster-control-scrolls) described the old rule
 and has been corrected.
 
+The missing protection was then [fixed on the server](server-bugs.md#a-dropped-scare-monster-scroll-does-not-stop-melee-attacks).
+In new games a melee attack no longer reaches a player on the scroll, so the bot stands on it again. In a dangerous fight it
+drops the scroll underfoot, strikes whatever comes into reach and rests while anything waits nearby. It does not
+rely on the scroll against a dragon, after 10,000 ticks, or once the scroll is gone. The chance is rare: of 480
+recorded games, 9 held an identified scare-monster scroll and 4 dropped one.
+
 **Reading teleportation too late.** A known scroll was read only when a single exchange
 of blows could kill, but reading takes about as long as one exchange. Of 23 readings
 begun below 10 Health, 12 ended in death; of 15 begun at 20 or more, 1 did. The player

@@ -520,7 +520,8 @@ The eight families use ordinary shared mechanics:
 - **Trapdoors** open permanently only after the destination floor is ready.
   Actors and loose items then pass through a real aperture under gravity, not
   teleportation. An occupied landing uses normal collision, never an alternate
-  destination. An already-open hole cannot be defeated with an avoidance check:
+  destination. If two trapdoors share a landing, the second to open drops you
+  beside the first one's hole. An already-open hole cannot be defeated with an avoidance check:
   it requires an actual crossing or hovering capability. The opening and an
   actual fall are reported separately in turn messages and History. A bystander
   who sees only the lid open is not told that someone fell or where they went.
@@ -675,10 +676,11 @@ and repeated reads do not accumulate charges. Confused foes use the same movemen
 rules as a confused PC, not random targeting or changed allegiance.
 
 A dropped **Scare monster** scroll bars its square for 10,000 simulation ticks
-(100 ordinary turns). Creatures outside your faction cannot step onto it, but
-their attacks still reach you if you stay there. Drop it in a corridor or doorway
-and step past it, so that a pursuer has to find another way round. A scroll that
-you find already lying on the floor bars nothing until you pick it up and drop it.
+(100 ordinary turns). Creatures outside your faction cannot step onto it, and
+cannot strike you in melee while you stand on it. You can still strike them.
+Arrows, breath and gazes still reach you. Dropped in a corridor or doorway, it
+also holds pursuers back after you step past it. Games started before this rule
+was added keep the old one, where blows still landed. A scroll that you find already lying on the floor bars nothing until you pick it up and drop it.
 
 Reading **Scare monster** affects monsters on visible squares; an ordinary read
 makes susceptible monsters flee if they fail the Lore contest, while a cursed

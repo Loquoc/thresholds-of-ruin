@@ -1105,6 +1105,8 @@ struct Archetype {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     drop_ward_ticks: Option<std::num::NonZeroU32>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    drop_ward_bars_melee: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     suspends_baseline_hunger: bool,
     #[serde(with = "mapped")]
     device: Option<source::DeviceSpec>,

@@ -471,6 +471,9 @@ impl Game {
         target: ActorId,
         scene: &[SightCell],
     ) -> MeleeContact {
+        if self.ward_bars_melee(source, target) {
+            return MeleeContact::Unreachable;
+        }
         ContactQuery::capture(self, source, target, scene)
             .map_or(MeleeContact::Unreachable, ContactQuery::select)
     }

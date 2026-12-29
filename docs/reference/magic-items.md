@@ -345,9 +345,12 @@ An item with `drop_ward_ticks` (a positive duration in simulation ticks) wards
 its square on a deliberate drop. Entry is open to the dropper and actors sharing
 the nonempty faction recorded at drop time. A factionless dropper admits only
 itself. An expired or picked-up ward stops blocking entry. Generated items start
-unwarded, and forced movement ignores wards. Rogue uses this capability on Scare
-Monster with a duration of 10,000 ticks. Its ward replaces the occupied-scroll
-recoil described below.
+unwarded, and forced movement ignores wards. With `drop_ward_bars_melee = true`,
+anyone the ward keeps out also cannot make a melee attack on whoever stands in
+the square. A blow already being prepared misses. Projectiles, rays, breath and
+gazes still land, and whoever stands in the square can still attack. Rogue uses
+both on Scare Monster, for 10,000 ticks. Its ward replaces the occupied-scroll
+recoil described below. A save keeps the rule its items were created with.
 
 An occupied ground Scare scroll without a drop ward automatically applies a finite AI Flee objective
 to an approaching hostile AI creature within one horizontal square, including

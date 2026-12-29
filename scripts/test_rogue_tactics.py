@@ -11,7 +11,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 # The planner uses the pure Python client, which loads without the native extension.
 sys.path.insert(0, str(ROOT / "crates/client-bot/python"))
-from tor_client_bot import Direction, FloorMap, Move  # noqa: E402
+from tor_client_bot import Direction, FloorMap, Move, Wait  # noqa: E402
 from rogue_combat import MELEE_PROFILES, SPECIES_THREAT, OpponentHistory  # noqa: E402
 from rogue_gear import _NORMAL_RING_RANKS  # noqa: E402
 from rogue_layout import (COLUMNS, LONE_REMNANT_VALUE, ROWS, SLOT_HEIGHT, SLOT_WIDTH, corridor_bends,  # noqa: E402
@@ -359,43 +359,53 @@ class FootworkPolicyTests(unittest.TestCase):
                 player.observe(turn)
                 self.assertEqual(player.choose(turn)[1], expected)
 
-    def test_a_scare_scroll_bars_a_corridor_and_does_not_shelter_the_player_on_it(self):
-        # The dropped scroll stops foes entering its square. Blows still reach a player who stands there.
-        hall = [tile(x, 0) for x in range(-6, 7)]
-        hall += [tile(x, y, wall=True) for x in range(-6, 7) for y in (-1, 1)]
+    def test_a_dropped_scare_scroll_shelters_the_player_who_fights_on_it(self):
         scare = {"id": "scare", "name": "scroll", "class": "scroll", "quantity": 1, "identified": True,
                  "identity": "item.scroll.scare-monster"}
         teleport = {**scare, "id": "escape", "identity": "item.scroll.teleportation"}
-        hurt = {"hp": 24, "max_hp": 60}
+        ward = {"item": scare, "position": {"x": 0, "y": 0, "z": 0}, "reachable": True}
 
-        def decide(player, cells, foes, items, **observation):
+        def decide(player, foes, items=(), hp=24, **observation):
             offers = {"inventory": [{"item": item["id"], "readable": True} for item in items]}
-            turn = seen(cells, foes, combat=hurt, inventory=items, interactions=offers,
+            turn = seen(open_floor(), foes, combat={"hp": hp, "max_hp": 60}, inventory=items, interactions=offers,
                         stats={"nutrition": dict(NUTRITION, reserve=1000)}, **observation)
             player.observe(turn)
             return turn, player.choose(turn)
 
-        for x in (1, 2):
-            with self.subTest("a pursuer in a corridor", distance=x):
+        def warded():
+            player = self.player(depth=20)
+            player.scare_wards[20] = {"0,0": 0}
+            return player
+
+        for places in ((1,), (2,), (1, -1)):
+            with self.subTest("dropped in a losing fight", places=places):
+                foes = [creature(name, x) for name, x in zip(("griffin", "troll"), places)]
                 player = self.player(depth=20)
-                turn, (action, reason) = decide(player, hall, [creature("griffin", x)], (scare,))
+                turn, (action, reason) = decide(player, foes, (scare,))
                 self.assertEqual(reason, "ward_scare_monster")
                 player.admitted(turn, action, "drop", reason=reason)
-                self.assertEqual(decide(player, hall, [creature("griffin", 1)], (), tick=50)[1],
-                                 (Move(Direction.WEST), "step_behind_ward"))
-        with self.subTest("open ground leaves a way around"):
-            self.assertNotEqual(decide(self.player(depth=20), open_floor(), [creature("griffin", 1)],
-                                       (scare,))[1][1], "ward_scare_monster")
-        with self.subTest("foes on both sides"):
-            foes = [creature("griffin", 1), creature("troll", -1)]
-            player = self.player(depth=20)
-            self.assertNotEqual(decide(player, hall, foes, (scare,))[1][1], "ward_scare_monster")
-            # Standing on a ward must not rule out the other means of escape.
-            player.scare_wards[20] = {"0,0": 0}
-            self.assertEqual(decide(player, hall, foes, (teleport,))[1][1], "escape_pursuit")
+                self.assertEqual(player.scare_wards, {20: {"0,0": 0}})
         with self.subTest("an even fight"):
-            self.assertNotEqual(decide(self.player(depth=20), hall, [creature("bat", 1)], (scare,))[1][1],
+            self.assertNotEqual(decide(self.player(depth=20), [creature("bat", 1)], (scare,))[1][1],
                                 "ward_scare_monster")
+        with self.subTest("a dragon breathes across the ward"):
+            self.assertNotEqual(decide(self.player(depth=20), [creature("dragon", 1)], (scare,))[1][1],
+                                "ward_scare_monster")
+        with self.subTest("strikes from the ward instead of escaping"):
+            self.assertEqual(decide(warded(), [creature("griffin", 1)], (teleport,), tick=500,
+                                    ground=[ward])[1][1], "melee")
+        with self.subTest("rests on the ward while a foe waits"):
+            self.assertEqual(decide(warded(), [creature("griffin", 2)], tick=500, ground=[ward])[1],
+                             (Wait(), "hold_ward"))
+        for name, observation in (("expired", {"tick": 10_000, "ground": [ward]}),
+                                  ("gone", {"tick": 500}),
+                                  ("a dragon joins", {"tick": 500, "ground": [ward]})):
+            with self.subTest("a ward no longer enough", case=name):
+                foe = "dragon" if name == "a dragon joins" else "griffin"
+                situation = ([creature(foe, 1)], (teleport,))
+                self.assertEqual(decide(warded(), *situation, **observation)[1],
+                                 decide(self.player(depth=20), *situation, **observation)[1])
+                self.assertNotIn(decide(warded(), *situation, **observation)[1][1], ("melee", "hold_ward"))
 
     def test_a_known_teleport_is_read_while_the_player_can_survive_the_reading(self):
         # Reading takes about as long as an exchange of blows, so waiting until one blow can kill is too late.

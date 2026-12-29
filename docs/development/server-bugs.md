@@ -775,7 +775,7 @@ walkthrough then runs without the assertion.
 
 ### Two trapdoors that share a landing cannot both open
 
-**Open.** Seed 110052 of the `rogue` scenario, floor 25: a step east from the corner of a dark room was accepted
+**Fixed.** Seed 110052 of the `rogue` scenario, floor 25: a step east from the corner of a dark room was accepted
 and then failed, every time, at the same tick. The player was shown an open square, no obstacle, no message and no
 failure reason. A bot that kept choosing the step spent 30,337 actions there. Two of 9,791 recorded games stopped
 this way, both on this floor.
@@ -788,11 +788,18 @@ reuses the first one's landing. Opening the first trapdoor joins the landing's c
 `World::open_trapdoor` then refuses the second with `DuplicateExit`, the trap contact turns that into
 `InvalidLocation`, and the whole step is undone. The square acts as an invisible wall for the rest of the game.
 
-Expected: the player falls through the second trapdoor as through the first. Possible fixes are to let a later
-trapdoor open downward only, which also repairs existing saves, or to stop generation offering a trapdoor whose
-landing is already named. Either must keep saves that recorded such a failed step loadable.
+A ceiling square joins one opening to one floor above, so the two openings really did overlap. A trapdoor whose
+landing is taken now opens over the nearest free square of the same room, away from doorways, stairs and traps.
+Both openings stay ordinary two-way ones. The choice draws no random numbers, and generated floors are unchanged.
+A recorded failure of the old step still fails when it is replayed.
 
-**Workaround:** the bot treats a step that was admitted and then failed in no time as a refused step, and goes
+On a copy of a save made by the old server just after the failed step, the old server refused the step again at the
+same tick. The new server opened the save, dropped the player to the floor below, saved, and reopened there. The
+regressions are `a_second_trapdoor_lands_beside_a_landing_that_is_taken`,
+`an_alternative_landing_stays_in_the_room_and_off_traps`, `a_trapdoor_stays_shut_when_no_landing_is_left` and
+`two_trapdoors_naming_one_landing_both_drop_the_player`.
+
+**Bot workaround, kept for other causes:** the bot treats a step that was admitted and then failed in no time as a refused step, and goes
 round the square. The same game then retrieves the Amulet and wins. The regression is
 `test_an_admitted_step_that_fails_in_no_time_is_not_repeated_forever`.
 
@@ -904,8 +911,8 @@ specific reason for their delay under build load remains unknown.
 
 ### A dropped scare-monster scroll does not stop melee attacks
 
-**Open; no server change made.** The Rogue scenario's dropped scroll keeps other factions from
-entering its square, but an adjacent monster still attacks someone standing on it. In Rogue 5.4 the
+**Fixed for new games.** The Rogue scenario's dropped scroll kept other factions from entering
+its square, but an adjacent monster still attacked someone standing on it. In Rogue 5.4 the
 same check that keeps a monster off the square also prevents the attack: `chase()` in `chase.c` skips
 a square holding the scroll, and `do_chase()` attacks only when `chase()` has chosen the player's
 square. `rndmove()` applies the check to confused monsters and bats. Dragon fire is decided before
@@ -914,11 +921,16 @@ the check, so it still reaches the player.
 Two other differences come from the same item rule. The original has no time limit, where ours lapses
 after 10,000 ticks, and a scroll that has never been picked up also bars its square there but not here.
 The rule arrived in `8163a53d`, which meant to move the scenario closer to 5.4.4, and
-[the player guide](../play/rogue-mechanics.md#monster-control-scrolls) describes it. The attack check is
-missing where wards are applied, `wards_allow_move` in `crates/simulation/src/items.rs`.
+[the player guide](../play/rogue-mechanics.md#monster-control-scrolls) describes it. The time limit and
+the rule for found scrolls stay as they are.
 
-**Bot workaround.** The Rogue-o-matic no longer stands on the scroll. It drops it where pursuers have
-no other way through and steps past it.
+An item can now set `drop_ward_bars_melee`, and Rogue's scroll does. Anyone the ward keeps out then
+cannot strike whoever stands in the square. The rule is part of the item, so a game saved before the
+change keeps the old rule and its recorded blows still replay. The regressions are
+`a_melee_ward_protects_whoever_stands_on_it_until_it_expires` and two process tests in
+`test_living_dungeon_control_process.py`, with and without the setting.
+
+The Rogue-o-matic had been changed to drop the scroll and step past it. It now stands on it again.
 [Recorded games](rogue-o-matic-findings.md#escapes-that-came-too-late)
 
 ## Verified historical fixes

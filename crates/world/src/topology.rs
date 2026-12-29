@@ -777,7 +777,7 @@ impl World {
 
     /// The base cell and door occupying `location`, if any. Door cells differ
     /// only in z, the last key component, so one short range query finds it.
-    fn door_entry(&self, location: Location) -> Option<(Location, Door)> {
+    pub(crate) fn door_entry(&self, location: Location) -> Option<(Location, Door)> {
         let lowest = raised(location, -i32::from(MAX_DOOR_HEIGHT - 1)).unwrap_or(Location {
             position: Position {
                 z: i32::MIN,

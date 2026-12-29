@@ -122,8 +122,9 @@ SUPPLY_PAUSE_TICKS = 5_000
 PACING_VISITS = 3
 # Once foes have broken off this many trips for food on a floor, leave it until the player is hungry.
 MAX_BROKEN_FOOD_TRIPS = 4
-# How long a dropped scare-monster scroll bars its square.
+# How long a dropped scare-monster scroll keeps foes off its square and their blows off whoever stands there.
 SCARE_WARD_TICKS = 10_000
+SCARE_SCROLL = "item.scroll.scare-monster"
 XEROC_FLOORS = range(16, 26)
 UNSTEADY_CONDITIONS = ("rogue.levitation", "rogue.blindness", "rogue.confused", "rogue.potion_confusion")
 
@@ -770,43 +771,40 @@ class Adventurer:
                     return Move(Direction.NORTH), "escape_bear_trap"
         return Wait(), "wait_for_restraint"
 
-    def bar_pursuit(self, turn: Turn) -> tuple[Action, str] | None:
-        """Drop a scare-monster scroll where pursuers have no other way through, then step behind it.
-
-        The scroll only keeps foes from entering its square. Their blows still reach a player who stays on it.
-        """
-        if turn.cell is None or not turn.hostiles or self.restrained(turn):
-            return None
-        close = [foe for foe in turn.hostiles if turn.distance_to(foe) <= 2]
+    def on_scare_ward(self, turn: Turn) -> bool:
+        """Whether the player stands on a scare-monster scroll they dropped that still works."""
+        if turn.cell is None:
+            return False
         dropped = self.scare_wards.get(self.depth, {}).get(turn.cell.key)
-        if dropped is None:
-            scroll = next((item for item in turn.inventory if item.identity == "item.scroll.scare-monster"), None)
-            pressed = below_half_health(turn.health) or self.opponents.melee_exposure(turn).threatens(
-                turn.health, rounds=2)
-            if scroll is None or not close or not pressed or turn.has_condition("rogue.levitation"):
-                return None
-            if not any(self.opponents.is_heavy_threat(foe) or turn.health is not None
-                       and 2 * self.opponents.damage_estimate(foe) >= turn.health.current for foe in close):
-                return None
-        elif not close or turn.tick - dropped >= SCARE_WARD_TICKS:
-            return None
-        if (direction := self.barred_side(turn)) is None:
-            return None
-        if dropped is None:
-            return Drop(scroll, quantity=1), MemoryReason.WARD_SCARE_MONSTER
-        return Move(direction), "step_behind_ward"
+        return (dropped is not None and turn.tick - dropped < SCARE_WARD_TICKS
+                and not turn.has_condition("rogue.levitation")
+                and any(ground.item.identity == SCARE_SCROLL and ground.cell is not None
+                        and ground.cell.key == turn.cell.key for ground in turn.ground_items))
 
-    def barred_side(self, turn: Turn) -> Direction | None:
-        """A step that no visible foe can follow without crossing the player's square, as far as the map shows."""
-        memory = self.maps.get(self.depth)
-        squares = [ground_square(turn, foe) for foe in turn.hostiles]
-        if memory is None or turn.cell is None or None in squares:
+    def shelter_on_ward(self, turn: Turn) -> tuple[Action, str] | None:
+        """Drop a scare-monster scroll underfoot in a dangerous fight, then fight and rest on it.
+
+        No melee attack reaches the player there. A dragon's breath still does.
+        """
+        if turn.cell is None or not turn.hostiles or any(foe.name.casefold() == "dragon" for foe in turn.hostiles):
             return None
-        exposed = {cell.key for square in squares if square
-                   for cell, _ in memory.reachable(square, avoid={turn.cell.key})}
-        closed = exposed | memory.known_traps | self.hazard_sites
-        return next((direction for direction in turn.walkable_directions
-                     if (cell := turn.cell_at(direction.offset)) is not None and cell.key not in closed), None)
+        if self.on_scare_ward(turn):
+            if any(map(turn.in_contact, turn.hostiles)):
+                if weapon := ready_weapon(turn, bow=False):
+                    return weapon
+                if attack := self.melee_attack(turn, make_space=False):
+                    return attack, "melee"
+            hurt = turn.health is not None and turn.health.current < turn.health.maximum
+            return (Wait(), "hold_ward") if hurt else None
+        close = [foe for foe in turn.hostiles if turn.distance_to(foe) <= 2]
+        scroll = next((item for item in turn.inventory if item.identity == SCARE_SCROLL), None)
+        if scroll is None or turn.health is None or turn.has_condition("rogue.levitation"):
+            return None
+        pressed = below_half_health(turn.health) or self.opponents.melee_exposure(turn).threatens(
+            turn.health, rounds=2)
+        dangerous = any(self.opponents.is_heavy_threat(foe)
+                        or 2 * self.opponents.damage_estimate(foe) >= turn.health.current for foe in close)
+        return (Drop(scroll, quantity=1), MemoryReason.WARD_SCARE_MONSTER) if pressed and dangerous else None
 
     def under_unseen_attack(self, turn: Turn) -> bool:
         if turn.hostiles or self.last_unseen_attack is None:
@@ -1121,7 +1119,7 @@ class Adventurer:
             # A run of fights must not postpone an urgent meal, unless a single exchange could be fatal.
             if not self.opponents.melee_exposure(turn).threatens(turn.health, rounds=2):
                 return UseItem(meal, ItemUse.EAT), "eat"
-        if decision := self.bar_pursuit(turn):
+        if decision := self.shelter_on_ward(turn):
             return decision
         if pursued and (decision := self.footwork(turn)):
             return decision
@@ -2290,7 +2288,7 @@ class Adventurer:
         return tuple(
             ground for ground in ground_items
             if not (
-                ground.item.identity == "item.scroll.scare-monster"
+                ground.item.identity == SCARE_SCROLL
                 and ground.cell is not None
                 and ground.cell.key in wards
             )
@@ -2537,7 +2535,7 @@ class Adventurer:
             return False
         if turn.hunger in URGENT_HUNGER and choose_meal(turn, self.meals.gains) is not None:
             return True
-        if not turn.hostiles:
+        if not turn.hostiles or self.on_scare_ward(turn):
             return False
         plan = self.plan_footwork(turn)
         if plan is not None:
@@ -2557,7 +2555,7 @@ class Adventurer:
         if not urgent:
             return False
         if (
-            self.bar_pursuit(turn) is not None
+            self.shelter_on_ward(turn) is not None
             or offered_item_use(turn, "item.scroll.teleportation", ItemUse.READ) is not None
             or (any(turn.distance_to(foe) <= 2 for foe in turn.hostiles)
                 and offered_item_use(turn, "item.scroll.hold-monster", ItemUse.READ) is not None)
