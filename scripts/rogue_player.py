@@ -83,6 +83,12 @@ RECENT_DANGER_TICKS = 1200
 MAX_WARNING_DOUBLINGS = 5
 ELEMENTAL_WANDS = {"item.wand.wand-fire", "item.wand.wand-cold", "item.wand.wand-lightning"}
 ELEMENTAL_RAY_RANGE = 6
+# Creatures of the cold and fire subtypes take nothing from their own element.
+ELEMENT_IMMUNE_SPECIES = {"item.wand.wand-cold": {"ice monster", "yeti"}, "item.wand.wand-fire": {"dragon"}}
+# Share of current Health a fight has to cost before it is worth a charge.
+RAY_FIGHT_SHARE = 0.25
+# Health above which a reflected ray, 6d6 damage, is very unlikely to kill.
+RAY_REFLECTION_HEALTH = 25
 FRONTIER_DISTANCE_WEIGHT = 1.0
 # An unseen attacker keeps hunting for this long, and lands most of its blows on a player who stands still.
 UNSEEN_HUNT_TICKS = 2_500
@@ -1515,18 +1521,47 @@ class Adventurer:
             self.walk_goal = None
         return None
 
+    def wand_can_hurt(self, device: Device, foe: Creature) -> bool:
+        """Whether a species is open to an elemental wand. Hallucination hides what it really is."""
+        immune = ELEMENT_IMMUNE_SPECIES.get(device.item.identity or "", ())
+        return self.opponents.hallucinating or foe.name.casefold() not in immune
+
     def aim_combat_wand(self, turn: Turn, foes: Iterable[Creature], identities: set[str],
                         *, reflected_ray_range: int | None = None) -> Zap | None:
         # These wands share a ray range, so the first usable offer can test every target.
+        foes = list(foes)
         device = next((wand for wand in turn.devices
                        if wand.item.identity in identities and wand.activation is not DeviceActivation.SELF_TARGET
-                       and self.wand_trials.can_spend_charge(wand)), None)
+                       and self.wand_trials.can_spend_charge(wand)
+                       and any(self.wand_can_hurt(wand, foe) for foe in foes)), None)
         if device is None:
             return None
         for foe in sorted(foes, key=self.opponents.damage_estimate, reverse=True):
+            if not self.wand_can_hurt(device, foe):
+                continue
             if zap := turn.aim_device(device, foe, clear_horizontal_ray=True, reflected_ray_range=reflected_ray_range):
                 return zap
         return None
+
+    def ray_instead_of_blow(self, turn: Turn, decision: tuple[Action, str]) -> tuple[Action, str]:
+        """Fire a known elemental wand in place of a blow, or of waiting for a foe, in a fight that would cost much.
+
+        A ray takes little longer than a blow and does the damage of several.
+        """
+        if decision[1] not in ("melee", MemoryReason.AWAIT_APPROACH) or turn.health is None:
+            return decision
+        chance = HIT_CHANCE_DEEP if self.depth >= 8 else HIT_CHANCE_SHALLOW
+        costly = []
+        for foe in turn.hostiles:
+            attacks = self.opponents.attacks_to_kill(foe, chance, depth=self.depth)
+            cost = attacks * self.opponents.expected_harm(foe, depth=self.depth)
+            if turn.distance_to(foe) <= ELEMENTAL_RAY_RANGE and attacks >= 2 and cost >= RAY_FIGHT_SHARE * turn.health.current:
+                costly.append(foe)
+        # The ray ends at the first body it hurts, so it only bounces back when the foe dodges it both ways.
+        safe_range = None if turn.health.current > RAY_REFLECTION_HEALTH else ELEMENTAL_RAY_RANGE
+        if costly and (zap := self.aim_combat_wand(turn, costly, ELEMENTAL_WANDS, reflected_ray_range=safe_range)):
+            return zap, "elemental_ray"
+        return decision
 
     def try_unknown_wand(self, turn: Turn) -> Zap | None:
         health = turn.health
@@ -2602,6 +2637,8 @@ class Adventurer:
     def choose_ready_action(self, turn: Turn) -> tuple[Action | None, str]:
         """Choose a gameplay action once prompts, interruptions and falling are handled."""
         decision = self.combat(turn)
+        if decision:
+            decision = self.ray_instead_of_blow(turn, decision)
         if (foe := turn.held_up_by) and (decision is None or isinstance(decision[0], Move | Wait)):
             # The server refuses every step from here, so the way down is through the creature.
             if foe in turn.hostiles and (attack := turn.attack(foe)):

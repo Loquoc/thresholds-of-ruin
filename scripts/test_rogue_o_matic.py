@@ -4325,6 +4325,68 @@ class RogueOMaticPolicyTests(unittest.TestCase):
                                    interactions={"slots": [slot], "inventory": offers})
                 self.assertEqual(choose(Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY), turn)[1], expected)
 
+    def test_fires_a_known_elemental_wand_instead_of_trading_costly_blows(self):
+        """A ray is worth several blows, but not a charge on a fight that costs little."""
+        cells = [cell(str(x), x) for x in range(-6, 7)]
+        inventory = [{"id": "mace", "name": "mace", "class": "weapon", "identity": "item.weapon.mace",
+                      "identified": True, "quantity": 1},
+                     {"id": "rod", "class": "wand", "name": "rod", "quantity": 1, "identified": True,
+                      "identity": "item.wand.wand-cold"}]
+        slot = {"id": "weapon", "name": "Weapon"}
+        for name, charges, fires in (("centaur", 3, True), ("centaur", None, True), ("centaur", 0, False),
+                                     ("snake", 3, False)):
+            with self.subTest(name=name, charges=charges):
+                foe = {"id": "foe", "name": name, "position": cell("foe", 1)["position"]}
+                offers = [{"item": "mace", "slot": slot, "equipped_slot": 0},
+                          {"item": "rod", "zappable": True, "device_activation": "direction", "charges": charges}]
+                strike = {"id": "basic_melee", "name": "Strike", "basic_attack": True,
+                          "target_kind": "actor", "reach": {"kind": "melee"}, "cost": None, "cooldown_remaining": 0}
+                turn = player_turn(cells, actors=[foe], hostiles=["foe"], inventory=inventory, abilities=[strike],
+                                   interactions={"slots": [slot], "inventory": offers},
+                                   combat={"hp": 30, "max_hp": 30})
+                player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+                blow = turn.attack(turn.hostiles[0]), "melee"
+                self.assertIsNotNone(blow[0])
+                with patch.object(player, "combat", return_value=blow):
+                    action, reason = choose(player, turn)
+                self.assertEqual(reason, "elemental_ray" if fires else "melee")
+                if fires:
+                    self.assertEqual(action.target, turn.cell_at((1, 0, 0)))
+                run = Move(Direction.WEST), "outrun"
+                with patch.object(player, "combat", return_value=run):
+                    self.assertEqual(choose(player, turn), run)
+
+    def test_risks_a_reflection_only_in_a_costly_fight_with_health_to_spare(self):
+        """A near wall can send a dodged ray back, which is a small risk that a weak player should not take."""
+        cells = [cell(str(x), x, wall=x == 3) for x in range(-6, 4)]
+        foe = {"id": "foe", "name": "centaur", "position": cell("foe", 1)["position"]}
+        wand = {"id": "rod", "class": "wand", "name": "rod", "quantity": 1, "identified": True,
+                "identity": "item.wand.wand-cold"}
+        strike = {"id": "basic_melee", "name": "Strike", "basic_attack": True, "target_kind": "actor",
+                  "reach": {"kind": "melee"}, "cost": None, "cooldown_remaining": 0}
+        offer = {"item": "rod", "zappable": True, "device_activation": "direction", "charges": 3}
+        for health, expected in ((26, "elemental_ray"), (25, "melee")):
+            with self.subTest(health=health):
+                turn = player_turn(cells, actors=[foe], hostiles=["foe"], inventory=[wand], abilities=[strike],
+                                   interactions={"inventory": [offer]}, combat={"hp": health, "max_hp": 40})
+                player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+                with patch.object(player, "combat", return_value=(turn.attack(turn.hostiles[0]), "melee")):
+                    self.assertEqual(choose(player, turn)[1], expected)
+
+    def test_saves_elemental_charges_from_creatures_of_the_same_element(self):
+        cells = [cell(str(x), x) for x in range(-6, 7)]
+        for element, name, fires in (("cold", "ice monster", False), ("cold", "yeti", False), ("cold", "dragon", True),
+                                     ("fire", "dragon", False), ("fire", "yeti", True), ("lightning", "yeti", True)):
+            with self.subTest(element=element, name=name):
+                foe = {"id": "foe", "name": name, "position": cell("foe", 4)["position"]}
+                wand = {"id": "rod", "class": "wand", "name": "rod", "quantity": 1, "identified": True,
+                        "identity": f"item.wand.wand-{element}"}
+                offer = {"item": "rod", "zappable": True, "device_activation": "direction", "charges": 3}
+                turn = player_turn(cells, actors=[foe], hostiles=["foe"], inventory=[wand],
+                                   interactions={"inventory": [offer]})
+                reason = choose(Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY), turn)[1]
+                self.assertEqual(reason == "elemental_ray", fires)
+
     def test_elemental_ray_prioritizes_the_foe_with_greater_observed_damage(self):
         cells = [cell(str(x), x) for x in range(-6, 7)]
         foes = [{"id": name, "name": name, "position": cell(name, x)["position"]}

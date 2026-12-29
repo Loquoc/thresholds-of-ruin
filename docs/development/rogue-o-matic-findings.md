@@ -4346,6 +4346,31 @@ the paired change was -0.02 ± 0.09 floors, with 121 games over by floor 3 in bo
 95 games. A monster was in view just after 4 of them, and none was followed by a death within 600 ticks. The
 rule stays because it corrects a real mistake at no measured cost, not because it helps the bot go deeper.
 
+### Reading the first copy of an unknown scroll sooner
+
+The bot reads a first copy only on a safe staircase, and only when it has something else to identify. Of 476 dead
+players, 133 had reached floor 4 or deeper with a scroll unread. A trial read them anywhere quiet from floor 3 down.
+Over 218 finished pairs on seeds 108001 to 108120 and 109001 to 109118 the mean floor went from 9.1 to 8.7, a change
+of -0.44 ± 0.34. The rule was dropped there and the trial was not finished. Early reading did no direct harm: no
+death followed one within 600 ticks. It added almost no readings, because most scrolls soon reach a staircase anyway.
+
+### Elemental wands that were never fired
+
+A fire, cold or lightning wand deals 6d6 damage, worth several blows. The bot fired one only at a distance, while
+healthy, and with four clear cells in view so that no reflection could reach it. Once a fight began the footwork
+planner chose blows without looking at the wand. In 480 games 20 players recognized such a wand, and 10 of them never
+knowingly fired it. One landed 251 blows beside a full wand of cold. In the four games replayed with extra logging
+all 122 costly exchanges were refused for lack of clearance, 106 of them only because a square was unlit.
+
+The clearance rule was stricter than the risk. By the [published ray rules](../reference/creature-rules.md) a ray
+ends at the first body it hurts, so it comes back only when the foe dodges it both ways. The bot now fires in place
+of a blow when the rest of the fight should cost at least a quarter of its Health. Above 25 Health it accepts a
+possible reflection. It also no longer shoots cold at ice monsters and yetis or fire at dragons, which are immune.
+
+Only those 20 games could change, and they were replayed. They fired 67 rays against 29 before, with one reflected
+hit on the player. Together they went 4 floors deeper, with one more victory. That is far too few games to call a
+gain. The rule stays because it uses something the bot was carrying to its grave.
+
 ### Waiting for a monster that has just appeared
 
 A monster first seen two squares away usually closes in and strikes a bot that goes on exploring. A trial had the

@@ -3965,6 +3965,12 @@ A nineteenth [kept later copies of scrolls that never name themselves](rogue-o-m
 Tests covered the first reading of an unknown scroll, and none covered a second copy of a type already read.
 A review of what dead bots carried exposed it. The new regression offers a further copy and expects it to be read.
 
+A twentieth [traded blows beside a charged elemental wand](rogue-o-matic-findings.md#elemental-wands-that-were-never-fired).
+Tests covered firing at a distant monster, and none asked what a fight in contact did with the wand. A review of what
+dead bots carried exposed it. A first version of the fix passed its test and almost never fired in real games, because the
+fixture had more clear squares than a dark corridor shows. The regressions now also cover a near wall, too little
+Health for the risk, and immune species.
+
 While fixing the scare-monster ward, two existing simulation tests caught faults in the first drafts before any
 game was played. `a_pass_without_a_settled_record_reads_the_owner_index_and_every_owner` failed because the new
 check read the whole item table, and `warm_contact_endpoints_reuse_source_geometry_but_resolve_live_target`
