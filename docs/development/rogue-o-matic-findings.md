@@ -4339,8 +4339,12 @@ deep and 55 ended on the same floor. Ten games instead of six took the Amulet, a
 Reading enchant armor, protect armor, remove curse or scare monster never identifies it. The bot tested one copy of
 each unknown scroll at a safe stair and never calmly read another, so later enchant-armor scrolls stayed in the
 pack. Every harmful scroll does name itself, so a type that was read and is still unknown is safe. The bot now reads
-such copies whenever it is wearing armor and nothing is near. The chance is modest: 4 reads in the first 15 games
-replayed. A 480-game trial of its effect on depth was still running when this was written.
+such copies whenever it is wearing armor and nothing is near.
+
+Over seeds 108001 to 108120, 109001 to 109120, 110001 to 110120 and 111001 to 111120 it made no difference to depth:
+the paired change was -0.02 ± 0.09 floors, with 121 games over by floor 3 in both arms. The bot read 163 spare copies in
+95 games. A monster was in view just after 4 of them, and none was followed by a death within 600 ticks. The
+rule stays because it corrects a real mistake at no measured cost, not because it helps the bot go deeper.
 
 ### Waiting for a monster that has just appeared
 
