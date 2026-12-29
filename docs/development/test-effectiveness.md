@@ -3954,3 +3954,9 @@ trial exposed it, not a test. The new regression checks both a failure in no tim
 A seventeenth [wrote off unidentified wands that a monster had resisted](rogue-o-matic-findings.md#wands-written-off-after-a-monster-resisted-them).
 Tests covered wands that named themselves and wands that did nothing, and none covered an effect shown without
 a name. The new regression checks a resisted effect, and that the wand is tried again only in desperation.
+
+An eighteenth [walked up to xerocs disguised as maces](rogue-o-matic-findings.md#maces-that-were-really-xerocs).
+No test covered a disguised item. The first regression passed while the fix did nothing, because its fixture gave
+the disguise a known identity that the server never sends. A paired trial exposed that, and also that the bot
+then walked into the maces while exploring. The regressions now use the item as the server shows it, and cover
+both collecting and exploring.

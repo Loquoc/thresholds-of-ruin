@@ -124,6 +124,7 @@ PACING_VISITS = 3
 MAX_BROKEN_FOOD_TRIPS = 4
 # How long a dropped scare-monster scroll bars its square.
 SCARE_WARD_TICKS = 10_000
+XEROC_FLOORS = range(16, 26)
 UNSTEADY_CONDITIONS = ("rogue.levitation", "rogue.blindness", "rogue.confused", "rogue.potion_confusion")
 
 
@@ -310,6 +311,13 @@ class Adventurer:
     stair_bounces: Counter[tuple[int, str]] = field(default_factory=Counter)
     # Dropped scare-monster scrolls on each floor, with the tick each one fell.
     scare_wards: dict[int, dict[str, int]] = field(default_factory=dict)
+
+    @property
+    def hazard_sites(self) -> Set[str]:
+        """Squares to walk around: hidden holes already fallen through, and maces that are probably xerocs."""
+        if self.depth not in XEROC_FLOORS or self.depth not in self.maps:
+            return self.fall_sites
+        return self.fall_sites | self.maps[self.depth].cells_with_item(lambda item: item.name == "mace")
 
     @property
     def pending_stair(self) -> PendingStair | None:
@@ -796,7 +804,7 @@ class Adventurer:
             return None
         exposed = {cell.key for square in squares if square
                    for cell, _ in memory.reachable(square, avoid={turn.cell.key})}
-        closed = exposed | memory.known_traps | self.fall_sites
+        closed = exposed | memory.known_traps | self.hazard_sites
         return next((direction for direction in turn.walkable_directions
                      if (cell := turn.cell_at(direction.offset)) is not None and cell.key not in closed), None)
 
@@ -855,7 +863,7 @@ class Adventurer:
         all_exits = exits | onward
         if not all_exits:
             return None
-        avoid = self.hostile_cells_until.keys() | self.fall_sites
+        avoid = self.hostile_cells_until.keys() | self.hazard_sites
         step = stair_retreat_step(turn, self.maps[self.depth], all_exits, self.last_retreat_origin, avoid=avoid)
         if step is None:
             return None
@@ -895,7 +903,7 @@ class Adventurer:
         pacing = {key for key, visits in Counter(self.recent_steps).items() if visits >= PACING_VISITS}
         planner = FootworkPlanner(memory, step_ticks=self.step_ticks, attack_ticks=self.attack_ticks,
                                   rest_ticks=turn.recovery.period_ticks if turn.recovery else 900,
-                                  avoid=self.fall_sites | pacing)
+                                  avoid=self.hazard_sites | pacing)
         return Engagement(planner, tuple(squares), tuple(opponents), attacks_needed)
 
     def is_pinned(self, turn: Turn) -> bool:
@@ -1173,7 +1181,7 @@ class Adventurer:
         memory = self.maps.get(self.depth)
         if square is None or memory is None:
             return None
-        beside = {key for key in memory.passages(square) if key not in self.fall_sites}
+        beside = {key for key in memory.passages(square) if key not in self.hazard_sites}
         step = memory.toward_avoiding_traps(turn, beside, max_steps=4)
         return step if isinstance(step, Move) else None
 
@@ -1461,7 +1469,7 @@ class Adventurer:
                 if turn.cell.stairs_down and not returning and self.depth < self.retrieval_depth:
                     return Move(Direction.DOWN), MemoryReason.RETREAT_DOWNSTAIRS
             if exits:
-                avoid = self.fall_sites | ({origin} - exits)
+                avoid = self.hazard_sites | ({origin} - exits)
                 if step := stair_retreat_step(turn, self.maps[self.depth], exits, self.last_retreat_origin, avoid=avoid):
                     return step, MemoryReason.RETREAT_TO_STAIRS
         # An attacker that must keep walking to stay in reach rarely lands a blow, so keep covering new ground.
@@ -1494,8 +1502,8 @@ class Adventurer:
         if self.walk_goal == turn.cell.key:
             self.walk_goal = None
         # Recent attacks can close off the only way out of a dead end. Then cross those squares anyway.
-        around_danger = self.danger_until.keys() | self.fall_sites | ({origin} if origin else set())
-        avoid = around_danger if len(memory.travel_costs(turn, avoid=around_danger)) >= 6 else self.fall_sites
+        around_danger = self.danger_until.keys() | self.hazard_sites | ({origin} if origin else set())
+        avoid = around_danger if len(memory.travel_costs(turn, avoid=around_danger)) >= 6 else self.hazard_sites
         for _ in range(2):
             if self.walk_goal is None:
                 costs = memory.travel_costs(turn, avoid=avoid)
@@ -2036,7 +2044,7 @@ class Adventurer:
         direction = self.objective_stair_direction(returning=returning)
         if turn.cell is None or direction is None:
             return None
-        avoid_hazards = self.danger_until.keys() | self.hostile_cells_until.keys() | self.fall_sites
+        avoid_hazards = self.danger_until.keys() | self.hostile_cells_until.keys() | self.hazard_sites
         if returning and self.return_stair is not None:
             if step := self._remembered_return_route(turn, avoid_hazards):
                 return step, MemoryReason.SEEK_STAIRS
@@ -2101,7 +2109,7 @@ class Adventurer:
             if decision:
                 self.steps_since_search = 0 if isinstance(decision[0], UseAbility) else self.steps_since_search + 1
                 return decision
-        avoid = self.danger_until.keys() | self.fall_sites | self.hostile_cells_until.keys()
+        avoid = self.danger_until.keys() | self.hazard_sites | self.hostile_cells_until.keys()
         for _ in range(4):
             barred = {key for key, until in self.barred_search_sites.items() if turn.tick < until}
             site = (self.search_history.promising_site(turn, memory, avoid=avoid | self.dangers_since_search,
@@ -2122,7 +2130,7 @@ class Adventurer:
 
     def step_past_distant_bodies(self, turn: Turn, memory: FloorMap) -> Move | None:
         """Walk on toward the search goal although a distant creature stands on the way, as it may well move."""
-        avoid = self.fall_sites | memory.known_traps
+        avoid = self.hazard_sites | memory.known_traps
         ahead = {direction: memory.distance(cell.key, {self.search_goal}, avoid=avoid)
                  for direction in turn.walkable_directions
                  if (cell := turn.cell_at(direction.offset)) is not None and cell.key not in avoid}
@@ -2138,7 +2146,7 @@ class Adventurer:
         """Search here if eligible, otherwise approach an eligible site."""
         if turn.cell.key in sites:
             return search, "search"
-        avoid = self.danger_until.keys() | self.fall_sites
+        avoid = self.danger_until.keys() | self.hazard_sites
         if strict_safe or below_half_health(turn.health) or turn.tick < self.retreat_pursuit_until:
             strict_avoid = avoid | self.hostile_cells_until.keys()
             safe_sites = sites - strict_avoid
@@ -2159,7 +2167,7 @@ class Adventurer:
         search = self.ready_search(turn)
         if search is None or turn.cell is None:
             return None
-        avoid = self.danger_until.keys() | self.fall_sites
+        avoid = self.danger_until.keys() | self.hazard_sites
         if self.danger_until or self.hostile_cells_until:
             strict_avoid = avoid | self.hostile_cells_until.keys()
             for sites in self.search_history.ranked_search_sites(
@@ -2197,7 +2205,7 @@ class Adventurer:
         food_cells = remembered_item_destinations(turn, memory, lambda item: item.category == "food")
         if not food_cells:
             return None
-        avoid = self.danger_until.keys() | self.supplies_guarded_until.keys() | self.fall_sites
+        avoid = self.danger_until.keys() | self.supplies_guarded_until.keys() | self.hazard_sites
         if turn.hunger not in MEAL_HUNGER:
             avoid = avoid | self.food_guards.keys()
             safe_food = food_cells - avoid
@@ -2238,7 +2246,7 @@ class Adventurer:
                 return food_scroll, "detect_food"
         if not self.scouts_for_food:
             return None
-        avoid = self.danger_until.keys() | self.fall_sites
+        avoid = self.danger_until.keys() | self.hazard_sites
         if step := route_around_danger(turn, memory, memory.frontier, avoid, avoid_traps=True):
             return step, MemoryReason.SCOUT_FOR_FOOD
         return None
@@ -2302,6 +2310,9 @@ class Adventurer:
         return turn.tick < self.supplies_paused_until
 
     def loot_goals(self, turn: Turn, ground_items: tuple[GroundItem, ...], returning: bool) -> LootGoals:
+        if self.depth in XEROC_FLOORS:
+            # A guised xeroc looks exactly like a mace and strikes whoever touches it. Real maces are far rarer there.
+            ground_items = tuple(ground for ground in ground_items if ground.item.name != "mace")
         return loot_goals(turn, self._non_ward_ground_items(ground_items), returning=returning, objective=self.objective,
                           guarded=self.supplies_guarded_until.keys(), blocked_arrows=self.arrow_recovery.guards.keys())
 
@@ -2382,7 +2393,7 @@ class Adventurer:
         return self.explore_frontier(turn, memory)
 
     def explore_frontier(self, turn: Turn, memory: FloorMap) -> Action | None:
-        avoid = self.danger_until.keys() | self.hostile_cells_until.keys() | self.dangers_since_growth | self.fall_sites
+        avoid = self.danger_until.keys() | self.hostile_cells_until.keys() | self.dangers_since_growth | self.hazard_sites
         if self.opened_exploration_door and not turn.hostiles:
             doorway = {cell.key for cell in turn.visible_cells if cell.door and cell.door.open
                        and cell.door.target == self.opened_exploration_door and cell.key not in memory.visited}
@@ -2398,9 +2409,9 @@ class Adventurer:
                     self.crossings_since_growth.clear()
                     self.crossing_barred_until = turn.tick + BARRED_SITE_TICKS
                     return None
-            # Avoid known fall holes before crossing recent combat danger.
-            if self.fall_sites:
-                step = self._toward_useful_unexplored(turn, memory, avoid=self.fall_sites)
+            # Avoid known holes and bait before crossing recent combat danger.
+            if self.hazard_sites:
+                step = self._toward_useful_unexplored(turn, memory, avoid=self.hazard_sites)
             if step is None:
                 step = self._toward_useful_unexplored(turn, memory)
         elif isinstance(step, Move) and self.last_exploration_origin is not None:
@@ -2425,7 +2436,7 @@ class Adventurer:
             return step
 
         # Exclude every unsafe first step before looking for another frontier.
-        avoid = set(self.danger_until) | self.fall_sites
+        avoid = set(self.danger_until) | self.hazard_sites
         for direction in turn.walkable_directions:
             cell = turn.cell_at(direction.offset)
             if (cell.trap or closes_distance(direction)
@@ -2507,7 +2518,7 @@ class Adventurer:
                         sites = self.search_history.overlooked_boundary_sites(memory, turn.cell.key, limit=limit)
                         if decision := self.search_at_sites(turn, memory, sites, ability):
                             return decision
-        if step := self.sweep_unvisited(turn, memory, avoid=self.fall_sites):
+        if step := self.sweep_unvisited(turn, memory, avoid=self.hazard_sites):
             return step, MemoryReason.EXPLORE
         if turn.tick < self.retreat_pursuit_until or self.saw_hostile_recently(turn.tick):
             return Wait(), "hold_position"
@@ -2624,7 +2635,7 @@ class Adventurer:
         if self.search_history.pending_search is not None:
             return Wait(), "await_search_result"
         loot = self.loot_goals(turn, ground_items, returning)
-        if decision := route_to_loot(turn, memory, loot, self.danger_until.keys() | self.fall_sites,
+        if decision := route_to_loot(turn, memory, loot, self.danger_until.keys() | self.hazard_sites,
                                      guarded=self.supplies_guarded_until.keys(), recovery=self.arrow_recovery):
             if not self.paces_after_supplies(turn, decision):
                 return decision

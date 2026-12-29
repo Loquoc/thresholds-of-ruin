@@ -4306,6 +4306,24 @@ effect was seen, the mean floor changed by +0.01 ± 0.02. Play changed in 35 gam
 and 25 ended on the same floor. Of 51 repeated zaps, 3 affected the target, 7 were resisted and 41 showed no
 effect. By the time the rule acts, one more zap rarely saves the player.
 
+### Maces that were really xerocs
+
+A xeroc on floors 16 to 25 lies still, looks like an ordinary mace and strikes whoever touches it. The bot
+collects spare weapons, so it walked up to them. In 480 games it touched 81 disguised xerocs, 72 of them while
+fetching supplies, and picked up only 5 real maces on those floors.
+
+On those floors the bot now leaves anything called a mace where it lies and walks around the square unless
+there is no other way. It goes by the name the player sees. The observation gives the disguised item an unknown
+identity and a real mace a known one, and the bot does not use that difference.
+
+Two earlier versions fell short. The first compared the item's identity and changed almost nothing, because its
+test gave the disguise the identity of a real mace. The second only stopped collecting them, and the bot then
+walked into 32 of them while exploring.
+
+This corrects a mistake and is not a proven gain. Of 480 games, the 82 that reached floor 16 were replayed.
+Contacts fell from 81 to 8. The mean floor over all 480 changed by +0.04 ± 0.05: 13 games went deeper, 14 less
+deep and 55 ended on the same floor. Ten games instead of six took the Amulet, and four instead of five won.
+
 ### Paired games that were not paired
 
 A trial compared the policy before and after the pace and follower fixes above, on seeds 102001 to 102120.

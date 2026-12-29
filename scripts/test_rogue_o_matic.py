@@ -1312,6 +1312,39 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         self.assertEqual(goals.supplies, {"east", "west"})
         choices.assert_called_once_with()
 
+    def test_a_mace_lying_where_xerocs_live_is_treated_as_bait(self):
+        # A xeroc generates on floors 16-25 and always poses as an ordinary mace.
+        here, near = cell("here"), cell("mace", 1)
+        mace = {"id": "mace", "name": "mace", "identity": "item.weapon.mace",
+                "class": "weapon", "identified": True, "quantity": 1}
+        # The server shows the guise under the same name and class, but never vouches for what it is.
+        guise = {**mace, "id": "guise", "identity": "item.unknown"}
+        dagger = {**mace, "id": "dagger", "name": "dagger", "identity": "item.weapon.dagger"}
+        for depth, item, expected in ((15, mace, {"mace"}), (16, mace, set()), (25, mace, set()),
+                                      (15, guise, {"mace"}), (16, guise, set()), (25, guise, set()),
+                                      (26, mace, {"mace"}), (16, dagger, {"mace"})):
+            with self.subTest(depth=depth, item=item["id"]):
+                turn = player_turn([here, near], ground=[{**near, "item": item, "reachable": False}])
+                player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=depth)
+                goals = player.loot_goals(turn, turn.ground_items, returning=False)
+                self.assertEqual(goals.nearby | goals.supplies, expected)
+
+    def test_exploring_walks_around_a_mace_lying_where_xerocs_live(self):
+        # The mace lies at the nearest unexplored edge. The other edge is farther along a passage.
+        near = tile(0, 1)
+        around = [tile(1, 0), tile(1, -1, wall=True), tile(1, 1, wall=True), tile(2, 0), tile(2, -1, wall=True),
+                  tile(2, 1, wall=True), tile(3, 0)]
+        guise = {"id": "guise", "name": "mace", "identity": "item.unknown",
+                 "class": "weapon", "identified": True, "quantity": 1}
+        for depth, others, expected in ((15, around, Direction.SOUTH), (16, around, Direction.EAST),
+                                        (16, [], Direction.SOUTH)):
+            with self.subTest(depth=depth, detour=bool(others)):
+                turn = player_turn([tile(0, 0), near, *others],
+                                   ground=[{**near, "item": guise, "reachable": False}])
+                player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=depth)
+                player.observe(turn)
+                self.assertEqual(player.explore_frontier(turn, player.maps[depth]), Move(expected))
+
     def test_only_a_usable_unmeasured_spare_can_defer_an_armor_detour(self):
         stairs, near = cell("stairs", down=True), cell("plate", 1)
         slot = {"id": "body_armor", "name": "Armor"}
