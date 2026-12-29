@@ -6934,6 +6934,160 @@ fn native_ranger_cross_straps_are_owned_by_the_torso_recipe() {
 }
 
 #[test]
+fn native_rear_belt_hardware_belongs_to_the_outfit() {
+    use geometry::test_support::triangle_distance;
+    use outfit::{Outfit, RearBeltAccessory};
+    use std::collections::HashSet;
+    use tor_protocol::livery::{Livery, Rgb};
+    let livery = Livery {
+        leather: Some(Rgb::hex(0x0000ff)),
+        trim: Some(Rgb::hex(0xff0000)),
+        ..Default::default()
+    };
+    let donor = Look::preview_adjusted(CreatureModel::DarkElf, 42, |v| v.woman = true);
+    let donor = Outfit::native(&donor);
+    let mut plain = Look::preview_adjusted(CreatureModel::DarkElf, 42, |v| {
+        v.woman = true;
+        v.build = 1;
+    })
+    .liveried(Some(livery));
+    let plain_recipe = Outfit::base(&plain);
+    plain.outfit = Some(plain_recipe);
+    let mut explicit = plain.clone().dressed(Wardrobe::Adventurer);
+    explicit.outfit = Some(plain_recipe);
+    let (world, rig, _, meshes) = spawn_one(&plain);
+    let (other_world, other_rig, _, other_meshes) = spawn_one(&explicit);
+    let layers = marked_joint_layers(&world, &rig, &meshes, J::Hips);
+    let other = marked_joint_layers(&other_world, &other_rig, &other_meshes, J::Hips);
+    // The sewn leg openings also use trim dye. Compare the exact plain
+    // recipe through both provenance paths rather than assuming no red mesh.
+    println!(
+        "plain native leather/metal {}/{}, same recipe non-native {}/{}",
+        layers.primary.len(),
+        layers.secondary.len(),
+        other.primary.len(),
+        other.secondary.len()
+    );
+    assert_eq!(
+        layers.primary, other.primary,
+        "plain recipe must not inherit native belt case"
+    );
+    assert_eq!(
+        layers.secondary, other.secondary,
+        "plain recipe must not inherit case hardware"
+    );
+    for (model, woman, build) in [true, false]
+        .into_iter()
+        .flat_map(|woman| (0..3).map(move |build| (CreatureModel::DarkElf, woman, build)))
+        .chain([(CreatureModel::Human, true, 1)])
+    {
+        let mut look = Look::preview_adjusted(model, 42, |v| {
+            v.woman = woman;
+            v.build = build;
+        })
+        .liveried(Some(livery));
+        let recipe = if model == CreatureModel::Human {
+            look.outfit = Some(donor);
+            donor
+        } else {
+            Outfit::native(&look)
+        };
+        assert!(matches!(
+            recipe.details.rear_belt,
+            Some(RearBeltAccessory::BoltCase { .. })
+        ));
+        let mut removed = look.clone();
+        let mut stripped = recipe;
+        stripped.details.rear_belt = None;
+        removed.outfit = Some(stripped);
+        let (world, rig, _, meshes) = spawn_one(&look);
+        let (plain_world, plain_rig, _, plain_meshes) = spawn_one(&removed);
+        let a = marked_joint_layers(&world, &rig, &meshes, J::Hips);
+        let b = marked_joint_layers(&plain_world, &plain_rig, &plain_meshes, J::Hips);
+        let key = |tri: &[Vec3; 3]| tri.map(|v| v.to_array().map(f32::to_bits));
+        let old_leather: HashSet<_> = b.primary.iter().map(key).collect();
+        let old_metal: HashSet<_> = b.secondary.iter().map(key).collect();
+        let case: Vec<_> = a
+            .primary
+            .iter()
+            .filter(|t| !old_leather.contains(&key(t)))
+            .collect();
+        let bands: Vec<_> = a
+            .secondary
+            .iter()
+            .filter(|t| !old_metal.contains(&key(t)))
+            .collect();
+        assert!(
+            case.len() > 100 && bands.len() > 100,
+            "{model:?}/{woman}/{build}: case and bands"
+        );
+        // The belt may be part of the torso rather than the hips. Convert
+        // its actual emitted leather triangles to the same hips frame.
+        let torso = marked_joint_layers(&plain_world, &plain_rig, &plain_meshes, J::Torso);
+        let torso_frame = plain_world
+            .get::<Transform>(plain_rig.joint(J::Torso).unwrap())
+            .unwrap()
+            .compute_affine();
+        let belt: Vec<_> = b
+            .primary
+            .iter()
+            .copied()
+            .chain(
+                torso
+                    .primary
+                    .into_iter()
+                    .map(|tri| tri.map(|v| torso_frame.transform_point3(v))),
+            )
+            .filter(|tri| {
+                let at = (tri[0] + tri[1] + tri[2]) / 3.0;
+                at.y > 0.025 && at.y < 0.12 && at.x > 0.03 && at.z < 0.0
+            })
+            .collect();
+        assert!(!belt.is_empty(), "retained waist band");
+        let contact = case
+            .iter()
+            .flat_map(|tri| tri.iter().copied())
+            .filter(|p| p.y > 0.04 && p.y < 0.12)
+            .flat_map(|at| belt.iter().map(move |&tri| triangle_distance(at, tri)))
+            .fold(f32::INFINITY, f32::min);
+        println!(
+            "rear belt {model:?}/{woman}/{build}: leather {}, metal {}, anchor gap {contact:.4}",
+            case.len(),
+            bands.len()
+        );
+        assert!(
+            contact < 0.018,
+            "hanger needs to meet retained belt: {contact:.4}"
+        );
+        for (item, covered) in [
+            ("t-shirt", false),
+            ("breastplate", true),
+            ("plate-mail", true),
+            ("cloak", true),
+        ] {
+            let mut gear = Equipment::default();
+            gear.select(item).unwrap();
+            let dressed = look.clone().equipped(gear);
+            let composed = Outfit::worn(&dressed);
+            assert_eq!(composed.details.rear_belt.is_none(), covered, "{item}");
+            if covered {
+                assert_eq!(composed, Outfit::worn(&removed.clone().equipped(gear)));
+            }
+        }
+        assert_eq!(
+            Outfit::worn(&look).details.rear_belt,
+            recipe
+                .details
+                .rear_belt
+                .map(|_| RearBeltAccessory::BoltCase {
+                    leather: Vec3::Z,
+                    metal: Vec3::X
+                })
+        );
+    }
+}
+
+#[test]
 fn native_calf_bindings_are_flat_fitted_leather_straps() {
     let color = Vec3::new(0.03, 0.08, 0.7);
     let c = Color::srgb(color.x, color.y, color.z).to_linear();

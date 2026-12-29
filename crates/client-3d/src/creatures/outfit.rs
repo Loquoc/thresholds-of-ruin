@@ -1080,11 +1080,19 @@ pub(crate) struct ForearmBindings {
     pub metal: Vec3,
 }
 
+/// A rigid accessory carried at the rear-side belt mount, independent of
+/// the front pouch and the garment's hanging panels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum RearBeltAccessory {
+    BoltCase { leather: Vec3, metal: Vec3 },
+}
+
 /// Independently composable sewn or attached garment details. The wearer
 /// supplies fitting dimensions; these recipes retain authored pigments and cut.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct GarmentDetails {
     pub hip: Option<HipDecoration>,
+    pub rear_belt: Option<RearBeltAccessory>,
     pub shoulder_discs: Option<Vec3>,
     pub sleeve_tatters: Option<Vec3>,
     pub forearm_bindings: Option<ForearmBindings>,

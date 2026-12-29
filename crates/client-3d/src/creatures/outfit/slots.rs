@@ -55,6 +55,7 @@ pub(super) enum Slot {
     Garter,
     HipDetail,
     ForearmCloth,
+    RearBelt,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -168,7 +169,7 @@ impl GearPiece {
                 let mut result = Claims::new(
                     &[TorsoPlate],
                     &[TorsoPlate, ArmPlate, ShoulderArmor, ThighPlate, KneePlate],
-                    &[TorsoTrim, Regalia],
+                    &[TorsoTrim, Regalia, RearBelt],
                 );
                 if body.tassets().is_some() {
                     result.occupied.add(WaistPanels);
@@ -207,14 +208,19 @@ impl GearPiece {
             }
             Self::Hands(_) => Claims::new(&[Hands], &[Hands], &[]),
             Self::Feet(_) => Claims::new(&[Feet], &[Feet], &[BootTrim, CalfBindings]),
-            Self::Back(item) => match item {
-                BackItem::TravelCloak => Claims::new(&[Cape], &[Cape], &[]),
-                BackItem::Appearance(kind) => match kind.recipe().cut {
-                    OuterwearCut::Drape(_) => Claims::new(&[Cape], &[Cape], &[]),
-                    OuterwearCut::Robe => Claims::new(&[Robe], &[Cape, Robe], &[]),
-                    OuterwearCut::Apron { .. } => Claims::new(&[Apron], &[Cape], &[]),
-                    OuterwearCut::Wraps { .. } => Claims::new(&[Wrap], &[Cape], &[]),
-                },
+            Self::Back(item) => {
+                let mut claims = match item {
+                    BackItem::TravelCloak => Claims::new(&[Cape], &[Cape], &[]),
+                    BackItem::Appearance(kind) => match kind.recipe().cut {
+                        OuterwearCut::Drape(_) => Claims::new(&[Cape], &[Cape], &[]),
+                        OuterwearCut::Robe => Claims::new(&[Robe], &[Cape, Robe], &[]),
+                        OuterwearCut::Apron { .. } => Claims::new(&[Apron], &[Cape], &[]),
+                        OuterwearCut::Wraps { .. } => Claims::new(&[Wrap], &[Cape], &[]),
+                    },
+                };
+                // Keep rigid rear-belt containers clear of equipped back layers.
+                claims.covers.add(RearBelt);
+                claims
             },
         }
     }
@@ -366,6 +372,7 @@ fn inventory(o: &Outfit) -> Slots {
         (Belt, o.belt),
         (Baldric, o.baldric.is_some()),
         (Pouch, o.pouch.is_some()),
+        (RearBelt, o.details.rear_belt.is_some()),
         (Garter, o.trimmings.garter.is_some()),
         (ForearmCloth, o.details.sleeve_tatters.is_some()),
     ] {
@@ -408,6 +415,7 @@ fn conflicts(o: &Outfit, claims: Claims) -> Conflicts {
             o.neck_drape.and_then(|d| d.hood_mount).map(HoodMount::slot),
         ),
         (Peplum, Some(OuterTop)),
+        (RearBelt, Some(Belt)),
         (ShoulderFringe, shoulder_mount),
         (ShoulderPeaks, shoulder_mount),
         (Cuffs, present.has(ArmPlate).then_some(ArmPlate)),
@@ -465,6 +473,9 @@ pub(super) fn apply_preset_conflicts(o: &mut Outfit, claims: Claims) {
         .is_some_and(|detail| removed.has(hip_detail_slot(detail)))
     {
         o.details.hip = None;
+    }
+    if removed.has(RearBelt) {
+        o.details.rear_belt = None;
     }
     if removed.has(ForearmCloth) {
         o.details.sleeve_tatters = None;

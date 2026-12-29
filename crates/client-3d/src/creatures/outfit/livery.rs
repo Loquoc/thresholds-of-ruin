@@ -230,6 +230,12 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
     }
     tint(&mut outfit.details.shoulder_discs, trim);
     tint(&mut outfit.details.sleeve_tatters, cloth);
+    if let Some(RearBeltAccessory::BoltCase { leather: hide, metal }) =
+        &mut outfit.details.rear_belt
+    {
+        *hide = leather.unwrap_or(*hide);
+        *metal = trim.unwrap_or(*metal);
+    }
     if let Some(pouch) = &mut outfit.pouch {
         pouch.color = leather.unwrap_or(pouch.color);
     }

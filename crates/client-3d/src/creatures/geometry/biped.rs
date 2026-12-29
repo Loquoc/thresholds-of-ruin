@@ -571,6 +571,13 @@ pub(super) fn biped(kit: &mut Kit, lift: Entity, look: &Look) {
             hip_parts(p, &figure);
         }
     });
+    // A rigid belt container follows the fitted hip frame but is not
+    // part of the soft seat mesh; its contents must remain rigid.
+    if let Some(accessory) = outfit.details.rear_belt.filter(|_| outfit.belt && !trailing) {
+        kit.attach_fitted_joint(J::Hips, "rear-belt", |p| {
+            waist_parts::rear_belt(p, body, &figure.waist_support, accessory);
+        });
+    }
     let detail_support = if trailing {
         ghost::train(kit, hips, body, &figure.look);
         Vec::new()
@@ -609,7 +616,7 @@ pub(super) fn biped(kit: &mut Kit, lift: Entity, look: &Look) {
     if look.wardrobe == Wardrobe::Native {
         match look.model {
             CreatureModel::Imp => miner::attach(kit, &figure, hips),
-            CreatureModel::Goblin | CreatureModel::DarkElf => rangers::attach(kit, &figure, hips),
+            CreatureModel::Goblin => rangers::attach(kit, &figure, hips),
             _ => {}
         }
     }

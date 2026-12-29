@@ -1,6 +1,6 @@
 //! Thin bands fitted to the emitted support, including asymmetric hip sections.
 use super::*;
-use crate::creatures::outfit::HipDecoration;
+use crate::creatures::outfit::{HipDecoration, RearBeltAccessory};
 
 pub(super) fn point(
     body: HumanoidBody,
@@ -42,6 +42,76 @@ pub(super) fn slanted_band(
         sides: 48,
     }
     .emit(b, support, color);
+}
+
+/// Rigid rear-side belt containers use the same waist support and joint
+/// proportions as the fitted pouch. The lashing is seated on that belt,
+/// not on a proxy pelvis radius.
+pub(super) fn rear_belt(
+    p: &mut Parts,
+    body: HumanoidBody,
+    support: &crate::sdf::Sculpt,
+    accessory: RearBeltAccessory,
+) {
+    let RearBeltAccessory::BoltCase { leather: hide, metal } = accessory;
+    let angle = 1.95_f32;
+    let out = Vec3::new(angle.sin(), 0., angle.cos());
+    let belt = point(body, support, BELT_CENTER_Y, angle, 0.008);
+    let rim = belt + out * 0.078 - Vec3::Y * (BELT_CENTER_Y - 0.039);
+    let axis = Vec3::new(-0.14, 1., -0.47).normalize();
+    let base = rim - axis * 0.26;
+    // Short hanger passes from the waist band to the case below its
+    // upper rim. Both ends stay on the actual owning surfaces.
+    let band = point(body, support, BELT_TOP_Y - 0.009, angle, 0.008);
+    let radial = (out - axis * out.dot(axis)).normalize();
+    let case_mount = base.lerp(rim, 0.85) - radial * (0.047 + 0.023 * 0.85);
+    let down = (case_mount - band).normalize();
+    let tangent = Vec3::Y.cross(out);
+    let across = (tangent - down * tangent.dot(down)).normalize();
+    let length = band.distance(case_mount);
+    p.matte.extrude(
+        &[
+            Vec2::new(-0.012, 0.),
+            Vec2::new(0.012, 0.),
+            Vec2::new(0.011, length + 0.003),
+            Vec2::new(-0.011, length + 0.003),
+        ],
+        band,
+        across,
+        down,
+        0.004,
+        hide * 1.12,
+    );
+    p.matte.prism(base, rim, 0.047, 0.07, 14, hide, 0.);
+    for t in [0.06, 0.72, 0.98] {
+        p.gold.torus(
+            base.lerp(rim, t),
+            axis,
+            0.047 + 0.023 * t,
+            0.006,
+            16,
+            4,
+            metal,
+        );
+    }
+    for i in 0..5 {
+        let angle = i as f32 * TAU / 5.;
+        let start = rim + Vec3::new(angle.cos(), 0., angle.sin()) * 0.039 - axis * 0.035;
+        let tip = start + axis * (0.14 + 0.014 * (i % 3) as f32);
+        p.matte.prism(start, tip, 0.007, 0.007, 7, hide * 1.7, 0.);
+        for side in [-1., 1.] {
+            let n = Vec3::X * side * 0.011;
+            p.matte.prism(
+                tip - axis * 0.055,
+                tip + n,
+                0.004,
+                0.011,
+                5,
+                BONE * 0.85,
+                0.,
+            );
+        }
+    }
 }
 
 /// A soft bag fitted over the union of the clothed waist and pelvic support.

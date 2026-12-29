@@ -275,6 +275,10 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             });
             o.pouch = Some(Pouch { color: LEATHER });
             o.belt = true;
+            o.details.rear_belt = Some(RearBeltAccessory::BoltCase {
+                leather: LEATHER * 0.65,
+                metal: GILT,
+            });
             o.feet = Feet::Boots(Boots {
                 material: BootMaterial::Soft,
                 color: Pigment::Fixed(hide),
@@ -817,6 +821,7 @@ pub(super) fn compose(l: &Look) -> Outfit {
                 }),
                 _ => None,
             },
+            rear_belt: None,
             shoulder_discs: (style == Style::Medusa).then_some(l.trim),
             forearm_bindings: None,
             sleeve_tatters: match style {

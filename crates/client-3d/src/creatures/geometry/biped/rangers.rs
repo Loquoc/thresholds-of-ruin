@@ -1,42 +1,6 @@
-//! Belt-hung bolt case and ragged goblin hides.
+//! Ragged goblin hides.
 use super::*;
 use bevy::prelude::Vec3 as V;
-
-fn bolts(p: &mut Parts, r: V, hide: V, metal: V) {
-    let rim = V::new(r.x + 0.047, 0.039, -0.079);
-    let axis = V::new(-0.14, 1., -0.47).normalize();
-    let base = rim - axis * 0.26;
-    p.matte.prism(base, rim, 0.047, 0.07, 14, hide, 0.);
-    for t in [0.06, 0.72, 0.98] {
-        p.gold.torus(
-            base.lerp(rim, t),
-            axis,
-            0.047 + 0.023 * t,
-            0.006,
-            16,
-            4,
-            metal,
-        );
-    }
-    for i in 0..5 {
-        let angle = i as f32 * TAU / 5.;
-        let start = rim + V::new(angle.cos(), 0., angle.sin()) * 0.039 - axis * 0.035;
-        let tip = start + axis * (0.14 + 0.014 * (i % 3) as f32);
-        p.matte.prism(start, tip, 0.007, 0.007, 7, hide * 1.7, 0.);
-        for side in [-1., 1.] {
-            let n = V::X * side * 0.011;
-            p.matte.prism(
-                tip - axis * 0.055,
-                tip + n,
-                0.004,
-                0.011,
-                5,
-                BONE * 0.85,
-                0.,
-            );
-        }
-    }
-}
 
 fn tails(p: &mut Parts, r: V, cloth: V) {
     for s in [-1., 1.] {
@@ -73,28 +37,17 @@ pub(super) fn attach(kit: &mut Kit, f: &Figure, hips: Entity) {
         return;
     }
     let dye = f.look.livery.unwrap_or_default();
-    let hide = dye.leather.map_or(LEATHER * 0.65, insignia::rgb);
-    let metal = dye.trim.map_or(GILT, insignia::rgb);
-    let elf = f.look.model == CreatureModel::DarkElf;
     let r = f.body.pelvis_radii();
-    if elf {
-        if gear.back.is_none() {
-            kit.attach(hips, Transform::IDENTITY, "bolt-case", |p| {
-                bolts(p, r, hide, metal)
-            });
-        }
-    } else {
-        let cloth = dye
-            .primary
-            .map_or(V::new(0.56, 0.245, 0.114), insignia::rgb);
-        kit.drape(
-            hips,
-            Transform::IDENTITY,
-            Drape::Skirt(0.36),
-            "torn-hide",
-            |p| tails(p, r, cloth),
-        );
-    }
+    let cloth = dye
+        .primary
+        .map_or(V::new(0.56, 0.245, 0.114), insignia::rgb);
+    kit.drape(
+        hips,
+        Transform::IDENTITY,
+        Drape::Skirt(0.36),
+        "torn-hide",
+        |p| tails(p, r, cloth),
+    );
 }
 
 #[test]
@@ -137,7 +90,12 @@ fn dungeon_ranger_cuts_and_hardware() {
             }
             let r = f.body.pelvis_radii();
             if model == CreatureModel::DarkElf {
-                bolts(&mut p, r, LEATHER, GILT)
+                waist_parts::rear_belt(
+                    &mut p,
+                    f.body,
+                    &f.waist_support,
+                    o.details.rear_belt.expect("native belt case"),
+                )
             } else {
                 tails(&mut p, r, LEATHER)
             }
