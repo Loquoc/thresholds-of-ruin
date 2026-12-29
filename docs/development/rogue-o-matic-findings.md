@@ -4377,6 +4377,18 @@ the mean depth changed by -0.04 ± 0.08, with six victories either way, so that 
 Of the wands dead players still carried, magic missile was the most common, in 37 games. The bot is right to leave it
 alone in a fight. Its bolt does only 1d4+1 damage, and foes resisted 62 of the 106 fired.
 
+### Reading teleportation instead of a losing blow
+
+The bot was meant to read a known teleportation scroll once two more exchanges of blows could kill it. Two rules that
+plan blows came first in its decision order, so in a fight the escape was rarely considered. A bot facing a troll went
+from 36 Health to 23 to 5, started to read, and died. Both rules now give way to the scroll at that point, unless the
+foe is nearly beaten.
+
+The 49 games that had read a known scroll to get away, or ended holding one, were replayed from the 480 on seeds
+108001 to 108120, 109001 to 109120, 110001 to 110120 and 111001 to 111120. Death within 1,000 ticks of an escape reading
+fell from 11 of 41 to 6 of 50. Depth over the 480 pairs did not change (-0.00 ± 0.03, seven victories against six). The
+scroll is too rare to matter more, and the change stays because it makes an existing rule work.
+
 ### Running straight along unexplored ground
 
 A chased bot heads for the edge of known ground, often zigzagging diagonally. A diagonal step takes 142 ticks against

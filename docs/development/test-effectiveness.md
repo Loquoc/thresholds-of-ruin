@@ -3971,6 +3971,11 @@ dead bots carried exposed it. A first version of the fix passed its test and alm
 fixture had more clear squares than a dark corridor shows. The regressions now also cover a near wall, too little
 Health for the risk, and immune species.
 
+A twenty-first [kept trading blows that two exchanges could lose](rogue-o-matic-findings.md#reading-teleportation-instead-of-a-losing-blow)
+with a teleportation scroll in the pack. The rule existed, but its test covered only a player whose other rules had
+nothing to offer. A review of what happened before each late reading exposed it. The new regression has each of the two
+earlier rules plan a blow and expects the scroll, with boundary, unreadable and nearly beaten cases.
+
 While fixing the scare-monster ward, two existing simulation tests caught faults in the first drafts before any
 game was played. `a_pass_without_a_settled_record_reads_the_owner_index_and_every_owner` failed because the new
 check read the whole item table, and `warm_contact_endpoints_reuse_source_geometry_but_resolve_live_target`

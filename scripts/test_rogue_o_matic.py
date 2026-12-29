@@ -4002,6 +4002,42 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         player.opponents.damage_by_target["hunter"] = 17
         self.assertEqual(choose(player, turn), (UseItem(turn.inventory[0], ItemUse.READ), "escape_pursuit"))
 
+    def test_reads_a_known_teleport_instead_of_a_planned_blow_once_two_exchanges_could_kill(self):
+        from tor_client_bot import ItemUse, UseItem
+
+        # An orc strikes once, so observed damage alone sets the boundary.
+        foe = {"id": "hunter", "name": "orc", "position": {"x": 1, "y": 0, "z": 0}}
+        scroll = {"id": "escape", "name": "renamed scroll", "identity": "item.scroll.teleportation",
+                  "class": "scroll", "identified": True, "quantity": 1}
+        strike = {"id": "strike", "name": "Strike", "cooldown_remaining": "0", "cost": None,
+                  "basic_attack": True, "reach": {"kind": "melee"}, "target_kind": "actor"}
+        blow = (UseAbility("strike", "hunter"), "melee")
+        read = "escape_pursuit"
+
+        def fight(health, *, readable=True, rule="footwork", beaten=False):
+            turn = player_turn([cell("here"), cell("foe", 1)], actors=[foe], hostiles=["hunter"], inventory=[scroll],
+                               abilities=[strike], combat={"hp": health, "max_hp": 60},
+                               interactions={"inventory": [{"item": "escape", "readable": readable}]})
+            player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+            player.opponents.damage_by_target["hunter"] = 20
+            with (patch.object(player, "footwork", return_value=blow if rule == "footwork" else None),
+                  patch.object(player, "stand_against_faster_foe", return_value=blow),
+                  patch.object(player, "nearly_beaten", return_value=beaten)):
+                action, reason = choose(player, turn)
+            if reason == read:
+                self.assertEqual(action, UseItem(turn.inventory[0], ItemUse.READ))
+            else:
+                self.assertEqual((action, reason), blow)
+            return reason
+
+        # Both rules that can plan a blow before the escape is considered have to give way to it.
+        for rule in ("footwork", "stand"):
+            with self.subTest(rule=rule):
+                self.assertEqual(fight(40, rule=rule), read)
+                self.assertEqual(fight(41, rule=rule), "melee")
+                self.assertEqual(fight(40, rule=rule, readable=False), "melee")
+                self.assertEqual(fight(40, rule=rule, beaten=True), "melee")
+
     @without_footwork
     def test_weak_player_chooses_between_food_and_escape_at_the_lethal_damage_threshold(self):
         from tor_client_bot import ItemUse, UseItem

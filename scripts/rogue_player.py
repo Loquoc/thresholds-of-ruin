@@ -1128,7 +1128,7 @@ class Adventurer:
         if decision := self.shelter_on_ward(turn):
             return decision
         if pursued and (decision := self.footwork(turn)):
-            return decision
+            return self.read_before_losing(turn, decision)
         exposure = self.opponents.melee_exposure(turn)
         if pursued and self.on_escape_stairs(turn) and (decision := self.outrun(turn)):
             return decision
@@ -1137,12 +1137,12 @@ class Adventurer:
         if pursued and exposure.foes and exposure.threatens(turn.health, rounds=2):
             if decision := self.counter_threat(turn, turn.health.current, in_melee=True):
                 return decision
-        if pursued and (decision := self.stand_against_faster_foe(turn) or self.outrun(turn)):
+        if pursued and (decision := self.stand_against_faster_foe(turn)):
+            return self.read_before_losing(turn, decision)
+        if pursued and (decision := self.outrun(turn)):
             return decision
-        # Reading takes about as long as an exchange of blows, so leave while a further exchange is still survivable.
-        if exposure.foes and exposure.threatens(turn.health, rounds=2) and not self.nearly_beaten(exposure.foes):
-            if teleport := offered_item_use(turn, "item.scroll.teleportation", ItemUse.READ):
-                return teleport, "escape_pursuit"
+        if decision := self.escape_by_scroll(turn):
+            return decision
 
         if step := self.approach_blocker(turn):
             return step, "engage_blocker"
@@ -1158,6 +1158,21 @@ class Adventurer:
         if turn.holds:
             return Escape(turn.holds[0]), "escape_hold"
         return None
+
+    def escape_by_scroll(self, turn: Turn) -> tuple[Action, str] | None:
+        """Read a known teleportation scroll once two more exchanges of blows could kill.
+
+        Reading takes about as long as one exchange, so leave while a further exchange is still survivable.
+        """
+        exposure = self.opponents.melee_exposure(turn)
+        if exposure.foes and exposure.threatens(turn.health, rounds=2) and not self.nearly_beaten(exposure.foes):
+            if teleport := offered_item_use(turn, "item.scroll.teleportation", ItemUse.READ):
+                return teleport, "escape_pursuit"
+        return None
+
+    def read_before_losing(self, turn: Turn, decision: tuple[Action, str]) -> tuple[Action, str]:
+        """Escape rather than trade another blow that the player may not be able to afford."""
+        return (self.escape_by_scroll(turn) if decision[1] == "melee" else None) or decision
 
     def nearly_beaten(self, foes: Sequence[Creature]) -> bool:
         """Whether one more blow is likely to finish the only foe in contact."""
