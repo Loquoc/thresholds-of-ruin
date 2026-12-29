@@ -294,17 +294,19 @@ impl Panel {
             .is_some_and(|profiles| profiles.iter().all(|p| !p.is_empty()))
     }
 
-    /// A separate front overlay must see the retained skirt in its displayed
-    /// pose, not the cached authored cut. Only relief panels are active inner
-    /// supports for that overlay, and their private meshes remain CPU-readable.
-    pub(super) fn append_relief_contact(
+    /// A separate front overlay sees its retained skirts in their displayed
+    /// poses, independent of their motion profile. Do not use unrelated
+    /// accessories or the overlay itself as contact supports.
+    pub(super) fn append_retained_contact(
         &self,
+        layers: &[Entity],
+        overlay: Entity,
         frame: &impl Fn(Entity) -> Option<Affine3A>,
         to_overlay: Affine3A,
         meshes: &Assets<Mesh>,
         faces: &mut Vec<[Vec3; 3]>,
     ) {
-        if self.leg_relief().is_none() {
+        if self.entity == overlay || !layers.contains(&self.entity) {
             return;
         }
         if let (Some(at), Some(mesh)) = (frame(self.entity), meshes.get(&self.mesh)) {
@@ -1534,9 +1536,38 @@ mod tests {
         let mut equipment = Equipment::default();
         equipment.select("apron").unwrap();
         let apron = look().composed(Wardrobe::Native, equipment).unwrap();
-        let (_, rig, _, _) = rogue_tests::spawn_one(&apron);
+        let (_, rig, _, meshes) = rogue_tests::spawn_one(&apron);
         assert!(!rig.aprons.is_empty());
-        assert!(rig.hip_garments.is_empty());
+        let overlay = rig.aprons[0].entity;
+        assert!(rig.hip_garments.iter().all(|p| p.entity != overlay));
+        let retained = rig
+            .hip_garments
+            .iter()
+            .find(|p| rig.skirt_layers.contains(&p.entity) && p.motion == PanelMotion::Thigh)
+            .expect("the apron must preserve the inner short tunic's own thigh motion");
+        let mut faces = Vec::new();
+        retained.append_retained_contact(
+            &rig.skirt_layers,
+            overlay,
+            &|_| Some(Affine3A::IDENTITY),
+            Affine3A::IDENTITY,
+            &meshes,
+            &mut faces,
+        );
+        let count = faces.len();
+        assert!(count > 100, "actual retained private mesh supplies contact");
+        // Missing ownership and a self-reference must not publish any faces.
+        for (layers, overlay) in [(&[][..], overlay), (&rig.skirt_layers[..], retained.entity)] {
+            retained.append_retained_contact(
+                layers,
+                overlay,
+                &|_| Some(Affine3A::IDENTITY),
+                Affine3A::IDENTITY,
+                &meshes,
+                &mut faces,
+            );
+        }
+        assert_eq!(faces.len(), count);
     }
 
     #[test]

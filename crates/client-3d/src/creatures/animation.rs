@@ -1151,6 +1151,7 @@ fn present_pose(
             rig.robe.as_ref(),
             &support,
             &rig.hip_garments,
+            &rig.skirt_layers,
             |entity| joints.get(entity).ok().map(Transform::compute_affine),
             meshes,
         );

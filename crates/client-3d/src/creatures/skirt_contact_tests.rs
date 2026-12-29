@@ -1591,3 +1591,52 @@ fn closed_armored_skirt_clears_covered_thigh_during_strike() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn short_apron_inner_skirts_keep_actual_thigh_clearance() {
+    let mut failures = Vec::new();
+    // A closed native tunic has a real lower surface, not an intentional
+    // thigh opening. Equip the apron independently over the same tunic.
+    for model in [CreatureModel::Vampire, CreatureModel::Human] {
+        for build in 0..3 {
+            for apron in [false, true] {
+                let mut look = Look::preview_adjusted(model, 42, |v| {
+                    v.woman = false;
+                    v.build = build;
+                });
+                if apron {
+                    look.equipment.select("apron").unwrap();
+                }
+                let SkirtSweep {
+                    peak,
+                    worst,
+                    sampled_body,
+                    coverage,
+                } = long_skirt_knee_sweep(
+                    &look,
+                    42,
+                    &[0, 2, 12, 16, 18, 22, 27],
+                    &[-18, -13, -8],
+                    usize::from(apron),
+                );
+                assert!(
+                    sampled_body >= 24 && coverage.body.iter().flatten().all(|hits| *hits > 0),
+                    "{model:?}/{build}/{apron}: exercise actual upper legs on both sides"
+                );
+                eprintln!("{model:?}/{build}/{apron} peak={peak:.4} {worst:?} samples={sampled_body} {coverage:?}");
+                // The Human tunic has a shorter, intentionally mobile hem;
+                // an absent low ray is not necessarily an intersection.
+                let closed = model == CreatureModel::Vampire;
+                if peak > 0.03 || (closed && coverage.body != coverage.cloth) {
+                    failures.push(format!(
+                        "{model:?}/{build}/{apron}: penetration={peak:.4} {worst:?} {coverage:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "closed inner skirts must cover actual upper thighs: {failures:?}"
+    );
+}

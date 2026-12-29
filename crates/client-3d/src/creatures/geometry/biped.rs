@@ -2072,18 +2072,25 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
     if let Some(panel) = armor_panel {
         skirt_stack.insert(0, (0, panel, skirt_surface(panel, 0, articulated_tasset)));
     }
-    // A shared thigh deformation only applies while every layer ends above
-    // the knee. Aprons and robes already have separate contact ownership.
+    // The front apron has its own contact solve, but does not disown the
+    // short, surrounding garment beneath it. A fully surrounding lower
+    // layer still participates in the shared length/pressure decision.
+    let front_apron = l.equipment.outerwear().is_some_and(|outer| {
+        matches!(
+            outer.recipe().cut,
+            outfit::outerwear::OuterwearCut::Apron { .. }
+        )
+    });
     let thigh_following = outfit.robe.is_none()
         && !fit_details
-        && l.equipment.outerwear() != Some(outfit::outerwear::OuterwearAppearance::Apron)
         && skirt_stack
             .iter()
             .all(|(_, skirt, _)| skirt.length <= body.thigh.length)
-        && l.equipment
-            .outerwear()
-            .and_then(equipment_outerwear::lower_length)
-            .is_none_or(|length| length <= body.thigh.length);
+        && (front_apron
+            || l.equipment
+                .outerwear()
+                .and_then(equipment_outerwear::lower_length)
+                .is_none_or(|length| length <= body.thigh.length));
     // A sewn seam follows its belt independently of the lower cloth's
     // length or pressure profile. An independent tasset owns that separate
     // attachment even over a long retained skirt. The inner cloth keeps
@@ -2218,10 +2225,7 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
                 )
             };
             // Only a rigid lower layer can render directly from the cache.
-            let model = if thigh_following
-                || outfit.robe.is_some()
-                || outerwear == outfit::outerwear::OuterwearAppearance::Apron
-            {
+            let model = if thigh_following || outfit.robe.is_some() || front_apron {
                 kit.private_garment("equipment-lower", build)
             } else {
                 kit.part("equipment-lower", build)
@@ -2245,7 +2249,7 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
                 }
             });
             kit.commands.entity(hips).add_child(entity);
-            if thigh_following {
+            if thigh_following && !front_apron {
                 for part in &model.parts {
                     kit.rig
                         .hip_garments
@@ -2257,7 +2261,7 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
                         ));
                 }
             }
-            if outerwear == outfit::outerwear::OuterwearAppearance::Apron {
+            if front_apron {
                 for part in &model.parts {
                     kit.rig.aprons.push(super::super::apron::Panel::new(
                         entity,

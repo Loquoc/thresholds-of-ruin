@@ -4134,3 +4134,30 @@ cover the recipe rather than the wearer's species.
 The actual collar-root witness also checks all three builds on both
 species against the recipient's retained torso support, independent of
 the upper-rim ownership check.
+
+## Front apron retains the underlying short skirt's motion
+
+A hard dark oval on the exposed side of a Vampire's Argent tunic
+persisted in the same ambient-only capture, ruling out a directional
+shadow. The [actual-mesh regression](../../crates/client-3d/src/creatures/skirt_contact_tests.rs)
+on unchanged production measured 87–93 mm of thigh protrusion through
+the retained short Vampire skirt with an apron and 106–113 mm through
+the Human tunic. Both native controls had zero measured penetration at
+all three builds. The original oracle also required every sampled
+Human motion ray to hit cloth; that was incorrect for its short exposed
+hem, which has fewer legitimately covered rays than the closed Vampire
+skirt. The revised oracle preserves the full closed-panel check and
+requires actual positive leg/cloth samples on both sides.
+
+The front-only apron used to opt the surrounding skirt out of normal
+thigh motion. The inner skirt now retains its motion owner; the apron
+uses its independent contact solver against actual published private
+inner mesh faces selected by skirt-layer identity, not species or
+motion profile. The [ownership test](../../crates/client-3d/src/creatures/skirt_motion.rs)
+checks that the overlay is not a thigh-driven mesh and that missing
+or self-referential layer identity supplies no support. The
+[apron contact witness](../../crates/client-3d/src/creatures/apron.rs)
+now also measures the native Human and Vampire in both sexes through
+rest, walk and strike, checking the outer panel against retained
+cloth rather than only the leg anatomy. The same upper-leg sample
+counts and poses are preserved with and without the apron.
