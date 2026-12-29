@@ -1853,60 +1853,6 @@ pub(super) fn extras(kit: &mut Kit, l: &Look, hips: Entity, torso: Entity) {
                 }
             });
         }
-        Imp if l.wardrobe == Wardrobe::Native && l.equipment.back.is_none() => {
-            kit.attach(
-                torso,
-                Transform::from_xyz(0., 0.236, -0.213),
-                "miner-pack",
-                |p| {
-                    let leather = l
-                        .livery
-                        .and_then(|f| f.leather)
-                        .map_or(LEATHER, insignia::rgb);
-                    oval(&mut p.matte, V::ZERO, V::new(0.245, 0.287, 0.192), leather);
-                    // Saddler's stitches lie on the rounded back of the sack.
-                    for i in 0..11 {
-                        let a = (i as f32 - 5.) * 0.171;
-                        let seam = V::new(0., 0.287 * a.sin(), -0.192 * a.cos());
-                        p.matte.prism(
-                            seam - V::X * 0.019,
-                            seam + V::X * 0.019,
-                            0.005,
-                            0.005,
-                            5,
-                            BONE * 0.83,
-                            0.,
-                        );
-                    }
-                    for s in [-1., 1.] {
-                        sweep(
-                            &mut p.matte,
-                            [
-                                V::new(0.087 * s, -0.167, -0.12),
-                                V::new(0.14 * s, 0., -0.13),
-                                V::new(0.124 * s, 0.235, 0.),
-                                V::new(0.122 * s, 0.206, 0.185),
-                            ],
-                            [0.022, 0.019, 0.025, 0.024],
-                            leather * 0.62,
-                        );
-                    }
-                    p.metal
-                        .torus(V::new(0., 0.19, -0.018), V::Y, 0.126, 0.015, 15, 5, GILT);
-                    for k in 0..6 {
-                        let a = k as f32 * TAU / 6.;
-                        feather(
-                            p,
-                            V::new(a.cos() * 0.08, 0.237, a.sin() * 0.075),
-                            V::new(a.cos(), 0., a.sin()),
-                            0.145,
-                            0.117,
-                            leather * 1.29,
-                        );
-                    }
-                },
-            );
-        }
         MagicColossus => kit.attach(
             torso,
             Transform::from_xyz(0., 0.32, 0.154),

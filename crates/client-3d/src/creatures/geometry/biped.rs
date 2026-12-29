@@ -589,6 +589,11 @@ pub(super) fn biped(kit: &mut Kit, lift: Entity, look: &Look) {
     let torso = kit.joint(J::Torso, hips, body.torso, "torso", |p| {
         torso_parts(p, &figure);
     });
+    if let Some(accessory) = outfit.details.back_accessory {
+        kit.attach_fitted_joint(J::Torso, "back-accessory", |p| {
+            garment_details::back_accessory(p, body, &figure.outerwear_support(), accessory);
+        });
+    }
     let head_recipe = kit.head_recipe;
     let head = kit.joint(J::Head, torso, body.head, "head", |p| {
         head_recipe.emit(p, look, body)
@@ -1172,18 +1177,10 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
     use crate::sdf::Sculpt;
     let (sh, w) = (shoulders * b, waist * b);
     let neckline = NecklineCut::resolve(outfit.bodice.cut, body);
-    let fitted_hide = l.wardrobe == Wardrobe::Native
-        && matches!(
-            l.model,
-            CreatureModel::Giant
-                | CreatureModel::Goblin
-                | CreatureModel::Imp
-                | CreatureModel::HornedReaper
-        )
-        && l.equipment.shirt.is_none();
+    let band_cut = outfit.bodice.bikini_band.filter(|_| outfit.bodice.cover == Cover::Bikini);
     let coverage = |at| {
-        if fitted_hide {
-            study_binding(body, l.model, at)
+        if let Some(cut) = band_cut {
+            bikini_band_coverage(body, cut, at)
         } else {
             bikini_cover(body, at)
         }
@@ -1402,38 +1399,32 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
         // Halter strings rise from the top of each cup to the neck.
         for side in [-1.0f32, 1.0] {
             let (center, radii) = bust.mass(side, 0.0);
-            // The giant's pelt carries its own straps. The miner's pack
-            // sits on broad shoulder bands instead of halter ties.
-            if !fitted_hide
-                || l.model == CreatureModel::Imp
+            // Bodice support is a garment property. A removable carried
+            // accessory supplies its own shoulder straps.
+            if band_cut.is_none()
+                || outfit.bodice.straps == Straps::Halter
                 || (l.model == CreatureModel::Giant && l.equipment.back.is_some())
             {
-                let pack = l.model == CreatureModel::Imp && l.wardrobe == Wardrobe::Native;
                 let cup = Vec2::new(
-                    if pack {
-                        center.x + side * 0.48 * radii.x
-                    } else {
-                        center.x - side * 0.15 * radii.x
-                    },
-                    center.y + radii.y * if fitted_hide { 0.41 } else { 1.15 },
+                    center.x - side * 0.15 * radii.x,
+                    center.y + radii.y * if band_cut.is_some() { 0.41 } else { 1.15 },
                 );
-                let neck = Vec2::new(side * if pack { 0.149 } else { 0.055 } * b, 0.53);
+                let neck = Vec2::new(side * 0.055 * b, 0.53);
                 fitted_ribbon(
                     &mut p.matte,
                     &body_shape,
-                    &[0.0, 0.33, 0.66, 1.0]
-                        .map(|t| (cup.lerp(neck, t), if pack { 0.024 } else { 0.007 })),
+                    &[0.0, 0.33, 0.66, 1.0].map(|t| (cup.lerp(neck, t), 0.007)),
                     true,
                     0.003,
                     tunic * 0.8,
                 );
             }
-            if fitted_hide {
+            if let Some(cut) = band_cut {
                 // A single sweeping edge joins the shoulder straps to the sternum.
                 let rim: Vec<_> = (0..=24)
                     .map(|i| {
                         let x = side * i as f32 / 24. * (center.x.abs() + radii.x * 0.91);
-                        let (_, top) = study_edges(&bust, l.model, x, 1.);
+                        let (_, top) = bikini_band_edges(&bust, cut, x, 1.);
                         (Vec2::new(x, top - 0.004), 0.006)
                     })
                     .collect();

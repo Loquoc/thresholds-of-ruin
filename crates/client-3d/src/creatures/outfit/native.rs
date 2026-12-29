@@ -70,6 +70,7 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             o.bodice.edge = dye.trim.map_or(l.trim, insignia::rgb);
             if l.v.woman {
                 o.bodice.cover = Cover::Bikini;
+                o.bodice.bikini_band = Some(BikiniBand::DEEP_RISE);
                 o.bodice.cut = Neckline::Closed;
                 o.bodice.support = Support::Structured;
                 o.trimmings.earrings = Some(Earrings::SizedHoops {
@@ -88,6 +89,7 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             o.bodice.edge = brass;
             if l.v.woman {
                 o.bodice.cover = Cover::Bikini;
+                o.bodice.bikini_band = Some(BikiniBand::DEEP_DIP);
                 o.bodice.support = Support::Structured;
                 o.bodice.cut = Neckline::Closed;
             } else {
@@ -138,6 +140,7 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             if l.v.woman {
                 o.torso_ornament = Some(cross_straps);
                 o.bodice.cover = Cover::Bikini;
+                o.bodice.bikini_band = Some(BikiniBand::HIGH_BACK);
             } else {
                 o.bodice.cover = Cover::Bare;
                 o.torso_ornament = Some(harness(None));
@@ -191,7 +194,9 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
                 });
                 if l.v.woman {
                     o.bodice.cover = Cover::Bikini;
+                    o.bodice.bikini_band = Some(BikiniBand::SHALLOW_DIP);
                     o.bodice.cut = Neckline::Closed;
+                    o.bodice.straps = Straps::Halter;
                     o.bodice.edge = hide * 0.7;
                 } else {
                     o.torso_ornament = Some(harness(Some(LEATHER)));
@@ -201,6 +206,11 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
                     cut: ForearmBindingCut::ThreeBands,
                     leather: LEATHER * 0.76,
                     metal: l.trim,
+                });
+                o.details.back_accessory = Some(BackAccessory::MinerSack {
+                    leather: LEATHER,
+                    stitch: Vec3::new(0.94, 0.82, 0.62) * 0.83,
+                    metal: GILT,
                 });
                 o.details.hip = Some(HipDecoration::PickApron {
                     hide: Vec3::new(0.874, 0.659, 0.397),
@@ -830,6 +840,7 @@ pub(super) fn compose(l: &Look) -> Outfit {
                 _ => None,
             },
             rear_belt: None,
+            back_accessory: None,
             shoulder_discs: (style == Style::Medusa).then_some(l.trim),
             forearm_bindings: None,
             sleeve_tatters: match style {

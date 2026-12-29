@@ -7224,6 +7224,216 @@ fn miner_apron_roots_touch_their_worn_belt() {
 }
 
 #[test]
+fn miner_pack_belongs_to_the_outfit_not_the_creature() {
+    use outfit::Outfit;
+    use tor_protocol::livery::{Livery, Rgb};
+    let livery = Livery {
+        leather: Some(Rgb::hex(0x0000ff)),
+        trim: Some(Rgb::hex(0xff0000)),
+        ..Default::default()
+    };
+    let native = Look::preview_adjusted(CreatureModel::Imp, 42, |v| {
+        v.woman = true;
+        v.build = 1;
+    })
+    .liveried(Some(livery));
+    let recipe = Outfit::native(&native);
+    let mut explicit = native.clone().dressed(Wardrobe::Adventurer);
+    explicit.outfit = Some(recipe);
+    let mut plain = native.clone();
+    let plain_recipe = Outfit::base(&plain);
+    plain.outfit = Some(plain_recipe);
+    let mut alternate = plain.clone().dressed(Wardrobe::Adventurer);
+    alternate.outfit = Some(plain_recipe);
+    let actual = |look: &Look| {
+        let (world, rig, _, meshes) = spawn_one(look);
+        marked_joint_layers(&world, &rig, &meshes, J::Torso)
+    };
+    let a = actual(&native);
+    let b = actual(&explicit);
+    let c = actual(&plain);
+    let d = actual(&alternate);
+    println!(
+        "miner pack leather triangles native {}, explicit {}, plain {}, alternate {}",
+        a.primary.len(),
+        b.primary.len(),
+        c.primary.len(),
+        d.primary.len()
+    );
+    assert_eq!(
+        a.primary.len(),
+        b.primary.len(),
+        "same outfit retains the pack"
+    );
+    assert_eq!(
+        c.primary.len(),
+        d.primary.len(),
+        "plain recipe must not inherit the pack"
+    );
+    assert_eq!(a.primary, b.primary, "same outfit emits the same leather");
+    assert!(
+        a.secondary == b.secondary,
+        "same outfit emits the same hardware ({} vs {} triangles)",
+        a.secondary.len(),
+        b.secondary.len()
+    );
+    assert_eq!(c.primary, d.primary, "plain recipe has no native pack");
+    assert_eq!(
+        c.secondary, d.secondary,
+        "plain recipe has no native hardware"
+    );
+}
+
+#[test]
+fn miner_pack_transfers_and_respects_the_back_slot() {
+    use geometry::test_support::front_ray_depth;
+    use outfit::{BackAccessory, Outfit};
+    use std::collections::HashSet;
+    use tor_protocol::livery::{Livery, Rgb};
+    let livery = Livery {
+        leather: Some(Rgb::hex(0x0000ff)),
+        trim: Some(Rgb::hex(0xff0000)),
+        ..Default::default()
+    };
+    let donor = Look::preview_adjusted(CreatureModel::Imp, 42, |v| v.woman = true);
+    let recipe = Outfit::native(&donor);
+    let geometry = |look: &Look| {
+        let (world, rig, _, meshes) = spawn_one(look);
+        marked_joint_layers(&world, &rig, &meshes, J::Torso)
+    };
+    for (model, woman, build) in [false, true]
+        .into_iter()
+        .flat_map(|woman| (0..3).map(move |build| (CreatureModel::Imp, woman, build)))
+        .chain([(CreatureModel::Human, true, 1)])
+    {
+        let mut look = Look::preview_adjusted(model, 42, |v| {
+            v.woman = woman;
+            v.build = build;
+        })
+        .liveried(Some(livery));
+        let recipe = if model == CreatureModel::Imp {
+            Outfit::native(&look)
+        } else {
+            look.outfit = Some(recipe);
+            recipe
+        };
+        assert!(matches!(
+            recipe.details.back_accessory,
+            Some(BackAccessory::MinerSack { .. })
+        ));
+        let mut stripped = look.clone();
+        let mut base = recipe;
+        base.details.back_accessory = None;
+        stripped.outfit = Some(base);
+
+        let a = geometry(&look);
+        let b = geometry(&stripped);
+        let key = |tri: &[Vec3; 3]| tri.map(|v| v.to_array().map(f32::to_bits));
+        let old: HashSet<_> = b.primary.iter().map(key).collect();
+        let pack: Vec<_> = a
+            .primary
+            .iter()
+            .filter(|t| !old.contains(&key(t)))
+            .collect();
+        assert!(
+            pack.len() > 1000 && a.secondary.len() > b.secondary.len(),
+            "pack and metal"
+        );
+        // Measure actual emitted surfaces, not a tessellation vertex or
+        // the fitting sculpt. Each part of the central back-pad footprint
+        // must seat against the retained torso and keep a visible bag.
+        let mut max_separation = 0.0_f32;
+        let mut max_hidden_overlap = 0.0_f32;
+        let mut max_body_overlap = 0.0_f32;
+        for x in [-0.045, 0., 0.045] {
+            for y in [0.16, 0.255, 0.35] {
+                let at = Vec2::new(x, y);
+                let depth = |t| front_ray_depth(t, at);
+                let support = b
+                    .support
+                    .iter()
+                    .chain(&b.primary)
+                    .chain(&b.secondary)
+                    .filter_map(|&t| depth(t))
+                    .min_by(f32::total_cmp)
+                    .expect("torso back ray");
+                let hits: Vec<_> = pack
+                    .iter()
+                    .filter_map(|t| depth(**t))
+                    .filter(|z| *z < 0.)
+                    .collect();
+                let inner = hits
+                    .iter()
+                    .copied()
+                    .max_by(f32::total_cmp)
+                    .expect("bag inner ray");
+                let outer = hits
+                    .iter()
+                    .copied()
+                    .min_by(f32::total_cmp)
+                    .expect("bag outer ray");
+                // Positive separation is an air gap. A negative result
+                // reflects the deliberately compressed back pad, which also
+                // encloses any retained strap or low-profile trim beneath it.
+                max_separation = max_separation.max(support - inner);
+                max_hidden_overlap = max_hidden_overlap.max(inner - support);
+                let body_back = b
+                    .support
+                    .iter()
+                    .filter_map(|&t| depth(t))
+                    .filter(|z| *z < 0.)
+                    .min_by(f32::total_cmp)
+                    .unwrap_or(support);
+                max_body_overlap = max_body_overlap.max(inner - body_back);
+                assert!(outer < support - 0.07, "the pack retains visible depth");
+            }
+        }
+        println!(
+            "miner pack {model:?}/{woman}/{build}: {} new leather triangles, separation {max_separation:.4}, hidden overlap {max_hidden_overlap:.4}, body overlap {max_body_overlap:.4}",
+            pack.len()
+        );
+        assert!(
+            max_separation < 0.020,
+            "the pack must not float behind the retained back"
+        );
+        // The fitted inner pad is 9 mm thick in recipe coordinates. The
+        // finite mesh approximation may add a little contact depth, but
+        // the underlying torso may not be buried in the rigid accessory.
+        assert!(
+            max_body_overlap < 0.025,
+            "the back pad must not bury the torso"
+        );
+
+        for (name, retained) in [
+            ("t-shirt", true),
+            ("breastplate", true),
+            ("cloak", false),
+            ("apron", false),
+        ] {
+            let mut gear = Equipment::default();
+            gear.select(name).unwrap();
+            let geared = look.clone().equipped(gear);
+            assert_eq!(
+                Outfit::worn(&geared).details.back_accessory.is_some(),
+                retained
+            );
+            if !retained {
+                let hidden = geometry(&geared);
+                let without = geometry(&stripped.clone().equipped(gear));
+                assert_eq!(hidden.primary, without.primary, "{model:?}/{name}");
+                assert_eq!(hidden.secondary, without.secondary, "{model:?}/{name}");
+            }
+            assert_eq!(
+                Outfit::worn(&geared.equipped(Equipment::default()))
+                    .details
+                    .back_accessory,
+                Outfit::worn(&look).details.back_accessory
+            );
+        }
+    }
+}
+
+#[test]
 fn native_rear_belt_hardware_belongs_to_the_outfit() {
     use geometry::test_support::triangle_distance;
     use outfit::{Outfit, RearBeltAccessory};

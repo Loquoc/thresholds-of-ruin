@@ -236,6 +236,13 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
         *hide = leather.unwrap_or(*hide);
         *metal = trim.unwrap_or(*metal);
     }
+    if let Some(BackAccessory::MinerSack { leather: hide, stitch, metal }) =
+        &mut outfit.details.back_accessory
+    {
+        *hide = leather.unwrap_or(*hide);
+        *stitch = lining.unwrap_or(*stitch);
+        *metal = trim.unwrap_or(*metal);
+    }
     if let Some(pouch) = &mut outfit.pouch {
         pouch.color = leather.unwrap_or(pouch.color);
     }

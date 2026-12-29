@@ -1047,33 +1047,37 @@ pub(in crate::creatures) fn bikini_cover(body: HumanoidBody, at: Vec3) -> Option
 
 /// Draft a continuous band. Use each side's actual support dimensions for
 /// the upper curve and a common fold for the back and the bottom binding.
-pub(super) fn study_edges(bust: &Bust, model: CreatureModel, x: f32, front: f32) -> (f32, f32) {
+pub(super) fn bikini_band_edges(
+    bust: &Bust,
+    cut: outfit::BikiniBand,
+    x: f32,
+    front: f32,
+) -> (f32, f32) {
     let (c, r) = bust.mass(if x < 0. { -1. } else { 1. }, 0.);
-    let (rise, dip, depth) = match model {
-        CreatureModel::Giant => (0.74, 1.18, 0.022),
-        CreatureModel::Goblin => (0.95, 0.71, 0.013),
-        CreatureModel::HornedReaper => (0.82, 1.14, 0.019),
-        _ => (0.75, 0.48, 0.016),
-    };
+    let outfit::BikiniBand {
+        rise,
+        dip,
+        lower_drop: depth,
+        back_rise,
+    } = cut;
     let u = x.abs() / c.x.abs();
     let plunge = (1. - u).max(0.).powi(2);
     let outer = ((x.abs() - c.x.abs()) / r.x).max(0.);
     let peak = (c.y + r.y * (rise - dip * plunge - 0.39 * (outer - 0.32).powi(2)))
         .clamp(bust.fold + 0.041, 0.46);
     let low = bust.fold - depth + 0.009 * front * u.min(1.);
-    let back = bust.fold
-        + if model == CreatureModel::Goblin {
-            0.055
-        } else {
-            0.041
-        };
+    let back = bust.fold + back_rise;
     (low, back + (peak - back) * front)
 }
 
-pub(super) fn study_binding(body: HumanoidBody, model: CreatureModel, at: Vec3) -> Option<f32> {
+pub(super) fn bikini_band_coverage(
+    body: HumanoidBody,
+    cut: outfit::BikiniBand,
+    at: Vec3,
+) -> Option<f32> {
     let bust = body.bust?;
     let front = ((at.z + 0.018) / 0.094).clamp(0., 1.);
-    let (bottom, top) = study_edges(&bust, model, at.x, front);
+    let (bottom, top) = bikini_band_edges(&bust, cut, at.x, front);
     let margin = (at.y - bottom).min(top - at.y);
     (margin >= 0.).then_some(1. - margin * 17.)
 }

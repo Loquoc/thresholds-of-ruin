@@ -58,6 +58,7 @@ pub(super) enum Slot {
     RearBelt,
     FrontBeltPanel,
     RearBeltPanel,
+    BackAccessory,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -224,6 +225,7 @@ impl GearPiece {
                 };
                 // Keep rigid rear-belt containers clear of equipped back layers.
                 claims.covers.add(RearBelt);
+                claims.covers.add(BackAccessory);
                 claims
             },
         }
@@ -404,6 +406,7 @@ fn inventory(o: &Outfit) -> Slots {
         (Baldric, o.baldric.is_some()),
         (Pouch, o.pouch.is_some()),
         (RearBelt, o.details.rear_belt.is_some()),
+        (BackAccessory, o.details.back_accessory.is_some()),
         (Garter, o.trimmings.garter.is_some()),
         (ForearmCloth, o.details.sleeve_tatters.is_some()),
     ] {
@@ -507,6 +510,9 @@ pub(super) fn apply_preset_conflicts(o: &mut Outfit, claims: Claims) {
         .and_then(|detail| retained_hip_detail(detail, removed));
     if removed.has(RearBelt) {
         o.details.rear_belt = None;
+    }
+    if removed.has(BackAccessory) {
+        o.details.back_accessory = None;
     }
     if removed.has(ForearmCloth) {
         o.details.sleeve_tatters = None;

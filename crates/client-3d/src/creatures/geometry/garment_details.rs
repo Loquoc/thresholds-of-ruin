@@ -581,6 +581,138 @@ pub(super) fn pick_apron(
     }
 }
 
+/// The strap loop lies on the composed torso and closes around its flank.
+pub(super) fn sack_strap(
+    body: HumanoidBody,
+    support: &crate::sdf::Sculpt,
+    side: f32,
+) -> Option<FittedShoulderLoop> {
+    let core = super::super::anatomy::TorsoCoreProfile::biped(body);
+    let shoulder = core.shoulder_seat(side);
+    let width = 0.018 * body.build;
+    let path = [
+        (Vec2::new(side * core.waist.1.x * 0.78, 0.155), width),
+        (Vec2::new(side * core.chest.upper.1.x * 0.77, 0.33), width),
+        (Vec2::new(shoulder.x * 0.70, shoulder.y - 0.01), width),
+    ];
+    FittedShoulderLoop::fit(support, &path, 0.014, side)
+}
+
+/// A sampled support surface for a rigid back-mounted volume. The inner
+/// face follows the wearer, while its rear remains a rounded authored shell.
+struct BackMountedVolume {
+    center: Vec2,
+    radii: Vec2,
+    depth: f32,
+    back: [[f32; 9]; 9],
+}
+
+impl BackMountedVolume {
+    fn fit(support: &crate::sdf::Sculpt, center: Vec2, radii: Vec2, depth: f32) -> Self {
+        let back = std::array::from_fn(|row| {
+            let y = center.y + (row as f32 / 4. - 1.) * radii.y;
+            // At the neck or hem a bag can overhang the torso. Keep the last
+            // real supported height along the actual back instead of inventing
+            // a ray hit or assigning a species-specific neckline limit.
+            let y = if torso_surface_hit(support, center.x, y, false).is_some() {
+                y
+            } else {
+                let (mut inside, mut outside) = (center.y, y);
+                for _ in 0..10 {
+                    let mid = (inside + outside) * 0.5;
+                    if torso_surface_hit(support, center.x, mid, false).is_some() {
+                        inside = mid;
+                    } else {
+                        outside = mid;
+                    }
+                }
+                inside
+            };
+            let middle = torso_surface(support, center.x, y, false).z;
+            std::array::from_fn(|column| {
+                let x = center.x + (column as f32 / 4. - 1.) * radii.x;
+                torso_surface(support, x, y, false)
+                    .z
+                    .min(middle + depth * 0.25)
+            })
+        });
+        Self {
+            center,
+            radii,
+            depth,
+            back,
+        }
+    }
+
+    fn point(&self, at: Vec2, unit_depth: f32) -> Vec3 {
+        let uv =
+            ((at - self.center) / self.radii + Vec2::ONE).clamp(Vec2::ZERO, Vec2::splat(2.)) * 4.;
+        let ix = (uv.x.floor() as usize).min(7);
+        let iy = (uv.y.floor() as usize).min(7);
+        let x = uv.x - ix as f32;
+        let y = uv.y - iy as f32;
+        let [a, b] =
+            [iy, iy + 1].map(|row| self.back[row][ix] * (1. - x) + self.back[row][ix + 1] * x);
+        let z = a * (1. - y) + b * y;
+        // Compress only the broad inner shell by the thickness of its back
+        // pad; the visible side and outer shell retain depth and curvature.
+        let relief = unit_depth * if unit_depth > 0. { 0.009 } else { self.depth };
+        at.extend(z + relief)
+    }
+}
+
+/// A portable sack mounted to the actual retained back rather than a
+/// creature-specific transform. All sewn details follow its fitted volume.
+pub(super) fn back_accessory(
+    p: &mut Parts,
+    body: HumanoidBody,
+    support: &crate::sdf::Sculpt,
+    accessory: outfit::BackAccessory,
+) {
+    let outfit::BackAccessory::MinerSack {
+        leather,
+        stitch,
+        metal,
+    } = accessory;
+    let center = Vec2::new(0., 0.255);
+    let radii = Vec2::new(body.shoulder(1.).x * 0.76, 0.270);
+    let fitted = BackMountedVolume::fit(support, center, radii, 0.175 * body.build);
+    p.matte.blob_shaped(
+        center.extend(0.),
+        radii.extend(1.),
+        7,
+        0.,
+        |at| fitted.point(at.truncate(), at.z),
+        &|_, _| leather,
+    );
+    // The stitched seam follows the exact same folded outer surface.
+    for i in 0..11 {
+        let a = (i as f32 - 5.) * 0.171;
+        let at = center + Vec2::Y * radii.y * a.sin();
+        let seam = fitted.point(at, -a.cos()) - Vec3::Z * 0.002;
+        let half = Vec3::X * radii.x * 0.074;
+        p.matte
+            .prism(seam - half, seam + half, 0.005, 0.005, 5, stitch, 0.);
+    }
+    // The cinch sits on the gathered upper leather rather than floating.
+    let collar = fitted.point(center + Vec2::Y * radii.y * 0.82, -0.42);
+    let neck = radii.x * 0.40;
+    p.matte.blob(
+        collar,
+        Vec3::new(neck, radii.y * 0.16, neck),
+        3,
+        0.,
+        leather * 1.12,
+    );
+    p.metal
+        .torus(collar, Vec3::Y, neck * 0.94, 0.010, 15, 5, metal);
+    for side in [-1., 1.] {
+        if let Some(loop_) = sack_strap(body, support, side) {
+            loop_.emit(&mut p.matte, leather * 0.62);
+        }
+    }
+}
+
 pub(super) fn spawn(
     kit: &mut Kit,
     details: GarmentDetails,

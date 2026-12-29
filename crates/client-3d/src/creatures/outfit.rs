@@ -453,6 +453,43 @@ pub(crate) enum Straps {
     Panels { width: f32 },
 }
 
+/// The cut of a continuous fitted cup band. It belongs to the garment, so
+/// a change of wearer or wardrobe provenance cannot change its neckline.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BikiniBand {
+    pub rise: f32,
+    pub dip: f32,
+    pub lower_drop: f32,
+    pub back_rise: f32,
+}
+
+impl BikiniBand {
+    pub const SHALLOW_DIP: Self = Self {
+        rise: 0.75,
+        dip: 0.48,
+        lower_drop: 0.016,
+        back_rise: 0.041,
+    };
+    pub const HIGH_BACK: Self = Self {
+        rise: 0.95,
+        dip: 0.71,
+        lower_drop: 0.013,
+        back_rise: 0.055,
+    };
+    pub const DEEP_DIP: Self = Self {
+        rise: 0.74,
+        dip: 1.18,
+        lower_drop: 0.022,
+        back_rise: 0.041,
+    };
+    pub const DEEP_RISE: Self = Self {
+        rise: 0.82,
+        dip: 1.14,
+        lower_drop: 0.019,
+        back_rise: 0.041,
+    };
+}
+
 /// The front of a torso garment, composed as one: how it opens, how that
 /// edge is finished, whether it is laced across, and how it carries a chest.
 /// Any wardrobe recipe can wear any bodice; the cut resolves on the wearer.
@@ -460,6 +497,8 @@ pub(crate) enum Straps {
 pub(crate) struct Bodice {
     /// How much of the torso the garment covers.
     pub cover: Cover,
+    /// A continuous cutaway band rather than individually bound cups.
+    pub bikini_band: Option<BikiniBand>,
     pub cut: Neckline,
     /// The binding along the opening.
     pub edge: Vec3,
@@ -496,6 +535,7 @@ impl Bodice {
     /// A plain closed front; recipes set what differs.
     pub const PLAIN: Bodice = Bodice {
         cover: Cover::Full,
+        bikini_band: None,
         cut: Neckline::Closed,
         edge: Vec3::ZERO,
         lacing: None,
@@ -1087,12 +1127,23 @@ pub(crate) enum RearBeltAccessory {
     BoltCase { leather: Vec3, metal: Vec3 },
 }
 
+/// A rigid carried object with its own fitted support and finish.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum BackAccessory {
+    MinerSack {
+        leather: Vec3,
+        stitch: Vec3,
+        metal: Vec3,
+    },
+}
+
 /// Independently composable sewn or attached garment details. The wearer
 /// supplies fitting dimensions; these recipes retain authored pigments and cut.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct GarmentDetails {
     pub hip: Option<HipDecoration>,
     pub rear_belt: Option<RearBeltAccessory>,
+    pub back_accessory: Option<BackAccessory>,
     pub shoulder_discs: Option<Vec3>,
     pub sleeve_tatters: Option<Vec3>,
     pub forearm_bindings: Option<ForearmBindings>,
