@@ -4377,6 +4377,17 @@ the mean depth changed by -0.04 ± 0.08, with six victories either way, so that 
 Of the wands dead players still carried, magic missile was the most common, in 37 games. The bot is right to leave it
 alone in a fight. Its bolt does only 1d4+1 damage, and foes resisted 62 of the 106 fired.
 
+### Running straight along unexplored ground
+
+A chased bot heads for the edge of known ground, often zigzagging diagonally. A diagonal step takes 142 ticks against
+100, which gives the pursuer a head start on its next blow, and some runs end against a wall. In three recorded games
+a medusa the bot had been outrunning then took 32 to 37 Health in one step. A trial followed the pursuer a little past
+each edge and charged a quarter of the cost of being turned back there, or all of it where the way was plainly shut.
+
+It was not kept. Over 480 pairs on the seeds above the mean depth changed by +0.07 ± 0.13, with six victories either
+way. It also missed its own aim. In steps taken beside a foe after at least three steps of running, the bot lost 0.081
+Health a step against 0.087, and losses of 40% of its Health or more numbered 14 against 12.
+
 ### Waiting for a monster that has just appeared
 
 A monster first seen two squares away usually closes in and strikes a bot that goes on exploring. A trial had the
