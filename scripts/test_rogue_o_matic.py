@@ -273,6 +273,34 @@ class RogueOMaticPolicyTests(unittest.TestCase):
                     player.admitted(turn, action, reason=reason)
                     self.assertNotEqual(choose(player, turn)[1], reason)
 
+    def test_reads_every_further_copy_of_a_scroll_that_did_not_name_itself(self):
+        # Enchant armor, the most useful such scroll, is never identified by reading it.
+        slot = {"id": "body_armor", "name": "Armor"}
+        mail = {"id": "mail", "name": "ring mail", "identity": "item.armor.ring-mail", "class": "armor",
+                "quantity": 1, "identified": True}
+        scroll = {"id": "copy", "name": "scroll titled ELAM", "class": "scroll", "quantity": 1, "identified": False}
+        for case, sampled, worn, identity, hostiles, expected in (
+                ("a further copy", True, True, None, (), True),
+                ("a first copy", False, True, None, (), False),
+                ("no armor to improve", True, False, None, (), False),
+                ("named since", True, True, "item.scroll.create-monster", (), False),
+                ("in a fight", True, True, None, ("rat",), False)):
+            with self.subTest(case=case):
+                held = {**scroll, **({"identity": identity, "identified": True} if identity else {})}
+                turn = player_turn([cell("here"), cell("next", 1)], inventory=[mail, held],
+                                   actors=[{"id": foe, "name": "bat", "position": {"x": 1, "y": 0, "z": 0}}
+                                           for foe in hostiles], hostiles=hostiles,
+                                   interactions={"slots": [slot], "inventory": [
+                                       {"item": "mail", "slot": slot, "equipped_slot": 0 if worn else None},
+                                       {"item": "copy", "readable": True}]})
+                player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=1)
+                if sampled:
+                    player.scroll_trials.sampled.add("scroll titled ELAM")
+                action, reason = choose(player, turn)
+                self.assertEqual(reason == "read_spare_copy", expected, reason)
+                if expected:
+                    self.assertEqual(action.item.target, "copy")
+
     def test_ring_or_wand_scroll_matches_either_unidentified_category(self):
         for category, should_read in [("ring", True), ("wand", True), ("armor", False)]:
             with self.subTest(category=category):

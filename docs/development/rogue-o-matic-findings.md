@@ -4334,6 +4334,14 @@ This corrects a mistake and is not a proven gain. Of 480 games, the 82 that reac
 Contacts fell from 81 to 8. The mean floor over all 480 changed by +0.04 ± 0.05: 13 games went deeper, 14 less
 deep and 55 ended on the same floor. Ten games instead of six took the Amulet, and four instead of five won.
 
+### Further copies of scrolls that never name themselves
+
+Reading enchant armor, protect armor, remove curse or scare monster never identifies it. The bot tested one copy of
+each unknown scroll at a safe stair and never calmly read another, so later enchant-armor scrolls stayed in the
+pack. Every harmful scroll does name itself, so a type that was read and is still unknown is safe. The bot now reads
+such copies whenever it is wearing armor and nothing is near. The chance is modest: 4 reads in the first 15 games
+replayed. A 480-game trial of its effect on depth was still running when this was written.
+
 ### Waiting for a monster that has just appeared
 
 A monster first seen two squares away usually closes in and strikes a bot that goes on exploring. A trial had the

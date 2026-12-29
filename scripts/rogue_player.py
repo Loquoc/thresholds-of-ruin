@@ -1919,6 +1919,9 @@ class Adventurer:
                 return scroll, "arm_confusion"
         if improvement := improve_worn_gear(turn, depth=self.depth):
             return improvement
+        if (any(slot.kind == "body_armor" and slot.occupant for slot in turn.equipment)
+                and (copy := self.scroll_trials.spare_copy(turn))):
+            return UseItem(copy, ItemUse.READ), "read_spare_copy"
         slot = primary_weapon_slot(turn)
         if slot is not None and turn.hunger not in URGENT_HUNGER:
             if slot.occupant is not None:

@@ -84,6 +84,17 @@ class ScrollTrials:
             return item
         return None
 
+    def spare_copy(self, turn: Turn) -> Item | None:
+        """Another copy of a scroll that did not name itself when read.
+
+        Every harmful scroll names itself. Those that never do enchant or protect armor, lift curses or scare.
+        """
+        if self.pending is not None:
+            return None
+        return next((item for item in turn.inventory
+                     if item.identity is None and ItemUse.READ in item.uses
+                     and trial_appearance(item) in self.sampled), None)
+
     def record_sample(self, scroll: Item) -> None:
         self.sampled.add(trial_appearance(scroll))
         self.tried_in_encounter = True
