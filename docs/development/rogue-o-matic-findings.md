@@ -3843,6 +3843,10 @@ drops the scroll underfoot, strikes whatever comes into reach and rests while an
 rely on the scroll against a dragon, after 10,000 ticks, or once the scroll is gone. The chance is rare: of 480
 recorded games, 9 held an identified scare-monster scroll and 4 dropped one.
 
+Four recorded games were replayed on the new server, each identical up to the first drop. The bot dropped six scrolls
+at 10 to 52 Health and lost none while standing on them. The deepest floors went from 8, 20, 18 and 22 to 14, 21, 19
+and 23. That is too few games, chosen because they used the scroll, to measure a gain.
+
 **Reading teleportation too late.** A known scroll was read only when a single exchange
 of blows could kill, but reading takes about as long as one exchange. Of 23 readings
 begun below 10 Health, 12 ended in death; of 15 begun at 20 or more, 1 did. The player
