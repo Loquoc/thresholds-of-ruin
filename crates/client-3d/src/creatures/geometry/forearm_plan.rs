@@ -35,6 +35,10 @@ enum Cuff {
     EasedSleeve(Vec3),
     FittedBindings(ForearmBindings),
     RetainedMetal(Vec3),
+    FittedMetal {
+        color: Vec3,
+        finish: Option<tor_protocol::livery::Metal>,
+    },
 }
 
 /// Support is a fitting dependency, not a claim that the bracelet is visible.
@@ -147,12 +151,13 @@ impl Plan {
         }) {
             Some(Cuff::FittedBindings(bindings))
         } else {
-            outfit.cuffs.map(|color| {
-                if metal {
-                    Cuff::RetainedMetal(color)
-                } else {
-                    Cuff::EasedSleeve(color)
-                }
+            outfit.cuffs.map(|wear| match wear {
+                CuffWear::Soft(color) => Cuff::EasedSleeve(color),
+                CuffWear::Metal(color) if metal => Cuff::RetainedMetal(color),
+                CuffWear::Metal(color) => Cuff::FittedMetal {
+                    color,
+                    finish: look.livery.and_then(|dye| dye.metal),
+                },
             })
         };
         Self {
@@ -307,6 +312,11 @@ impl Plan {
             ),
             Some(Cuff::FittedBindings(bindings)) => fitted_bindings(p, body, bindings),
             Some(Cuff::RetainedMetal(color)) => metal_forearm_cuff(&mut p.metal, b, length, color),
+            Some(Cuff::FittedMetal { color, finish }) => {
+                if let Some(shell) = fitted_forearm_cuff(&p.matte, b, length, color) {
+                    insignia::plate(p, finish).absorb_fitted(shell, |at| at);
+                }
+            }
             None => {}
         }
         if let Some(request) = self.bracelet {

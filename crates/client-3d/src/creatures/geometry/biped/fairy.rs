@@ -2,47 +2,7 @@
 use super::*;
 use bevy::prelude::Vec3 as V;
 
-const IVORY: V = V::new(1., 0.873, 0.634);
-
-/// Vein and hem follow the same bowed blade, even at the curling tip.
-fn blade(p: &mut Parts, root: V, delta: V, across: V, width: f32, color: V, trim: V) {
-    let normal = delta.cross(across).normalize_or(V::Z);
-    let at = |i: usize, u: f32| {
-        let t = i as f32 / 10.;
-        let fullness = (PI * t).sin().max(0.).powf(0.7);
-        root + delta * t
-            + across * width * (u * (0.014 + fullness) + 0.25 * t * t)
-            + normal * width * ((0.62 - 0.23 * u.abs()) * fullness - 0.23 * t * t)
-    };
-    for i in 0..10 {
-        let mid = at(i, 0.);
-        let next = at(i + 1, 0.);
-        for s in [-1., 1.] {
-            let q = [mid, at(i, s), at(i + 1, s), next];
-            let tint = color * (0.88 + 0.094 * s + 0.016 * i as f32);
-            p.satin.quad_out(q, mid - normal, tint);
-            p.satin.quad_out(q, mid + normal, tint * 0.83);
-        }
-        p.gold.prism(mid, next, 0.0031, 0.0026, 4, trim * 0.83, 0.);
-    }
-}
-fn blossom(p: &mut Parts, at: V, r: f32, trim: V) {
-    for i in 0..5 {
-        let a = TAU * i as f32 / 5.;
-        let d = V::new(a.sin(), a.cos(), 0.);
-        blade(
-            p,
-            at,
-            d * r + V::Z * r * 0.31,
-            d.cross(V::Z),
-            r * 0.345,
-            IVORY,
-            IVORY,
-        );
-    }
-    p.gold
-        .blob(at + V::Z * r * 0.28, V::splat(r * 0.32), 4, 0., trim);
-}
+use super::super::foliage_parts::{blade, blossom, IVORY};
 
 fn train(p: &mut Parts, f: &Figure, leaf: V, trim: V) {
     let hips = f.body.pelvis_radii();
@@ -152,29 +112,11 @@ pub(super) fn torso_trim(p: &mut Parts, f: &Figure) {
     }
 }
 
-pub(super) fn attach(kit: &mut Kit, f: &Figure, hips: Entity, head: Entity) {
+pub(super) fn attach(kit: &mut Kit, f: &Figure, hips: Entity) {
     let gear = &f.look.equipment;
     let dye = f.look.livery.unwrap_or_default();
     let leaf = dye.primary.map_or(f.look.cloth, insignia::rgb);
     let trim = dye.trim.map_or(f.look.trim, insignia::rgb);
-    if gear.head.is_none() {
-        kit.attach(head, Transform::IDENTITY, "bloom", |p| {
-            let seat = V::new(0.111, 0.244, 0.043);
-            for i in 0..5 {
-                let a = i as f32 * 0.62;
-                blade(
-                    p,
-                    seat,
-                    V::new(a.cos() * 0.091, a.sin() * 0.118, -0.081),
-                    V::new(-a.sin(), a.cos(), 0.),
-                    0.032,
-                    leaf,
-                    trim,
-                );
-            }
-            blossom(p, seat + V::Z * 0.032, 0.054, trim);
-        });
-    }
     if gear.body.is_some() {
         return;
     }
@@ -190,55 +132,7 @@ pub(super) fn attach(kit: &mut Kit, f: &Figure, hips: Entity, head: Entity) {
     if gear.shirt.is_some() {
         return;
     }
-    for (side, arm, fore) in [(1., J::ArmL, J::ForeL), (-1., J::ArmR, J::ForeR)] {
-        let upper = kit.rig.joint(arm).expect("fairy arm");
-        if f.fem {
-            kit.attach(
-                upper,
-                Transform::IDENTITY,
-                &format!("gossamer{side}"),
-                |p| {
-                    arm_drape::emit(
-                        p,
-                        crate::creatures::outfit::Sleeve {
-                            color: IVORY,
-                            cut: SleeveCut::Draped,
-                            puff: false,
-                            puff_lining: None,
-                            sheer: true,
-                            flare: None,
-                        },
-                        side,
-                        f.build,
-                        f.arm_len,
-                        f.body.profile.muscle,
-                        trim,
-                    );
-                },
-            );
-        } else {
-            kit.attach(
-                upper,
-                Transform::IDENTITY,
-                &format!("leaf-cap{side}"),
-                |p| {
-                    for i in 0..6 {
-                        let a = i as f32 * 0.58;
-                        let d = V::new(side * a.sin(), 0., a.cos());
-                        blade(
-                            p,
-                            V::new(-side * 0.047, 0.077, 0.),
-                            d * 0.143 - V::Y * 0.142,
-                            d.cross(V::Y),
-                            0.057,
-                            leaf * (0.78 + 0.24 * a.sin()),
-                            trim,
-                        );
-                    }
-                    blossom(p, V::new(0., 0.037, 0.103), 0.046, trim);
-                },
-            );
-        }
+    for (side, fore) in [(1., J::ForeL), (-1., J::ForeR)] {
         if gear.hands.is_none() {
             let elbow = kit.rig.joint(fore).expect("fairy forearm");
             kit.attach(

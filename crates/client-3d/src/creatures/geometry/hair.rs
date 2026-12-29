@@ -520,7 +520,12 @@ pub(super) fn braid(p: &mut Parts, top: Vec3, color: Vec3) {
 }
 
 /// A short beard along the jaw to the chin, and a moustache.
-pub(super) fn beard(p: &mut Parts, color: Vec3) {
+/// A closed lower-face guard covers this compact hairstyle; tuck it
+/// beneath the guard rather than letting the cheek locks pierce the shell.
+pub(super) fn short_beard(p: &mut Parts, color: Vec3, headwear: Headwear) {
+    if headwear.covers_face() {
+        return;
+    }
     let c = color * 0.95;
     for side in [-1.0f32, 1.0] {
         lock(
@@ -554,6 +559,83 @@ pub(super) fn beard(p: &mut Parts, color: Vec3) {
         0.0,
         c,
     );
+}
+
+#[test]
+fn short_beard_obeys_face_coverage_across_head_adapters() {
+    use crate::creatures::rogue_tests::spawn_one;
+    use bevy::mesh::VertexAttributeValues;
+
+    for model in [CreatureModel::Centaur, CreatureModel::Human] {
+        for build in 0..3 {
+            let look = Look::preview_adjusted(model, 42, |v| {
+                v.woman = false;
+                v.build = build;
+                v.beard = true;
+                v.hair_tone = 1;
+            });
+            let look = if model == CreatureModel::Human {
+                look.dressed(Wardrobe::Commoner)
+            } else {
+                look
+            };
+            let c = hair_color(&look) * 0.95;
+            let c = Color::srgb(c.x, c.y, c.z).to_linear();
+            let pigment = Vec3::new(c.red, c.green, c.blue);
+            for (hat, visible) in [
+                (None, true),
+                (Some("fedora"), true),
+                (Some("plumed-helmet"), true),
+                (Some("visored-helmet"), false),
+            ] {
+                let mut equipment = Equipment::default();
+                if let Some(hat) = hat {
+                    equipment.select(hat).unwrap();
+                }
+                let equipped = look.clone().equipped(equipment);
+                let (world, rig, _, meshes) = spawn_one(&equipped);
+                let mut count = 0;
+                for surface in super::test_support::joint_meshes(
+                    &world,
+                    &rig,
+                    &meshes,
+                    rig.joint(J::Head).unwrap(),
+                ) {
+                    let Some(VertexAttributeValues::Float32x3(points)) =
+                        surface.mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                    else {
+                        continue;
+                    };
+                    let Some(VertexAttributeValues::Float32x4(colors)) =
+                        surface.mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+                    else {
+                        continue;
+                    };
+                    count += points
+                        .iter()
+                        .zip(colors)
+                        .filter(|(point, color)| {
+                            let at = surface
+                                .transform
+                                .transform_point3(Vec3::from_array(**point));
+                            at.y < 0.16
+                                && at.z > 0.0
+                                && Vec3::new(color[0], color[1], color[2]).distance(pigment) < 1e-5
+                        })
+                        .count();
+                }
+                eprintln!("{model:?} build {build} {hat:?}: {count} short beard vertices");
+                if visible {
+                    assert!(count > 20, "{model:?} {hat:?}: open face lost its beard");
+                } else {
+                    assert_eq!(
+                        count, 0,
+                        "{model:?} {hat:?}: short beard crosses closed face guard"
+                    );
+                }
+            }
+        }
+    }
 }
 
 /// A crown of sculpted clumps: broad locks radiating from the top of the

@@ -121,10 +121,32 @@ pub(super) fn emit_shoe(p: &mut Parts, last: BootLast, upper: Vec3, sole: Vec3) 
     }
 }
 
+pub(super) fn material_surface(
+    p: &mut Parts,
+    material: BootMaterial,
+    finish: Option<tor_protocol::livery::Metal>,
+) -> &mut Builder {
+    match material {
+        BootMaterial::Soft => &mut p.satin,
+        BootMaterial::Plate => insignia::plate(p, finish),
+    }
+}
+
 pub(super) fn emit(p: &mut Parts, last: BootLast, color: Vec3) {
+    emit_with_material(p, last, color, BootMaterial::Soft, None);
+}
+
+pub(super) fn emit_with_material(
+    p: &mut Parts,
+    last: BootLast,
+    color: Vec3,
+    material: BootMaterial,
+    finish: Option<tor_protocol::livery::Metal>,
+) {
     let [upper, sole, heel] = components(last);
+    let surface = material_surface(p, material, finish);
     for face in upper {
-        p.satin.tri(face, color);
+        surface.tri(face, color);
     }
     for face in sole {
         let n = (face[1] - face[0])
@@ -608,6 +630,23 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn plate_boot_material_retains_the_same_last_and_sole() {
+        for heeled in [false, true] {
+            let last = BootLast { build: 1.0, heeled };
+            let mut soft = Parts::default();
+            emit(&mut soft, last, STEEL);
+            let mut plate = Parts::default();
+            emit_with_material(&mut plate, last, STEEL, BootMaterial::Plate, None);
+            assert!(soft
+                .satin
+                .surface_triangles()
+                .eq(plate.metal.surface_triangles()));
+            soft.matte.assert_same_recipe(&plate.matte);
+            assert!(plate.satin.is_empty() && soft.metal.is_empty());
         }
     }
 

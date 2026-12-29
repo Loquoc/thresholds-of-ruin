@@ -53,7 +53,7 @@ pub(super) fn joint_meshes<'a>(
 
 /// A front ray through an actual emitted triangle, not its analytic recipe.
 /// Return the interpolated depth at the projected XY point, if covered.
-pub(super) fn front_ray_depth(triangle: [Vec3; 3], at: Vec2) -> Option<f32> {
+pub(in crate::creatures) fn front_ray_depth(triangle: [Vec3; 3], at: Vec2) -> Option<f32> {
     let [a, b, c] = triangle.map(Vec3::truncate);
     if at.cmplt(a.min(b).min(c) - Vec2::splat(1e-7)).any()
         || at.cmpgt(a.max(b).max(c) + Vec2::splat(1e-7)).any()
@@ -82,7 +82,7 @@ fn segment_distance(p: Vec3, a: Vec3, b: Vec3) -> f32 {
 }
 
 /// Independent closest-point distance to an actual emitted triangle.
-pub(super) fn triangle_distance(p: Vec3, tri: [Vec3; 3]) -> f32 {
+pub(in crate::creatures) fn triangle_distance(p: Vec3, tri: [Vec3; 3]) -> f32 {
     let [a, b, c] = tri;
     let n = (b - a).cross(c - a);
     let edges = [(a, b), (b, c), (c, a)];

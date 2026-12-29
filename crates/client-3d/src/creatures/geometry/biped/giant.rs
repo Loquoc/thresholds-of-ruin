@@ -323,7 +323,14 @@ fn sandals(p: &mut Parts, b: f32, side: f32, leather: V, metal: V, skin: V) {
     }
 }
 
-pub(super) fn attach(kit: &mut Kit, f: &Figure, hips: Entity, torso: Entity) {
+/// This fitted decoration belongs to the torso's shared scale and soft
+/// regions, rather than a separately attached rigid mesh.
+pub(super) fn torso_trim(p: &mut Parts, f: &Figure) {
+    let dye = f.look.livery.unwrap_or_default();
+    pelt(p, f, dye.trim.map_or(GILT, insignia::rgb));
+}
+
+pub(super) fn attach(kit: &mut Kit, f: &Figure, hips: Entity) {
     let gear = &f.look.equipment;
     let dye = f.look.livery.unwrap_or_default();
     let metal = dye.trim.map_or(GILT, insignia::rgb);
@@ -352,9 +359,6 @@ pub(super) fn attach(kit: &mut Kit, f: &Figure, hips: Entity, torso: Entity) {
                 );
             }
         }
-    }
-    if gear.back.is_none() && gear.shirt.is_none() {
-        kit.attach(torso, Transform::IDENTITY, "pelt", |p| pelt(p, f, metal));
     }
     kit.drape(
         hips,
@@ -435,6 +439,53 @@ fn dungeon_giant_marks_follow_both_arms_and_hair_sweeps_back() {
             .flatten()
             .any(|v| v.y < -0.125 && v.z > 0.1);
         assert_eq!(tips, !woman);
+    }
+}
+
+#[test]
+fn native_giant_pelt_is_owned_by_the_fitted_torso() {
+    use std::collections::HashSet;
+    let key = |p: V| p.to_array().map(f32::to_bits);
+    for (woman, figure_index) in [(true, 0), (true, 1), (true, 2), (false, 1)] {
+        let look = Look::preview_adjusted(CreatureModel::Giant, 42, |v| {
+            v.woman = woman;
+            v.figure = figure_index;
+        });
+        let figure = Figure::resolve(HumanoidBody::resolve(&look), &look);
+        let mut pelt_parts = Parts::default();
+        pelt(&mut pelt_parts, &figure, GILT);
+        // The male pelt has the two brass torus mounts and small
+        // gold insets, but not the feminine bodice's extra scrollwork.
+        let points = |part: &Builder| -> HashSet<_> {
+            part.surface_triangles().flatten().map(key).collect()
+        };
+        let gold = points(&pelt_parts.gold);
+        let pins = points(&pelt_parts.metal);
+        assert!(pins.len() > 100 && !gold.is_empty());
+        if woman {
+            assert!(gold.len() > 100);
+        }
+        let mut torso = Parts::default();
+        torso_parts(&mut torso, &figure);
+        assert!(
+            gold.is_subset(&points(&torso.gold)) && pins.is_subset(&points(&torso.metal)),
+            "fitted pelt metal must share the actual torso mesh ({woman}, {figure_index})"
+        );
+        if woman {
+            assert!(
+                !torso.soft.is_empty(),
+                "chest trim must share its garment's soft regions"
+            );
+        }
+        let mut shirted = look;
+        shirted.equipment.shirt = Some(crate::creatures::outfit::shirts::ShirtAppearance::TShirt);
+        let shirted = Figure::resolve(HumanoidBody::resolve(&shirted), &shirted);
+        let mut covered = Parts::default();
+        torso_parts(&mut covered, &shirted);
+        assert!(
+            gold.is_disjoint(&points(&covered.gold)) && pins.is_disjoint(&points(&covered.metal)),
+            "equipped shirt replaces native pelt"
+        );
     }
 }
 

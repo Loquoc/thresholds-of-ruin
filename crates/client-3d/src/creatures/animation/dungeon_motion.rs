@@ -393,10 +393,11 @@ pub(super) fn dungeon_motion(p: &mut Pose, rig: &Rig, a: &Anim) {
                 salamander::animate(p, rig, a, gather, hit);
             }
             let wave = |lag: f32| {
-                0.197 * (time * 1.91 - lag).sin() * live
-                    + 0.26 * travel * (a.walk - lag).sin()
-                    + 0.34 * gather
-                    - 0.29 * hit
+                use crate::creatures::anatomy::salamander_motion as limits;
+                limits::TAIL_IDLE * (time * 1.91 - lag).sin() * live
+                    + limits::TAIL_TRAVEL * travel * (a.walk - lag).sin()
+                    + limits::TAIL_GATHER * gather
+                    - limits::TAIL_HIT * hit
             };
             p.r(J::Tail, Quat::from_rotation_y(wave(0.)));
             p.r(

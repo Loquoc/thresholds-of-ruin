@@ -386,20 +386,60 @@ fn dungeon_silhouettes_preserve_build_variation_and_hip_landmarks() {
 fn dungeon_bindings_follow_each_side_and_return_to_a_common_back_band() {
     use CreatureModel::{Giant, Goblin, HornedReaper, Imp};
     for model in [Giant, Goblin, HornedReaper, Imp] {
+        let look = Look::preview_adjusted(model, 42, |v| v.woman = true);
+        let cut = Outfit::native(&look).bodice.bikini_band.unwrap();
         for size in 0..5 {
             let body = woman(model, size, 3, 1);
             let b = body.bust.unwrap();
             for side in [-1., 1.] {
                 let apex = b.apex(side);
-                assert!(study_binding(body, model, apex).is_some());
-                let (_, peak) = study_edges(&b, model, apex.x, 1.);
-                let (_, dip) = study_edges(&b, model, 0., 1.);
+                assert!(bikini_band_coverage(body, cut, apex).is_some());
+                let (_, peak) = bikini_band_edges(&b, cut, apex.x, 1.);
+                let (_, dip) = bikini_band_edges(&b, cut, 0., 1.);
                 assert!(peak > dip);
                 let back = Vec3::new(apex.x, b.fold + 0.025, -0.1);
-                assert!(study_binding(body, model, back).is_some());
-                assert!(study_binding(body, model, back - Vec3::Y * 0.066).is_none());
+                assert!(bikini_band_coverage(body, cut, back).is_some());
+                assert!(bikini_band_coverage(body, cut, back - Vec3::Y * 0.066).is_none());
             }
         }
+    }
+}
+
+#[test]
+fn fitted_bikini_band_travels_with_the_authored_cut() {
+    for model in [
+        CreatureModel::Giant,
+        CreatureModel::Goblin,
+        CreatureModel::HornedReaper,
+        CreatureModel::Imp,
+    ] {
+        let donor = Look::preview_adjusted(model, 42, |v| v.woman = true);
+        let recipe = Outfit::native(&donor);
+        let band = recipe.bodice.bikini_band.expect("authored band cut");
+        let mut same = donor.clone().dressed(Wardrobe::Adventurer);
+        same.outfit = Some(recipe);
+        assert_eq!(Outfit::worn(&same).bodice.bikini_band, Some(band));
+        let mut recipient = Look::preview_adjusted(CreatureModel::Human, 42, |v| {
+            v.woman = true;
+            v.build = 2;
+        });
+        recipient.outfit = Some(recipe);
+        let transferred = Outfit::worn(&recipient);
+        assert_eq!(transferred.bodice.bikini_band, Some(band));
+        let body = HumanoidBody::resolve(&recipient);
+        let at = body.bust.unwrap().apex(1.);
+        assert!(bikini_band_coverage(body, band, at).is_some());
+
+        let mut shirt = outfit::Equipment::default();
+        shirt.select("t-shirt").unwrap();
+        let covered = recipient.clone().equipped(shirt);
+        assert!(Outfit::worn(&covered).bodice.bikini_band.is_none());
+        assert_eq!(
+            Outfit::worn(&covered.equipped(outfit::Equipment::default()))
+                .bodice
+                .bikini_band,
+            Some(band)
+        );
     }
 }
 

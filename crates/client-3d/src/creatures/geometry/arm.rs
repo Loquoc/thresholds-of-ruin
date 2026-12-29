@@ -238,9 +238,14 @@ pub(super) fn metal_forearm(b: &mut Builder, build: f32, length: f32, muscle: f3
     }
 }
 
-/// Vambraces seat on the actual preceding metal mesh, including its retained
-/// elbow cop. Resolve before emission so a shell cannot become its own support.
-pub(super) fn metal_forearm_cuff(b: &mut Builder, build: f32, length: f32, color: Vec3) {
+/// Fit a rigid cuff to the preceding visible forearm geometry, regardless
+/// of which material owns that underlying support.
+pub(super) fn fitted_forearm_cuff(
+    support: &Builder,
+    build: f32,
+    length: f32,
+    color: Vec3,
+) -> Option<Builder> {
     let profile = radial_parts::LimbShellProfile {
         heights: Vec2::new(-0.13 * length, -0.25 * length),
         clearance: 0.002 * build,
@@ -248,17 +253,24 @@ pub(super) fn metal_forearm_cuff(b: &mut Builder, build: f32, length: f32, color
         rows: 6,
         sides: 16,
     };
-    let shell = profile.resolve(
+    profile.resolve(
         &|height, angle| {
             let origin = Vec3::Y * height;
             let out = Vec3::new(angle.sin(), 0.0, angle.cos());
-            b.outer_surface(origin, out).map(|p| (p - origin).dot(out))
+            support
+                .outer_surface(origin, out)
+                .map(|p| (p - origin).dot(out))
         },
         color,
         color,
         true,
-    );
-    if let Some(shell) = shell {
+    )
+}
+
+/// Vambraces seat on the actual preceding metal mesh, including the elbow
+/// cop. Resolve before emission so a shell cannot become its own support.
+pub(super) fn metal_forearm_cuff(b: &mut Builder, build: f32, length: f32, color: Vec3) {
+    if let Some(shell) = fitted_forearm_cuff(b, build, length, color) {
         b.absorb_fitted(shell, |at| at);
     }
 }

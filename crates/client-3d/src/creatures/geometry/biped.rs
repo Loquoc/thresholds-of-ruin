@@ -5,10 +5,13 @@ mod brutes;
 mod champions;
 mod fairy;
 mod giant;
+#[cfg(test)]
 mod miner;
+#[cfg(test)]
 mod rangers;
 mod reaper;
 mod salamander;
+mod static_drape;
 
 const PLATE_KNEE_COP_RADII: Vec3 = Vec3::new(0.07, 0.07, 0.06);
 const PLATE_KNEE_WING_RADII: Vec3 = Vec3::new(0.015, 0.05, 0.04);
@@ -87,6 +90,9 @@ pub(super) struct Figure {
     pub(super) arm_len: f32,
     pub(super) outfit: Outfit,
     tassets: Option<Skirt>,
+    tasset_item: Option<super::outfit::BodyItem>,
+    /// The same actual fitted bands support skirts and render the cuisses.
+    cuisses: Vec<Lame>,
     pub(super) heraldry: Heraldry,
     uniform: tor_protocol::livery::Livery,
     /// Dressed in its kind's own outfit.
@@ -321,6 +327,8 @@ impl Figure {
                     skirt.fullness = 1.32;
                     skirt.cutaway = true;
                     skirt.split = 0.154 * body.profile.hips;
+                    // The cutaway already opens over the thighs.
+                    skirt.swing_ease = skirt_motion::FrontEase::None;
                     skirt.hem = Hem::HighLow(0.16);
                     skirt.trim = uniform.trim.map(insignia::rgb).or(skirt.trim);
                     skirt.color = insignia::rgb(field) * 0.84;
@@ -328,10 +336,10 @@ impl Figure {
                 }
             }
         }
-        if outfit.arms == Arms::Plate {
-            if let Some(finish) = limb.metal {
-                outfit.cuffs = outfit.cuffs.map(|_| insignia::metal(finish) * 0.85);
-            }
+        if let (Arms::Plate, Some(CuffWear::Metal(_)), Some(finish)) =
+            (outfit.arms, outfit.cuffs, limb.metal)
+        {
+            outfit.cuffs = Some(CuffWear::Metal(insignia::metal(finish) * 0.85));
         }
         let forearm = forearm_plan::Plan::resolve(&l, &outfit);
         let heraldry = outfit.trimmings.heraldry.unwrap_or(Heraldry {
@@ -383,10 +391,7 @@ impl Figure {
         let bare_arms = outfit.arms.bare();
         let barefoot = matches!(outfit.feet, Feet::Bare(_));
         let trousered = matches!(outfit.legs, Legs::Trousers(_));
-        let boot = match (l.equipment.feet, guard.leather) {
-            (None, Some(leather)) => insignia::rgb(leather),
-            _ => outfit.boot(l.skin),
-        };
+        let boot = outfit.boot(l.skin);
         let native_shaft = if boots.is_some()
             && l.equipment.footwear().is_none()
             && outfit
@@ -422,10 +427,7 @@ impl Figure {
             Arms::Styled(sleeve) => Some(sleeve),
             _ => None,
         };
-        let hand_color = match (l.equipment.hands, guard.metal) {
-            (None, Some(finish)) => insignia::metal(finish),
-            _ => outfit.hands.resolve(l.skin),
-        };
+        let hand_color = outfit.hands.resolve(l.skin);
         // Garment neck extensions use one policy regardless of whether a
         // recipe was native or copied. Bare anatomy is never trimmed, and
         // lower authored openings still determine the visible garment edge.
@@ -464,6 +466,17 @@ impl Figure {
             .map(|shape| equipment_shirts::retained_support(body, outfit.bodice, shape));
         // Every torso armour shares one fitted shell; its recipe dresses the surface.
         let armor_item = composition.body;
+        let cuisses = if outfit.legs == Legs::Plate && !blocky && !furry {
+            let bands = cuisse_lames(body);
+            // Native heraldic cutaway keeps its existing mail-lined opening.
+            if fem && guard.primary.is_some() && armor_item.is_none() {
+                bands.into_iter().skip(2).collect()
+            } else {
+                bands
+            }
+        } else {
+            Vec::new()
+        };
         let equipped_plate = armor_item.map(|item| {
             armor_parts::shell_for(
                 item,
@@ -496,6 +509,8 @@ impl Figure {
             arm_len,
             outfit,
             tassets: composition.tassets,
+            tasset_item: composition.tasset_item,
+            cuisses,
             heraldry,
             uniform,
             fitted_robe,
@@ -543,7 +558,7 @@ pub(super) fn biped(kit: &mut Kit, lift: Entity, look: &Look) {
     let figure = Figure::resolve_with_surfaces(body, look, kit.library.surfaces.clone());
     let &Figure { body, outfit, .. } = &figure;
     kit.fit_arm_details = outfit.details.shoulder_discs.is_some();
-    kit.rig.scalp_exposed = matches!(outfit.head, Headwear::Bare | Headwear::HoodDown(_));
+    kit.rig.scalp_exposed = outfit.head.exposes_scalp();
     if look.model == CreatureModel::BileDemon {
         brutes::bile(kit, lift, &figure);
         return;
@@ -558,6 +573,13 @@ pub(super) fn biped(kit: &mut Kit, lift: Entity, look: &Look) {
             hip_parts(p, &figure);
         }
     });
+    // A rigid belt container follows the fitted hip frame but is not
+    // part of the soft seat mesh; its contents must remain rigid.
+    if let Some(accessory) = outfit.details.rear_belt.filter(|_| outfit.belt && !trailing) {
+        kit.attach_fitted_joint(J::Hips, "rear-belt", |p| {
+            waist_parts::rear_belt(p, body, &figure.waist_support, accessory);
+        });
+    }
     let detail_support = if trailing {
         ghost::train(kit, hips, body, &figure.look);
         Vec::new()
@@ -567,6 +589,11 @@ pub(super) fn biped(kit: &mut Kit, lift: Entity, look: &Look) {
     let torso = kit.joint(J::Torso, hips, body.torso, "torso", |p| {
         torso_parts(p, &figure);
     });
+    if let Some(accessory) = outfit.details.back_accessory {
+        kit.attach_fitted_joint(J::Torso, "back-accessory", |p| {
+            garment_details::back_accessory(p, body, &figure.outerwear_support(), accessory);
+        });
+    }
     let head_recipe = kit.head_recipe;
     let head = kit.joint(J::Head, torso, body.head, "head", |p| {
         head_recipe.emit(p, look, body)
@@ -587,20 +614,11 @@ pub(super) fn biped(kit: &mut Kit, lift: Entity, look: &Look) {
     if look.model != CreatureModel::Drider {
         legs(kit, &figure, hips);
         if look.model == CreatureModel::Giant && look.wardrobe == Wardrobe::Native {
-            giant::attach(kit, &figure, hips, torso);
+            giant::attach(kit, &figure, hips);
         }
     }
     if look.model == CreatureModel::Fairy && look.wardrobe == Wardrobe::Native {
-        fairy::attach(kit, &figure, hips, head);
-    }
-    if look.wardrobe == Wardrobe::Native {
-        match look.model {
-            CreatureModel::Imp => miner::attach(kit, &figure, hips),
-            CreatureModel::Goblin | CreatureModel::DarkElf => {
-                rangers::attach(kit, &figure, hips, torso)
-            }
-            _ => {}
-        }
+        fairy::attach(kit, &figure, hips);
     }
     reaper::attach(kit, &figure);
     if look.model == CreatureModel::DarkAngel && look.wardrobe == Wardrobe::Native {
@@ -615,6 +633,7 @@ pub(super) fn biped(kit: &mut Kit, lift: Entity, look: &Look) {
         &figure.waist_support,
         detail_support,
     );
+    kit.finish_shin_profiles();
     cloak(kit, &figure, torso);
 }
 
@@ -1158,18 +1177,10 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
     use crate::sdf::Sculpt;
     let (sh, w) = (shoulders * b, waist * b);
     let neckline = NecklineCut::resolve(outfit.bodice.cut, body);
-    let fitted_hide = l.wardrobe == Wardrobe::Native
-        && matches!(
-            l.model,
-            CreatureModel::Giant
-                | CreatureModel::Goblin
-                | CreatureModel::Imp
-                | CreatureModel::HornedReaper
-        )
-        && l.equipment.shirt.is_none();
+    let band_cut = outfit.bodice.bikini_band.filter(|_| outfit.bodice.cover == Cover::Bikini);
     let coverage = |at| {
-        if fitted_hide {
-            study_binding(body, l.model, at)
+        if let Some(cut) = band_cut {
+            bikini_band_coverage(body, cut, at)
         } else {
             bikini_cover(body, at)
         }
@@ -1388,38 +1399,32 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
         // Halter strings rise from the top of each cup to the neck.
         for side in [-1.0f32, 1.0] {
             let (center, radii) = bust.mass(side, 0.0);
-            // The giant's pelt carries its own straps. The miner's pack
-            // sits on broad shoulder bands instead of halter ties.
-            if !fitted_hide
-                || l.model == CreatureModel::Imp
+            // Bodice support is a garment property. A removable carried
+            // accessory supplies its own shoulder straps.
+            if band_cut.is_none()
+                || outfit.bodice.straps == Straps::Halter
                 || (l.model == CreatureModel::Giant && l.equipment.back.is_some())
             {
-                let pack = l.model == CreatureModel::Imp && l.wardrobe == Wardrobe::Native;
                 let cup = Vec2::new(
-                    if pack {
-                        center.x + side * 0.48 * radii.x
-                    } else {
-                        center.x - side * 0.15 * radii.x
-                    },
-                    center.y + radii.y * if fitted_hide { 0.41 } else { 1.15 },
+                    center.x - side * 0.15 * radii.x,
+                    center.y + radii.y * if band_cut.is_some() { 0.41 } else { 1.15 },
                 );
-                let neck = Vec2::new(side * if pack { 0.149 } else { 0.055 } * b, 0.53);
+                let neck = Vec2::new(side * 0.055 * b, 0.53);
                 fitted_ribbon(
                     &mut p.matte,
                     &body_shape,
-                    &[0.0, 0.33, 0.66, 1.0]
-                        .map(|t| (cup.lerp(neck, t), if pack { 0.024 } else { 0.007 })),
+                    &[0.0, 0.33, 0.66, 1.0].map(|t| (cup.lerp(neck, t), 0.007)),
                     true,
                     0.003,
                     tunic * 0.8,
                 );
             }
-            if fitted_hide {
+            if let Some(cut) = band_cut {
                 // A single sweeping edge joins the shoulder straps to the sternum.
                 let rim: Vec<_> = (0..=24)
                     .map(|i| {
                         let x = side * i as f32 / 24. * (center.x.abs() + radii.x * 0.91);
-                        let (_, top) = study_edges(&bust, l.model, x, 1.);
+                        let (_, top) = bikini_band_edges(&bust, cut, x, 1.);
                         (Vec2::new(x, top - 0.004), 0.006)
                     })
                     .collect();
@@ -1958,6 +1963,14 @@ fn torso_parts(p: &mut Parts, figure: &Figure) {
     {
         fairy::torso_trim(p, figure);
     }
+    if l.model == CreatureModel::Giant
+        && l.wardrobe == Wardrobe::Native
+        && l.equipment.body.is_none()
+        && l.equipment.shirt.is_none()
+        && l.equipment.back.is_none()
+    {
+        giant::torso_trim(p, figure);
+    }
 }
 
 /// The head, face, hair and headwear.
@@ -1989,7 +2002,11 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
     } = figure;
     // Resolve the lower layer once so the tunic emitter and outer fit share
     // its cut, folds, phase and placement.
-    let skirt_surface = |skirt: Skirt, layer: u8| {
+    let armor_panel = figure.tassets.filter(|_| !blocky && !furry);
+    let articulated_tasset = figure
+        .tasset_item
+        .is_some_and(|item| item.articulated_limbs());
+    let skirt_surface = |skirt: Skirt, layer: u8, articulated: bool| {
         let flare = if cuirass {
             0.185
         } else {
@@ -1997,11 +2014,24 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
         } * skirt.fullness
             * (1.0 - 0.025 * f32::from(layer));
         let length = skirt.length;
-        let cut = skirt_cut(body, flare, length, trousered, skirt.cutaway);
+        let cut = if figure.cuisses.is_empty() {
+            skirt_cut(body, flare, length, trousered, skirt.cutaway)
+        } else {
+            skirt_cut_over_cuisses(
+                body,
+                flare,
+                length,
+                trousered,
+                skirt.cutaway,
+                &figure.cuisses,
+            )
+        };
         let mut surface = ClothSurface::new(
             cut,
             length,
-            if length > 0.5 || skirt.fullness > 1.2 {
+            if articulated {
+                0
+            } else if length > 0.5 || skirt.fullness > 1.2 {
                 12
             } else {
                 8
@@ -2023,21 +2053,28 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
         }
         surface
     };
-    let armor_panel = figure.tassets.filter(|_| !blocky && !furry);
     let outfit_base = u8::from(armor_panel.is_some());
     let mut skirt_stack = Vec::new();
     if let Some(skirt) = outfit.skirt.filter(|_| !blocky && !furry) {
-        skirt_stack.push((outfit_base, skirt, skirt_surface(skirt, 0)));
+        skirt_stack.push((
+            outfit_base,
+            skirt,
+            skirt_surface(skirt, 0, armor_panel.is_none() && articulated_tasset),
+        ));
         for (slot, layer) in skirt.layers.into_iter().enumerate() {
             if let Some(layer) = layer {
                 let index = slot as u8 + 1;
                 let under = layer.resolve(skirt);
-                skirt_stack.push((outfit_base + index, under, skirt_surface(under, index)));
+                skirt_stack.push((
+                    outfit_base + index,
+                    under,
+                    skirt_surface(under, index, false),
+                ));
             }
         }
     }
     if let Some(panel) = armor_panel {
-        skirt_stack.insert(0, (0, panel, skirt_surface(panel, 0)));
+        skirt_stack.insert(0, (0, panel, skirt_surface(panel, 0, articulated_tasset)));
     }
     // A shared thigh deformation only applies while every layer ends above
     // the knee. Aprons and robes already have separate contact ownership.
@@ -2058,10 +2095,7 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
     let belted_ordinary = figure.fitted_belt_skirt();
     let belted_armor = outfit.belt
         && !figure.fitted_robe
-        && figure
-            .armor_item
-            .and_then(outfit::BodyItem::tassets)
-            .is_some()
+        && figure.tasset_item.is_some()
         && (thigh_following
             || (armor_panel.is_some()
                 && outfit.robe.is_none()
@@ -2130,14 +2164,22 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
             let garment = skirt_stack[inner].1;
             let raised_trim =
                 garment.trim.is_some() || matches!(garment.pattern, Pattern::Brocade { .. });
-            skirt_stack[outer].2 =
-                skirt_stack[outer]
-                    .2
-                    .clone()
-                    .fit_over(under, Affine3A::IDENTITY, raised_trim);
+            skirt_stack[outer].2 = skirt_stack[outer].2.clone().fit_over(
+                under,
+                Affine3A::IDENTITY,
+                raised_trim,
+                garment.center_panel,
+            );
         }
     }
-    let skirt_layer = skirt_stack.first().map(|(_, _, surface)| surface.clone());
+    if articulated_tasset {
+        if let Some((_, _, surface)) = skirt_stack.first_mut() {
+            surface.span_underlayer_relief();
+        }
+    }
+    let skirt_layer = skirt_stack
+        .first()
+        .map(|(_, skirt, surface)| (*skirt, surface.clone()));
     let skirt_scale = storybook_part(Plan::Biped, J::Hips);
     // Sample the same resolved, fitted surfaces that are actually emitted,
     // including underlayers exposed below a split or a shorter outer hem.
@@ -2246,6 +2288,13 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
             .iter()
             .any(|(_, skirt, _)| skirt.length > body.thigh.length))
     .then(|| skirt_knee_contact(l, body));
+    // Long relief layers need a composed shin profile when footwear can
+    // extend beyond the simple anatomical leg motion. Collect it once from
+    // the actual rendered limb, not a parallel native/equipment recipe.
+    let shin_mesh_contact = (figure.boots.is_some() || l.equipment.footwear().is_some())
+        && skirt_stack
+            .iter()
+            .any(|(_, skirt, _)| skirt.length > body.thigh.length);
     for (index, skirt, surface) in skirt_stack {
         let name = if index == 0 {
             "skirt".to_owned()
@@ -2289,6 +2338,8 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
         let build = |p: &mut Parts| {
             let b = if skirt.sheer {
                 &mut p.sheer
+            } else if index == 0 && articulated_tasset {
+                insignia::plate(p, armor_parts::limb_finish(l).metal)
             } else {
                 &mut p.matte
             };
@@ -2322,7 +2373,10 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
             if let Some(contact) = knee_contact {
                 relief = relief.with_knee_contact(contact);
             }
-            Some(skirt_motion::PanelFit::relief(relief, follows_belt(index)))
+            Some(
+                skirt_motion::PanelFit::relief(relief, follows_belt(index))
+                    .with_shin_mesh_contact(shin_mesh_contact),
+            )
         } else if thigh_following {
             Some(skirt_motion::PanelFit::thigh(
                 follows_belt(index),
@@ -2390,13 +2444,12 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
                 })
                 .collect(),
         ));
-        if let Some(under) = skirt_layer {
+        if let Some((under_skirt, under)) = skirt_layer {
             surface = surface.fit_over(
                 under,
                 Affine3A::from_scale_rotation_translation(skirt_scale, Quat::IDENTITY, -offset),
-                armor_panel
-                    .or(outfit.skirt)
-                    .is_some_and(|skirt| skirt.trim.is_some()),
+                under_skirt.trim.is_some(),
+                under_skirt.center_panel,
             );
         }
         if fit_details {
@@ -2547,6 +2600,8 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
         ..
     } = figure;
     let metal = outfit.arms == Arms::Plate;
+    let plate_hand = matches!(outfit.hands, Handwear::Plate(_));
+    let hand_finish = l.livery.and_then(|dye| dye.metal).filter(|_| plate_hand);
     // The wrap owns the upper sleeve. Use the fitted cloth surface
     // directly, avoiding a second shell over hidden puffs and pauldrons.
     let wrap = l.equipment.wrap_robe(body.woman);
@@ -2570,6 +2625,7 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
         && !furry
         && (metal || light_cap.is_none())
         && styled.is_none()
+        && outfit.details.shoulder_sleeve.is_none()
         && outfit.trimmings.shoulders.is_none()
         && outfit.trimmings.armlets.is_none()
         && outfit.trimmings.peaks.is_none()
@@ -2688,6 +2744,16 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
             if let Some(color) = outfit.trimmings.peaks {
                 accessory_parts::peak(p, color, side, b);
             }
+            if let Some(sleeve) = outfit.details.shoulder_sleeve {
+                match sleeve {
+                    outfit::ShoulderSleeve::LeafCap { leaf, trim } => {
+                        foliage_parts::shoulder_cap(p, side, b, arm_len, leaf, trim);
+                    }
+                    outfit::ShoulderSleeve::Drape { sleeve, trim } => {
+                        arm_drape::emit(p, sleeve, side, b, arm_len, body.profile.muscle, trim);
+                    }
+                }
+            }
             if let Some(outerwear) = outer_sleeve {
                 equipment_outerwear::emit_robe_sleeve_dyed(
                     p,
@@ -2765,7 +2831,7 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
                 }
             });
         }
-        if skeletal && matches!(outfit.hands, Pigment::Skin(_)) {
+        if skeletal && matches!(outfit.hands, Handwear::Bare(_)) {
             let grip = kit.joint(hand, lower, body.hand, &format!("digits{side}"), |p| {
                 dungeon_parts::digits(p, side, hand_color);
             });
@@ -2820,10 +2886,18 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
                         relaxed,
                         clawed,
                     );
-                } else if open_palm {
-                    open_hand(p, Vec3::Y * (0.01 * arm_len), side, b, hand_color, clawed);
                 } else {
-                    fist(p, Vec3::Y * (0.01 * arm_len), side, b, hand_color);
+                    let surface = if plate_hand {
+                        insignia::plate(p, hand_finish)
+                    } else {
+                        &mut p.matte
+                    };
+                    let at = Vec3::Y * (0.01 * arm_len);
+                    if open_palm {
+                        open_hand_surface(surface, at, side, b, hand_color, clawed);
+                    } else {
+                        fist_surface(surface, at, side, b, hand_color);
+                    }
                 }
                 if furry && l.equipment.hands.is_none() {
                     // Resolve all roots against the finished bare hand before adding
@@ -2853,7 +2927,10 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
                     let color = kind.dyed_color(Some(dye)).to_array().map(f32::to_bits);
                     format!("{kind:?}/{color:x?}/{:?}/{:?}", dye.trim, dye.primary)
                 } else {
-                    format!("{:x?}", hand_color.to_array().map(f32::to_bits))
+                    format!(
+                        "{:x?}/{plate_hand}/{hand_finish:?}",
+                        hand_color.to_array().map(f32::to_bits)
+                    )
                 };
                 let key = format!("creature/palm/{shape:x?}/{relaxed}/{claws}/{finish}/{part}");
                 let model = kit.shared_model(JointSource::Ordinary(key), build);
@@ -2885,6 +2962,11 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
         boot,
         ..
     } = figure;
+    let boot_material = boots.map_or(BootMaterial::Soft, |boot| boot.material);
+    let boot_finish = l
+        .livery
+        .and_then(|dye| dye.metal)
+        .filter(|_| boot_material == BootMaterial::Plate);
     let bare_bones = body.skeletal
         && matches!(
             outfit.legs,
@@ -2934,14 +3016,10 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
                 sculpted_limb(&mut p.matte, body.thigh, pants);
                 // The cutaway covers the top two rings. Leave their mail
                 // lining in place so the upper plate can't pierce the skirt.
-                let bands = cuisse_lames(body);
-                let open_skirt = body.woman
-                    && insignia::uniform(l).primary.is_some()
-                    && l.equipment.body.is_none();
                 let limb = armor_parts::limb_finish(l);
                 plate_lames(
                     insignia::plate(p, limb.metal),
-                    if open_skirt { &bands[2..] } else { &bands },
+                    &figure.cuisses,
                     limb.metal.map_or(STEEL, insignia::metal),
                 );
             } else if bare_bones {
@@ -3063,11 +3141,14 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
             // Bare legs end in the foot itself, not in a shaft round the
             // ankle, unless boots are pulled on over them.
             if let Some(shaft) = &figure.native_shaft {
-                shaft.emit(&mut p.satin, boot);
+                shaft.emit(
+                    boot_parts::material_surface(p, boot_material, boot_finish),
+                    boot,
+                );
             } else if boots.is_some() && !furry {
                 // Only boots own shafts. Bare feet and low shoes never acquire
                 // one merely because fitted skin, trousers or armor cover a calf.
-                p.satin.prism(
+                boot_parts::material_surface(p, boot_material, boot_finish).prism(
                     Vec3::Y * boot_top,
                     Vec3::Y * boot_shape.bottom,
                     boot_shape.radius_top,
@@ -3109,38 +3190,23 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
                     }
                 }
             }
-            if let Some(color) = outfit
+            if let Some(binding) = outfit
                 .trimmings
                 .calf_bindings
-                .filter(|_| barefoot && !furry)
+                .filter(|_| barefoot && !furry && outfit.legs != Legs::Plate)
             {
-                // The outfit owns these bindings, not the foot or leg anatomy.
-                // Resolve both against the actual calf before emission.
-                let bindings: Vec<_> = [-0.3f32, -0.36]
-                    .into_iter()
-                    .filter_map(|height| {
-                        radial_parts::RoundedBandProfile {
-                            height,
-                            half_height: 0.01,
-                            clearance: 0.002,
-                            radial_half: 0.01,
-                            sides: 16,
-                            sections: 4,
-                        }
-                        .resolve_layers(p, color, None)
-                    })
-                    .collect();
-                for binding in bindings {
-                    for triangle in binding.surface_triangles() {
-                        p.satin.tri(triangle, color);
-                    }
-                }
+                accessory_parts::calf_bindings(p, binding);
             } else if boots.is_some_and(|boots| boots.cuffed) {
                 let (radius, thickness) = (boot_shape.cuff_radius, boot_shape.cuff_thickness);
                 if let Some(shaft) = &figure.native_shaft {
-                    shaft.band(&mut p.satin, boot_top, thickness, boot * 1.15);
+                    shaft.band(
+                        boot_parts::material_surface(p, boot_material, boot_finish),
+                        boot_top,
+                        thickness,
+                        boot * 1.15,
+                    );
                 } else {
-                    p.satin.torus(
+                    boot_parts::material_surface(p, boot_material, boot_finish).torus(
                         Vec3::Y * boot_top,
                         Vec3::Y,
                         radius,
@@ -3245,24 +3311,33 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
                 }
             } else if let Some(boots) = boots.filter(|_| !furry) {
                 p.set_transform(Affine3A::IDENTITY);
-                boot_parts::emit(
+                boot_parts::emit_with_material(
                     p,
                     BootLast {
                         build: b,
                         heeled: boots.heel,
                     },
                     boot,
+                    boot_material,
+                    boot_finish,
                 );
             } else {
-                // Bare and furry families retain their anatomical foot recipe.
-                for (i, (center, radii)) in body.feet.into_iter().enumerate() {
-                    p.satin.blob(
-                        center - Vec3::Y * 0.4,
-                        radii,
-                        (2 - i) as u64,
-                        0.0,
-                        if i == 2 { boot * 0.55 } else { boot },
-                    );
+                if furry {
+                    // Fur retains its existing exposed paw volumes and colour.
+                    for (i, (center, radii)) in body.feet.into_iter().enumerate() {
+                        p.satin.blob(
+                            center - Vec3::Y * 0.4,
+                            radii,
+                            (2 - i) as u64,
+                            0.0,
+                            if i == 2 { boot * 0.55 } else { boot },
+                        );
+                    }
+                } else {
+                    // One skin surface instead of separate overlapping instep,
+                    // toe and dark sole meshes. The same anatomy still supplies
+                    // the foot envelope to the rig and surrounding garments.
+                    fitted_bare_foot(&mut p.satin, body, boot);
                 }
                 if furry || style == Style::Troll {
                     fitted_toe_claws(
@@ -3286,7 +3361,10 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
             let cut = if let Some((kind, trim)) = footwear {
                 format!("{kind:?}/{:x?}", trim.to_array().map(f32::to_bits))
             } else {
-                format!("native/{}", boots.is_some_and(|boot| boot.heel))
+                format!(
+                    "native/{}/{boot_material:?}/{boot_finish:?}",
+                    boots.is_some_and(|boot| boot.heel)
+                )
             };
             let key = format!("creature/boot/{shape:x}/{color:x?}/{cut}/foot");
             kit.shared_joint(
@@ -3301,6 +3379,115 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
         }
     }
     rogue::biped_features(kit, l);
+}
+
+/// A closed, smoothly shaded foot loft through the anatomical contact volumes.
+///
+/// Use bounded axial sections instead of stacking independent skin primitives.
+/// This keeps the authored ankle/sole/toe envelope and builds a single small
+/// mesh without sampling a volumetric field.
+fn fitted_bare_foot(builder: &mut Builder, body: HumanoidBody, color: Vec3) {
+    const ROWS: usize = 20;
+    const SIDES: usize = 16;
+    let low = body
+        .feet
+        .iter()
+        .map(|(center, radii)| *center - *radii)
+        .reduce(Vec3::min)
+        .unwrap();
+    let high = body
+        .feet
+        .iter()
+        .map(|(center, radii)| *center + *radii)
+        .reduce(Vec3::max)
+        .unwrap();
+    let rear = body
+        .feet
+        .iter()
+        .min_by(|(a, ar), (b, br)| (a.z - ar.z).total_cmp(&(b.z - br.z)))
+        .unwrap()
+        .0;
+    let front = body
+        .feet
+        .iter()
+        .max_by(|(a, ar), (b, br)| (a.z + ar.z).total_cmp(&(b.z + br.z)))
+        .unwrap()
+        .0;
+    // Each section follows the actual authored ellipsoids. The three adjacent
+    // samples soften transitions where the instep, forefoot and sole overlap.
+    let section = |i: usize| {
+        if i == 0 {
+            return Vec3::new(0.0, rear.y, rear.y);
+        }
+        if i == ROWS {
+            return Vec3::new(0.0, front.y, front.y);
+        }
+        let t = 0.5 - 0.5 * (PI * i as f32 / ROWS as f32).cos();
+        let z = low.z.lerp(high.z, t);
+        let mut radius = 0.0f32;
+        let mut bottom = f32::INFINITY;
+        let mut top = f32::NEG_INFINITY;
+        for (center, radii) in body.feet {
+            let u = (z - center.z) / radii.z;
+            if u.abs() > 1.0 {
+                continue;
+            }
+            let scale = (1.0 - u * u).max(0.0).sqrt();
+            radius = radius.max(radii.x * scale);
+            bottom = bottom.min(center.y - radii.y * scale);
+            top = top.max(center.y + radii.y * scale);
+        }
+        Vec3::new(radius, bottom, top)
+    };
+    let sections: [Vec3; ROWS + 1] = std::array::from_fn(section);
+    let rings: [[Vec3; SIDES]; ROWS + 1] = std::array::from_fn(|i| {
+        let profile = if i == 0 || i == ROWS {
+            sections[i]
+        } else {
+            (sections[i - 1] + sections[i] * 6.0 + sections[i + 1]) / 8.0
+        };
+        let t = 0.5 - 0.5 * (PI * i as f32 / ROWS as f32).cos();
+        let z = low.z.lerp(high.z, t);
+        std::array::from_fn(|j| {
+            let (sin, cos) = (j as f32 * TAU / SIDES as f32).sin_cos();
+            let y = 0.5 * (profile.z + profile.y + (profile.z - profile.y) * sin);
+            Vec3::new(profile.x * cos, y - 0.4, z)
+        })
+    });
+    let normal = |i: usize, j: usize| {
+        if i == 0 {
+            return Vec3::NEG_Z;
+        }
+        if i == ROWS {
+            return Vec3::Z;
+        }
+        let around = rings[i][(j + 1) % SIDES] - rings[i][(j + SIDES - 1) % SIDES];
+        let span = rings[i + 1][j] - rings[i - 1][j];
+        around.cross(span).normalize_or_zero()
+    };
+    let paint = |at: Vec3| {
+        color
+            * (0.86
+                + 0.14
+                    * surface::pigment_edge(
+                        at.y + 0.4 - low.y,
+                        0.018 * body.build,
+                        0.012 * body.build,
+                    ))
+    };
+    let mut emit = |ids: [(usize, usize); 3]| {
+        let points = ids.map(|(i, j)| rings[i][j]);
+        builder.tri_smooth(points, ids.map(|(i, j)| normal(i, j)), points.map(paint));
+    };
+    for j in 0..SIDES {
+        let k = (j + 1) % SIDES;
+        emit([(0, 0), (1, k), (1, j)]);
+        for i in 1..ROWS - 1 {
+            emit([(i, j), (i, k), (i + 1, k)]);
+            emit([(i, j), (i + 1, k), (i + 1, j)]);
+        }
+        emit([(ROWS - 1, j), (ROWS - 1, k), (ROWS, 0)]);
+    }
 }
 
 /// Fit the three toe lanes to their finished foot, in its owner's recipe frame.
@@ -3603,6 +3790,493 @@ mod retained_layer_tests {
         assert!(
             failures.is_empty(),
             "actual bones outside torso fit: {failures:?}"
+        );
+    }
+
+    #[test]
+    fn plate_hand_material_preserves_palm_and_finger_geometry() {
+        for open in [false, true] {
+            for side in [-1.0, 1.0] {
+                let mut soft = Parts::default();
+                let mut plate = Parts::default();
+                if open {
+                    open_hand(&mut soft, Vec3::ZERO, side, 1.0, STEEL, false);
+                    open_hand_surface(&mut plate.metal, Vec3::ZERO, side, 1.0, STEEL, false);
+                } else {
+                    fist(&mut soft, Vec3::ZERO, side, 1.0, STEEL);
+                    fist_surface(&mut plate.metal, Vec3::ZERO, side, 1.0, STEEL);
+                }
+                assert!(soft
+                    .matte
+                    .surface_triangles()
+                    .eq(plate.metal.surface_triangles()));
+                assert!(plate.matte.is_empty() && soft.metal.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn plate_hand_material_is_owned_by_handwear_and_survives_warm_swaps() {
+        use crate::surface::SurfaceRecipe;
+        use tor_protocol::livery::{Livery, Metal, Rgb};
+        for (model, wardrobe) in [
+            (CreatureModel::Sentinel, Wardrobe::Native),
+            (CreatureModel::Human, Wardrobe::Knight),
+        ] {
+            let mut materials = Assets::<StandardMaterial>::default();
+            let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+            let mut meshes = Assets::<Mesh>::default();
+            let mut world = World::new();
+            world.init_resource::<bevy::transform::StaticTransformOptimizations>();
+            for woman in [false, true] {
+                for build in 0..3 {
+                    let base = Look::preview_adjusted(model, 42, |body| {
+                        body.woman = woman;
+                        body.build = build;
+                    })
+                    .dressed(wardrobe);
+                    let leather = Rgb::hex(0x804026);
+                    let mut draw = |look: &Look, expected: SurfaceRecipe, stale: SurfaceRecipe| {
+                        let parent = world.spawn(Transform::default()).id();
+                        let mut queue = bevy::ecs::world::CommandQueue::default();
+                        let rig = super::super::spawn(
+                            &mut Commands::new(&mut queue, &world),
+                            &mut library,
+                            &mut meshes,
+                            parent,
+                            look,
+                        );
+                        queue.apply(&mut world);
+                        let handle = |recipe| {
+                            library
+                                .materials
+                                .model_surfaces()
+                                .into_iter()
+                                .find(|(_, candidate)| *candidate == recipe)
+                                .unwrap()
+                                .0
+                                .clone()
+                        };
+                        let expected = handle(expected);
+                        let stale = handle(stale);
+                        let mut handles = Vec::new();
+                        for joint in [J::HandL, J::HandR] {
+                            let pieces = super::super::test_support::joint_meshes(
+                                &world,
+                                &rig,
+                                &meshes,
+                                rig.joint(joint).unwrap(),
+                            );
+                            assert!(
+                                pieces.iter().any(|piece| world
+                                    .get::<MeshMaterial3d<StandardMaterial>>(piece.entity)
+                                    .unwrap()
+                                    .0
+                                    == expected),
+                                "{joint:?} for {model:?}, {woman}, {build}"
+                            );
+                            assert!(
+                                !pieces.iter().any(|piece| world
+                                    .get::<MeshMaterial3d<StandardMaterial>>(piece.entity)
+                                    .unwrap()
+                                    .0
+                                    == stale),
+                                "stale material at {joint:?}"
+                            );
+                            handles.extend(
+                                pieces
+                                    .iter()
+                                    .map(|p| world.get::<Mesh3d>(p.entity).unwrap().0.id()),
+                            );
+                        }
+                        handles.sort();
+                        handles
+                    };
+                    let with_metal = |metal| {
+                        base.clone().liveried(Some(Livery {
+                            metal: Some(metal),
+                            leather: Some(leather),
+                            ..default()
+                        }))
+                    };
+                    let steel = with_metal(Metal::PolishedSteel);
+                    let bronze = with_metal(Metal::Bronze);
+                    let figure = Figure::resolve(HumanoidBody::resolve(&bronze), &bronze);
+                    assert_eq!(
+                        figure.outfit.hands,
+                        Handwear::Plate(insignia::metal(Metal::Bronze))
+                    );
+                    let a = draw(&steel, SurfaceRecipe::POLISHED_STEEL, SurfaceRecipe::GOLD);
+                    let b = draw(&bronze, SurfaceRecipe::GOLD, SurfaceRecipe::POLISHED_STEEL);
+                    assert_ne!(a, b);
+                    let mut gear = Equipment::default();
+                    gear.select("riding-gloves").unwrap();
+                    let equipped = bronze.clone().equipped(gear);
+                    let figure = Figure::resolve(HumanoidBody::resolve(&equipped), &equipped);
+                    assert!(matches!(figure.outfit.hands, Handwear::Soft(_)));
+                    assert_eq!(figure.outfit.arms, Arms::Plate);
+                    draw(&equipped, SurfaceRecipe::WOOL, SurfaceRecipe::GOLD);
+                    assert_eq!(
+                        a,
+                        draw(&steel, SurfaceRecipe::POLISHED_STEEL, SurfaceRecipe::GOLD)
+                    );
+                    // The hand-slot's own material, not surrounding plate, selects the dye.
+                    let mut soft = bronze.clone();
+                    let mut outfit = Outfit::from_wardrobe(wardrobe, &base);
+                    outfit.hands = Handwear::Soft(STEEL);
+                    soft.outfit = Some(outfit);
+                    assert_eq!(
+                        Figure::resolve(HumanoidBody::resolve(&soft), &soft)
+                            .outfit
+                            .hands,
+                        Handwear::Soft(insignia::rgb(leather))
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn medusa_bronze_bracers_and_boots_own_metal_finish_independent_of_trim_and_leather() {
+        use crate::surface::SurfaceRecipe;
+        use tor_protocol::livery::{Livery, Metal, Rgb};
+        let finish = Livery {
+            metal: Some(Metal::PolishedSteel),
+            trim: Some(Rgb::hex(0xe68aba)),
+            leather: Some(Rgb::hex(0x38633d)),
+            ..default()
+        };
+        let trim = insignia::rgb(finish.trim.unwrap());
+        let metal = insignia::metal(finish.metal.unwrap());
+        let native = insignia::metal(Metal::Bronze);
+        let mut materials = Assets::<StandardMaterial>::default();
+        let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+        let mut meshes = Assets::<Mesh>::default();
+        let mut world = World::new();
+        world.init_resource::<bevy::transform::StaticTransformOptimizations>();
+        for build in 0..3 {
+            let look = Look::preview_adjusted(CreatureModel::Medusa, 7, |v| {
+                v.woman = true;
+                v.build = build;
+            });
+            let figure = Figure::resolve(HumanoidBody::resolve(&look), &look);
+            assert_eq!(figure.outfit.cuffs, Some(CuffWear::Metal(native)));
+            assert_eq!(figure.boots.unwrap().material, BootMaterial::Plate);
+            assert_eq!(figure.boot, native);
+            let dyed = look.clone().liveried(Some(finish));
+            let figure = Figure::resolve(HumanoidBody::resolve(&dyed), &dyed);
+            assert_eq!(figure.outfit.cuffs, Some(CuffWear::Metal(metal)));
+            assert_eq!(figure.boot, metal);
+            assert_eq!(figure.outfit.details.shoulder_discs, Some(trim));
+            assert_eq!(figure.outfit.skirt.unwrap().trim, Some(trim));
+            let mut gear = Equipment::default();
+            gear.select("riding-gloves").unwrap();
+            gear.select("riding-boots").unwrap();
+            let independent_leather = Rgb::hex(0x804026);
+            let leather = Livery {
+                leather: Some(independent_leather),
+                ..default()
+            };
+            gear.finishes.feet = Some(leather);
+            gear.finishes.hands = Some(leather);
+            let equipped = dyed.clone().equipped(gear);
+            let figure = Figure::resolve(HumanoidBody::resolve(&equipped), &equipped);
+            assert_eq!(figure.boots.unwrap().material, BootMaterial::Soft);
+            assert_eq!(figure.boot, insignia::rgb(independent_leather));
+            assert_eq!(
+                figure.outfit.hands,
+                Handwear::Soft(insignia::rgb(independent_leather))
+            );
+            // Warm the native, dyed and equipped parts in a single asset
+            // library. Material selection must survive removal and reuse.
+            let mut draw = |look: &Look, polished: bool, soft_boots: bool| {
+                let parent = world.spawn(Transform::default()).id();
+                let mut queue = bevy::ecs::world::CommandQueue::default();
+                let rig = super::super::spawn(
+                    &mut Commands::new(&mut queue, &world),
+                    &mut library,
+                    &mut meshes,
+                    parent,
+                    look,
+                );
+                queue.apply(&mut world);
+                let steel = library
+                    .materials
+                    .model_surfaces()
+                    .into_iter()
+                    .find(|(_, candidate)| *candidate == SurfaceRecipe::POLISHED_STEEL)
+                    .unwrap()
+                    .0
+                    .clone();
+                let native_metal = library.materials.metal();
+                let mut handles = Vec::new();
+                for joint in [J::ForeL, J::ForeR, J::FootL, J::FootR] {
+                    let foot = matches!(joint, J::FootL | J::FootR);
+                    let pieces = super::super::test_support::joint_meshes(
+                        &world,
+                        &rig,
+                        &meshes,
+                        rig.joint(joint).unwrap(),
+                    );
+                    let expected = if foot && soft_boots {
+                        library.materials.satin()
+                    } else if polished {
+                        steel.clone()
+                    } else {
+                        native_metal.clone()
+                    };
+                    assert!(
+                        pieces.iter().any(|piece| world
+                            .get::<MeshMaterial3d<StandardMaterial>>(piece.entity)
+                            .unwrap()
+                            .0
+                            == expected),
+                        "material owner at {joint:?}, build={build}"
+                    );
+                    if foot && soft_boots {
+                        assert!(!pieces.iter().any(|piece| world
+                            .get::<MeshMaterial3d<StandardMaterial>>(piece.entity)
+                            .unwrap()
+                            .0
+                            == steel));
+                    }
+                    handles.extend(
+                        pieces
+                            .iter()
+                            .map(|piece| world.get::<Mesh3d>(piece.entity).unwrap().0.id()),
+                    );
+                }
+                handles.sort();
+                handles
+            };
+            let first = draw(&look, false, false);
+            assert_ne!(first, draw(&dyed, true, false));
+            draw(&equipped, true, true);
+            assert_eq!(first, draw(&look, false, false));
+        }
+    }
+
+    #[test]
+    fn plate_boot_material_is_owned_by_footwear_not_leg_armor_or_pigment() {
+        use crate::creatures::rogue_tests::spawn_one;
+        use tor_protocol::livery::{Livery, Metal, Rgb};
+
+        let finish = Livery {
+            metal: Some(Metal::Bronze),
+            leather: Some(Rgb::hex(0x804026)),
+            ..default()
+        };
+        for (model, wardrobe) in [
+            (CreatureModel::Sentinel, Wardrobe::Native),
+            (CreatureModel::Human, Wardrobe::Knight),
+        ] {
+            for woman in [false, true] {
+                for build in 0..3 {
+                    let look = Look::preview_adjusted(model, 42, |body| {
+                        body.woman = woman;
+                        body.build = build;
+                    })
+                    .dressed(wardrobe)
+                    .liveried(Some(finish));
+                    let figure = Figure::resolve(HumanoidBody::resolve(&look), &look);
+                    assert_eq!(figure.boots.unwrap().material, BootMaterial::Plate);
+                    assert_eq!(figure.boot, insignia::metal(Metal::Bronze));
+                    let (world, rig, library, meshes) = spawn_one(&look);
+                    for joint in [J::FootL, J::FootR] {
+                        let pieces = super::super::test_support::joint_meshes(
+                            &world,
+                            &rig,
+                            &meshes,
+                            rig.joint(joint).unwrap(),
+                        );
+                        assert!(
+                            pieces.iter().any(|piece| world
+                                .get::<MeshMaterial3d<StandardMaterial>>(piece.entity)
+                                .unwrap()
+                                .0
+                                == *library.materials.gold()),
+                            "authored bronze boot upper"
+                        );
+                        assert!(
+                            !pieces.iter().any(|piece| world
+                                .get::<MeshMaterial3d<StandardMaterial>>(piece.entity)
+                                .unwrap()
+                                .0
+                                == library.materials.satin()),
+                            "plate upper is not satin leather"
+                        );
+                    }
+                    let pieces = super::super::test_support::joint_meshes(
+                        &world,
+                        &rig,
+                        &meshes,
+                        rig.joint(J::ShinL).unwrap(),
+                    );
+                    assert!(
+                        pieces.iter().any(|piece| {
+                            world
+                                .get::<MeshMaterial3d<StandardMaterial>>(piece.entity)
+                                .unwrap()
+                                .0
+                                == *library.materials.gold()
+                                && piece
+                                    .mesh
+                                    .attribute(Mesh::ATTRIBUTE_POSITION)
+                                    .unwrap()
+                                    .as_float3()
+                                    .unwrap()
+                                    .iter()
+                                    .any(|p| p[1] < -0.30)
+                        }),
+                        "plate shaft owns metal below the knee cop"
+                    );
+                    let mut equipment = Equipment::default();
+                    equipment.select("riding-boots").unwrap();
+                    let equipped = look.clone().equipped(equipment);
+                    let figure = Figure::resolve(HumanoidBody::resolve(&equipped), &equipped);
+                    assert_eq!(figure.outfit.legs, Legs::Plate);
+                    assert_eq!(figure.boots.unwrap().material, BootMaterial::Soft);
+                    let (world, rig, library, meshes) = spawn_one(&equipped);
+                    let pieces = super::super::test_support::joint_meshes(
+                        &world,
+                        &rig,
+                        &meshes,
+                        rig.joint(J::FootL).unwrap(),
+                    );
+                    assert!(
+                        pieces.iter().any(|piece| world
+                            .get::<MeshMaterial3d<StandardMaterial>>(piece.entity)
+                            .unwrap()
+                            .0
+                            == library.materials.satin()),
+                        "equipped soft boot replaces native upper"
+                    );
+                    // A soft footwear recipe with the same original pigment
+                    // remains soft even under plate leggings.
+                    let mut soft = look.clone();
+                    let mut outfit = Outfit::from_wardrobe(wardrobe, &look);
+                    let Feet::Boots(ref mut boots) = outfit.feet else {
+                        panic!("booted knight")
+                    };
+                    boots.material = BootMaterial::Soft;
+                    soft.outfit = Some(outfit);
+                    let figure = Figure::resolve(HumanoidBody::resolve(&soft), &soft);
+                    assert_eq!(figure.boot, insignia::rgb(finish.leather.unwrap()));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn plate_boot_material_survives_metal_only_changes_in_a_warm_cache() {
+        use crate::surface::SurfaceRecipe;
+        use tor_protocol::livery::{Livery, Metal, Rgb};
+
+        let mut materials = Assets::<StandardMaterial>::default();
+        let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+        let mut meshes = Assets::<Mesh>::default();
+        let mut world = World::new();
+        world.init_resource::<bevy::transform::StaticTransformOptimizations>();
+        let base = Look::preview_adjusted(CreatureModel::Sentinel, 42, |body| {
+            body.woman = true;
+            body.build = 1;
+        });
+        let mut draw = |finish: Metal, recipe: SurfaceRecipe, other: SurfaceRecipe| {
+            let look = base.clone().liveried(Some(Livery {
+                metal: Some(finish),
+                leather: Some(Rgb::hex(0x804026)),
+                ..default()
+            }));
+            let parent = world.spawn(Transform::default()).id();
+            let mut queue = bevy::ecs::world::CommandQueue::default();
+            let rig = super::super::spawn(
+                &mut Commands::new(&mut queue, &world),
+                &mut library,
+                &mut meshes,
+                parent,
+                &look,
+            );
+            queue.apply(&mut world);
+            let handle = |recipe| {
+                library
+                    .materials
+                    .model_surfaces()
+                    .into_iter()
+                    .find(|(_, candidate)| *candidate == recipe)
+                    .unwrap()
+                    .0
+                    .clone()
+            };
+            let expected = handle(recipe);
+            let stale = handle(other);
+            for joint in [J::FootL, J::FootR, J::ShinL, J::ShinR] {
+                let pieces = super::super::test_support::joint_meshes(
+                    &world,
+                    &rig,
+                    &meshes,
+                    rig.joint(joint).unwrap(),
+                );
+                let bounds_required = matches!(joint, J::ShinL | J::ShinR);
+                assert!(
+                    pieces.iter().any(|piece| {
+                        world
+                            .get::<MeshMaterial3d<StandardMaterial>>(piece.entity)
+                            .unwrap()
+                            .0
+                            == expected
+                            && (!bounds_required
+                                || piece
+                                    .mesh
+                                    .attribute(Mesh::ATTRIBUTE_POSITION)
+                                    .unwrap()
+                                    .as_float3()
+                                    .unwrap()
+                                    .iter()
+                                    .any(|p| p[1] < -0.30))
+                    }),
+                    "{joint:?} must have the current plate finish"
+                );
+                assert!(
+                    !pieces.iter().any(|piece| {
+                        world
+                            .get::<MeshMaterial3d<StandardMaterial>>(piece.entity)
+                            .unwrap()
+                            .0
+                            == stale
+                    }),
+                    "{joint:?} retained a previous plate finish"
+                );
+            }
+            let mut foot_handles: Vec<_> = super::super::test_support::joint_meshes(
+                &world,
+                &rig,
+                &meshes,
+                rig.joint(J::FootL).unwrap(),
+            )
+            .iter()
+            .map(|piece| world.get::<Mesh3d>(piece.entity).unwrap().0.id())
+            .collect();
+            foot_handles.sort();
+            foot_handles
+        };
+        let steel = draw(
+            Metal::PolishedSteel,
+            SurfaceRecipe::POLISHED_STEEL,
+            SurfaceRecipe::GOLD,
+        );
+        let bronze = draw(
+            Metal::Bronze,
+            SurfaceRecipe::GOLD,
+            SurfaceRecipe::POLISHED_STEEL,
+        );
+        assert_ne!(steel, bronze);
+        assert_eq!(
+            steel,
+            draw(
+                Metal::PolishedSteel,
+                SurfaceRecipe::POLISHED_STEEL,
+                SurfaceRecipe::GOLD
+            )
         );
     }
 

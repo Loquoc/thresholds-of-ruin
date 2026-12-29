@@ -1,5 +1,7 @@
 //! Native crawling anatomy and the articulated colossus shell.
+use super::static_drape::StaticDrape;
 use super::*;
+use crate::creatures::outfit::outerwear::DrapeCut;
 use bevy::prelude::Vec3 as V;
 
 pub(super) fn bile(kit: &mut Kit, lift: Entity, f: &Figure) {
@@ -294,36 +296,135 @@ fn fitted(p: &mut Parts, f: &Figure) {
         let source = std::mem::take(surface);
         surface.absorb_fitted(source, fit);
     }
-    let Some(cloak) = f.outfit.cloak else { return };
-    let recipe = f
-        .look
-        .equipment
-        .outerwear()
-        .map(|kind| kind.recipe_dyed(f.look.equipment.finishes.back));
-    let cloth = recipe.map_or(cloak.exterior, |r| r.cloth);
-    let trim = recipe.map_or(GILT, |r| r.trim);
-    // A short mantle rides over the rounded back and ends above the floor.
-    let at = |i: usize, k: usize| {
-        let t = k as f32 / 12.;
-        let a = (i as f32 / 24. - 0.5) * 2.54;
-        let r = 0.251 + 0.25 * (t * 2.24).sin() + 0.018 * (12. * a).cos() + 0.071 * t;
-        V::new(r * a.sin(), 0.39 - 0.615 * t, -0.035 - r * a.cos())
+    if let Some(drape) = StaticDrape::resolve(f) {
+        drape.emit(p, bile_drape_grid(drape.cut));
+    }
+}
+
+/// Fit the common drape pattern over the broad, low back. The yoke and
+/// maximum hem height are the existing anatomical envelope, not a garment
+/// substitution; the selected cut owns the shorter hem and fuller folds.
+fn bile_drape_grid(cut: DrapeCut) -> [[V; 13]; 25] {
+    std::array::from_fn(|column| {
+        let u = column as f32 / 12. - 1.;
+        let a = u * 1.27;
+        let (angle, length) = StaticDrape::section(cut, u);
+        let fullness = StaticDrape::fullness(cut);
+        std::array::from_fn(|row| {
+            let t = row as f32 / 12. * length;
+            // Keep the shoulder attachment fixed and let folds and width
+            // fan out only below it, above the crawler's seat plane.
+            let pin_fold = (12. * a).cos();
+            let fold = pin_fold * (1. - t) + (angle * cut.folds as f32).cos() * t;
+            let r = 0.251
+                + 0.25 * (t * 2.24).sin()
+                + 0.018 * fold
+                + (0.071 + 0.25 * (fullness - 1.)) * t;
+            V::new(r * a.sin(), 0.39 - 0.615 * t, -0.035 - r * a.cos())
+        })
+    })
+}
+
+#[cfg(test)]
+fn bile_drape(look: &Look) -> (Vec<[V; 3]>, bool) {
+    let f = Figure::resolve(HumanoidBody::resolve(look), look);
+    let drape = StaticDrape::resolve(&f).unwrap();
+    let mut p = Parts::default();
+    drape.emit(&mut p, bile_drape_grid(drape.cut));
+    let satin = p.satin.surface_triangles().next().is_some();
+    (
+        p.matte
+            .surface_triangles()
+            .chain(p.satin.surface_triangles())
+            .collect(),
+        satin,
+    )
+}
+
+#[test]
+fn biledemon_drapes_preserve_authored_cut_surface_and_yoke() {
+    let look = Look::of(CreatureModel::BileDemon, 42);
+    let fit = |name| {
+        let mut l = look.clone();
+        l.equipment.select(name).unwrap();
+        let f = Figure::resolve(HumanoidBody::resolve(&l), &l);
+        let cut = StaticDrape::resolve(&f).unwrap().cut;
+        let grid = bile_drape_grid(cut);
+        let (tris, satin) = bile_drape(&l);
+        assert_eq!(tris.len(), 24 * 12 * 2);
+        assert!(tris.iter().flatten().all(|v| v.is_finite()));
+        let low = tris
+            .iter()
+            .flatten()
+            .map(|p| p.y)
+            .fold(f32::INFINITY, f32::min);
+        let width = tris.iter().flatten().map(|p| p.x.abs()).fold(0., f32::max);
+        (grid.map(|column| column[0]), low, width, satin)
     };
-    for i in 0..24 {
-        for k in 0..12 {
-            let points = [at(i, k), at(i + 1, k), at(i + 1, k + 1), at(i, k + 1)];
-            p.matte.quad_out(
-                points,
-                V::ZERO,
-                if k == 11 || i == 0 || i == 23 {
-                    trim
-                } else {
-                    cloth
-                },
-            );
+    let (short_pin, short_low, _, short_satin) = fit("coarse-mantelet");
+    let (hood_pin, hood_low, hood_width, hood_satin) = fit("hooded-cloak");
+    let (opera_pin, opera_low, opera_width, opera_satin) = fit("opera-cloak");
+    assert_eq!(short_pin, hood_pin);
+    assert_eq!(hood_pin, opera_pin);
+    assert!(short_low > hood_low + 0.22 && short_low > opera_low + 0.22);
+    assert!(opera_width > hood_width + 0.05);
+    assert!(!short_satin && !hood_satin && opera_satin);
+}
+
+#[test]
+fn biledemon_drapes_clear_the_floor_in_travel_and_strike() {
+    use crate::creatures::skirt_contact_tests::spawn_fixture;
+    use std::time::Duration;
+    for name in [
+        "coarse-mantelet",
+        "hooded-cloak",
+        "opera-cloak",
+        "tattered-cape",
+        "ornamental-cope",
+    ] {
+        for woman in [false, true] {
+            let mut look = Look::preview_adjusted(CreatureModel::BileDemon, 42, |v| {
+                v.woman = woman;
+                v.build = if woman { 0 } else { 2 };
+            });
+            look.equipment.select(name).unwrap();
+            let (cloth, _) = bile_drape(&look);
+            let (mut world, root) = spawn_fixture(&look, 42);
+            let mut advance = crate::review_script::animation_schedule();
+            for tick in 1..=43 {
+                world
+                    .resource_mut::<Time>()
+                    .advance_by(Duration::from_millis(20));
+                if tick < 24 {
+                    world.get_mut::<Transform>(root).unwrap().translation += V::Z * 0.8 / 50.;
+                }
+                if tick == 26 {
+                    world.get_mut::<Anim>(root).unwrap().action = Some((Move::Strike, 0.));
+                }
+                advance.run(&mut world);
+                if ![1, 14, 24, 38, 43].contains(&tick) {
+                    continue;
+                }
+                let rig = world.get::<Rig>(root).unwrap();
+                let frame = world
+                    .get::<GlobalTransform>(rig.joint(J::Torso).unwrap())
+                    .unwrap()
+                    .affine()
+                    * Affine3A::from_scale(storybook_part(rig.plan, J::Torso));
+                let low = cloth
+                    .iter()
+                    .flatten()
+                    .map(|v| frame.transform_point3(*v).y)
+                    .fold(f32::INFINITY, f32::min);
+                assert!(
+                    low >= -0.51,
+                    "{name} woman={woman} tick={tick} hem y={low:.3}"
+                );
+            }
         }
     }
 }
+
 #[cfg(test)]
 #[test]
 fn dungeon_colossus_has_a_low_cap_instead_of_a_separate_skull() {

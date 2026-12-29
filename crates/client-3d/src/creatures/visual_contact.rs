@@ -43,6 +43,45 @@ impl Cylinder {
             distance_scale: 1.0,
         }
     }
+    /// Far intersection of a ray with this finite local-space cylinder.
+    /// Used by surrounding cloth to clear the composed, posed silhouette.
+    fn ray_exit(&self, point: Vec3, ray: Vec3) -> f32 {
+        let point = point - self.center;
+        let height = point.dot(self.direction);
+        let along = ray.dot(self.direction);
+        let radial = point - self.direction * height;
+        let heading = ray - self.direction * along;
+        let a = heading.length_squared();
+        let b = radial.dot(heading);
+        let c = radial.length_squared() - self.radius.powi(2);
+        let mut lo = 0.0_f32;
+        let mut hi = f32::INFINITY;
+        if a > 1e-12 {
+            let disc = b * b - a * c;
+            if disc < 0.0 {
+                return 0.0;
+            }
+            let root = disc.sqrt();
+            lo = lo.max((-b - root) / a);
+            hi = hi.min((-b + root) / a);
+        } else if c > 0.0 {
+            return 0.0;
+        }
+        if along.abs() > 1e-6 {
+            let bottom = (-self.half_length - height) / along;
+            let top = (self.half_length - height) / along;
+            lo = lo.max(bottom.min(top));
+            hi = hi.min(bottom.max(top));
+        } else if height.abs() > self.half_length {
+            return 0.0;
+        }
+        if hi >= lo && hi.is_finite() {
+            hi.max(0.0)
+        } else {
+            0.0
+        }
+    }
+
     #[cfg(test)]
     pub fn distance(&self, p: Vec3) -> f32 {
         let p = self.to_local.transform_point3(p);
@@ -260,6 +299,10 @@ impl Part {
             }),
         }
     }
+    pub(super) fn compact_cylinders(&self) -> Vec<Cylinder> {
+        self.cylinders.clone()
+    }
+
     #[cfg(test)]
     pub(super) fn retained_triangle_count(&self) -> usize {
         self.triangles.len()
@@ -343,6 +386,30 @@ fn profile(triangles: &[[Vec3; 3]]) -> Vec<Cylinder> {
             ))
         })
         .collect()
+}
+
+/// The immutable joint-local profiles are shared by all dependent cloth
+/// panels. Only the two inverse joint frames vary with the pose.
+pub(super) type ShinProfiles = [Vec<Cylinder>; 2];
+
+pub(super) fn shin_clearance(point: Vec3, profiles: &ShinProfiles, frames: [Affine3A; 2]) -> Vec3 {
+    let outward = point.with_y(0.0).normalize_or_zero();
+    if outward == Vec3::ZERO {
+        return point;
+    }
+    let mut depth = 0.0_f32;
+    for (profile, frame) in profiles.iter().zip(frames) {
+        let local = frame.transform_point3(point);
+        let ray = frame.transform_vector3(outward);
+        for section in profile {
+            depth = depth.max(section.ray_exit(local, ray));
+        }
+    }
+    if depth > 0.0 {
+        point + outward * (depth + 0.004)
+    } else {
+        point
+    }
 }
 
 pub(super) fn posed(parts: &[Part], frame: impl Fn(J) -> Option<Affine3A>) -> Vec<Cylinder> {
@@ -517,6 +584,32 @@ impl std::ops::Deref for Scene {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn finite_cylinder_ray_exit_in_local_space() {
+        use super::*;
+        let cylinder = Cylinder::new(
+            Vec3::new(0.02, -0.4, 0.03),
+            Vec3::new(0.02, -0.2, 0.03),
+            0.08,
+        );
+        let from = Vec3::new(0.02, -0.3, -0.1);
+        assert!((cylinder.ray_exit(from, Vec3::Z) - 0.21).abs() < 1e-5);
+        assert_eq!(cylinder.ray_exit(from.with_y(-0.12), Vec3::Z), 0.0);
+        assert_eq!(cylinder.ray_exit(from.with_x(0.15), Vec3::Z), 0.0);
+        let below = Vec3::new(0.02, -0.5, 0.03);
+        assert!((cylinder.ray_exit(below, Vec3::Y) - 0.3).abs() < 1e-5);
+        // The same profile remains correct under the actual shin rotation.
+        let pose = Affine3A::from_rotation_translation(
+            Quat::from_rotation_y(0.4) * Quat::from_rotation_x(0.3),
+            Vec3::new(0.1, -0.35, 0.15),
+        );
+        let local = pose.inverse().transform_point3(pose.transform_point3(from));
+        let direction = pose
+            .inverse()
+            .transform_vector3(pose.transform_vector3(Vec3::Z));
+        assert!((cylinder.ray_exit(local, direction) - 0.21).abs() < 1e-5);
+    }
+
     use super::*;
     fn topology_sphere() -> Vec<[Vec3; 3]> {
         let rings = 8;

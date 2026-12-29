@@ -421,12 +421,23 @@ impl FittedStrap {
         clearance: f32,
         policy: StrapEdgePolicy,
     ) -> Self {
+        Self::fit_sampled(form, path, front, clearance, policy, 0.006)
+    }
+
+    fn fit_sampled(
+        form: &crate::sdf::Sculpt,
+        path: &[(Vec2, f32)],
+        front: bool,
+        clearance: f32,
+        policy: StrapEdgePolicy,
+        spacing: f32,
+    ) -> Self {
         let mut support = form.clone();
         support.inflate(clearance);
         let outward = if front { Vec3::Z } else { Vec3::NEG_Z };
         let mut strips = Vec::new();
         let mut strip = Vec::new();
-        for row in ribbon_path_rows(path) {
+        for row in ribbon_path_rows(path, spacing) {
             let fitted: Option<StrapRow> = row
                 .into_iter()
                 .map(|at| {
@@ -1019,16 +1030,28 @@ pub(super) struct FittedShoulderStrap {
 
 impl FittedShoulderStrap {
     pub fn fit(support: &crate::sdf::Sculpt, path: &[(Vec2, f32)], clearance: f32) -> Self {
+        Self::fit_sampled(support, path, clearance, 0.006)
+    }
+
+    fn fit_sampled(
+        support: &crate::sdf::Sculpt,
+        path: &[(Vec2, f32)],
+        clearance: f32,
+        spacing: f32,
+    ) -> Self {
         let mut grown = support.clone();
         grown.inflate(clearance);
-        let front = FittedStrap::fit(&grown, path, true, 0.0, StrapEdgePolicy::EndUnsupportedRows);
-        let back = FittedStrap::fit(
-            &grown,
-            path,
-            false,
-            0.0,
-            StrapEdgePolicy::EndUnsupportedRows,
-        );
+        let fit = |front| {
+            FittedStrap::fit_sampled(
+                &grown,
+                path,
+                front,
+                0.0,
+                StrapEdgePolicy::EndUnsupportedRows,
+                spacing,
+            )
+        };
+        let (front, back) = (fit(true), fit(false));
         let bridge = path
             .last()
             .and_then(|(top, _)| terminal_shoulder_bridge(&grown, &front, &back, top.y));
@@ -1102,6 +1125,55 @@ impl FittedShoulderStrap {
         if let Some(rows) = &self.bridge {
             emit_ribbon_strip(builder, rows, Vec3::Y, color, false);
         }
+    }
+}
+
+/// A fitted carrying loop closes around the shoulder and the flank using
+/// the same sampled front/back ribbon boundaries. Unsupported openings never
+/// acquire an invented floating connector.
+pub(super) struct FittedShoulderLoop {
+    fitted: FittedShoulderStrap,
+    lower: Vec<StrapRow>,
+    side: f32,
+}
+
+impl FittedShoulderLoop {
+    pub fn fit(
+        support: &crate::sdf::Sculpt,
+        path: &[(Vec2, f32)],
+        clearance: f32,
+        side: f32,
+    ) -> Option<Self> {
+        // A plain leather carrying strap needs no fine embroidery grid.
+        // Match the existing shoulder/flank turn sampling cadence.
+        let fitted = FittedShoulderStrap::fit_sampled(support, path, clearance, 0.012);
+        fitted.bridge.as_ref()?;
+        let [front] = fitted.front.strips.as_slice() else {
+            return None;
+        };
+        let [back] = fitted.back.strips.as_slice() else {
+            return None;
+        };
+        let (a, b) = (front.first()?, back.first()?);
+        let center_y =
+            |row: &StrapRow| (row[(row.len() - 1) / 2].0.y + row[row.len() / 2].0.y) * 0.5;
+        let bottom = path.first()?.0.y;
+        if (center_y(a) - bottom).abs() > 1e-5 || (center_y(b) - bottom).abs() > 1e-5 {
+            return None;
+        }
+        let mut grown = support.clone();
+        grown.inflate(clearance);
+        let lower = try_ribbon_surface_turn(&grown, a, b, Vec3::X * side)?;
+        Some(Self { fitted, lower, side })
+    }
+
+    pub fn emit(&self, builder: &mut Builder, color: Vec3) {
+        self.fitted.front.emit(builder, color, false);
+        self.fitted.back.emit(builder, color, false);
+        if let Some(rows) = &self.fitted.bridge {
+            emit_ribbon_strip(builder, rows, Vec3::Y, color, false);
+        }
+        emit_ribbon_strip(builder, &self.lower, Vec3::X * self.side, color, false);
     }
 }
 
@@ -1360,7 +1432,7 @@ pub(super) fn fitted_baldric(
 /// Sample a strip in the garment's pattern plane before fitting its depth.
 /// Keeping the complete width in each row prevents independent edge clamps
 /// from pinching a binding into overlapping triangles at the body silhouette.
-pub(super) fn ribbon_path_rows(path: &[(Vec2, f32)]) -> Vec<Vec<Vec2>> {
+fn ribbon_path_rows(path: &[(Vec2, f32)], spacing: f32) -> Vec<Vec<Vec2>> {
     if path.len() < 2 {
         return Vec::new();
     }
@@ -1369,12 +1441,12 @@ pub(super) fn ribbon_path_rows(path: &[(Vec2, f32)]) -> Vec<Vec<Vec2>> {
             .normalize_or(Vec2::Y);
         Vec2::new(tangent.y, -tangent.x)
     };
-    let columns = (path.iter().map(|(_, width)| *width).fold(0.0f32, f32::max) * 2.0 / 0.006)
+    let columns = (path.iter().map(|(_, width)| *width).fold(0.0f32, f32::max) * 2.0 / spacing)
         .ceil()
         .max(4.0) as usize;
     let mut points = Vec::new();
     for (i, pair) in path.windows(2).enumerate() {
-        let rows = ((pair[1].0 - pair[0].0).length() / 0.006).ceil().max(1.0) as usize;
+        let rows = ((pair[1].0 - pair[0].0).length() / spacing).ceil().max(1.0) as usize;
         for row in 0..rows {
             let t = row as f32 / rows as f32;
             let center = pair[0].0.lerp(pair[1].0, t);

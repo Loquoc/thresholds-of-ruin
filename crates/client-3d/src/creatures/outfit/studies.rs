@@ -71,9 +71,10 @@ pub(super) fn compose(wardrobe: Wardrobe, wearer: &Look) -> Outfit {
         armhole_edge: Some(GILT),
         belt: true,
         pouch: Some(Pouch { color: LEATHER }),
-        cuffs: Some(LEATHER * 0.7),
+        cuffs: Some(CuffWear::Soft(LEATHER * 0.7)),
         legs: Legs::Trousers(INK * 1.8),
         feet: Feet::Boots(Boots {
+            material: BootMaterial::Soft,
             color: Pigment::Fixed(LEATHER * 0.65),
             tall: true,
             heel: woman,

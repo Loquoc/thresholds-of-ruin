@@ -1,14 +1,21 @@
 //! A flexible waist overlaps the domed thorax as the arms lead a strike.
 //! All eight legs still use the same joint positions as the stance solver.
 use super::*;
+use bevy::{
+    camera::primitives::Aabb,
+    mesh::{
+        VertexAttributeValues,
+        skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
+    },
+};
 
 const CARAPACE: V = V::new(0.29, 0.145, 0.128);
 const TOBACCO: V = V::new(0.88, 0.553, 0.246);
 const DROP: f32 = 0.387;
+const BODY_REST: V = V::new(0., -DROP, -0.116);
 
 pub(in super::super) fn spawn(kit: &mut Kit, hips: Entity, l: &Look) {
-    kit.attach(hips, Transform::IDENTITY, "waist plates", |p| waist(p, l));
-    let body = kit.joint(J::Body, hips, V::new(0., -DROP, -0.116), "abdomen", |p| {
+    let body = kit.joint(J::Body, hips, BODY_REST, "abdomen", |p| {
         abdomen(p, abdomen_radius(Drider, l.v.woman));
         // An arched prosoma, broad enough to enclose the coxae.
         oval(
@@ -35,7 +42,78 @@ pub(in super::super) fn spawn(kit: &mut Kit, hips: Entity, l: &Look) {
             escutcheon(p, l);
         }
     });
+    spawn_waist(kit, hips, body, l);
     legs(kit, body, l);
+}
+
+/// The lower half belongs to the thorax platform, while the upper end
+/// stays seated in the pelvis. The existing waist mesh blends between
+/// those two frames, so the grounded leg solver can move the thorax
+/// without driving rigid waist plates through its ornament.
+fn spawn_waist(kit: &mut Kit, hips: Entity, body: Entity, l: &Look) {
+    let model = kit.part_prepared("waist plates", |p| waist(p, l), bind_waist);
+    let layers: Vec<_> = model
+        .parts
+        .into_iter()
+        .map(|part| {
+            let mut layer = kit.commands.spawn((
+                Mesh3d(part.mesh),
+                MeshMaterial3d(part.material),
+                Transform::IDENTITY,
+            ));
+            if let Some(bounds) = part.bounds {
+                // A blend lies inside the union's enclosing sphere even
+                // when the platform counters the pelvis's roll and thrust.
+                let center = V::from(bounds.center);
+                let radius = V::from(bounds.half_extents).length();
+                let reach = center
+                    .length()
+                    .max((center - BODY_REST).length() + BODY_REST.length() + 0.25)
+                    + radius;
+                layer.insert(Aabb::from_min_max(V::splat(-reach), V::splat(reach)));
+            }
+            let e = layer.id();
+            kit.commands.entity(hips).add_child(e);
+            e
+        })
+        .collect();
+    kit.commands.queue(move |world: &mut World| {
+        let inverse_bindposes = world
+            .get_resource_or_init::<Assets<SkinnedMeshInverseBindposes>>()
+            .add(SkinnedMeshInverseBindposes::from(vec![
+                Mat4::IDENTITY,
+                Mat4::from_translation(-BODY_REST),
+            ]));
+        for layer in layers {
+            world.entity_mut(layer).insert(SkinnedMesh {
+                inverse_bindposes: inverse_bindposes.clone(),
+                joints: vec![hips, body],
+            });
+        }
+    });
+}
+
+fn bind_waist(mesh: &mut Mesh) {
+    let Some(VertexAttributeValues::Float32x3(positions)) =
+        mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+    else {
+        return;
+    };
+    // Keep the flared lower shell rigid against the prosoma, blending
+    // across the narrow flexible neck to the pelvis.
+    let weights: Vec<_> = positions
+        .iter()
+        .map(|&[_, y, _]| {
+            let upper = ease((y + 0.085) / 0.10);
+            [upper, 1.0 - upper, 0.0, 0.0]
+        })
+        .collect();
+    let indices = vec![[0u16, 1, 0, 0]; weights.len()];
+    mesh.insert_attribute(
+        Mesh::ATTRIBUTE_JOINT_INDEX,
+        VertexAttributeValues::Uint16x4(indices),
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, weights);
 }
 
 // Taper the lower end and draw three branching bars across the dorsal surface.
@@ -433,5 +511,204 @@ fn drider_outer_harness_clears_the_bound_crop_and_keeps_its_clasp() {
             }).count();
             assert!(ruby > 60, "build {build}, bust {size}: clasp lost its mount");
         }
+    }
+}
+
+#[cfg(test)]
+mod articulation_tests {
+    use super::*;
+    use crate::creatures::geometry::test_support::{front_ray_depth, joint_meshes};
+    use crate::creatures::rogue_tests::animate_look;
+    use crate::surface::SurfaceRecipe;
+
+    fn actor_frame(world: &World, root: Entity, mut entity: Entity) -> Mat4 {
+        let mut frame = Mat4::IDENTITY;
+        while entity != root {
+            frame = world.get::<Transform>(entity).unwrap().to_matrix() * frame;
+            entity = world.get::<ChildOf>(entity).unwrap().parent();
+        }
+        frame
+    }
+
+    /// Use the emitted joint-owned mesh and its actual skinning palette when
+    /// present, rather than a proxy ellipsoid or an independently posed tube.
+    fn material_triangles(
+        world: &World,
+        root: Entity,
+        joint: J,
+        recipe: SurfaceRecipe,
+        output_frame: Mat4,
+    ) -> Vec<[Vec3; 3]> {
+        let rig = world.get::<Rig>(root).unwrap();
+        let meshes = world.resource::<Assets<Mesh>>();
+        let materials = world.resource::<Assets<StandardMaterial>>();
+        let owner = rig.joint(joint).unwrap();
+        let mut output = Vec::new();
+        for part in joint_meshes(world, rig, meshes, owner) {
+            let material = materials
+                .get(
+                    &world
+                        .get::<MeshMaterial3d<StandardMaterial>>(part.entity)
+                        .unwrap()
+                        .0,
+                )
+                .unwrap();
+            if material.perceptual_roughness != recipe.perceptual_roughness
+                || material.metallic != recipe.metallic
+            {
+                continue;
+            }
+            let positions = part
+                .mesh
+                .attribute(Mesh::ATTRIBUTE_POSITION)
+                .unwrap()
+                .as_float3()
+                .unwrap();
+            let points: Vec<Vec3> = if let Some(skin) = world.get::<SkinnedMesh>(part.entity) {
+                let bindings = world.resource::<Assets<SkinnedMeshInverseBindposes>>();
+                let bind = bindings.get(&skin.inverse_bindposes).unwrap();
+                let palette: Vec<_> = skin
+                    .joints
+                    .iter()
+                    .zip(bind.iter())
+                    .map(|(&joint, &inverse)| {
+                        output_frame * actor_frame(world, root, joint) * inverse
+                    })
+                    .collect();
+                let Some(VertexAttributeValues::Uint16x4(indices)) =
+                    part.mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX)
+                else {
+                    panic!("skin indices");
+                };
+                let Some(VertexAttributeValues::Float32x4(weights)) =
+                    part.mesh.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT)
+                else {
+                    panic!("skin weights");
+                };
+                positions
+                    .iter()
+                    .zip(indices)
+                    .zip(weights)
+                    .map(|((&point, indices), weights)| {
+                        indices
+                            .iter()
+                            .zip(weights)
+                            .map(|(&i, &w)| {
+                                palette[i as usize].transform_point3(Vec3::from_array(point)) * w
+                            })
+                            .sum()
+                    })
+                    .collect()
+            } else {
+                let pose = output_frame * actor_frame(world, root, part.entity);
+                positions
+                    .iter()
+                    .map(|&p| pose.transform_point3(Vec3::from_array(p)))
+                    .collect()
+            };
+            let indices: Vec<_> = part.mesh.indices().unwrap().iter().collect();
+            output.extend(
+                indices
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|i| i.map(|n| points[n])),
+            );
+        }
+        assert!(!output.is_empty(), "actual {joint:?} material witness");
+        output
+    }
+
+    #[test]
+    fn drider_flexible_waist_does_not_obscure_the_prosomal_escutcheon() {
+        use crate::creatures::Move;
+        let mut failures = Vec::new();
+        for woman in [false, true] {
+            for build in 0..3 {
+                let look = Look::preview_adjusted(Drider, 42, |v| {
+                    v.woman = woman;
+                    v.build = build;
+                });
+                let (mut app, root) = animate_look(look, 4, |_| Vec3::ZERO);
+                for phase in [
+                    None,
+                    Some(0.10),
+                    Some(0.25),
+                    Some(Move::Strike.impact()),
+                    Some(0.54),
+                    Some(0.68),
+                    Some(0.78),
+                    Some(0.90),
+                ] {
+                    app.world_mut().get_mut::<Anim>(root).unwrap().action =
+                        phase.map(|t| (Move::Strike, t - 0.016 / Move::Strike.duration()));
+                    app.update();
+                    let world = app.world();
+                    let rig = world.get::<Rig>(root).unwrap();
+                    let body = actor_frame(world, root, rig.joint(J::Body).unwrap()).inverse();
+                    let waist =
+                        material_triangles(world, root, J::Hips, SurfaceRecipe::CHITIN, body);
+                    // The lower skin must remain embedded on both sides
+                    // of the domed thorax, not merely retreat from the badge.
+                    let inside = |v: Vec3| {
+                        ((v - Vec3::Y * 0.055) / Vec3::new(0.332, 0.285, 0.37)).length_squared()
+                            < 1.
+                    };
+                    for side in [-1., 1.] {
+                        assert!(
+                            waist
+                                .iter()
+                                .flatten()
+                                .any(|&v| v.x * side > 0.14 && inside(v)),
+                            "lower waist remains seated on the thorax: {woman}/{build}/{phase:?}/{side}"
+                        );
+                    }
+                    let plate =
+                        material_triangles(world, root, J::Body, SurfaceRecipe::LEATHER, body);
+                    let (min_y, max_y) = plate
+                        .iter()
+                        .flatten()
+                        .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| {
+                            (lo.min(p.y), hi.max(p.y))
+                        });
+                    let mut max_depth = 0.0_f32;
+                    let mut pierced = 0;
+                    let mut samples = 0;
+                    for fraction in [0.25, 0.4, 0.55, 0.7, 0.85] {
+                        for x in [-0.075, -0.035, 0., 0.035, 0.075] {
+                            let at = Vec2::new(x, min_y + fraction * (max_y - min_y));
+                            let Some(front) = plate
+                                .iter()
+                                .filter_map(|&t| front_ray_depth(t, at))
+                                .max_by(f32::total_cmp)
+                            else {
+                                continue;
+                            };
+                            samples += 1;
+                            if let Some(overlap) = waist
+                                .iter()
+                                .filter_map(|&t| front_ray_depth(t, at))
+                                .max_by(f32::total_cmp)
+                            {
+                                let depth = overlap - front;
+                                max_depth = max_depth.max(depth);
+                                pierced += usize::from(depth > 0.012);
+                            }
+                        }
+                    }
+                    println!(
+                        "drider waist/escutcheon {woman}/{build}/{phase:?}: {pierced}/{samples} samples obscured; max {max_depth:.4}"
+                    );
+                    assert!(samples >= 15, "the plate retains its appreciable surface");
+                    if pierced > 0 {
+                        failures.push((woman, build, phase, pierced, max_depth));
+                    }
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "waist crosses the outer face: {failures:?}"
+        );
     }
 }

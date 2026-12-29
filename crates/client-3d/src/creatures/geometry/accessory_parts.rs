@@ -1,7 +1,7 @@
 //! Jewellery and small pieces: chokers, collars, armlets, waist pieces,
 //! pointed shoulders and garters. Each is built in the space of the joint it
 //! rides on and fitted to the resolved wearer, so any outfit can wear it.
-use super::super::outfit::{Earrings, Garter, GarterProfile, Neck, Waist};
+use super::super::outfit::{CalfBindings, Earrings, Garter, GarterProfile, Neck, Waist};
 use super::*;
 
 /// What is worn on the neck itself, in the head joint's space where the
@@ -407,6 +407,101 @@ pub(super) fn waist(p: &mut Parts, waist: Waist, body: HumanoidBody, support: &c
     }
 }
 
+/// Resolve the outfit's calf details in the same construction frame as the
+/// retained shin, so all layers receive its proportions and articulated pose.
+pub(super) fn calf_bindings(p: &mut Parts, binding: CalfBindings) {
+    match binding {
+        CalfBindings::Bands { leather: color } => {
+            // Fit both straps before emitting either; thin leather should not
+            // look like jewelry hoops around the ankle.
+            let bindings: Vec<_> = [-0.3f32, -0.36]
+                .into_iter()
+                .filter_map(|height| {
+                    radial_parts::RoundedBandProfile {
+                        height,
+                        half_height: 0.01,
+                        clearance: 0.002,
+                        radial_half: 0.003,
+                        sides: 16,
+                        sections: 4,
+                    }
+                    .resolve_layers(p, color, None)
+                })
+                .collect();
+            for binding in bindings {
+                for triangle in binding.surface_triangles() {
+                    p.satin.tri(triangle, color);
+                }
+            }
+        }
+        CalfBindings::StuddedWrap { leather, metal } => {
+            let skin = radial_parts::band_support_window(
+                &[&p.matte, &p.metal, &p.satin, &p.sheer, &p.ghost, &p.glow],
+                -0.39,
+                -0.165,
+            );
+            let band = |low, high, tilt, clearance, thickness, rows, color| {
+                radial_parts::RadialBandProfile {
+                    heights: Vec2::new(low, high),
+                    support_to_output_y: 0.0,
+                    tilt,
+                    clearance,
+                    thickness,
+                    rows,
+                    sides: 16,
+                }
+                .resolve_mesh(&skin, color)
+            };
+            let Some(base) = band(-0.38, -0.177, 0.0, 0.003, 0.005, 4, leather) else {
+                return;
+            };
+            for triangle in base.surface_triangles() {
+                p.matte.tri(triangle, leather);
+            }
+            // Four bands preserve the crossed leather silhouette; the higher
+            // crossing is deliberately the outer layer, not overlapping faces.
+            for (height, tilt, clearance, studded) in [
+                (-0.195, 0.0, 0.010, true),
+                (-0.272, 0.031, 0.010, false),
+                (-0.279, -0.031, 0.014, false),
+                (-0.361, 0.0, 0.010, true),
+            ] {
+                let color = leather * 1.45;
+                let Some(strap) = band(
+                    height - 0.012,
+                    height + 0.012,
+                    tilt,
+                    clearance,
+                    0.003,
+                    1,
+                    color,
+                ) else {
+                    continue;
+                };
+                // Studs seat on the emitted strap, not a nominal radius.
+                if studded {
+                    for i in 0..8 {
+                        let angle = i as f32 * TAU / 8.0;
+                        let outward = Vec3::new(angle.sin(), 0.0, angle.cos());
+                        if let Some(mount) = strap.outer_surface(Vec3::Y * height, outward) {
+                            radial_parts::mounted_oval(
+                                &mut p.gold,
+                                mount + outward * 0.002,
+                                outward,
+                                Vec3::new(0.006, 0.006, 0.003),
+                                metal,
+                            );
+                        }
+                    }
+                }
+                for triangle in strap.surface_triangles() {
+                    p.matte.tri(triangle, color);
+                }
+            }
+        }
+    }
+}
+
 /// A cloth tie knotted round her left thigh, in the leg joint's space.
 pub(super) fn garter(p: &mut Parts, piece: Garter, build: f32) {
     let color = piece.color;
@@ -494,14 +589,13 @@ pub(super) fn earrings(
     earrings_on_mounts(p, recipe, mounts);
 }
 
-pub(super) fn mesh_earrings(p: &mut Parts, recipe: Earrings, site: Vec2) {
-    let mounts = [-1.0, 1.0].map(|side| EarAttachment::front_lobe(&p.skin, site, side));
-    earrings_on_mounts(p, recipe, mounts);
-}
-
 /// The resolved outfit supplies jewelry; the resolved anatomy supplies
 /// mount and orientation. All designs use the same attachment frame.
-fn earrings_on_mounts(p: &mut Parts, recipe: Earrings, mounts: [Option<EarAttachment>; 2]) {
+pub(super) fn earrings_on_mounts(
+    p: &mut Parts,
+    recipe: Earrings,
+    mounts: [Option<EarAttachment>; 2],
+) {
     for mount in mounts.into_iter().flatten() {
         match recipe {
             Earrings::GemDrops { metal, gem } => {

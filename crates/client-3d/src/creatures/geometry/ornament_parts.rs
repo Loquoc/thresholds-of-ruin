@@ -70,6 +70,73 @@ pub(super) fn high_collar_support(body: HumanoidBody) -> Sculpt {
     collar
 }
 
+/// Seat both shoulder bindings and their metal hardware on the retained
+/// torso surface. The recipe can be transferred to another wearer.
+fn cross_straps(p: &mut Parts, body: HumanoidBody, shape: &Sculpt, hide: Vec3, metal: Vec3) {
+    let leather_surface = atop_ribbon(BODICE_BINDING_CLEARANCE);
+    for side in [-1., 1.] {
+        let shoulder = Vec2::new(body.shoulder(side).x * 0.68, 0.52);
+        let (ring, front_end, back_end) = body.bust.map_or_else(
+            || {
+                let x = shoulder.x * 0.85;
+                (Vec2::new(x, 0.42), 0.35, 0.30)
+            },
+            |bust| {
+                let (c, r) = bust.mass(side, 0.);
+                (
+                    Vec2::new(c.x + side * r.x * 0.33, c.y + 0.068),
+                    c.y,
+                    bust.fold + 0.019,
+                )
+            },
+        );
+        let strap = [
+            (shoulder, 0.021),
+            (ring, 0.018),
+            (Vec2::new(ring.x, front_end), 0.015),
+        ];
+        let front = FittedStrap::fit(
+            shape,
+            &strap,
+            true,
+            leather_surface,
+            StrapEdgePolicy::EndUnsupportedRows,
+        );
+        front.emit(&mut p.matte, hide * 1.3, true);
+        let back = [
+            (shoulder, 0.017),
+            (Vec2::new(side * 0.088, 0.451), 0.015),
+            (Vec2::new(0., 0.371), 0.015),
+            (Vec2::new(-side * 0.085, back_end), 0.014),
+        ];
+        fitted_ribbon(
+            &mut p.matte,
+            shape,
+            &back,
+            false,
+            // Keep both bindings outside the skin shell. At their crossing
+            // the outer binding clears the thickness of the inner one.
+            if side < 0. {
+                leather_surface
+            } else {
+                atop_ribbon(leather_surface)
+            },
+            hide,
+        );
+        if let Some(mount) = front.at_height(ring.y) {
+            p.gold.torus(
+                mount.position + mount.normal * 0.002,
+                mount.normal,
+                0.024,
+                0.005,
+                14,
+                5,
+                metal,
+            );
+        }
+    }
+}
+
 pub(super) fn emit(
     p: &mut Parts,
     ornament: TorsoOrnament,
@@ -296,6 +363,9 @@ pub(super) fn emit(
                 );
             }
         }
+        TorsoOrnament::CrossStraps { leather, metal } => {
+            cross_straps(p, body, garment, leather, metal);
+        }
         TorsoOrnament::StockAndButtons {
             stock,
             buttons,
@@ -332,18 +402,27 @@ pub(super) fn emit(
             fitted_band(&mut p.satin, skin, 0.035, 0.07, 0.008, belt);
         }
         TorsoOrnament::LeafBodice { leaves, pin } => {
-            // A bodice of overlapping leaves, pinned with a gilt diamond.
+            // The sewn leaves follow the composed cloth instead of growing
+            // from the underlying skin like free-standing foliage. Fit their
+            // three rows under the resolved neckline, leaving the pin clear.
             for k in 0..9 {
                 let x = ((k % 3) as f32 - 1.0) * 0.07 * b;
-                let y = 0.2 + (k / 3) as f32 * 0.07;
-                let (at, normal) = torso_surface_frame(skin, Vec2::new(x, y), true);
-                let dir = (Vec3::NEG_Y + Vec3::X * x * 3.0).normalize();
-                leaf(
+                let top = neckline.map_or(0.37, |cut| {
+                    if 0.37 > cut.bottom && x.abs() < cut.edge(0.37) + 0.012 {
+                        0.37_f32.min(cut.bottom - 0.006)
+                    } else {
+                        0.37
+                    }
+                });
+                let spacing = (top - 0.23) * 0.5;
+                let y = 0.23 + (k / 3) as f32 * spacing;
+                sewn_leaf(
                     &mut p.matte,
-                    at + normal * 0.012 + Vec3::Y * 0.03,
-                    dir + normal * 0.25,
-                    0.08,
-                    0.032,
+                    garment,
+                    Vec2::new(x, y),
+                    Vec2::new(x * 3.0, -1.0).normalize(),
+                    (spacing + 0.01).clamp(0.045, 0.08),
+                    0.03 * b,
                     leaves * (0.85 + 0.3 * rand(98, k)),
                 );
             }
@@ -402,6 +481,109 @@ pub(super) fn emit(
                     color,
                 );
             }
+        }
+    }
+}
+
+/// A small closed leaf sewn against an existing front surface. Sample a
+/// bounded longitudinal profile once; its raised, lightly pigmented midrib
+/// follows the same support as the two tapered edges. No separate vein mesh
+/// or free-standing stem is needed.
+fn sewn_leaf(
+    builder: &mut Builder,
+    support: &Sculpt,
+    root: Vec2,
+    direction: Vec2,
+    length: f32,
+    half_width: f32,
+    color: Vec3,
+) {
+    const PROFILE: [(f32, f32); 6] = [
+        (0.0, 0.12),
+        (0.18, 0.68),
+        (0.38, 1.0),
+        (0.60, 0.84),
+        (0.82, 0.42),
+        (1.0, 0.035),
+    ];
+    let across = Vec2::new(-direction.y, direction.x);
+    let mut outer = [[Vec3::ZERO; 3]; PROFILE.len()];
+    let mut inner = outer;
+    let mut pigment = [[color; 3]; PROFILE.len()];
+    for (row, (t, width)) in PROFILE.into_iter().enumerate() {
+        for (column, u) in [-1.0_f32, 0.0, 1.0].into_iter().enumerate() {
+            let uv = root + direction * length * t + across * half_width * width * u;
+            let midrib = (1.0 - u.abs()) * (t * PI).sin();
+            let clearance = 0.005 + 0.003 * t + 0.004 * midrib;
+            let Some(at) = torso_surface_hit_offset(support, uv.x, uv.y, true, clearance) else {
+                // A sewn patch may not invent support across a real gap.
+                return;
+            };
+            let normal = sculpt_surface_normal(support, at, Vec3::Z);
+            outer[row][column] = at;
+            inner[row][column] = at - normal * 0.0045;
+            pigment[row][column] = color * (0.96 + 0.15 * midrib);
+        }
+    }
+    for row in 0..PROFILE.len() - 1 {
+        let next = row + 1;
+        for col in 0..2 {
+            // The path travels down the torso; across points to the right.
+            // Winding both top triangles toward +Z retains the shaded midrib.
+            builder.tri_colors(
+                [outer[row][col], outer[next][col], outer[next][col + 1]],
+                [
+                    pigment[row][col],
+                    pigment[next][col],
+                    pigment[next][col + 1],
+                ],
+            );
+            builder.tri_colors(
+                [outer[row][col], outer[next][col + 1], outer[row][col + 1]],
+                [
+                    pigment[row][col],
+                    pigment[next][col + 1],
+                    pigment[row][col + 1],
+                ],
+            );
+            builder.quad_out(
+                [
+                    inner[row][col],
+                    inner[row][col + 1],
+                    inner[next][col + 1],
+                    inner[next][col],
+                ],
+                outer[row][col] + Vec3::Z * 0.01,
+                color * 0.80,
+            );
+        }
+        let inside = (outer[row][1] + inner[row][1] + outer[next][1] + inner[next][1]) * 0.25;
+        for col in [0, 2] {
+            builder.quad_out(
+                [
+                    outer[row][col],
+                    outer[next][col],
+                    inner[next][col],
+                    inner[row][col],
+                ],
+                inside,
+                color * 0.82,
+            );
+        }
+    }
+    for (end, adjacent) in [(0, 1), (PROFILE.len() - 1, PROFILE.len() - 2)] {
+        let inside = (outer[adjacent][1] + inner[adjacent][1]) * 0.5;
+        for col in 0..2 {
+            builder.quad_out(
+                [
+                    outer[end][col],
+                    outer[end][col + 1],
+                    inner[end][col + 1],
+                    inner[end][col],
+                ],
+                inside,
+                color * 0.82,
+            );
         }
     }
 }
@@ -665,14 +847,7 @@ mod hardware_tests {
         for ornament in ornaments() {
             let mut parts = Parts::default();
             let empty = Sculpt::default();
-            emit(
-                &mut parts,
-                ornament,
-                body(),
-                &empty,
-                &empty,
-                Fit::default(),
-            );
+            emit(&mut parts, ornament, body(), &empty, &empty, Fit::default());
             assert_eq!(
                 parts.metal.surface_triangles().count(),
                 0,
