@@ -33,6 +33,8 @@ class SearchSamplingProcesses(unittest.TestCase):
             for old_packages in (
                 {"optuna": "5.0.0", "numpy": "2.5.4", "sqlalchemy": "2.1.8", "PyYAML": "6.0.3"},
                 {"packaging": "26.3"},
+                {"PyYAML": "6.0.4"},
+                {"tqdm": "4.70.1"},
             ):
                 with self.subTest(old_packages=old_packages):
                     old = copy.deepcopy(state)
