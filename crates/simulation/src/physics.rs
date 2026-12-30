@@ -459,7 +459,9 @@ impl Game {
                 a.orientation,
                 &a.body,
                 &a.motion,
-            )
+            ) || (self.creatures_slide_off_creatures()
+                && self.rests_on_creature(*id)
+                && !self.slide_landings(*id).is_empty())
         }) || self.items.iter().any(|(id, i)| match i.location {
             ItemLocation::Ground(at) => self.needs_integration(
                 PhysicsEntity::Item(*id),
@@ -730,6 +732,9 @@ impl Game {
         {
             return GameError::StepNeedsSupport;
         }
+        if self.creatures_slide_off_creatures() && self.rests_on_creature(id) {
+            return GameError::HeldUpByCreature;
+        }
         if self.reach(actor.location, local).is_some_and(|(at, _)| {
             self.actors
                 .at(&self.world, at)
@@ -790,19 +795,34 @@ impl Game {
             return Vec::new();
         }
 
-        // Walk outward by cardinal distance on the landing's floor. An occupied
-        // tile can be inspected for its neighbors, but never chosen as a landing.
-        let mut seen = BTreeSet::from([(landing, frame)]);
-        let mut layer = vec![(landing, frame)];
-        while !layer.is_empty() {
-            let mut next = Vec::new();
-            for (at, orientation) in layer {
-                for direction in [
+        self.nearest_landings(
+            (landing, frame),
+            |_| {
+                vec![
                     Direction::North,
                     Direction::East,
                     Direction::South,
                     Direction::West,
-                ] {
+                ]
+            },
+            |to, orientation| self.stable_landing(id, to, orientation, body),
+        )
+    }
+
+    /// Walk outward by cardinal distance from an occupied landing. An occupied
+    /// tile can be inspected for its neighbors, but `accepts` must refuse it.
+    fn nearest_landings(
+        &self,
+        landing: (Location, u8),
+        directions: impl Fn(Location) -> Vec<Direction>,
+        accepts: impl Fn(Location, u8) -> bool,
+    ) -> Vec<(Location, u8)> {
+        let mut seen = BTreeSet::from([landing]);
+        let mut layer = vec![landing];
+        while !layer.is_empty() {
+            let mut next = Vec::new();
+            for (at, orientation) in layer {
+                for direction in directions(at) {
                     if self.world.is_stair(at, direction) {
                         continue;
                     }
@@ -819,9 +839,7 @@ impl Game {
             let open: Vec<_> = next
                 .iter()
                 .copied()
-                .filter(|&(to, orientation)| {
-                    self.stable_landing(id, to, orientation, body) && locations.insert(to)
-                })
+                .filter(|&(to, orientation)| accepts(to, orientation) && locations.insert(to))
                 .collect();
             if !open.is_empty() {
                 return open;
@@ -829,6 +847,128 @@ impl Game {
             layer = next;
         }
         Vec::new()
+    }
+
+    pub(crate) fn creatures_slide_off_creatures(&self) -> bool {
+        self.content
+            .rules()
+            .document()
+            .constants
+            .creatures_slide_off_creatures
+    }
+
+    /// The next place `gravity` would carry this body on `axis` if no creature
+    /// were in the way, or none where terrain holds it.
+    fn unheld_by_terrain(
+        &self,
+        at: Location,
+        frame: u8,
+        body: &BodySpec,
+        gravity: [i64; 3],
+        axis: usize,
+    ) -> Option<(Location, u8)> {
+        let mut delta = [0; 3];
+        delta[axis] = gravity[axis].signum();
+        self.translate_body_leg_geometry(at, frame, body, delta)
+            .ok()
+    }
+
+    /// Whether gravity presses this resting creature onto nothing but other
+    /// creatures. Any part of the body on solid ground is enough to stay put.
+    pub(crate) fn rests_on_creature(&self, id: ActorId) -> bool {
+        let actor = &self.actors[&id];
+        if !actor.alive() || actor.motion.velocity != [0; 3] {
+            return false;
+        }
+        let entity = PhysicsEntity::Actor(id);
+        let (at, frame, body) = (actor.location, actor.orientation, &*actor.body);
+        let gravity = self.effective_gravity(entity, at, frame, body);
+        gravity != [0; 3]
+            && (0..3).filter(|axis| gravity[*axis] != 0).all(|axis| {
+                self.unheld_by_terrain(at, frame, body, gravity, axis)
+                    .is_some()
+                    && self.gravity_axis_blocked(entity, at, frame, body, gravity, axis)
+            })
+    }
+
+    /// Every equally near free place for a creature resting on another. The search
+    /// starts where it would stand without the creature beneath, so a fall
+    /// continues downward instead of returning to the ledge or trapdoor above.
+    fn slide_landings(&self, id: ActorId) -> Vec<(Location, u8)> {
+        let actor = &self.actors[&id];
+        let body = &*actor.body;
+        let (mut at, mut frame) = (actor.location, actor.orientation);
+        let mut passed = BTreeSet::from([(at, frame)]);
+        'fall: loop {
+            let gravity = self.gravity_sum(at, frame, body);
+            for axis in (0..3).filter(|axis| gravity[*axis] != 0) {
+                if let Some(below) = self.unheld_by_terrain(at, frame, body, gravity, axis) {
+                    // Opposed fields or a looped portal have no ground to find.
+                    if !passed.insert(below) {
+                        return Vec::new();
+                    }
+                    (at, frame) = below;
+                    continue 'fall;
+                }
+            }
+            break;
+        }
+        self.nearest_landings(
+            (at, frame),
+            |from| {
+                let gravity = self.world.gravity(from).unwrap_or_default();
+                [
+                    Direction::North,
+                    Direction::East,
+                    Direction::South,
+                    Direction::West,
+                    Direction::Up,
+                    Direction::Down,
+                ]
+                .into_iter()
+                .filter(|direction| {
+                    let (x, y, z) = direction.delta();
+                    // Only sideways: never along the pull, up or down.
+                    [x, y, z]
+                        .into_iter()
+                        .zip(gravity)
+                        .all(|(step, pull)| step == 0 || pull == 0)
+                })
+                .collect()
+            },
+            |to, orientation| {
+                let gravity = self.gravity_sum(to, orientation, body);
+                self.body_fits(id, to, orientation, body)
+                    && gravity != [0; 3]
+                    && (0..3).filter(|axis| gravity[*axis] != 0).all(|axis| {
+                        self.unheld_by_terrain(to, orientation, body, gravity, axis)
+                            .is_none()
+                    })
+            },
+        )
+    }
+
+    /// Carry a creature off the one it rests on. It stays there while nothing
+    /// nearby is free, and tries again whenever physics next runs.
+    fn slide_off_creature(&mut self, id: ActorId) -> Result<bool, GameError> {
+        if !self.creatures_slide_off_creatures() || !self.rests_on_creature(id) {
+            return Ok(false);
+        }
+        let landings = self.slide_landings(id);
+        let index = match landings.len() {
+            0 => return Ok(false),
+            1 => 0,
+            // Equal choices use the mover's own stream, as occupied stairs do.
+            count => self.draws.with(crate::DrawOwner::Actor(id), |rng| {
+                crate::dice::uniform_below(rng, count as u64) as usize
+            }),
+        };
+        let (at, frame) = landings[index];
+        self.narrate_gameplay(id, "You slide off the creature beneath you.".into());
+        self.physics.displaced.insert(id);
+        self.publish_physical_entry(PhysicsEntity::Actor(id), at, frame, &MotionState::default())?;
+        self.sync_actor_lifecycle(id)?;
+        Ok(true)
     }
 
     /// Test-only eligibility view of confused physical movement.
@@ -1448,6 +1588,13 @@ impl Game {
                                 .motion
                                 .active_fall = None;
                         }
+                        if game.slide_off_creature(id)? {
+                            active = true;
+                            if game.run_outcome().terminal && !game.region_transition_pending() {
+                                game.settle_creature_time()?;
+                                return Ok(Some(true));
+                            }
+                        }
                         continue;
                     }
                     active = true;
@@ -1942,3 +2089,7 @@ mod definition_sharing_tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "creature_slide_tests.rs"]
+mod creature_slide_tests;

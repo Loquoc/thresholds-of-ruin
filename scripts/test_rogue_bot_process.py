@@ -2624,11 +2624,18 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
     assert take(current, Move(Direction.UP)).cell.stairs_down
 """)
 
-    def drop_onto(self, archetype, name, code):
+    def drop_onto(self, archetype, name, code, *, slides=False):
         """Walk east onto a trapdoor whose landing square holds a creature of this kind."""
         from utility_potions_package import fixture
 
         contents = fixture()
+        if slides:
+            contents["rules"] += """
+[[overrides]]
+op = "add"
+path = ["constants", "creatures_slide_off_creatures"]
+value = true
+"""
         upper, = contents["regions"]
         upper.update(actors=[], traps=[{"id": 1, "at": [2, 2, 0], "dc": 12,
                                        "kind": {"kind": "trap_door", "open": False,
@@ -2683,6 +2690,20 @@ with Session.connect(address, token, 1) as game, Session.connect(address, token,
     turn = game.wait_for_decision()
     assert turn.cell.key != origin and not turn.falling
 """)
+
+    def test_a_fall_onto_any_creature_slides_to_the_floor_beside_it_under_the_rule(self):
+        for archetype in ("rogue.aquator", "rogue.hobgoblin"):
+            with self.subTest(archetype):
+                self.drop_onto(archetype, f"slide-{archetype.removeprefix('rogue.')}", """
+    foe, = turn.hostiles
+    assert turn.held_up_by is None and turn.in_contact(foe), (turn.body, foe.cells)
+    # Fought or not, the faller can walk off along the lower floor.
+    origin = turn.cell.key
+    moves = [step for step in Direction if step.offset[2] == 0]
+    assert any(turn.submit(Move(step)).status is Outcome.CONFIRMED for step in moves)
+    turn = game.wait_for_decision()
+    assert turn.cell.key != origin and not turn.falling
+""", slides=True)
 
     def test_pursuit_study_attacks_after_two_moves_leave_a_vampire_in_contact(self):
         from utility_potions_package import fixture

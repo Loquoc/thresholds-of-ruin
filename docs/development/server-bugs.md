@@ -409,7 +409,7 @@ subsequently escaped with the Amulet.
 
 ### A fall onto a low creature leaves the player stuck in the shaft
 
-**Open. The bot has a workaround.** A trapdoor drops a player into a room two squares
+A trapdoor drops a player into a room two squares
 high. If a creature one square tall, such as an aquator or snake, is on the landing
 square, the player comes to rest on it with their feet in the room and their head in
 the shaft. The server then refuses every horizontal step with "Intention is
@@ -422,11 +422,14 @@ Health, until it starved. On seed 92039 it was killed while stuck above floor 6.
 `test_bot_fights_its_way_down_when_a_low_creature_stops_its_fall` reproduces it on
 the release server.
 
-The player can strike the creature underfoot, and falls to the floor when it dies.
-The bot now does that. Two problems remain for the server. The refusal does not say
-what holds the player, and the player's picture leaves out their own feet. Whether a
-fall should instead displace the creature or the player is a rules decision: a
-simulation test deliberately gives an occupied landing no alternative square.
+**Fixed for new Rogue and tutorial games.** The maintainer asked for a general rule instead of a special case for
+trapdoors. With the ruleset constant `creatures_slide_off_creatures`, a creature that gravity rests on another slides
+to the nearest free floor. This covers trapdoors, ledges and lost levitation, for players and monsters alike. The
+[geometry guide](../architecture/geometry.md#support-motion-and-impact) describes it. If no floor is free, the refusal now
+says that a creature is holding the player up. The regressions are in `creature_slide_tests.rs`.
+
+Existing saves and other scenarios keep the old support. There the player can strike the creature underfoot and falls
+when it dies, which the bot still does.
 
 ### An arrow landing on a fresh pile froze the clock
 

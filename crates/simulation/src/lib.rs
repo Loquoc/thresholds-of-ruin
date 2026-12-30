@@ -538,6 +538,7 @@ pub enum GameError {
     Occupied,
     Blocked,
     StepNeedsSupport,
+    HeldUpByCreature,
     /// Transient admission refusal for a disclosed door on the attempted Travel step.
     TravelBlockedByClosedDoor,
     /// A plane shift has no counterpart, or the body would not fit there.

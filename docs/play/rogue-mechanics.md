@@ -519,9 +519,10 @@ The eight families use ordinary shared mechanics:
 - **Teleport traps** use the same-floor relocation rules below.
 - **Trapdoors** open permanently only after the destination floor is ready.
   Actors and loose items then pass through a real aperture under gravity, not
-  teleportation. An occupied landing uses normal collision, never an alternate
-  destination. If two trapdoors share a landing, the second to open drops you
-  beside the first one's hole. An already-open hole cannot be defeated with an avoidance check:
+  teleportation. If a creature is on the landing square, you slide off it to the
+  nearest free floor, as after any fall onto a creature. If two trapdoors share a
+  landing, the second to open drops you beside the first one's hole.
+  An already-open hole cannot be defeated with an avoidance check:
   it requires an actual crossing or hovering capability. The opening and an
   actual fall are reported separately in turn messages and History. A bystander
   who sees only the lid open is not told that someone fell or where they went.
@@ -530,6 +531,12 @@ The eight families use ordinary shared mechanics:
 Flight and levitation avoid ordinary ground contact, not collisions imposed by
 physics. Placement, discovery and avoidance DCs, resistance DCs and effect
 strengths/durations are provisional authored choices, not a balance target.
+
+Nobody can stand on another creature. Whoever ends up on top, by falling, stepping off
+a ledge or losing levitation, takes any fall damage and then slides to the nearest free
+floor. The creature underneath stays where it is. With no free floor nearby you stay on
+top until there is room, and can still fight. Games saved before this rule keep their
+old behavior.
 
 
 ## Teleportation and levitation
