@@ -803,6 +803,25 @@ regressions are `a_second_trapdoor_lands_beside_a_landing_that_is_taken`,
 round the square. The same game then retrieves the Amulet and wins. The regression is
 `test_an_admitted_step_that_fails_in_no_time_is_not_repeated_forever`.
 
+### A teleport scroll or wand does nothing when part of the floor is not loaded
+
+**Open. The cause is confirmed.** On a generated floor a finished teleportation scroll can be spent without moving
+the reader or saying why. In 480 Rogue-o-matic games (seeds 108001 to 108120, 109001 to 109120, 110001 to 110120
+and 111001 to 111120) this happened to 10 of the 48 emergency readings that were completed. Three of those ten players
+died within 2,000 ticks, against one of the 38 who were moved. Seed 110061 shows it on floor 10 at tick 429,527. In
+Rogue 5.4 the scroll always moves the reader.
+
+`random_relocation_candidates_in` offers no landing at all unless every region of the floor is loaded. A teleport trap
+and a stealing nymph load the whole floor first. A scroll does so only on an authored level, and a wand of teleport away
+never does. Large floors keep only the regions near the player loaded, so the effect finds no landing. The ring of
+teleportation draws from the same list and has no such loading step either, but no game has been checked for it.
+
+A prototype made both effects request the floor's regions while the action is prepared. It adds the target's floor to
+`body_effect_required_regions` and `TeleportRandom` to `bounded_body_effect_regions`. One test for the scroll and one
+for the wand, built on the five-region floor in `theft_residency_tests.rs`, failed without it and passed with it. It is
+not in the server yet: it would change how an old save's recorded scroll replays. The setting would have to be
+part of the scenario, as `drop_ward_bars_melee` is, so that games already saved keep their old result.
+
 ## Investigated reports
 
 ### Starting and found arrows stay separate
