@@ -4400,6 +4400,14 @@ It was not kept. Over 480 pairs on the seeds above the mean depth changed by +0.
 way. It also missed its own aim. In steps taken beside a foe after at least three steps of running, the bot lost 0.081
 Health a step against 0.087, and losses of 40% of its Health or more numbered 14 against 12.
 
+### Steps away that give a free blow
+
+A retreating bot sometimes steps diagonally beside a lone foe and takes a full blow for it. Beside a rattlesnake 48% of
+those steps were hit, against 33% of attacks, and 53 of 84 at 8 Health or less ended in death within 2,000 ticks. A trial
+skipped a step that costs as much as standing still. Almost nothing changed over 439 pairs on the seeds above. Refusing
+the swap on the way to a staircase as well mostly led to the same step, because the planner finds it the least bad one.
+These steps come from being cornered at low Health. They do not cause it, so neither rule was kept.
+
 ### Waiting for a monster that has just appeared
 
 A monster first seen two squares away usually closes in and strikes a bot that goes on exploring. A trial had the
