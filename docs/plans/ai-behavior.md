@@ -609,9 +609,9 @@ defaults. The remaining open decisions take the proposed values:
   short of the 128 in-band ratios that [Rogue tuning](rogue-tuning.md)
   recorded, so that gap predates this step.
   Departures from the proposal:
-  - Footsteps have a fixed loudness of 3. Fliers, hovering, stationary and
-    continually stealthy creatures make none; body size and Stealth rank do not
-    yet change loudness.
+  - Fliers, hovering, stationary and continually stealthy creatures make no
+    footsteps. Loudness was a fixed 3 until the
+    [follow-up](#follow-ups-to-the-delivered-steps) below.
   - A shout is a free event at the moment a decision first installs an
     engagement, not a timed action. It sounds once per engagement, which
     replaces the cooldown. No ability `sound` field and no item-breaking sound
@@ -758,7 +758,8 @@ defaults. The remaining open decisions take the proposed values:
   - Morale gains the two pack terms step 3 left: seeing a pack-mate it would
     follow die adds 20 fear to the 40 of any witnessed death, and standing
     within 3 of its leader takes away 10, like its lair. A leader's flight
-    adds nothing yet.
+    added nothing until the [follow-up](#follow-ups-to-the-delivered-steps)
+    below.
   - Patrol points are cells, not anchors, so region actors write them as
     coordinates like `at`. A patrol runs whatever the idle setting, pauses one
     turn per point, and resumes at the nearest point after any other
@@ -807,3 +808,17 @@ defaults. The remaining open decisions take the proposed values:
   - Compatibility: the save and ContentPackage formats record the species'
     `lookahead` and `hoard`. The scenario format stays 39 and the ruleset is
     unchanged, as in the earlier steps.
+
+### Follow-ups to the delivered steps
+
+- **Footstep loudness (area 1) and a leader's flight (3b):** implemented and on
+  by default. Footsteps now carry 1 to 4 steps by body size and Stealth rank
+  ([sound](../reference/ai.md#sound)), and a follower that sees a pack-mate it
+  would follow take flight gains 20 fear ([judgment](../reference/ai.md#judgment)).
+  A leader that goes on fleeing adds no more; one that recovers and flees again
+  does. Both read saved facts that already exist, so no format or protocol
+  changes, and the ruleset stays as in the earlier steps. Rogue has no packs and
+  its monsters never flee, so there only footsteps change.
+- Still open from the delivered steps: script door effects are silent, no
+  ability has an authored `sound`, breaking items make no sound, and characters
+  get no messages for what they hear.

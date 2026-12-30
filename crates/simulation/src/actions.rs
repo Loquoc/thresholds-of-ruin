@@ -570,7 +570,7 @@ impl Game {
     }
 
     /// Install a decided AI state and behavior, noting the hooks the change
-    /// means. Returns whether the creature was engaged before.
+    /// means and frightening followers that see their leader take flight. Returns whether the creature was engaged before.
     pub(crate) fn install_ai_decision(
         &mut self,
         id: ActorId,
@@ -599,6 +599,7 @@ impl Game {
                 id,
                 crate::scripting::FactSubject::Fled { at },
             );
+            self.witness_flight(id)?;
         }
         Ok(held.is_some())
     }
@@ -624,12 +625,13 @@ impl Game {
         };
         let at = actor.location;
         let silent = actor.moves_silently();
+        let footsteps = crate::sound::Sound::Footsteps(actor.footstep_loudness());
         if shout {
             self.emit_sound(id, at, crate::sound::Sound::Shout)?;
         }
         match *kind {
             OutcomeKind::Moved { to, .. } if to == at && !silent => {
-                self.emit_sound(id, to, crate::sound::Sound::Footsteps)
+                self.emit_sound(id, to, footsteps)
             }
             OutcomeKind::DoorChanged { door, .. } => {
                 let door_at = self

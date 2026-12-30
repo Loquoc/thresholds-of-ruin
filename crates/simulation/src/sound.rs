@@ -6,12 +6,15 @@ use std::collections::BTreeSet;
 
 use tor_world::{Location, RegionId, SoundField};
 
+use crate::attributes::Skill;
+use crate::creatures::CreatureSize;
 use crate::{ActorId, Game, GameError};
 
 /// How many steps a hostile attack carries, from the attacker's cell and,
 /// when the strike reaches, the target's.
 pub(crate) const ATTACK_LOUDNESS: u8 = 6;
-/// How many steps an ordinary creature's footsteps carry.
+/// How many steps an unskilled medium creature's footsteps carry; see
+/// [`footstep_loudness`].
 pub(crate) const FOOTSTEP_LOUDNESS: u8 = 3;
 /// How many steps opening or closing a door carries.
 pub(crate) const DOOR_LOUDNESS: u8 = 5;
@@ -25,9 +28,9 @@ pub(crate) const MAX_HEARING_BONUS: u8 = 2;
 /// A sound some actor made, other than an attack.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Sound {
-    /// Footsteps into a cell. Only listeners hostile to the walker heed
+    /// Footsteps into a cell, this many steps loud. Only listeners hostile to the walker heed
     /// them: a creature knows its own kind's tread.
-    Footsteps,
+    Footsteps(u8),
     /// A door opened or closed. Only listeners hostile to whoever moved it
     /// heed it.
     Door,
@@ -35,17 +38,35 @@ pub(crate) enum Sound {
     Shout,
 }
 
+/// How many steps the footsteps of a body this size with this many ranks of
+/// Stealth carry. Training quiets a walker but never silences it.
+fn footstep_loudness(size: Option<CreatureSize>, stealth: u8) -> u8 {
+    let body = match size {
+        Some(CreatureSize::Tiny | CreatureSize::Small) => FOOTSTEP_LOUDNESS - 1,
+        None | Some(CreatureSize::Medium) => FOOTSTEP_LOUDNESS,
+        Some(CreatureSize::Large | CreatureSize::Huge | CreatureSize::Colossal) => {
+            FOOTSTEP_LOUDNESS + 1
+        }
+    };
+    let quieted = match stealth {
+        0 => 0,
+        1..=2 => 1,
+        _ => 2,
+    };
+    body.saturating_sub(quieted).max(1)
+}
+
 impl Sound {
     fn loudness(self) -> u8 {
         match self {
-            Self::Footsteps => FOOTSTEP_LOUDNESS,
+            Self::Footsteps(loudness) => loudness,
             Self::Door => DOOR_LOUDNESS,
             Self::Shout => SHOUT_LOUDNESS,
         }
     }
     fn heard(self) -> crate::scripting::HeardSound {
         match self {
-            Self::Footsteps => crate::scripting::HeardSound::Footsteps,
+            Self::Footsteps(_) => crate::scripting::HeardSound::Footsteps,
             Self::Door => crate::scripting::HeardSound::Door,
             Self::Shout => crate::scripting::HeardSound::Shout,
         }
@@ -108,6 +129,17 @@ impl crate::Actor {
         field
             .steps(self.location)
             .is_some_and(|steps| steps <= loudness.saturating_add(self.hearing_bonus()))
+    }
+
+    /// How many steps this actor's footsteps carry, from its body's size and
+    /// its Stealth.
+    pub(crate) fn footstep_loudness(&self) -> u8 {
+        let creature = self.combat.as_ref().map(|combat| combat.creature());
+        let derived = creature.as_ref().map(|creature| creature.derived());
+        footstep_loudness(
+            derived.and_then(|derived| Some(derived.displacement?.size)),
+            derived.map_or(0, |derived| derived.skills.get(Skill::Stealth)),
+        )
     }
 
     /// Whether this actor's movement is silent: it flies or hovers, cannot
@@ -183,7 +215,7 @@ impl Game {
                 continue;
             }
             let heeds = match sound {
-                Sound::Footsteps | Sound::Door => self.hostile(listener, source),
+                Sound::Footsteps(_) | Sound::Door => self.hostile(listener, source),
                 Sound::Shout => self.allied(listener, source),
             };
             if !heeds {
