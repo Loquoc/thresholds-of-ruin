@@ -2691,12 +2691,12 @@ with Session.connect(address, token, 1) as game, Session.connect(address, token,
     assert turn.cell.key != origin and not turn.falling
 """)
 
-    def test_a_fall_onto_any_creature_slides_to_the_floor_beside_it_under_the_rule(self):
-        for archetype in ("rogue.aquator", "rogue.hobgoblin"):
-            with self.subTest(archetype):
-                self.drop_onto(archetype, f"slide-{archetype.removeprefix('rogue.')}", """
+    def slide_off(self, archetype, name):
+        self.drop_onto(archetype, name, """
     foe, = turn.hostiles
     assert turn.held_up_by is None and turn.in_contact(foe), (turn.body, foe.cells)
+    # Both stand on the lower floor, side by side.
+    assert any(level == 0 for _, _, level in foe.cells), foe.cells
     # Fought or not, the faller can walk off along the lower floor.
     origin = turn.cell.key
     moves = [step for step in Direction if step.offset[2] == 0]
@@ -2704,6 +2704,12 @@ with Session.connect(address, token, 1) as game, Session.connect(address, token,
     turn = game.wait_for_decision()
     assert turn.cell.key != origin and not turn.falling
 """, slides=True)
+
+    def test_a_fall_onto_a_low_creature_slides_to_the_floor_beside_it_under_the_rule(self):
+        self.slide_off("rogue.aquator", "slide-low")
+
+    def test_a_fall_onto_a_tall_creature_slides_to_the_floor_beside_it_under_the_rule(self):
+        self.slide_off("rogue.hobgoblin", "slide-tall")
 
     def test_pursuit_study_attacks_after_two_moves_leave_a_vampire_in_contact(self):
         from utility_potions_package import fixture
