@@ -697,3 +697,25 @@ stopped at the manifest review check; the tooling lint passed. The maintainer
 approved this scoped dependency and CI review on December 28. Only the two
 requirements hashes are refreshed; the final PR head must still pass its
 automatic CI qualification.
+
+
+## December 30 zstd wrapper patch review
+
+Dependabot PR #268 updates the workspace lockfile to
+`zstd-sys 2.2.1+zstd.1.6.0`; the separate 3D consumer lockfile still resolves
+`2.2.0+zstd.1.6.0`. All 110 files of the two packages' bundled native
+Zstandard source, and their license texts, match byte-for-byte. The updated
+Rust build script still excludes the legacy decoder directory unless the
+`legacy` feature is enabled. The actual server graphs for Linux GNU, Linux
+musl, Windows MSVC, and the all-features workspace graph show only the
+`zstd-sys/std` feature, with no legacy decoder feature.
+
+The maintainer approved a version-specific exception for this patch on
+December 30. The previous exact exception remains for the 3D consumer;
+the second exact exception permits BSD-2-Clause solely for this additional
+wrapper release. The distributed Zstandard notice is unchanged apart from
+listing both wrapper versions. The general license allowlist, CI commands,
+workflows, triggers, permissions, runner budgets, destinations, caches and
+artifact retention remain unchanged.
+The linked Actions terms and acceptable use policies were reviewed; only the
+`deny.toml` input hash is refreshed.
