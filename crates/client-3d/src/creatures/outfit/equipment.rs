@@ -6,7 +6,7 @@ use super::super::geometry::equipment_gloves::GloveAppearance;
 use super::super::geometry::equipment_headwear::HeadwearKind;
 use super::outerwear::{OuterwearAppearance, OuterwearCut, OuterwearHood};
 use super::shirts::ShirtAppearance;
-use super::slots::{self, Claims, GearPiece, HoodClearance, Slot};
+use super::slots::{self, Claims, GearPiece, Slot};
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -199,7 +199,7 @@ impl Composition {
         }
         let mut outfit = look
             .equipment
-            .compose_with_clearance(outfit, HoodClearance::for_style(look.style));
+            .compose_with_clearance(outfit, CrownClearance::for_style(look.style));
         // A detached drape has its own fitted upper-arm seam band. Resolve
         // this after equipped replacements so an independent armlet returns
         // when the drape is removed, instead of drawing coincident rings.
@@ -427,10 +427,10 @@ impl Equipment {
 
     #[cfg(test)]
     pub(super) fn compose(self, base: Outfit) -> Outfit {
-        self.compose_with_clearance(base, HoodClearance::Standard)
+        self.compose_with_clearance(base, CrownClearance::Standard)
     }
 
-    fn compose_with_clearance(self, mut base: Outfit, clearance: HoodClearance) -> Outfit {
+    fn compose_with_clearance(self, mut base: Outfit, clearance: CrownClearance) -> Outfit {
         let back_recipe = self
             .outerwear()
             .map(|kind| kind.recipe_dyed(self.finishes.back));
@@ -440,7 +440,7 @@ impl Equipment {
             .map(GearPiece::claims)
             .unwrap_or_default();
         let requested_hood = back_recipe.map_or(OuterwearHood::None, |recipe| recipe.hood);
-        let fitted_hood = clearance.fit(requested_hood);
+        let fitted_hood = clearance.fit_hood(requested_hood);
         let hood_claim = slots::admit_hood(head_claim, fitted_hood);
         let mut claims = Claims::default();
         for gear in [

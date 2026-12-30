@@ -262,29 +262,6 @@ impl SecondaryClaim {
     }
 }
 
-/// The wearer may have permanent anatomy in the space a raised hood needs.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum HoodClearance {
-    Standard,
-    PermanentCrown,
-}
-
-impl HoodClearance {
-    pub(super) fn for_style(style: Style) -> Self {
-        match style {
-            Style::Medusa => Self::PermanentCrown,
-            _ => Self::Standard,
-        }
-    }
-
-    pub(super) fn fit(self, requested: OuterwearHood) -> OuterwearHood {
-        match (self, requested) {
-            (Self::PermanentCrown, OuterwearHood::Raised) => OuterwearHood::Lowered,
-            _ => requested,
-        }
-    }
-}
-
 pub(super) fn admit_hood(primary: Claims, hood: OuterwearHood) -> Claims {
     use Slot::*;
     SecondaryClaim {

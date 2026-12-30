@@ -291,6 +291,31 @@ impl Headwear {
     }
 }
 
+/// Permanent cranial anatomy owns its volume before cloth or armour is fitted.
+/// A raised hood must yield and rigid headgear uses its open-crown construction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::creatures) enum CrownClearance {
+    Standard,
+    PermanentCrown,
+}
+
+impl CrownClearance {
+    pub(in crate::creatures) fn for_style(style: Style) -> Self {
+        match style {
+            Style::Medusa => Self::PermanentCrown,
+            _ => Self::Standard,
+        }
+    }
+
+    fn fit_hood(self, requested: outerwear::OuterwearHood) -> outerwear::OuterwearHood {
+        use outerwear::OuterwearHood;
+        match (self, requested) {
+            (Self::PermanentCrown, OuterwearHood::Raised) => OuterwearHood::Lowered,
+            _ => requested,
+        }
+    }
+}
+
 /// Authored opening of a jerkin or coat, fitted against the receiving body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ShellOpening {

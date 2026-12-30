@@ -1,7 +1,7 @@
 //! A resolved head component owns both its cache dependencies and its geometry.
 //! Unrelated garments reuse the head; neck adornments cannot inherit an older
 //! outfit merely because it selected the same headwear.
-use super::super::outfit::{Earrings, FaceJewelry, HornAdornment, Neck};
+use super::super::outfit::{CrownClearance, Earrings, FaceJewelry, HornAdornment, Neck};
 use super::*;
 
 #[path = "sentinel_helm.rs"]
@@ -10,6 +10,7 @@ mod sentinel_helm;
 #[derive(Clone, Copy, Debug)]
 struct Finish {
     headwear: Headwear,
+    crown_clearance: CrownClearance,
     neck_band: Option<Neck>,
     earrings: Option<Earrings>,
     face_jewelry: Option<FaceJewelry>,
@@ -45,6 +46,7 @@ impl Recipe {
         Self {
             finish: Finish {
                 headwear: outfit.head,
+                crown_clearance: CrownClearance::for_style(look.style),
                 neck_band: outfit.trimmings.neck,
                 earrings: outfit
                     .trimmings
@@ -92,6 +94,7 @@ impl Recipe {
         let furry = style == Style::Yeti;
         let Finish {
             headwear,
+            crown_clearance,
             neck_band,
             earrings,
             face_jewelry,
@@ -308,10 +311,18 @@ impl Recipe {
                 }
                 match headwear {
                     Headwear::Equipment(kind) => {
-                        equipment_headwear::emit_dyed(p, kind, l.equipment.finishes.head);
+                        equipment_headwear::emit_dyed_for_crown(
+                            p,
+                            kind,
+                            l.equipment.finishes.head,
+                            crown_clearance,
+                        );
                         // Covered scalp stays hidden; the selected hairstyle
                         // emerges below the equipment's actual rear opening.
                         equipment_hair(p, l, kind);
+                    }
+                    Headwear::Helm if crown_clearance == CrownClearance::PermanentCrown => {
+                        equipment_headwear::emit_open_native_helm(p, helm_dye(l));
                     }
                     Headwear::Helm => {
                         let mut shell = p.metal.empty_like();
