@@ -3996,3 +3996,7 @@ While fixing the scare-monster ward, two existing simulation tests caught faults
 game was played. `a_pass_without_a_settled_record_reads_the_owner_index_and_every_owner` failed because the new
 check read the whole item table, and `warm_contact_endpoints_reuse_source_geometry_but_resolve_live_target`
 failed because it worked out the target's body twice. Both drafts gave the right gameplay answer.
+
+A production defect [made teleport items do nothing on a partly loaded floor](server-bugs.md#a-teleport-scroll-wand-or-ring-did-nothing-when-part-of-the-floor-was-not-loaded).
+Tests of teleport scrolls, wands and rings used floors that were loaded whole. A search for emergency scrolls that had not moved
+the bot exposed it. The new regressions leave the far end of the floor unloaded, for all three items.

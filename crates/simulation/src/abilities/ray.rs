@@ -1015,7 +1015,8 @@ impl Game {
                 matches!(
                     effect,
                     PlannedEffect::BalefulPolymorph { .. } | PlannedEffect::CancelSpecials
-                )
+                ) || (matches!(effect, PlannedEffect::TeleportRandom)
+                    && self.random_teleport_loads_floor())
             })
         {
             return Ok(regions);

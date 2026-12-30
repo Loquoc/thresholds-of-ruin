@@ -1015,8 +1015,9 @@ uses the reader's level ID, not its display name, to find legal landings across
 its authored rooms. The server loads the entire bounded destination group
 before drawing, without making those rooms active. A group whose storage bounds
 exceed 65,536 cells is not sampled; as with a group with no legal landing, the
-scroll is spent without movement. Unassigned rooms and generated floors keep
-their existing teleport rules. Labels do not otherwise affect streaming scope,
+scroll is spent without movement. Unassigned rooms keep
+their existing teleport rules, and [generated floors](magic-items.md) follow the
+ruleset's `random_teleport_loads_floor` setting. Labels do not otherwise affect streaming scope,
 encounters, or geography.
 
 ```toml

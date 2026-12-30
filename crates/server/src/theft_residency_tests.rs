@@ -1,5 +1,7 @@
 //! One host composition: cache residency cannot change a paid theft commitment.
 //! Supplemental frozen-plan closure is owned by simulation's focused theft tests.
+//! The same distant floor member must also not decide whether a paid random
+//! teleport works.
 use super::*;
 use tor_simulation::{content_ids::AbilityId, RegionState, RegionTransition};
 
@@ -11,15 +13,24 @@ const THIEF: u64 = (1 << 32) | (tor_simulation::identity::GENERATED + 1);
 const BLOCKER: u64 = THIEF + 1;
 
 fn scenario() -> Scenario {
+    scenario_carrying("rogue.restore_strength", false)
+}
+
+fn scenario_carrying(archetype: &str, teleport_loads_floor: bool) -> Scenario {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/rogue-exploration");
     let production = crate::scenario_package::resolve_source(&root).unwrap();
-    let rules = std::fs::read_to_string(root.join(&production.manifest.ruleset)).unwrap();
+    let mut rules = std::fs::read_to_string(root.join(&production.manifest.ruleset)).unwrap();
+    if teleport_loads_floor {
+        rules.push_str(
+            "\n[[overrides]]\nop = \"add\"\n\
+             path = [\"constants\", \"random_teleport_loads_floor\"]\nvalue = true\n",
+        );
+    }
     let mut source = serde_json::to_value(&production.manifest).unwrap();
     source["id"] = json!("theft-residency");
     source["characters"].as_array_mut().unwrap().truncate(1);
     source["characters"][0]["known_identities"] = json!([]);
-    source["characters"][0]["loadout"] =
-        json!([{"archetype":"rogue.restore_strength","quantity":1}]);
+    source["characters"][0]["loadout"] = json!([{"archetype":archetype,"quantity":1}]);
     source["characters"][0]["creature"]["nutrition"] = json!({"kind":"exempt"});
     source["characters"][0]["creature"]["future_growth"] = json!({"kind":"disabled"});
     // Both real checks still roll. An explicitly vulnerable fixture target
@@ -33,6 +44,9 @@ fn scenario() -> Scenario {
                 "stat":{"kind":"defense","defense":"physical"},"value":0}}),
             json!({"scope":"always","op":{"kind":"set",
                 "stat":{"kind":"defense","defense":"cognitive"},"value":0}}),
+            // No creature can dodge this wand user.
+            json!({"scope":"always","op":{"kind":"add",
+                "stat":{"kind":"attribute","attribute":"intellect"},"value":100}}),
         ]);
     // from_parts consumes a resolved Manifest; lower the authoring preset with
     // the production conversion before serializing the immutable recipe.
@@ -363,4 +377,141 @@ fn paid_theft_matches_warm_and_evicted_floor_after_source_free_checkpoint_reopen
     assert_eq!(actor_state(&reopened, SENTINEL), sentinel);
     assert_eq!(entry_receipts(&warm), receipts);
     assert_eq!(entry_receipts(&reopened), receipts);
+}
+
+/// Stand in the first member of a floor whose last member was never loaded.
+fn beside_an_unloaded_member(archetype: &str, teleport_loads_floor: bool) -> (Engine, u64) {
+    let mut engine = Engine::memory(scenario_carrying(archetype, teleport_loads_floor)).unwrap();
+    wizard(
+        &mut engine,
+        WizardOperation::Teleport {
+            actor: ActorId(1),
+            position: position(1, 4),
+        },
+    );
+    let carried = engine.game.observe(SimActor(1)).unwrap().inventory;
+    assert_eq!(carried.len(), 1);
+    let item = carried[0].id.0;
+    assert!(!far_member_loaded(&engine));
+    (engine, item)
+}
+
+fn far_member_loaded(engine: &Engine) -> bool {
+    engine
+        .game
+        .loaded_regions()
+        .any(|region| region == RegionId(DISTANT_MEMBER))
+}
+
+/// Admit the player's paid use of an item and begin it.
+fn begin(engine: &mut Engine, action: Action) {
+    engine
+        .command(
+            "player",
+            "theft-residency",
+            ActorId(1),
+            "begin",
+            &engine.branch().clone(),
+            Command::AdmitIntention {
+                expected_boundary: engine.causal_boundary(ActorId(1)).unwrap(),
+                action,
+            },
+        )
+        .unwrap();
+    engine.execute_next_intention().unwrap().unwrap();
+}
+
+/// Pass time until the player's paid use of an item has finished.
+fn finish_preparation(engine: &mut Engine) {
+    for turn in 0..8 {
+        if engine.game.preparation(SimActor(1)).is_none() {
+            return;
+        }
+        let actor = engine.next_actor().unwrap();
+        act(engine, actor.0, &format!("pass-{turn}"), Action::Wait);
+    }
+    panic!("the action must finish");
+}
+
+/// Without the rule a spent scroll does nothing here. Saved games pin their
+/// rules, so that outcome has to replay unchanged.
+#[test]
+fn a_teleport_scroll_crosses_a_partly_loaded_floor_only_under_the_rule() {
+    for loads_floor in [true, false] {
+        let (mut engine, scroll) = beside_an_unloaded_member("rogue.teleportation", loads_floor);
+        let before = engine.game.observe(SimActor(1)).unwrap().location;
+        begin(&mut engine, Action::Read { item: scroll });
+        finish_preparation(&mut engine);
+        let after = engine.game.observe(SimActor(1)).unwrap();
+        assert!(after.inventory.is_empty(), "the scroll is spent");
+        assert_eq!(after.location != before, loads_floor);
+        assert!((1..=DISTANT_MEMBER).contains(&after.location.region.0));
+    }
+}
+
+#[test]
+fn a_teleport_wand_moves_its_target_on_a_partly_loaded_floor_only_under_the_rule() {
+    for loads_floor in [true, false] {
+        let (mut engine, wand) = beside_an_unloaded_member("rogue.wand_teleport_away", loads_floor);
+        let spawned = wizard(
+            &mut engine,
+            WizardOperation::SpawnCreature {
+                selector: "archetype:rogue.nymph".into(),
+                position: position(1, 5),
+                depth: None,
+            },
+        );
+        let JournalContent::Wizard {
+            result: WizardResult::CreatureSpawned { actor: target, .. },
+            ..
+        } = spawned.entry.content
+        else {
+            panic!("the wizard must place a target");
+        };
+        let before = engine.game.observe(SimActor(target.0)).unwrap().location;
+        assert!(!far_member_loaded(&engine));
+        begin(
+            &mut engine,
+            Action::Zap {
+                item: wand,
+                aim: crate::actions::DeviceAim::Direction {
+                    direction: Direction::East,
+                },
+            },
+        );
+        finish_preparation(&mut engine);
+        // A target sent beyond the loaded part of the floor can no longer be observed.
+        let after = engine
+            .game
+            .observe(SimActor(target.0))
+            .ok()
+            .map(|target| target.location);
+        assert_eq!(after != Some(before), loads_floor);
+    }
+}
+
+#[test]
+fn a_worn_teleport_ring_moves_its_wearer_on_a_partly_loaded_floor_only_under_the_rule() {
+    // The ring tries once every 100 ticks at one chance in fifty.
+    const TRIALS: usize = 400;
+    for loads_floor in [true, false] {
+        let (mut engine, ring) = beside_an_unloaded_member("rogue.ring_teleportation", loads_floor);
+        let slot = engine
+            .game
+            .anatomy(SimActor(1))
+            .unwrap()
+            .slots
+            .iter()
+            .position(|slot| slot.as_str() == "ring")
+            .unwrap() as u16;
+        begin(&mut engine, Action::Equip { item: ring, slot });
+        finish_preparation(&mut engine);
+        let before = engine.game.observe(SimActor(1)).unwrap().location;
+        let moved = (0..TRIALS).any(|turn| {
+            act(&mut engine, 1, &format!("wait-{turn}"), Action::Wait);
+            assert_eq!(far_member_loaded(&engine), loads_floor);
+            engine.game.observe(SimActor(1)).unwrap().location != before
+        });
+        assert_eq!(moved, loads_floor);
+    }
 }

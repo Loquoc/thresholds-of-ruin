@@ -1252,6 +1252,8 @@ struct RulesAnatomySpec {
 struct RulesConstants {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     polymorph_exact_roster: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    random_teleport_loads_floor: bool,
     base_defense: i32,
     attribute_cap: u16,
     derived_attribute_cap: u16,

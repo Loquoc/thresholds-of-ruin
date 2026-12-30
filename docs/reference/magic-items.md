@@ -420,6 +420,15 @@ candidate domains fail cleanly rather than sampling a biased prefix. A blocked o
 empty destination still consumes the completed scroll/charge, but does not
 manufacture a displacement or identify a scroll from one.
 
+A generated floor offers landings only while every one of its regions is loaded.
+With `constants.random_teleport_loads_floor = true` in the ruleset, reading a
+teleport scroll or zapping a teleport-away wand at a target loads the affected
+floor first. It also stays loaded around anyone wearing a teleport ring, whose
+trial comes without warning. Those regions are loaded without waking their
+residents. Rogue and its tutorial set it. It is off by default, so a large floor
+can offer no landing and the scroll, charge or ring trial does nothing. Saves
+pin their rules, so games made before the setting keep that result.
+
 Teleport-away and teleport-to wands use the ordinary six-clear-cell first-contact
 utility ray, the shared actor-relative [Zap timing](#zap-timing), and 3–7 initial
 charges. Recipient Speed + Agility opposes frozen caster Intellect + Lore; ties dodge, and contact

@@ -264,7 +264,8 @@ class RogueProfileContent(unittest.TestCase):
         self.assertEqual(sorted(set(tuned) - set(starter)), [
             ("abilities", "filch_charm", "strikes"), ("abilities", "filch_charm", "timing"),
             ("abilities", "filch_gold", "strikes"), ("abilities", "filch_gold", "timing"),
-            ("constants", "polymorph_exact_roster"), ("growth", "minimum_reward"),
+            ("constants", "polymorph_exact_roster"), ("constants", "random_teleport_loads_floor"),
+            ("growth", "minimum_reward"),
             ("growth", "threshold_base"), ("growth", "threshold_per_tier"), ("health_recovery",),
             ("talents", "rogue.tough_hide")])
 

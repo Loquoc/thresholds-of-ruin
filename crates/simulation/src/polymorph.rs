@@ -644,6 +644,13 @@ impl Game {
         effects: &[crate::abilities::PlannedEffect],
     ) -> Result<std::collections::BTreeSet<tor_world::RegionId>, GameError> {
         let mut regions = std::collections::BTreeSet::new();
+        if self.random_teleport_loads_floor()
+            && effects
+                .iter()
+                .any(|effect| matches!(effect, crate::abilities::PlannedEffect::TeleportRandom))
+        {
+            regions.extend(self.floor_regions(target));
+        }
         if !effects.iter().any(|effect| {
             matches!(
                 effect,
