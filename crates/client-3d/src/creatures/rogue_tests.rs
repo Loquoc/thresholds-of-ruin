@@ -9704,6 +9704,129 @@ fn death_families_play_distinct_motions_and_keep_their_settled_pose() {
 }
 
 #[test]
+fn rider_hand_cues_respect_visible_native_and_disclosed_grips() {
+    use crate::ItemModel::{Mace, Spear, Staff, Wand};
+
+    for woman in [false, true] {
+        for items in [
+            [None, Some(Staff)],
+            [None, Some(Spear)],
+            [None, None],
+            [Some(Spear), None],
+            [Some(Spear), Some(Staff)],
+            [Some(Mace), Some(Wand)],
+        ] {
+            let occupied = items.map(|item| item.is_some());
+            let look = Look::preview_adjusted(CreatureModel::Centaur, 42, |v| {
+                v.woman = woman;
+                v.build = 1;
+            })
+            .with_grip_occupancy(occupied);
+            let (mut app, root) = animate_look(look, 3, |_| Vec3::ZERO);
+            app.add_systems(PostUpdate, crate::scene::prefer_disclosed_weapon);
+            let mut materials = Assets::<StandardMaterial>::default();
+            let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+            attach_test_items(&mut app, root, &mut library, items);
+            {
+                let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+                anim.quiet = true;
+                anim.yaw = 0.;
+            }
+            app.update();
+            let sample = |world: &World| {
+                let rig = world.get::<Rig>(root).unwrap();
+                let rotation = |j| {
+                    world
+                        .get::<Transform>(rig.joint(j).unwrap())
+                        .unwrap()
+                        .rotation
+                };
+                let cosmetic = rig.joint(J::CentaurSpear).unwrap();
+                assert_eq!(
+                    world.get::<Visibility>(cosmetic) == Some(&Visibility::Hidden),
+                    occupied[0]
+                );
+                assert_eq!(
+                    world.get::<Anim>(root).unwrap().held_props,
+                    occupied,
+                    "authored prop must not become disclosed equipment"
+                );
+                (
+                    GripSide::ALL.map(|side| side.arm_chain().map(rotation)),
+                    rotation(J::CentaurSpear),
+                    rotation(J::Torso),
+                    rotation(J::Head),
+                )
+            };
+            let rest = sample(app.world());
+            for motion in [
+                Move::Focus,
+                Move::Gesture,
+                Move::Cast(Accent::Ember),
+                Move::Hex,
+                Move::Gaze,
+                Move::Filch,
+            ] {
+                for phase in [0.15, motion.impact(), 0.92, 0.995] {
+                    app.world_mut().get_mut::<Anim>(root).unwrap().action =
+                        Some((motion, phase - 0.016 / motion.duration()));
+                    app.update();
+                    let world = app.world();
+                    let actual = sample(world);
+                    for (a, b) in actual.0[0].into_iter().zip(rest.0[0]) {
+                        assert!(a.angle_between(b) < 0.06,
+                            "{woman} {items:?} {motion:?} {phase}: native or equipped right prop left its carry");
+                    }
+                    assert!(
+                        actual.1.angle_between(rest.1) < 1e-5,
+                        "{motion:?}: spell/gesture incorrectly aimed the native spear"
+                    );
+                    if occupied[1] {
+                        // The wrist may counterrotate a left pole to keep its
+                        // shaft upright; upper and forearm stay in carriage.
+                        for i in [0, 1] {
+                            assert!(actual.0[1][i].angle_between(rest.0[1][i]) < 0.06,
+                                "{woman} {items:?} {motion:?} {phase}: held left prop left its carry");
+                        }
+                        if phase == motion.impact() {
+                            assert!(
+                                actual.2.angle_between(rest.2) > 0.04
+                                    || actual.3.angle_between(rest.3) > 0.04,
+                                "occupied rider still shows the upper-body cue"
+                            );
+                        }
+                    } else if phase == motion.impact() {
+                        assert!(
+                            actual.0[1][0].angle_between(rest.0[1][0]) > 0.3,
+                            "{woman} {motion:?}: free left arm must perform the cue"
+                        );
+                    }
+                    let rig = world.get::<Rig>(root).unwrap();
+                    assert!(
+                        !world
+                            .get::<Anim>(root)
+                            .unwrap()
+                            .free_grip(rig, GripSide::Right),
+                        "the visually occupied native grip is not free for acting"
+                    );
+                }
+                app.world_mut().get_mut::<Anim>(root).unwrap().action = None;
+                app.update();
+            }
+            // Keep ordinary spear aiming on the same contact beat.
+            app.world_mut().get_mut::<Anim>(root).unwrap().action = Some((
+                Move::Strike,
+                Move::Strike.impact() - 0.016 / Move::Strike.duration(),
+            ));
+            app.update();
+            let contact = sample(app.world());
+            assert!(contact.1.angle_between(rest.1) > 0.2);
+            assert!(contact.0[0][0].angle_between(rest.0[0][0]) > 0.3);
+        }
+    }
+}
+
+#[test]
 fn centaur_spear_points_toward_its_target_at_melee_contact() {
     for woman in [false, true] {
         for build in 0..3 {

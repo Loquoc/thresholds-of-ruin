@@ -43,9 +43,9 @@ impl SpellPoses<'_, '_> {
                 node = parent.parent();
             }
         };
-        // Biped invocation owns these same two grips. Preserve the
-        // existing origin for other body plans and static/missing Anim.
-        let gesture = anim.filter(|_| rig.plan == Plan::Biped).map_or(
+        // Shared invocation owns these same two grips, including riders.
+        // Preserve the old origin without that frame or a live Anim.
+        let gesture = anim.filter(|_| rig.has_hand_cues()).map_or(
             if kind == InvocationKind::Cast {
                 InvocationHands::Lead(GripSide::Right)
             } else {
@@ -789,6 +789,7 @@ mod authoritative_tests {
             CreatureModel::Human,
             CreatureModel::Vampire,
             CreatureModel::DarkElf,
+            CreatureModel::Centaur,
         ] {
             for woman in [false, true] {
                 for (items, shield) in [
@@ -799,8 +800,14 @@ mod authoritative_tests {
                     ([None, None], true),
                     ([Some(Staff), None], true),
                 ] {
+                    if model == CreatureModel::Centaur && shield {
+                        continue; // This body has no shield mount.
+                    }
                     let occupied = items.map(|kind| kind.is_some());
-                    let blocked = [occupied[0], occupied[1] || shield];
+                    let blocked = [
+                        occupied[0] || model == CreatureModel::Centaur,
+                        occupied[1] || shield,
+                    ];
                     let mut look = Look::preview_adjusted(model, 42, |v| v.woman = woman)
                         .with_grip_occupancy(occupied);
                     if shield {
@@ -810,6 +817,9 @@ mod authoritative_tests {
                         });
                     }
                     let (mut app, root) = animate_look(look, 3, |_| Vec3::ZERO);
+                    if model == CreatureModel::Centaur {
+                        app.add_systems(PostUpdate, crate::scene::prefer_disclosed_weapon);
+                    }
                     let mut materials = Assets::<StandardMaterial>::default();
                     let mut library = PropLibrary::new(PropMaterials::new(&mut materials));
                     attach_test_items(&mut app, root, &mut library, items);

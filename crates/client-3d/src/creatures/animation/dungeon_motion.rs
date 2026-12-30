@@ -23,7 +23,7 @@ struct Beats {
 /// governs the normal, gait and rear-platform weapon carriers.
 fn weapon_carry_weight(rig: &Rig, anim: &Anim) -> f32 {
     anim.action.map_or(1., |(motion, phase)| {
-        if rig.plan == Plan::Biped && motion.uses_free_grip_gesture() {
+        if rig.has_hand_cues() && motion.uses_free_grip_gesture() {
             1.
         } else {
             1. - envelope(phase, 0., 0.21, 0.79, 1.)
@@ -521,10 +521,10 @@ pub(super) fn dungeon_motion(p: &mut Pose, rig: &Rig, a: &Anim) {
             },
         );
     }
-    // Physical attack accents cannot drive the casting arms a second
+    // Physical attack accents cannot drive shared hand cues a second
     // time. Keep the separate wing/platform/gait motion on its own clock.
     let upper =
-        if rig.plan == Plan::Biped && a.action.is_some_and(|(mv, _)| mv.invocation().is_some()) {
+        if rig.has_hand_cues() && a.action.is_some_and(|(mv, _)| mv.uses_free_grip_gesture()) {
             Beats {
                 wind: 0.,
                 hit: 0.,

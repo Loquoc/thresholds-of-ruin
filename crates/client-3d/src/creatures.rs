@@ -1443,6 +1443,9 @@ pub struct Rig {
     cloth_head_contacts: Vec<visual_contact::Part>,
     /// The biped has no crown covering that would obstruct a scalp scratch.
     scalp_exposed: bool,
+    /// Model-authored held decorations in actual grip order. They reserve
+    /// the visual gesture socket but are not disclosed equipment.
+    authored_grips: [bool; 2],
     /// Resolved palm meshes that can perform open-hand gestures, in grip order.
     open_palms: [bool; 2],
     /// Distal reach of each rendered hand from its grip, including hand scale.
@@ -1485,6 +1488,15 @@ pub(crate) enum Drape {
 }
 
 impl Rig {
+    /// The supported upper-body pose can be humanoid even above a
+    /// four-legged platform. Require the actual installed hand sockets.
+    fn has_hand_cues(&self) -> bool {
+        matches!(self.plan, Plan::Biped | Plan::Centaur)
+            && GripSide::ALL
+                .into_iter()
+                .all(|side| self.joint(side.joint()).is_some())
+    }
+
     /// Classify separate moving layers without reading hair state on a worker.
     pub(crate) fn drape_roots(&self) -> impl Iterator<Item = (Entity, &'static str)> + '_ {
         self.drapes
@@ -1664,6 +1676,7 @@ impl Rig {
             visual_contacts: Vec::new(),
             cloth_head_contacts: Vec::new(),
             scalp_exposed: self.scalp_exposed,
+            authored_grips: self.authored_grips,
             open_palms: self.open_palms,
             palm_reach: self.palm_reach,
             ground_support: self.ground_support.clone(),
@@ -1880,15 +1893,7 @@ impl Move {
         }
     }
 
-    fn invocation(self) -> Option<InvocationKind> {
-        match self {
-            Self::Cast(_) => Some(InvocationKind::Cast),
-            Self::Hex => Some(InvocationKind::Hex),
-            _ => None,
-        }
-    }
-
-    /// These biped cues reserve their gesture for available grips. Native
+    /// These humanoid upper-body cues reserve their gesture for available grips. Native
     /// weapon carriage should not release an occupied hand during them.
     fn uses_free_grip_gesture(self) -> bool {
         matches!(
@@ -2038,7 +2043,9 @@ struct HandAvailability {
 impl HandAvailability {
     fn new(rig: &Rig, occupied: [bool; 2]) -> Self {
         let free = GripSide::ALL.map(|side| {
-            !occupied[side.index()] && !(side == GripSide::Left && rig.shield.is_some())
+            !occupied[side.index()]
+                && !rig.authored_grips[side.index()]
+                && !(side == GripSide::Left && rig.shield.is_some())
         });
         Self {
             free,

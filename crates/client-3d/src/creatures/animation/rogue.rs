@@ -892,36 +892,28 @@ pub(super) fn drain_gesture(p: &mut Pose, hands: HandAvailability, reach: f32, d
     p.r(J::ForeR, fwd(0.46 * draw));
 }
 
-pub(super) fn biped_move(
-    p: &mut Pose,
-    style: Style,
-    m: Move,
-    t: f32,
-    hands: HandAvailability,
-    carry_blend: f32,
-) {
-    let (gather, strike, act) = timing(m, t);
+pub(super) fn gaze_gesture(p: &mut Pose, hands: HandAvailability, t: f32, carry_blend: f32) -> f32 {
+    // A level, unblinking stare, clawed hands spread low.
+    let (_, _, k) = timing(Move::Gaze, t);
+    p.r(J::Head, bow(-0.12 * k) * roll((t * 30.0).sin() * 0.015 * k));
+    p.r(J::Torso, bow(0.12 * k));
+    // The gaze is delivered by the head, not by a held blade.
+    // Keep an occupied grip in its carry while any free hand frames
+    // the stare. This also covers a fitted (non-grip) left shield.
+    for side in GripSide::ALL {
+        let Some([arm, fore, _]) = free_gesture_chain(p, hands, side, carry_blend) else {
+            continue;
+        };
+        let sign = if side == GripSide::Left { 1.0 } else { -1.0 };
+        p.r(arm, fwd(0.5 * k) * roll(sign * 0.65 * k));
+        p.r(fore, fwd(0.7 * k));
+    }
+    k
+}
+
+pub(super) fn biped_move(p: &mut Pose, m: Move, t: f32) {
+    let (gather, strike, _) = timing(m, t);
     match m {
-        Move::Gaze => {
-            // A level, unblinking stare, clawed hands spread low.
-            let k = act;
-            p.r(J::Head, bow(-0.12 * k) * roll((t * 30.0).sin() * 0.015 * k));
-            p.r(J::Torso, bow(0.12 * k));
-            // The gaze is delivered by the head, not by a held blade.
-            // Keep an occupied grip in its carry while any free hand frames
-            // the stare. This also covers a fitted (non-grip) left shield.
-            for side in GripSide::ALL {
-                let Some([arm, fore, _]) = free_gesture_chain(p, hands, side, carry_blend) else {
-                    continue;
-                };
-                let sign = if side == GripSide::Left { 1.0 } else { -1.0 };
-                p.r(arm, fwd(0.5 * k) * roll(sign * 0.65 * k));
-                p.r(fore, fwd(0.7 * k));
-            }
-            if style != Style::Medusa {
-                p.o(J::Lift, Vec3::new(0.0, -0.03 * k, 0.06 * k));
-            }
-        }
         Move::Bite(_) => {
             p.r(J::Torso, bow(-0.1 * gather + 0.4 * strike));
             p.r(J::Head, bow(0.2 * strike));
