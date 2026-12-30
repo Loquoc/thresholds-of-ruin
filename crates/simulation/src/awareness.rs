@@ -1257,6 +1257,14 @@ impl Game {
             crate::scripting::HeardSound::Attack,
             crate::sound::ATTACK_LOUDNESS,
         );
+        let parties = [witness.source, witness.target];
+        let fresh = self.fight_is_fresh(&parties);
+        self.tell_of_sound(
+            &parties,
+            origins,
+            crate::sound::ATTACK_LOUDNESS,
+            crate::hearing::Noise::Fighting { fresh },
+        )?;
         self.apply_attack_awareness(witness)
     }
 

@@ -625,20 +625,20 @@ impl Game {
         };
         let at = actor.location;
         let silent = actor.moves_silently();
-        let footsteps = crate::sound::Sound::Footsteps(actor.footstep_loudness());
+        let loudness = actor.footstep_loudness();
         if shout {
             self.emit_sound(id, at, crate::sound::Sound::Shout)?;
         }
         match *kind {
-            OutcomeKind::Moved { to, .. } if to == at && !silent => {
-                self.emit_sound(id, to, footsteps)
+            OutcomeKind::Moved { from, to } if to == at && !silent => {
+                self.emit_sound(id, to, crate::sound::Sound::Footsteps { loudness, from })
             }
-            OutcomeKind::DoorChanged { door, .. } => {
+            OutcomeKind::DoorChanged { door, open } => {
                 let door_at = self
                     .world
                     .door_location(door)
                     .ok_or(GameError::DoorUnavailable)?;
-                self.emit_sound(id, door_at, crate::sound::Sound::Door)
+                self.emit_sound(id, door_at, crate::sound::Sound::Door { open })
             }
             _ => Ok(()),
         }

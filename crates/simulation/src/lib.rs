@@ -106,6 +106,7 @@ pub mod expertise;
 mod hallucination;
 mod hallucination_clock;
 mod hazard_checks;
+mod hearing;
 mod lifecycle;
 pub mod linked_hold;
 mod linked_regions;

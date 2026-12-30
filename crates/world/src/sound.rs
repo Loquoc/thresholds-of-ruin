@@ -59,6 +59,29 @@ impl SoundField {
 }
 
 impl World {
+    /// The axis directions, in the region's own frame, from `at` toward the
+    /// source of `field`: those whose neighbor the sound reached soonest.
+    /// Empty where the sound was not heard and at its source.
+    pub fn sound_bearing(&self, field: &SoundField, at: Location) -> Vec<Direction> {
+        let Some(here) = field.steps(at) else {
+            return Vec::new();
+        };
+        let nearer: Vec<(u8, Direction)> = AXES
+            .into_iter()
+            .filter_map(|direction| {
+                let (to, _) = self.physical_geometry_neighbor(at, direction)?;
+                let steps = field.steps(to).filter(|steps| *steps < here)?;
+                Some((steps, direction))
+            })
+            .collect();
+        let least = nearer.iter().map(|(steps, _)| *steps).min();
+        nearer
+            .into_iter()
+            .filter(|(steps, _)| Some(*steps) == least)
+            .map(|(_, direction)| direction)
+            .collect()
+    }
+
     /// The cells a sound from `source` reaches within `reach` steps.
     ///
     /// A sound moves by axis steps over physical geometry, the way a body

@@ -12,7 +12,7 @@ use crate::natural_rest::LairRest;
 use crate::test_creatures;
 use crate::{Action, ActorId, Direction, Game};
 
-fn at(x: i32, y: i32) -> Location {
+pub(crate) fn at(x: i32, y: i32) -> Location {
     Location {
         region: RegionId(1),
         position: Position { x, y, z: 0 },
@@ -77,7 +77,7 @@ fn content() -> std::sync::Arc<crate::creatures::Content> {
 
 /// A lit 12x5 room. `wall` stands at x = 5 over every row but `gap`, where
 /// a door stands if `door` is given (open or closed).
-fn room(wall: bool, gap: i32, door: Option<bool>) -> Game {
+pub(crate) fn room(wall: bool, gap: i32, door: Option<bool>) -> Game {
     let mut world = World::new(vec![], vec![]).unwrap();
     world
         .add_region(Region {
@@ -99,7 +99,7 @@ fn room(wall: bool, gap: i32, door: Option<bool>) -> Game {
 }
 
 /// Spawn one of [`content`]'s species: `unit_subject` is the mean default.
-fn spawn(game: &mut Game, x: i32, y: i32, faction: &str, species: &str) -> ActorId {
+pub(crate) fn spawn(game: &mut Game, x: i32, y: i32, faction: &str, species: &str) -> ActorId {
     spawn_skilled(game, x, y, faction, species, Skill::Deception)
 }
 
@@ -142,7 +142,7 @@ fn spawn_skilled(
 
 /// Make `hero` the run's character, `guard` hostile to `hero`, and give
 /// every actor in `ai` an AI.
-fn begin(game: &mut Game, hero: ActorId, ai: &[ActorId]) {
+pub(crate) fn begin(game: &mut Game, hero: ActorId, ai: &[ActorId]) {
     game.configure_run(
         hero,
         BTreeSet::from([hero]),
@@ -160,7 +160,7 @@ fn alert(game: &Game, id: ActorId) -> Option<Location> {
     game.actors[&id].awareness.alert.map(|alert| alert.location)
 }
 
-fn sleep(game: &mut Game, id: ActorId) {
+pub(crate) fn sleep(game: &mut Game, id: ActorId) {
     let anchor = game.actors[&id].location;
     game.actors.get_mut(&id).unwrap().natural_rest = Some(LairRest::new(anchor, 1, 42));
     assert!(game.naturally_asleep(id));
@@ -361,8 +361,15 @@ fn only_a_loud_sound_can_wake_a_sleeper_and_only_on_a_passed_check() {
     sleep(&mut game, sleeper);
     // Footsteps are below the wake loudness: no check and no draw.
     let draws = game.draws.clone();
-    game.emit_sound(hero, at(3, 2), Sound::Footsteps(3))
-        .unwrap();
+    game.emit_sound(
+        hero,
+        at(3, 2),
+        Sound::Footsteps {
+            loudness: 3,
+            from: at(2, 2),
+        },
+    )
+    .unwrap();
     assert!(game.naturally_asleep(sleeper));
     assert_eq!(alert(&game, sleeper), None);
     assert_eq!(game.draws.clone(), draws);
@@ -372,7 +379,9 @@ fn only_a_loud_sound_can_wake_a_sleeper_and_only_on_a_passed_check() {
         .map(|seed| {
             let mut trial = game.clone();
             trial.draws = crate::draws::Draws::new(seed);
-            trial.emit_sound(hero, at(3, 2), Sound::Door).unwrap();
+            trial
+                .emit_sound(hero, at(3, 2), Sound::Door { open: true })
+                .unwrap();
             let awake = !trial.naturally_asleep(sleeper);
             assert_eq!(alert(&trial, sleeper).is_some(), awake, "seed {seed}");
             awake
@@ -382,7 +391,7 @@ fn only_a_loud_sound_can_wake_a_sleeper_and_only_on_a_passed_check() {
 }
 
 /// Park every actor but `id`, then run one admitted AI turn for it.
-fn ai_turn(game: &mut Game, id: ActorId) {
+pub(crate) fn ai_turn(game: &mut Game, id: ActorId) {
     let others: Vec<_> = game.actors.keys().copied().filter(|a| *a != id).collect();
     for other in others {
         game.actors.get_mut(&other).unwrap().ready_at = game.tick + 1000;

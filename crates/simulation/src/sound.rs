@@ -8,6 +8,7 @@ use tor_world::{Location, RegionId, SoundField};
 
 use crate::attributes::Skill;
 use crate::creatures::CreatureSize;
+use crate::hearing::Noise;
 use crate::{ActorId, Game, GameError};
 
 /// How many steps a hostile attack carries, from the attacker's cell and,
@@ -28,12 +29,12 @@ pub(crate) const MAX_HEARING_BONUS: u8 = 2;
 /// A sound some actor made, other than an attack.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Sound {
-    /// Footsteps into a cell, this many steps loud. Only listeners hostile to the walker heed
+    /// Footsteps out of `from`, `loudness` steps loud. Only listeners hostile to the walker heed
     /// them: a creature knows its own kind's tread.
-    Footsteps(u8),
+    Footsteps { loudness: u8, from: Location },
     /// A door opened or closed. Only listeners hostile to whoever moved it
     /// heed it.
-    Door,
+    Door { open: bool },
     /// An alarm: only the shouter's allies heed it, and it wakes them.
     Shout,
 }
@@ -59,16 +60,23 @@ fn footstep_loudness(size: Option<CreatureSize>, stealth: u8) -> u8 {
 impl Sound {
     fn loudness(self) -> u8 {
         match self {
-            Self::Footsteps(loudness) => loudness,
-            Self::Door => DOOR_LOUDNESS,
+            Self::Footsteps { loudness, .. } => loudness,
+            Self::Door { .. } => DOOR_LOUDNESS,
             Self::Shout => SHOUT_LOUDNESS,
         }
     }
     fn heard(self) -> crate::scripting::HeardSound {
         match self {
-            Self::Footsteps(_) => crate::scripting::HeardSound::Footsteps,
-            Self::Door => crate::scripting::HeardSound::Door,
+            Self::Footsteps { .. } => crate::scripting::HeardSound::Footsteps,
+            Self::Door { .. } => crate::scripting::HeardSound::Door,
             Self::Shout => crate::scripting::HeardSound::Shout,
+        }
+    }
+    fn noise(self) -> Noise {
+        match self {
+            Self::Footsteps { from, .. } => Noise::Footsteps { from },
+            Self::Door { open } => Noise::Door { open },
+            Self::Shout => Noise::Cry,
         }
     }
 }
@@ -188,7 +196,7 @@ impl Game {
     /// reacts only if it hears the sound and heeds its kind; see [`Sound`].
     /// An awake listener installs an alert at `at`. A sleeper wakes and
     /// installs one on a shout, or on a loud enough sound it passes a
-    /// hearing check for.
+    /// hearing check for. Players' characters are told of it instead.
     pub(crate) fn emit_sound(
         &mut self,
         source: ActorId,
@@ -197,6 +205,7 @@ impl Game {
     ) -> Result<(), GameError> {
         let loudness = sound.loudness();
         self.note_heard(source, &[at], sound.heard(), loudness);
+        self.tell_of_sound(&[source], &[at], loudness, sound.noise())?;
         if self.combat.ai.is_empty() {
             return Ok(());
         }
@@ -215,7 +224,7 @@ impl Game {
                 continue;
             }
             let heeds = match sound {
-                Sound::Footsteps(_) | Sound::Door => self.hostile(listener, source),
+                Sound::Footsteps { .. } | Sound::Door { .. } => self.hostile(listener, source),
                 Sound::Shout => self.allied(listener, source),
             };
             if !heeds {
@@ -253,4 +262,4 @@ impl Game {
 
 #[cfg(test)]
 #[path = "sound_tests.rs"]
-mod tests;
+pub(crate) mod tests;
