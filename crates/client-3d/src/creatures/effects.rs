@@ -20,17 +20,17 @@ type PoseNodes<'w, 's> =
 // current local transforms once at launch, including the caster's root.
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct SpellPoses<'w, 's> {
-    rigs: Query<'w, 's, &'static Rig>,
+    rigs: Query<'w, 's, (&'static Rig, Option<&'static Anim>)>,
     nodes: PoseNodes<'w, 's>,
 }
 
 impl SpellPoses<'_, '_> {
     fn origin(&self, source: SpellSource) -> Option<Vec3> {
-        let (caster, paired) = match source {
-            SpellSource::Cast(entity) => (entity, false),
-            SpellSource::Hex(entity) => (entity, true),
+        let (caster, kind) = match source {
+            SpellSource::Cast(entity) => (entity, InvocationKind::Cast),
+            SpellSource::Hex(entity) => (entity, InvocationKind::Hex),
         };
-        let rig = self.rigs.get(caster).ok()?;
+        let (rig, anim) = self.rigs.get(caster).ok()?;
         let hand = |joint| {
             let mut node = rig.joint(joint)?;
             let mut point = Vec3::ZERO;
@@ -43,11 +43,21 @@ impl SpellPoses<'_, '_> {
                 node = parent.parent();
             }
         };
-        let right = hand(J::HandR)?;
-        if paired {
-            Some(right.lerp(hand(J::HandL)?, 0.5))
-        } else {
-            Some(right)
+        // Biped invocation owns these same two grips. Preserve the
+        // existing origin for other body plans and static/missing Anim.
+        let gesture = anim.filter(|_| rig.plan == Plan::Biped).map_or(
+            if kind == InvocationKind::Cast {
+                InvocationHands::Lead(GripSide::Right)
+            } else {
+                InvocationHands::Pair
+            },
+            |anim| kind.hands(anim.hands(rig)),
+        );
+        match gesture {
+            InvocationHands::Lead(side) => hand(side.joint()),
+            InvocationHands::Pair | InvocationHands::Braced => {
+                Some(hand(J::HandR)?.lerp(hand(J::HandL)?, 0.5))
+            }
         }
     }
 }
@@ -768,6 +778,113 @@ mod authoritative_tests {
     use crate::{props::PropMaterials, Game};
     use tor_client_3d_model::Happening;
     use tor_protocol::{EffectAppearance, EffectCue, EffectDelivery, EffectTiming, Position};
+
+    #[test]
+    fn invocation_uses_free_grips_and_launches_from_the_same_pose() {
+        use crate::creatures::rogue_tests::{animate_look, attach_test_items};
+        use crate::ItemModel::{LongSword, Staff, Wand};
+        use bevy::ecs::system::SystemState;
+        for model in [
+            CreatureModel::RedMage,
+            CreatureModel::Human,
+            CreatureModel::Vampire,
+            CreatureModel::DarkElf,
+        ] {
+            for woman in [false, true] {
+                for (items, shield) in [
+                    ([None, None], false),
+                    ([Some(Staff), None], false),
+                    ([None, Some(Wand)], false),
+                    ([Some(Wand), Some(LongSword)], false),
+                    ([None, None], true),
+                    ([Some(Staff), None], true),
+                ] {
+                    let occupied = items.map(|kind| kind.is_some());
+                    let blocked = [occupied[0], occupied[1] || shield];
+                    let mut look = Look::preview_adjusted(model, 42, |v| v.woman = woman)
+                        .with_grip_occupancy(occupied);
+                    if shield {
+                        look = look.equipped(Equipment {
+                            shield: Some(tor_protocol::livery::Livery::ROYAL),
+                            ..default()
+                        });
+                    }
+                    let (mut app, root) = animate_look(look, 3, |_| Vec3::ZERO);
+                    let mut materials = Assets::<StandardMaterial>::default();
+                    let mut library = PropLibrary::new(PropMaterials::new(&mut materials));
+                    attach_test_items(&mut app, root, &mut library, items);
+                    app.world_mut().get_mut::<Anim>(root).unwrap().quiet = true;
+                    app.update();
+                    let rotations = |world: &World| {
+                        let rig = world.get::<Rig>(root).unwrap();
+                        GripSide::ALL.map(|side| {
+                            side.arm_chain().map(|j| {
+                                world
+                                    .get::<Transform>(rig.joint(j).unwrap())
+                                    .unwrap()
+                                    .rotation
+                            })
+                        })
+                    };
+                    let point = |world: &World, side: GripSide| {
+                        let rig = world.get::<Rig>(root).unwrap();
+                        let mut entity = rig.joint(side.joint()).unwrap();
+                        let mut point = Vec3::ZERO;
+                        loop {
+                            point = world
+                                .get::<Transform>(entity)
+                                .unwrap()
+                                .transform_point(point);
+                            let Some(parent) = world.get::<ChildOf>(entity) else {
+                                break point;
+                            };
+                            entity = parent.parent();
+                        }
+                    };
+                    let rest = rotations(app.world());
+                    for action in [Move::Cast(Accent::Ember), Move::Hex] {
+                        app.world_mut().get_mut::<Anim>(root).unwrap().action =
+                            Some((action, action.impact() - 0.016 / action.duration()));
+                        app.update();
+                        let actual = rotations(app.world());
+                        let world = app.world();
+                        assert_eq!(world.get::<Anim>(root).unwrap().held_props, occupied);
+                        let wrists = GripSide::ALL.map(|side| point(world, side));
+                        let expected = match (blocked, action) {
+                            ([true, false], _) => wrists[1],
+                            ([false, true], _) | ([false, false], Move::Cast(_)) => wrists[0],
+                            _ => wrists[0].lerp(wrists[1], 0.5),
+                        };
+                        let mut state = SystemState::<SpellPoses>::new(app.world_mut());
+                        let poses = state.get(app.world()).unwrap();
+                        let origin = poses
+                            .origin(match action {
+                                Move::Cast(_) => SpellSource::Cast(root),
+                                _ => SpellSource::Hex(root),
+                            })
+                            .unwrap();
+                        assert!(origin.distance(expected) < 1e-5,
+                            "{model:?} woman={woman} {occupied:?} {action:?}: {origin:?} != {expected:?}");
+                        for i in 0..2 {
+                            let shoulder = actual[i][0].angle_between(rest[i][0]);
+                            if blocked[i] && blocked != [true, true] {
+                                for (a, b) in actual[i].into_iter().zip(rest[i]) {
+                                    assert!(a.angle_between(b) < 0.06,
+                                        "{model:?} {action:?} {occupied:?}: occupied grip swept through invocation");
+                                }
+                            } else if blocked[i] {
+                                assert!(shoulder < 0.75, "braced invocation raised a held blade");
+                            } else if action == Move::Hex || i == usize::from(blocked[0]) {
+                                assert!(shoulder > 0.5, "free lead hand did not invoke");
+                            }
+                        }
+                        app.world_mut().get_mut::<Anim>(root).unwrap().action = None;
+                        app.update();
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn fallback_reaction_follows_the_leading_bolt_and_misses_never_flash() {

@@ -52,24 +52,6 @@ fn griffin_roar_wings(p: &mut Pose, weight: f32) {
     }
 }
 
-/// A hand gesture may use only a free grip. The right-hand carry normally
-/// fades during an action; restore its weight when that grip is not acting.
-fn free_gesture_chain(
-    p: &mut Pose,
-    hands: HandAvailability,
-    side: GripSide,
-    carry_blend: f32,
-) -> Option<[J; 3]> {
-    if hands.free_grip(side) {
-        Some(side.arm_chain())
-    } else {
-        if side == GripSide::Right {
-            p.r(side.joint(), fwd(-0.8 * carry_blend));
-        }
-        None
-    }
-}
-
 /// Lift the far hand as a distraction while the near hand darts toward
 /// the target's belt, then turn the reach inward before settling.
 pub(super) fn filch(p: &mut Pose, rig: &Rig, hands: HandAvailability, phase: f32, busy: f32) {

@@ -24,10 +24,13 @@ fn carry_weapon(p: &mut Pose, rig: &Rig, a: &Anim, travel: f32) {
     // Carry the pole upright and the greatsword point down, easing back
     // into the authored attack. The grip itself stays locked to the palm.
     if matches!(m, HornedReaper | DarkAngel) && a.dead.is_none() {
-        let weight = a
-            .action
-            .map_or(1., |(_, t)| 1. - envelope(t, 0., 0.21, 0.79, 1.))
-            * (1. - 0.28 * travel);
+        let weight = a.action.map_or(1., |(mv, t)| {
+            if mv.invocation().is_some() && rig.plan == Plan::Biped {
+                1.
+            } else {
+                1. - envelope(t, 0., 0.21, 0.79, 1.)
+            }
+        }) * (1. - 0.28 * travel);
         for (side, arm, fore, hand, sign) in [
             (GripSide::Right, J::ArmR, J::ForeR, J::HandR, 1.),
             (GripSide::Left, J::ArmL, J::ForeL, J::HandL, -1.),
@@ -511,8 +514,21 @@ pub(super) fn dungeon_motion(p: &mut Pose, rig: &Rig, a: &Anim) {
             },
         );
     }
-    warriors::animate(p, rig, a, c);
-    swarm::animate(p, rig, a, c);
+    // Physical attack accents cannot drive the casting arms a second
+    // time. Keep the separate wing/platform/gait motion on its own clock.
+    let upper =
+        if rig.plan == Plan::Biped && a.action.is_some_and(|(mv, _)| mv.invocation().is_some()) {
+            Beats {
+                wind: 0.,
+                hit: 0.,
+                recover: 0.,
+                ..c
+            }
+        } else {
+            c
+        };
+    warriors::animate(p, rig, a, upper);
+    swarm::animate(p, rig, a, upper);
     wild::animate(p, rig, a, c);
     platform_poles::animate(p, rig, a);
     if rig.joint(J::Lids).is_some() {

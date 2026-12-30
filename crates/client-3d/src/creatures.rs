@@ -1880,6 +1880,14 @@ impl Move {
         }
     }
 
+    fn invocation(self) -> Option<InvocationKind> {
+        match self {
+            Self::Cast(_) => Some(InvocationKind::Cast),
+            Self::Hex => Some(InvocationKind::Hex),
+            _ => None,
+        }
+    }
+
     /// Whether the move uses an attack’s drive into its target.
     pub fn offensive(self) -> bool {
         !matches!(
@@ -1981,6 +1989,32 @@ struct WalkContacts {
     blend: f32,
     settle: Option<f32>,
     strike_entry: Option<StrikeEntry>,
+}
+
+/// Physical gesture and effect origin are selected from the same disclosed
+/// grip availability. No held item is assumed to be the source of a spell.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InvocationKind {
+    Cast,
+    Hex,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InvocationHands {
+    Lead(GripSide),
+    Pair,
+    Braced,
+}
+
+impl InvocationKind {
+    fn hands(self, available: HandAvailability) -> InvocationHands {
+        match available.free {
+            [true, true] if self == Self::Hex => InvocationHands::Pair,
+            [true, _] => InvocationHands::Lead(GripSide::Right),
+            [false, true] => InvocationHands::Lead(GripSide::Left),
+            [false, false] => InvocationHands::Braced,
+        }
+    }
 }
 
 /// Presentation capabilities of the fitted hands and their actual attachments.

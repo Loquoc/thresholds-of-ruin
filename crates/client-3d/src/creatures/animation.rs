@@ -3333,6 +3333,74 @@ fn attack_phases(m: Move, t: f32, ready: f32, hold: f32) -> (f32, f32) {
     (windup, drive * (1.0 - ease((t - hold) / (1.0 - hold))))
 }
 
+/// A hand gesture may use only a free grip. The right-hand carry normally
+/// fades during an action; restore its weight when that grip is not acting.
+fn free_gesture_chain(
+    p: &mut Pose,
+    hands: HandAvailability,
+    side: GripSide,
+    carry_blend: f32,
+) -> Option<[J; 3]> {
+    if hands.free_grip(side) {
+        Some(side.arm_chain())
+    } else {
+        if side == GripSide::Right {
+            p.r(side.joint(), fwd(-0.8 * carry_blend));
+        }
+        None
+    }
+}
+
+/// A spell keeps occupied hands in their carry whenever possible. A caster
+/// with both grips occupied braces the props low and summons between them,
+/// rather than waving a blade or staff as though it were an open palm.
+fn invocation_pose(
+    p: &mut Pose,
+    kind: InvocationKind,
+    hands: HandAvailability,
+    gather: f32,
+    release: f32,
+    busy: f32,
+) -> InvocationHands {
+    let gesture = kind.hands(hands);
+    for side in GripSide::ALL {
+        let sign = if side == GripSide::Left { 1.0 } else { -1.0 };
+        let chain = free_gesture_chain(p, hands, side, busy);
+        if gesture == InvocationHands::Braced {
+            let [arm, fore, _] = side.arm_chain();
+            let weight = gather + release;
+            p.r(
+                arm,
+                fwd(0.18 * gather + 0.40 * release) * Quat::from_rotation_z(sign * 0.23 * weight),
+            );
+            p.r(fore, fwd(0.30 * gather + 0.15 * release));
+        } else if let Some([arm, fore, _]) = chain {
+            if kind == InvocationKind::Hex {
+                // Shape the gathering and release in front of the chest,
+                // not along the shoulder line of a T-pose.
+                p.r(
+                    arm,
+                    fwd(0.64 * gather + 1.32 * release)
+                        * Quat::from_rotation_z(sign * (0.28 * gather + 0.25 * release)),
+                );
+                p.r(fore, fwd(1.12 * gather + 0.12 * release));
+            } else if gesture == InvocationHands::Lead(side) {
+                p.r(
+                    arm,
+                    fwd(0.9 * gather + 1.5 * release) * Quat::from_rotation_z(sign * 0.2 * gather),
+                );
+            } else {
+                p.r(
+                    arm,
+                    fwd(1.1 * gather + 0.5 * release) * Quat::from_rotation_z(sign * 0.4 * gather),
+                );
+                p.r(fore, fwd(1.0 * gather));
+            }
+        }
+    }
+    gesture
+}
+
 /// Keep bandaging separate from the props that occupy its hands. A kneeling
 /// wearer holds those props low and outward, rather than pointing them down
 /// into the floor or lifting them across the face.
@@ -3556,33 +3624,43 @@ fn biped_pose(
         }
         Move::Cast(_) => {
             let (gather, release) = attack_phases(m, t, 0.29, 0.65);
-            p.r(
-                J::ArmR,
-                fwd(0.9 * gather + 1.5 * release) * Quat::from_rotation_z(-0.2 * gather),
+            let gesture = invocation_pose(
+                p,
+                InvocationKind::Cast,
+                hands,
+                gather,
+                release,
+                if zombie { 0.0 } else { busy },
             );
-            p.r(
-                J::ArmL,
-                fwd(1.1 * gather + 0.5 * release) * Quat::from_rotation_z(0.4 * gather),
-            );
-            p.r(J::ForeL, fwd(1.0 * gather));
+            let sign = match gesture {
+                InvocationHands::Lead(GripSide::Right) => 1.0,
+                InvocationHands::Lead(GripSide::Left) => -1.0,
+                _ => 0.0,
+            };
             p.r(
                 J::Torso,
-                Quat::from_rotation_y(0.25 * gather - 0.2 * release)
+                Quat::from_rotation_y(sign * (0.25 * gather - 0.2 * release))
                     * bow(-0.12 * gather + 0.18 * release),
             );
             p.r(J::Head, bow(-0.15 * gather));
             p.o(J::Lift, Vec3::new(0.0, 0.04 * gather, 0.12 * release));
         }
         Move::Hex => {
-            let k = envelope(t, 0.0, 0.35, 0.7, 1.0);
-            p.r(J::ArmL, fwd(1.3 * k) * Quat::from_rotation_z(0.6 * k));
-            p.r(J::ArmR, fwd(1.3 * k) * Quat::from_rotation_z(-0.6 * k));
-            p.r(J::ForeL, fwd(-0.2 * k));
-            p.r(J::ForeR, fwd(-0.2 * k));
+            let (gather, release) = attack_phases(m, t, 0.27, 0.70);
+            invocation_pose(
+                p,
+                InvocationKind::Hex,
+                hands,
+                gather,
+                release,
+                if zombie { 0.0 } else { busy },
+            );
+            let k = gather + release;
             p.r(
                 J::Head,
                 bow(0.2 * k) * Quat::from_rotation_z((t * 18.0).sin() * 0.04 * k),
             );
+            p.r(J::Torso, bow(-0.08 * gather + 0.11 * release));
             p.o(J::Lift, Vec3::Y * 0.06 * k);
         }
         Move::Guard(_) => {
