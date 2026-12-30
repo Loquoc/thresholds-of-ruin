@@ -321,7 +321,7 @@ pub(super) fn touch_fall_entry(a: &Anim, accent: Accent) -> Option<(DeathEntry, 
 pub(super) fn release_biped_action(p: &mut Pose, rig: &Rig, a: &Anim) {
     let (expected, gesturing_hands): (Move, &[J]) = match rig.style {
         Style::Medusa => (Move::Gaze, &[J::HandR]),
-        Style::Vampire | Style::Wraith => (Move::Drain, &[J::HandL]),
+        Style::Vampire | Style::Wraith => (Move::Drain, &[J::HandL, J::HandR]),
         Style::Nymph | Style::Leprechaun => (Move::Filch, &[J::HandL, J::HandR]),
         _ => return,
     };
@@ -872,34 +872,109 @@ pub(super) fn fallen_quadruped_tail(p: &mut Pose, style: Style, d: f32, side: f3
 // ---------------------------------------------------------------------------
 // Humanoid moves that only Rogue monsters use.
 
-/// Reach and draw with the expressive palm when the composed rig has one.
-/// With two fixed grips, use a low, outward invocation instead of pulling
-/// a prop (or shield) toward the face. Both use the same action envelopes.
-pub(super) fn drain_gesture(p: &mut Pose, hands: HandAvailability, reach: f32, draw: f32) {
-    if !hands.free_palm(GripSide::Left) {
-        p.r(
-            J::ArmL,
-            fwd(0.45 * reach + 0.28 * draw) * roll(0.45 * reach + 0.38 * draw),
-        );
-        p.r(J::ForeL, fwd(0.20 * reach + 0.30 * draw));
-        p.r(
-            J::ArmR,
-            fwd(0.20 * reach + 0.16 * draw) * roll(-0.15 * reach - 0.10 * draw),
-        );
-        p.r(J::ForeR, fwd(0.20 * draw));
-        return;
+/// Energy is drawn through a free expressive palm if one exists, otherwise
+/// through a free grip. Head and chest still communicate the cue when both
+/// hands are occupied. This rule applies to any humanoid hand frame.
+fn drain_lead(hands: HandAvailability) -> Option<GripSide> {
+    [GripSide::Left, GripSide::Right]
+        .into_iter()
+        .find(|&side| hands.free_palm(side))
+        .or_else(|| hands.lead_grip())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DrainArm {
+    Lead,
+    Balance,
+    Brace,
+}
+
+impl DrainArm {
+    fn resolve(side: GripSide, lead: Option<GripSide>, hands: HandAvailability) -> Self {
+        if lead == Some(side) {
+            Self::Lead
+        } else if hands.free_grip(side) {
+            Self::Balance
+        } else {
+            Self::Brace
+        }
     }
-    p.r(
-        J::ArmL,
-        fwd(1.48 * reach + 0.65 * draw) * roll(0.16 * reach - 0.10 * draw),
-    );
-    p.r(J::ForeL, fwd(-0.16 * reach + 1.65 * draw));
-    p.r(J::HandL, bow(0.20 * reach - 0.55 * draw));
-    p.r(
-        J::ArmR,
-        fwd(0.32 * reach + 0.22 * draw) * roll(-0.15 * reach),
-    );
-    p.r(J::ForeR, fwd(0.46 * draw));
+
+    fn rotations(self, side: GripSide, reach: f32, draw: f32) -> [Quat; 3] {
+        let sign = if side == GripSide::Left { 1.0 } else { -1.0 };
+        match self {
+            Self::Lead => [
+                fwd(1.48 * reach + 0.65 * draw) * roll(sign * (0.16 * reach - 0.10 * draw)),
+                fwd(-0.16 * reach + 1.65 * draw),
+                bow(0.20 * reach - 0.55 * draw),
+            ],
+            Self::Balance => [
+                fwd(0.32 * reach + 0.22 * draw) * roll(sign * 0.15 * reach),
+                fwd(0.46 * draw),
+                Quat::IDENTITY,
+            ],
+            Self::Brace => [
+                fwd(0.35 * reach + 0.24 * draw) * roll(sign * (0.45 * reach + 0.38 * draw)),
+                fwd(0.20 * reach + 0.30 * draw),
+                Quat::IDENTITY,
+            ],
+        }
+    }
+}
+
+/// A fall echoes the same free-hand performance relative to its authored
+/// falling pose, not a live action's standing shoulder frame.
+pub(super) fn drain_gesture(p: &mut Pose, hands: HandAvailability, reach: f32, draw: f32) {
+    let lead = drain_lead(hands);
+    for side in GripSide::ALL {
+        let role = DrainArm::resolve(side, lead, hands);
+        for (joint, rotation) in side
+            .arm_chain()
+            .into_iter()
+            .zip(role.rotations(side, reach, draw))
+        {
+            p.r(joint, rotation);
+        }
+    }
+}
+
+/// Live drain uses absolute local gesture targets rather than adding a
+/// full reach on top of an already raised idle arm. An unavailable hand
+/// braces below the face; its actual attached item retains its carry.
+pub(super) fn drain_action(
+    p: &mut Pose,
+    hands: HandAvailability,
+    reach: f32,
+    draw: f32,
+    carry_blend: f32,
+) {
+    let lead = drain_lead(hands);
+    let total = reach + draw;
+    let weight = total.min(1.0);
+    for side in GripSide::ALL {
+        // Restore the occupied right wrist's point-down carry independently
+        // of the reach/draw clock, including the gaps between phases.
+        free_gesture_chain(p, hands, side, carry_blend);
+        if total <= 0.0 {
+            continue;
+        }
+        let role = DrainArm::resolve(side, lead, hands);
+        let [arm, fore, hand] = side.arm_chain();
+        let [upper, elbow, wrist] = role.rotations(side, reach / total, draw / total);
+        let sign = if side == GripSide::Left { 1.0 } else { -1.0 };
+        let neutral_fore = if side == GripSide::Left { 0.25 } else { 0.30 };
+        for (joint, target) in [
+            (arm, roll(sign * 0.10) * upper),
+            (fore, fwd(neutral_fore) * elbow),
+        ] {
+            let rot = &mut p.rot[joint as usize];
+            *rot = rot.slerp(target, weight);
+        }
+        if role == DrainArm::Lead {
+            let rot = &mut p.rot[hand as usize];
+            *rot = rot.slerp(wrist, weight);
+        }
+    }
 }
 
 pub(super) fn gaze_gesture(p: &mut Pose, hands: HandAvailability, t: f32, carry_blend: f32) -> f32 {

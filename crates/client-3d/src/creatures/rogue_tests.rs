@@ -9563,6 +9563,88 @@ fn equipped_drain_keeps_the_occupied_hand_below_the_neck() {
 }
 
 #[test]
+fn drain_action_keeps_attached_weapons_clear_of_the_head() {
+    use super::skirt_contact_tests::crossing;
+    use crate::ItemModel::{LongSword, Mace};
+
+    let mut failures = Vec::new();
+    for model in [
+        CreatureModel::Zombie,
+        CreatureModel::Vampire,
+        CreatureModel::Wraith,
+    ] {
+        for woman in [false, true] {
+            for build in 0..3 {
+                for items in [
+                    [Some(LongSword), None],
+                    [None, Some(LongSword)],
+                    [Some(LongSword), Some(Mace)],
+                ] {
+                    let occupied = items.map(|item| item.is_some());
+                    let look = Look::preview_adjusted(model, 42, |v| {
+                        v.woman = woman;
+                        v.build = build;
+                    })
+                    .with_grip_occupancy(occupied);
+                    let (mut app, root) = animate_look(look, 12, |_| Vec3::ZERO);
+                    let mut materials = Assets::<StandardMaterial>::default();
+                    let mut library =
+                        PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+                    let props = attach_test_items(&mut app, root, &mut library, items);
+                    app.world_mut().get_mut::<Anim>(root).unwrap().quiet = true;
+                    app.update();
+                    for phase in [0.0, Move::Drain.impact(), 0.62, 0.72, 0.83, 0.995] {
+                        app.world_mut().get_mut::<Anim>(root).unwrap().action = (phase > 0.0)
+                            .then_some((Move::Drain, phase - 0.016 / Move::Drain.duration()));
+                        app.update();
+                        let world = app.world();
+                        let rig = world.get::<Rig>(root).unwrap();
+                        let frame = |joint| {
+                            let mut e = rig.joint(joint).unwrap();
+                            let mut frame = Affine3A::IDENTITY;
+                            while e != root {
+                                frame = world.get::<Transform>(e).unwrap().compute_affine() * frame;
+                                e = world.get::<ChildOf>(e).unwrap().parent();
+                            }
+                            frame
+                        };
+                        let torso = frame(J::Torso).inverse();
+                        let head = torso.transform_point3(frame(J::Head).translation.into());
+                        let face =
+                            posed_contact_triangles(world, root, rig.joint(J::Head).unwrap());
+                        for (side, &prop) in GripSide::ALL
+                            .into_iter()
+                            .filter(|s| occupied[s.index()])
+                            .zip(&props)
+                        {
+                            let wrist =
+                                torso.transform_point3(frame(side.joint()).translation.into());
+                            let faces = posed_contact_triangles(world, root, prop);
+                            let crossings = faces
+                                .iter()
+                                .map(|&a| {
+                                    face.iter().filter(|&&b| crossing(a, b).is_some()).count()
+                                })
+                                .sum::<usize>();
+                            let gap = head.y - wrist.y;
+                            eprintln!(
+                                "{model:?}/{woman}/{build} {occupied:?} {side:?} phase {phase:.3}: wrist/head gap {gap:.3}, {crossings} actual prop crossings"
+                            );
+                            if phase > 0.0 && (gap < 0.10 || crossings > 0) {
+                                failures.push((
+                                    model, woman, build, occupied, side, phase, gap, crossings,
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
 fn jabberwock_holds_its_snarl_until_the_claw_rake() {
     let (mut app, root) = animate_look(Look::of(CreatureModel::Jabberwock, 42), 12, |_| Vec3::ZERO);
     // Isolate the action from the independent idle jaw fidget.

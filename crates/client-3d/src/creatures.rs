@@ -1898,7 +1898,13 @@ impl Move {
     fn uses_free_grip_gesture(self) -> bool {
         matches!(
             self,
-            Self::Cast(_) | Self::Hex | Self::Focus | Self::Gesture | Self::Filch | Self::Gaze
+            Self::Cast(_)
+                | Self::Hex
+                | Self::Focus
+                | Self::Gesture
+                | Self::Filch
+                | Self::Gaze
+                | Self::Drain
         )
     }
 

@@ -3632,6 +3632,21 @@ fn hand_cue_pose(
                 HandCueSupport::None
             }
         }
+        Move::Drain => {
+            let reach = drain_reach(t);
+            let draw = envelope(t, 0.4, 0.6, 0.85, 1.0);
+            rogue::drain_action(p, hands, reach, draw, carry_blend);
+            p.r(J::Torso, bow(0.25 * reach - 0.2 * draw));
+            p.r(J::Head, bow(0.15 * reach - 0.45 * draw));
+            let step = if rig.style == Style::Wraith {
+                // The returning gesture must not rock the long shroud over
+                // its already supported knees.
+                Vec3::Z * (0.13 * reach)
+            } else {
+                Vec3::new(0.0, 0.05 * draw, 0.25 * reach - 0.1 * draw)
+            };
+            HandCueSupport::Lift(step)
+        }
         Move::Gaze => {
             let k = rogue::gaze_gesture(p, hands, t, carry_blend);
             if rig.style == Style::Medusa {
@@ -3865,7 +3880,13 @@ fn biped_pose(
             p.r(J::ShinL, fwd(-0.6 * slam));
             p.r(J::ShinR, fwd(-0.4 * slam));
         }
-        Move::Cast(_) | Move::Hex | Move::Focus | Move::Gesture | Move::Filch | Move::Gaze => {
+        Move::Cast(_)
+        | Move::Hex
+        | Move::Focus
+        | Move::Gesture
+        | Move::Filch
+        | Move::Gaze
+        | Move::Drain => {
             hand_cue_pose(p, rig, m, t, hands, if zombie { 0.0 } else { busy }).apply_biped(p, rig);
         }
         Move::Guard(_) => {
@@ -4004,33 +4025,6 @@ fn biped_pose(
                 bow(0.3 * draw + 0.35 * cry) * Quat::from_rotation_z((t * 40.0).sin() * 0.05 * cry),
             );
             p.o(J::Lift, Vec3::new(0.0, 0.06 * cry, 0.12 * cry));
-        }
-        Move::Drain => {
-            let reach = drain_reach(t);
-            let draw = envelope(t, 0.4, 0.6, 0.85, 1.0);
-            if matches!(rig.style, Style::Vampire | Style::Wraith) {
-                rogue::drain_gesture(p, hands, reach, draw);
-            } else {
-                p.r(
-                    J::ArmR,
-                    fwd(1.5 * reach + 0.9 * draw) * Quat::from_rotation_z(-0.1 * reach),
-                );
-                p.r(J::ForeR, fwd(-0.1 * reach + 1.6 * draw));
-                p.r(
-                    J::ArmL,
-                    fwd(0.9 * reach) * Quat::from_rotation_z(0.4 * reach),
-                );
-            }
-            p.r(J::Torso, bow(0.25 * reach - 0.2 * draw));
-            p.r(J::Head, bow(0.15 * reach - 0.45 * draw));
-            let step = if rig.style == Style::Wraith {
-                // Pull the energy in with the shoulders, without rocking
-                // the long robe back over the planted knees.
-                Vec3::Z * (0.13 * reach)
-            } else {
-                Vec3::new(0.0, 0.05 * draw, 0.25 * reach - 0.1 * draw)
-            };
-            p.o(J::Lift, step);
         }
         Move::Touch(_) => {
             // Unfold the elbow as the shoulder advances. A slight arc
