@@ -35,6 +35,14 @@ fn helm_dye(look: &Look) -> tor_protocol::livery::Livery {
     }
 }
 
+/// The same authored-face presentation applies to its attached equipment.
+pub(super) fn humanoid_presentation(woman: bool) -> Affine3A {
+    let size = if woman { 1.1 } else { 1.14 };
+    Affine3A::from_translation(Vec3::Y * 0.08)
+        * Affine3A::from_scale(Vec3::splat(size))
+        * Affine3A::from_translation(Vec3::Y * -0.08)
+}
+
 impl Recipe {
     pub(super) fn resolve(look: &Look) -> Self {
         let outfit = Outfit::worn(look);
@@ -264,12 +272,7 @@ impl Recipe {
             }
             _ => {
                 // A slightly large head reads well from above.
-                let size = if fem { 1.1 } else { 1.14 };
-                p.set_transform(
-                    Affine3A::from_translation(Vec3::Y * 0.08)
-                        * Affine3A::from_scale(Vec3::splat(size))
-                        * Affine3A::from_translation(Vec3::Y * -0.08),
-                );
+                p.set_transform(humanoid_presentation(fem));
                 if !dungeon_parts::head(p, l, headwear) {
                     human_face(p, l, !matches!(style, Style::Hobgoblin | Style::Troll));
                 }

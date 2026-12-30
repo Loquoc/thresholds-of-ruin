@@ -600,7 +600,14 @@ pub(super) fn biped(kit: &mut Kit, lift: Entity, look: &Look) {
     });
     expression::attach(kit, head, look, body.woman, outfit.head);
     if let Some(recipe) = outfit.veil {
-        veil::spawn(kit, head, torso, body, recipe);
+        veil::spawn(
+            kit,
+            head,
+            torso,
+            body,
+            recipe,
+            super::super::outfit::CrownClearance::for_style(look.style),
+        );
     }
     dungeon_parts::extras(kit, look, hips, torso);
     arms(kit, &figure, torso);

@@ -914,6 +914,13 @@ fn visor_face(p: &mut Parts, dye: crate::props::Finish, brow: f32, opaque_slit: 
 const OPEN_CROWN_TOP: f32 = 0.205;
 const OPEN_CROWN_RADIUS: f32 = 0.142;
 
+/// A separate drape can sew into the lower edge of the open crown without
+/// reintroducing a cap over the permanent appendages. Return the same fitted
+/// head-local point used by the shell itself, before the head presentation.
+pub(super) fn open_crown_veil_mount(angle: f32) -> Vec3 {
+    seated_point(ring_point(angle, 0.182, OPEN_CROWN_RADIUS))
+}
+
 /// The shared lined lower shell for headwear that cannot occupy the crown.
 fn open_crown_band(b: &mut Builder, facets: usize, color: Vec3, trim: Vec3, lower_trim: Vec3) {
     CrownRecipe {
