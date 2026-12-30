@@ -11263,3 +11263,174 @@ fn rigid_arthropods_acquire_ground_support_through_their_fall() {
     }
     assert!(failures.is_empty(), "{failures:?}");
 }
+
+/// The lower arthropod platform and the humanoid torso are both part of the
+/// articulated corpse. Sample rigid and skinned geometry in the same frame.
+fn drider_surface_floors(world: &World, root: Entity) -> [f32; 3] {
+    let rig = world.get::<Rig>(root).unwrap();
+    let meshes = world.resource::<Assets<Mesh>>();
+    let body = rig.joint(J::Body).unwrap();
+    let head = rig.joint(J::Head).unwrap();
+    let mut floors = [f32::INFINITY; 3];
+    let mut stack = vec![(root, Affine3A::IDENTITY, root)];
+    while let Some((node, at, parent)) = stack.pop() {
+        if let Some(mesh) = world.get::<Mesh3d>(node).and_then(|m| meshes.get(&m.0)) {
+            let low = posed_mesh_heights(world, root, node, at, mesh)
+                .into_iter()
+                .map(|y| y / rig.scale)
+                .fold(f32::INFINITY, f32::min);
+            floors[0] = floors[0].min(low);
+            if parent == body {
+                floors[1] = floors[1].min(low);
+            } else if parent == head {
+                floors[2] = floors[2].min(low);
+            }
+        }
+        if let Some(children) = world.get::<Children>(node) {
+            for child in children.iter() {
+                let local = world.get::<Transform>(child).unwrap().compute_affine();
+                stack.push((child, at * local, node));
+            }
+        }
+    }
+    floors
+}
+
+#[test]
+fn drider_corpse_keeps_rear_platform_above_ground() {
+    let mut failures = Vec::new();
+    for woman in [false, true] {
+        for build in 0..3 {
+            let look = Look::preview_adjusted(CreatureModel::Drider, 42, |v| {
+                v.woman = woman;
+                v.build = build;
+            });
+            let (mut app, root) = animate_look(look, 2, |_| Vec3::ZERO);
+            {
+                let rig = app.world().get::<Rig>(root).unwrap();
+                let mut emitted = [false; JOINTS];
+                emitted[J::Lift as usize] = true;
+                for part in &rig.ground_support {
+                    assert!(
+                        part.parent.is_some_and(|j| emitted[j]),
+                        "unresolved parent for {:?}",
+                        part.joint
+                    );
+                    emitted[part.joint as usize] = true;
+                }
+                assert!(
+                    emitted[J::Hips as usize]
+                        && emitted[J::Body as usize]
+                        && emitted[J::Head as usize]
+                );
+            }
+            let rig_frame = |world: &World, j: J| {
+                let rig = world.get::<Rig>(root).unwrap();
+                let mut node = rig.joint(j).unwrap();
+                let mut frame = Affine3A::IDENTITY;
+                while node != root {
+                    frame = world.get::<Transform>(node).unwrap().compute_affine() * frame;
+                    node = world.get::<ChildOf>(node).unwrap().parent();
+                }
+                Vec3::from(frame.translation) / rig.scale
+            };
+            let frame = |world: &World| [rig_frame(world, J::Body), rig_frame(world, J::Head)];
+            let limb_rotations = |world: &World| {
+                let rig = world.get::<Rig>(root).unwrap();
+                dungeon::LEGS
+                    .iter()
+                    .flat_map(|&(hip, knee)| [hip, knee])
+                    .chain(GripSide::ALL.into_iter().flat_map(|side| side.arm_chain()))
+                    .filter_map(|j| rig.joint(j))
+                    .map(|joint| world.get::<Transform>(joint).unwrap().rotation)
+                    .collect::<Vec<_>>()
+            };
+            for seed in [2.0, 7.0] {
+                for motion in [
+                    DeathMotion::Collapse,
+                    DeathMotion::Stagger,
+                    DeathMotion::Dramatic,
+                ] {
+                    {
+                        let mut a = app.world_mut().get_mut::<Anim>(root).unwrap();
+                        a.seed = seed;
+                        a.quiet = true;
+                    }
+                    app.update();
+                    let mut previous = frame(app.world());
+                    let mut previous_limbs = limb_rotations(app.world());
+                    app.world_mut()
+                        .get_mut::<Anim>(root)
+                        .unwrap()
+                        .preview_death(motion);
+                    let mut min = f32::INFINITY;
+                    let mut max_step = [0.0_f32; 2];
+                    let mut max_turn = 0.0_f32;
+                    for i in 0..240 {
+                        app.update();
+                        let world = app.world();
+                        let progress = world.get::<Anim>(root).unwrap().death_fall();
+                        let at = frame(world);
+                        for j in 0..2 {
+                            max_step[j] = max_step[j].max(at[j].distance(previous[j]));
+                        }
+                        previous = at;
+                        let limbs = limb_rotations(world);
+                        for (&now, &before) in limbs.iter().zip(&previous_limbs) {
+                            max_turn = max_turn.max(now.angle_between(before));
+                        }
+                        previous_limbs = limbs;
+                        if progress >= 0.12 && (i % 8 == 0 || progress == 1.0) {
+                            min = min.min(drider_surface_floors(world, root)[0]);
+                        }
+                        if progress == 1.0 {
+                            break;
+                        }
+                    }
+                    assert_eq!(app.world().get::<Anim>(root).unwrap().death_fall(), 1.0);
+                    let floors = drider_surface_floors(app.world(), root);
+                    if !(-0.08..=0.05).contains(&floors[0])
+                        || floors[1] > 0.15
+                        || floors[2] > 0.30
+                        || min < -0.08
+                    {
+                        failures.push((woman, build, seed, motion, floors, min));
+                    }
+                    // The pose must also reverse without stretching the
+                    // articulated waist or jumping from one support to another.
+                    app.world_mut().get_mut::<Anim>(root).unwrap().dead = None;
+                    for _ in 0..180 {
+                        app.update();
+                        let world = app.world();
+                        let at = frame(world);
+                        for j in 0..2 {
+                            max_step[j] = max_step[j].max(at[j].distance(previous[j]));
+                        }
+                        previous = at;
+                        let limbs = limb_rotations(world);
+                        for (&now, &before) in limbs.iter().zip(&previous_limbs) {
+                            max_turn = max_turn.max(now.angle_between(before));
+                        }
+                        previous_limbs = limbs;
+                        if world.get::<Anim>(root).unwrap().death_fall() == 0.0 {
+                            break;
+                        }
+                    }
+                    assert_eq!(app.world().get::<Anim>(root).unwrap().death_fall(), 0.0);
+                    assert!(
+                        max_step[0] <= 0.065 && max_step[1] <= 0.10 && max_turn <= 0.55,
+                        "discontinuous Drider fall {woman}/{build}/{seed}/{motion:?}: step {max_step:?}, limb turn {max_turn:.3}"
+                    );
+                    eprintln!(
+                        "{woman}/{build}/{seed}/{motion:?} all {:.3} body {:.3} head {:.3} min {min:.3} step {max_step:?} turn {max_turn:.3}",
+                        floors[0], floors[1], floors[2]
+                    );
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "rear platform or humanoid torso cannot rest: {failures:?}"
+    );
+}

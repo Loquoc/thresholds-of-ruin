@@ -4524,9 +4524,17 @@ fn death_pose(p: &mut Pose, rig: &Rig, d: f32, seed: f32) {
         Plan::Biped => {
             // Crumpled onto the back: tipped over along the rig's x axis and
             // rolled face-up, flat to the floor.
-            p.rot[J::Lift as usize] = Quat::from_rotation_z(side * FRAC_PI_2 * d)
-                * Quat::from_rotation_y(side * FRAC_PI_2 * d)
-                * Quat::from_rotation_x(0.08 * d);
+            let rear_platform = rig.joint(J::Crawl0).is_some();
+            // A humanoid torso carried by an articulated rear platform
+            // falls across that platform's flank. Turning the entire
+            // assembly face-up would point the abdomen into the floor.
+            let roll = Quat::from_rotation_z(side * FRAC_PI_2 * d);
+            p.rot[J::Lift as usize] = if rear_platform {
+                roll
+            } else {
+                roll * Quat::from_rotation_y(side * FRAC_PI_2 * d)
+                    * Quat::from_rotation_x(0.08 * d)
+            };
             p.off[J::Lift as usize] = Vec3::new(side * 0.86 * d, 0.1 * d, 0.0);
             // Arms flung loose to the floor, elbows soft. Release the
             // persistent living carriage before applying the death shape.
@@ -4565,7 +4573,9 @@ fn death_pose(p: &mut Pose, rig: &Rig, d: f32, seed: f32) {
             p.r(J::ShinR, fwd(-0.12 * d));
             p.r(
                 J::Torso,
-                Quat::from_rotation_y(0.15 * side * d) * bow(-0.08 * d),
+                Quat::from_rotation_y(
+                    (if rear_platform { FRAC_PI_2 } else { 0.15 }) * side * d,
+                ) * bow(-0.08 * d),
             );
             // The head lolls to one side.
             p.r(

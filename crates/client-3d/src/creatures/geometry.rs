@@ -976,7 +976,8 @@ impl Kit<'_, '_, '_> {
                 self.rig.model,
                 CreatureModel::Hellhound | CreatureModel::DragonWhelp
             ) && matches!(j, J::Head | J::Jaw | J::SecondHead | J::SecondJaw)
-                || self.rig.plan == Plan::Arthropod;
+                || self.rig.plan == Plan::Arthropod
+                || self.rig.model == CreatureModel::Drider;
         let model = self.part(part, |parts| {
             build(parts);
             parts.study_ground_support |= study_ground_support;

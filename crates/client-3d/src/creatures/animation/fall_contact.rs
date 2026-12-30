@@ -146,11 +146,38 @@ fn arthropod_floor(p: &Pose, rig: &Rig) -> ArthropodFloor {
     floor
 }
 
+/// Fold articulated appendages away from the central support plane, using
+/// the real surfaces and parent frames. A side-fallen rear platform should
+/// rest on its abdomen, not remain propped on an extended walking leg.
+fn relax_platform_limbs(p: &mut Pose, rig: &Rig, goal: f32, weight: f32) {
+    let lift = J::Lift as usize;
+    let mut frames = [Affine3A::IDENTITY; JOINTS];
+    frames[lift] = Affine3A::from_rotation_translation(p.rot[lift], p.off[lift]);
+    for part in &rig.ground_support {
+        let joint = part.joint as usize;
+        let parent = frames[part.parent.unwrap_or(lift)];
+        let mut transform =
+            Transform::from_translation(rig.rest[joint] + p.off[joint]).with_rotation(p.rot[joint]);
+        let leg = dungeon::LEGS
+            .iter()
+            .any(|&(hip, knee)| part.joint == hip || part.joint == knee);
+        let arm = GripSide::ALL
+            .iter()
+            .any(|side| side.arm_chain().contains(&part.joint));
+        if leg || arm {
+            relax_radial(part, parent, &mut transform, goal, weight);
+            p.rot[joint] = transform.rotation;
+        }
+        frames[joint] = parent * transform.compute_affine();
+    }
+}
+
 /// Rest a rigid arthropod on its actual surface throughout the tumble.
 /// If the forward head is propping up the abdomen, incline the whole
 /// assembly as it settles, rather than sinking or dislocating the head.
 pub(super) fn fit_arthropod_floor(p: &mut Pose, rig: &Rig, fall: f32) {
-    if rig.plan != Plan::Arthropod || fall <= 0.0 {
+    let platform = rig.plan == Plan::Biped && rig.joint(J::Crawl0).is_some();
+    if (rig.plan != Plan::Arthropod && !platform) || fall <= 0.0 {
         return;
     }
     let lift = J::Lift as usize;
@@ -159,9 +186,13 @@ pub(super) fn fit_arthropod_floor(p: &mut Pose, rig: &Rig, fall: f32) {
         return;
     }
     let settle = ease((fall - 0.55) / 0.45);
+    if platform && floor.central.is_finite() && settle > 0.0 {
+        relax_platform_limbs(p, rig, floor.central - 0.025, settle);
+        floor = arthropod_floor(p, rig);
+    }
     let gap = (floor.central - floor.lowest).max(0.0);
     let incline = ease((gap - 0.06) / 0.06) * settle;
-    if incline > 0.0 && floor.head.is_finite() {
+    if !platform && incline > 0.0 && floor.head.is_finite() {
         // Test a modest incline against all rigid support surfaces. A
         // longer antenna or wing can otherwise become a new fulcrum.
         // Fit the minimum of the local three-sample support curve instead
