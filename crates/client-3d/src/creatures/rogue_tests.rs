@@ -11434,3 +11434,152 @@ fn drider_corpse_keeps_rear_platform_above_ground() {
         "rear platform or humanoid torso cannot rest: {failures:?}"
     );
 }
+
+/// Actual cloak and wing triangles in actor-local space. The near-seat
+/// zone is reported separately because the feathers and garment share
+/// attachment space; the exposed distal surface must never cut through
+/// the free cape. Fairy's thin membrane mount permits a stricter witness.
+fn winged_cloak_contacts(look: Look) -> [usize; 2] {
+    let model = look.model;
+    let (mut app, root) = animate_look(look, 3, |_| Vec3::ZERO);
+    {
+        let mut a = app.world_mut().get_mut::<Anim>(root).unwrap();
+        a.set_flight(true, false);
+        a.advance_flight(1., 0., false);
+    }
+    let mut counts = [0; 2];
+    for _ in 0..4 {
+        for _ in 0..6 {
+            app.update();
+        }
+        let world = app.world();
+        let rig = world.get::<Rig>(root).unwrap();
+        let meshes = world.resource::<Assets<Mesh>>();
+        let frame = |mut node: Entity| {
+            let mut at = Affine3A::IDENTITY;
+            while node != root {
+                at = world.get::<Transform>(node).unwrap().compute_affine() * at;
+                node = world.get::<ChildOf>(node).unwrap().parent();
+            }
+            at
+        };
+        let cloth: Vec<_> = if let Some(cape) = rig.high_back.as_ref() {
+            let points = posed_cloak_vertices(
+                world,
+                rig,
+                meshes,
+                world.get::<Transform>(cape.pivot).unwrap().rotation,
+            );
+            let torso = frame(rig.joint(J::Torso).unwrap());
+            let mesh = meshes
+                .get(&world.get::<Mesh3d>(cape.pivot).unwrap().0)
+                .unwrap();
+            let indices: Vec<_> = mesh.indices().unwrap().iter().collect();
+            indices
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|tri| tri.map(|i| torso.transform_point3(points[i])))
+                .collect()
+        } else {
+            rig.cloaks
+                .iter()
+                .flat_map(|cape| posed_contact_triangles(world, root, cape.entity))
+                .collect()
+        };
+        assert!(!cloth.is_empty(), "equipped cloak");
+        for j in [J::WingL, J::WingR, J::WingTipL, J::WingTipR] {
+            let joint = rig.joint(j).unwrap();
+            // A nested primary is included by the root traversal;
+            // independent sibling hindwings need their own traversal.
+            if matches!(j, J::WingTipL | J::WingTipR)
+                && [J::WingL, J::WingR].into_iter().any(|wing| {
+                    world.get::<ChildOf>(joint).unwrap().parent() == rig.joint(wing).unwrap()
+                })
+            {
+                continue;
+            }
+            let mount = Vec3::from(frame(joint).translation);
+            let wings: Vec<_> = posed_contact_triangles(world, root, joint)
+                .into_iter()
+                .filter(|tri| tri.iter().all(|p| p.distance(mount) > 0.10 * rig.scale))
+                .collect();
+            assert!(!wings.is_empty(), "missing wing {model:?}/{j:?}");
+            counts[0] += usize::from(posed_surfaces_cross(&cloth, &wings));
+            let far: Vec<_> = wings
+                .into_iter()
+                .filter(|tri| tri.iter().all(|p| p.distance(mount) > 0.22 * rig.scale))
+                .collect();
+            counts[1] += usize::from(posed_surfaces_cross(&cloth, &far));
+        }
+    }
+    counts
+}
+
+#[test]
+fn winged_biped_cloaks_clear_the_exposed_wings() {
+    let mut failures = Vec::new();
+    for model in [CreatureModel::Fairy, CreatureModel::DarkAngel] {
+        for woman in [false, true] {
+            for build in [0, 2] {
+                for plate in [false, true] {
+                    let mut gear = Equipment::default();
+                    gear.select("cloak").unwrap();
+                    if plate {
+                        gear.select("plate-mail").unwrap();
+                    }
+                    let look = Look::preview_adjusted(model, 42, |v| {
+                        v.woman = woman;
+                        v.build = build;
+                    })
+                    .equipped(gear);
+                    let counts = winged_cloak_contacts(look);
+                    eprintln!(
+                        "{model:?}/{woman}/{build}/plate={plate}: {counts:?} near/distal contacts"
+                    );
+                    if counts[1] != 0 || (model == CreatureModel::Fairy && counts[0] != 0) {
+                        failures.push((model, woman, build, plate, counts));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "cape crosses exposed wings: {failures:?}"
+    );
+}
+
+#[test]
+fn winged_biped_styled_back_panels_clear_distal_wings() {
+    let mut failures = Vec::new();
+    for model in [CreatureModel::Fairy, CreatureModel::DarkAngel] {
+        for (woman, build) in [(false, 0), (true, 2)] {
+            for style in ["hooded-cloak", "opera-cloak"] {
+                for plate in [false, true] {
+                    let mut gear = Equipment::default();
+                    gear.select(style).unwrap();
+                    if plate {
+                        gear.select("plate-mail").unwrap();
+                    }
+                    let look = Look::preview_adjusted(model, 42, |v| {
+                        v.woman = woman;
+                        v.build = build;
+                    })
+                    .equipped(gear);
+                    let counts = winged_cloak_contacts(look);
+                    eprintln!(
+                        "{model:?}/{woman}/{build}/{style}/plate={plate}: {counts:?} near/distal contacts"
+                    );
+                    if counts[1] != 0 {
+                        failures.push((model, woman, build, style, plate, counts));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "styled cape crosses distal wings: {failures:?}"
+    );
+}

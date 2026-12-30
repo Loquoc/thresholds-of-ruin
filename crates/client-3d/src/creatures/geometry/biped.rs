@@ -3622,6 +3622,7 @@ fn cloak(kit: &mut Kit, figure: &Figure, torso: Entity) {
         ..
     } = figure;
     if let Some(cloak) = outfit.cloak {
+        let dorsal_gap = super::cloak::DorsalGap::from_rig(&kit.rig);
         let study = figure
             .look
             .equipment
@@ -3639,6 +3640,7 @@ fn cloak(kit: &mut Kit, figure: &Figure, torso: Entity) {
                     pattern,
                     figure.outerwear_support(),
                     matches!(outfit.head, super::outfit::Headwear::Hood { .. }),
+                    dorsal_gap,
                 );
                 let skin = panel.spawn(
                     kit.commands,
@@ -3693,8 +3695,13 @@ fn cloak(kit: &mut Kit, figure: &Figure, torso: Entity) {
                 ))
             });
         let fitted = |cut: Option<super::outfit::outerwear::DrapeCut>, extra: f32| {
-            let mut recipe =
-                super::cloak::Recipe::new(body, cloak.exterior, cloak.lining, cloak.ragged);
+            let mut recipe = super::cloak::Recipe::new_with_dorsal_gap(
+                body,
+                cloak.exterior,
+                cloak.lining,
+                cloak.ragged,
+                dorsal_gap.filter(|_| cut.is_none()),
+            );
             recipe.length = cloak.length;
             recipe.embroidery = cloak.embroidery;
             if let Some(study) = study {

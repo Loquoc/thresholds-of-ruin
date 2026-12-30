@@ -15,6 +15,7 @@ pub(in crate::creatures) struct Panel {
     cut: DrapeCut,
     lowered_hood: bool,
     anchor: Vec3,
+    dorsal_gap: Option<DorsalGap>,
     hem: f32,
     depth: [f32; ROWS + 1],
 }
@@ -26,6 +27,7 @@ impl Panel {
         cut: DrapeCut,
         support: crate::sdf::Sculpt,
         raised_hood: bool,
+        dorsal_gap: Option<DorsalGap>,
     ) -> Self {
         let anchor = clasp(body, 1.) + Vec3::Z * 0.008;
         // A hanging fabric can fall clear of the waist. Following every
@@ -55,6 +57,7 @@ impl Panel {
             style,
             cut,
             anchor,
+            dorsal_gap,
             lowered_hood: style == Style::HoodedCloak && !raised_hood,
             hem: hem * body.build,
             depth,
@@ -164,6 +167,12 @@ impl Panel {
                 };
                 y += lift * t.powi(4);
             }
+        }
+        if let Some(gap) = self.dorsal_gap {
+            // Keep the existing nape studs at the top, then gather through
+            // the opening between the wings before recovering the cut.
+            let limit = gap.limit(y).max(self.anchor.x * (1.0 - (t * 8.0).min(1.0)));
+            x *= (limit / width.max(1e-5)).min(1.0);
         }
         Vec3::new(x, y, z) - PIVOT
     }
@@ -395,6 +404,7 @@ mod tests {
         };
         Panel {
             style,
+            dorsal_gap: None,
             cut,
             lowered_hood: false,
             anchor: Vec3::new(0.092, 0.513, -0.174),
