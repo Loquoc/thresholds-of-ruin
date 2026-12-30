@@ -1216,6 +1216,9 @@ mod tests {
         use tor_client_common::compositor::{ActorSpan, SpanEnd, SpanKind};
         let mut view = crate::test_support::view(revision);
         view.narration = vec![format!("line {revision}")];
+        view.perceived = vec![tor_protocol::Perceived::Recognized {
+            name: format!("line {revision}"),
+        }];
         view.events = vec![Happening::Died(ActorTarget::from_digest(
             [revision as u8; 32],
         ))];
@@ -1261,6 +1264,11 @@ mod tests {
         };
         assert_eq!(view.revision, 3, "the newest picture wins");
         assert_eq!(view.narration, ["line 1", "line 2", "line 3"]);
+        assert_eq!(
+            view.perceived,
+            ["line 1", "line 2", "line 3"]
+                .map(|line| tor_protocol::Perceived::Recognized { name: line.into() })
+        );
         assert_eq!(view.events.len(), 3, "every happening is kept, in order");
         assert_eq!(
             view.activity

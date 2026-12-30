@@ -2,9 +2,9 @@
 //! can manufacture an item use, identify a target or grant control.
 use tor_client_3d_model::{self as model, AbilityTarget, Cmd, View};
 use tor_client_common::{items::ItemOperation, test_support, ClientState, Palette};
-use tor_protocol::{BearTrapStruggle, Perceived, 
-    AbilityTargetKind, CellView, Direction, DoorTarget, DoorView, Position, Snapshot,
-    StreamContext, StreamId, TrapTarget, TrapView,
+use tor_protocol::{
+    AbilityTargetKind, BearTrapStruggle, CellView, Direction, DoorTarget, DoorView, Perceived,
+    Position, Snapshot, StreamContext, StreamId, TrapTarget, TrapView,
 };
 use tor_sprite::{
     controls::{self, Aim},
