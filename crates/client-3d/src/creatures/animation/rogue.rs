@@ -52,6 +52,16 @@ fn griffin_roar_wings(p: &mut Pose, weight: f32) {
     }
 }
 
+/// A short winged hop fans the wings for balance, reusing the existing
+/// folded-wing articulation instead of introducing an independent rig.
+pub(super) fn beast_jump_wings(p: &mut Pose, rig: &Rig, weight: f32) {
+    match rig.style {
+        Style::Griffin => griffin_roar_wings(p, 0.55 * weight),
+        Style::Dragon => mantle(p, 0.45 * weight),
+        _ => {}
+    }
+}
+
 /// Lift the far hand as a distraction while the near hand darts toward
 /// the target's belt, then turn the reach inward before settling.
 pub(super) fn filch(p: &mut Pose, rig: &Rig, hands: HandAvailability, phase: f32, busy: f32) {

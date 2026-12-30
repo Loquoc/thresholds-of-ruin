@@ -1378,6 +1378,7 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
     }
     let dance = antic_frame::apply(&mut p, rig, a, fun, calm, moving, dt);
     let world_walk = supported && (moving || a.contacts.rig.is_some());
+    let four_foot_jump = m == Some(Move::Jump) && four_foot_support(rig);
     let trick = dance.map_or_else(|| a.trick.map_or(0., AnticFrame::weight), |(_, k)| k);
     let resting = standing * (1. - trick);
     if resting > 0. && !a.quiet {
@@ -1430,7 +1431,7 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
                 s,
                 w,
                 breath,
-                m,
+                if four_foot_jump { None } else { m },
                 t,
                 !world_walk,
                 plant,
@@ -1453,7 +1454,7 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
         if world_walk {
             let base_y = p.off[J::Lift as usize].y;
             grounded_world_walk(&mut p, rig, a, dt, moving);
-            if m == Some(Move::Jump) {
+            if m == Some(Move::Jump) && rig.plan == Plan::Biped {
                 grounded_jump(&mut p, rig, t, base_y);
             }
         } else if rig.plan == Plan::Biped && rig.joint(J::LegL).is_some() && a.dead.is_none() {
@@ -1462,6 +1463,9 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
             } else if s > 0.0 {
                 grounded_walk(&mut p, rig, a);
             }
+        }
+        if four_foot_jump {
+            grounded_quadruped_jump(&mut p, rig, a, t);
         }
     }
     if let Some((progress, weight)) = dance {
@@ -1583,6 +1587,15 @@ fn biped_gait(style: Style) -> BipedGait {
 }
 
 const BIPED_LEGS: [(J, J, J); 2] = [(J::LegL, J::ShinL, J::FootL), (J::LegR, J::ShinR, J::FootR)];
+
+/// A four-footed leap requires support sockets, not just a quadruped plan.
+/// Grasping forelimbs keep their own presentation rules.
+fn four_foot_support(rig: &Rig) -> bool {
+    matches!(rig.plan, Plan::Quadruped | Plan::Centaur)
+        && [J::HoofFL, J::HoofFR, J::HoofBL, J::HoofBR]
+            .into_iter()
+            .all(|foot| rig.joint(foot).is_some() && rig.supports(foot))
+}
 
 fn biped_rest_contacts(rig: &Rig) -> [Vec3; 2] {
     BIPED_LEGS.map(|(leg, shin, foot)| {
@@ -2522,10 +2535,69 @@ fn uses_walk_support(rig: &Rig, a: &Anim) -> bool {
         Some((Move::Gesture | Move::Focus, _)) => rig.plan == Plan::Biped,
         // Keep the incoming foot anchors through the gather. Seed fresh
         // anchors on landing so they are ready before the knees straighten.
-        Some((Move::Jump, t)) if rig.plan == Plan::Biped => {
+        Some((Move::Jump, t)) if rig.plan == Plan::Biped || four_foot_support(rig) => {
             !(ACTION_SUPPORT_IN..JUMP_LANDING).contains(&t)
         }
         _ => false,
+    }
+}
+
+/// Share the jump clock with the biped. The actual four ground supports
+/// gather beneath the body, lift together, tuck during flight, and return
+/// to their authored contact height before absorbing the landing.
+fn grounded_quadruped_jump(p: &mut Pose, rig: &Rig, a: &Anim, t: f32) {
+    let weight = envelope(t, 0.0, ACTION_SUPPORT_IN, ACTION_SUPPORT_OUT, 1.0);
+    if weight == 0.0 {
+        return;
+    }
+    let legs = walk_legs(rig, a);
+    // Capture the locomotion pose before replacing the height and body pitch.
+    // At the takeoff/landing boundary the same walk support ownership rule
+    // as the biped releases/reseeds the world anchors.
+    let incoming = legs.map(|leg| leg.map(|leg| posed_ankle(p, rig, leg)));
+    let (gather, rise, tuck) = jump_profile(t);
+    // Long fore/hind stance spans would pull the ankles sideways too
+    // quickly at the instant of takeoff. Ease the fold independently of
+    // the ballistic lift, retaining full tuck at the apex.
+    let tuck = ease(tuck);
+    let scale = rig.legs;
+    let height = rise * scale;
+    let pitch = 0.08 * gather - 0.12 * tuck;
+    let lift = J::Lift as usize;
+    p.off[lift].y += (height - 0.14 * gather * scale - p.off[lift].y) * weight * weight;
+    let body = J::Body as usize;
+    p.rot[body] = p.rot[body].slerp(bow(pitch), weight);
+    p.r(J::Neck, bow(-pitch * 0.65 * weight));
+    p.r(J::Tail, bow((0.12 * gather - 0.18 * tuck) * weight));
+    if rig.plan == Plan::Centaur {
+        // The rider stays upright over the horse's body. Keep the native
+        // grip and arm carriage rather than borrowing a biped jump.
+        p.r(J::Torso, bow(-pitch * 0.8 * weight));
+        p.r(J::Head, bow(-pitch * 0.2 * weight));
+    }
+    rogue::beast_jump_wings(p, rig, tuck * weight);
+    for (leg, incoming) in legs.into_iter().zip(incoming) {
+        let (Some(leg), Some(incoming)) = (leg, incoming) else {
+            continue;
+        };
+        // Tuck fore and hind paws toward their body centre, scaled by the
+        // authored stance span, not by a horse-specific reach.
+        let mut planned = leg.rest.with_y(leg.floor + height + 0.11 * tuck * scale);
+        planned.z += (rig.rest[leg.body as usize].z - leg.rest.z) * (0.18 * tuck);
+        let contact = reachable_walk_contact(p, rig, leg, incoming.lerp(planned, weight));
+        beast_limb(
+            p,
+            leg.thigh,
+            leg.shin,
+            leg.foot,
+            rig.rest[leg.body as usize],
+            rig.rest[leg.thigh as usize],
+            rig.rest[leg.shin as usize],
+            rig.rest[leg.foot as usize],
+            contact,
+            leg.bend,
+            weight,
+        );
     }
 }
 
@@ -6124,6 +6196,188 @@ mod support_tests {
                         assert!((height - 0.39 * scale).abs() < 0.001);
                         assert!((p.off[J::Lift as usize].y - 0.30 * scale).abs() < 0.001);
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn four_foot_jump_uses_actual_ground_support_and_airborne_tuck() {
+        let mut failures = Vec::new();
+        for model in [
+            CreatureModel::Hellhound,
+            CreatureModel::DragonWhelp,
+            CreatureModel::Griffin,
+            CreatureModel::Equine,
+            CreatureModel::Quagga,
+            CreatureModel::Unicorn,
+            CreatureModel::Centaur,
+            CreatureModel::Aquator,
+            CreatureModel::Xeroc,
+        ] {
+            let (_, rig, _, _) = spawn_one(&Look::with_choice(model, 42, None));
+            let sample = |phase: Option<f32>| {
+                let mut anim = Anim::new(42, Vec3::ZERO);
+                anim.quiet = true;
+                anim.action = phase.map(|t| (Move::Jump, t));
+                pose(&rig, &mut anim, 0.0, 0.0, false, false)
+            };
+            let anim = Anim::new(42, Vec3::ZERO);
+            let legs = walk_legs(&rig, &anim);
+            assert_eq!(
+                legs.iter().flatten().count(),
+                4,
+                "{model:?} four support limbs"
+            );
+            let rest = sample(None);
+            let heights = |p: &Pose| {
+                legs.map(|leg| {
+                    let leg = leg.unwrap();
+                    posed_ankle(p, &rig, leg).y - posed_ankle(&rest, &rig, leg).y
+                })
+            };
+            let lift = J::Lift as usize;
+            let crouch = sample(Some(0.15));
+            let flight = sample(Some(0.5));
+            let peak = heights(&flight);
+            let sink = crouch.off[lift].y - rest.off[lift].y;
+            let rise = flight.off[lift].y - rest.off[lift].y;
+            eprintln!(
+                "{model:?} legs={} sink={sink:.3} rise={rise:.3} ankles={peak:?}",
+                rig.legs
+            );
+            if sink > -0.05 * rig.legs
+                || rise < 0.20 * rig.legs
+                || peak.iter().any(|h| *h < 0.22 * rig.legs)
+            {
+                failures.push(format!(
+                    "{model:?}: sink {sink:.3}, rise {rise:.3}, ankles {peak:?}"
+                ));
+            }
+            for t in [
+                0.0, 0.0001, 0.08, 0.15, 0.25, 0.3, 0.7, 0.85, 0.95, 0.9999, 1.0,
+            ] {
+                let p = sample(Some(t));
+                if heights(&p)
+                    .iter()
+                    .any(|h| h.abs() > 0.025 * rig.legs + 0.01)
+                {
+                    failures.push(format!(
+                        "{model:?}: planted at {t} height {:?}",
+                        heights(&p)
+                    ));
+                }
+                if [0., 1.].contains(&t) {
+                    for leg in legs.into_iter().flatten() {
+                        for j in [leg.thigh, leg.shin, leg.foot] {
+                            assert!(
+                                p.rot[j as usize].angle_between(rest.rot[j as usize]) < 0.002,
+                                "{model:?}/{j:?}: jump boundary {t} changed the rest pose"
+                            );
+                        }
+                    }
+                }
+            }
+            // Sample the whole cue, not just its key poses. The first and
+            // last frames can be exact while a mid-action branch still snaps.
+            let mut previous = sample(None);
+            let mut peak_speed = 0.0_f32;
+            for tick in 1..=200 {
+                let t = tick as f32 / 200.0;
+                let p = sample(Some(t));
+                for leg in legs.into_iter().flatten() {
+                    for j in [leg.thigh, leg.shin, leg.foot] {
+                        let speed = p.rot[j as usize].angle_between(previous.rot[j as usize])
+                            * 200.0
+                            / Move::Jump.duration();
+                        peak_speed = peak_speed.max(speed);
+                    }
+                    let displacement =
+                        posed_ankle(&p, &rig, leg).distance(posed_ankle(&previous, &rig, leg));
+                    assert!(
+                        displacement * 200.0 / Move::Jump.duration() < 6.0 * rig.legs + 0.2,
+                        "{model:?}/{:?}: ankle motion snaps at {t}, speed {}",
+                        leg.foot,
+                        displacement * 200.0 / Move::Jump.duration()
+                    );
+                }
+                previous = p;
+            }
+            eprintln!("{model:?}: peak joint speed {peak_speed:.2} rad/s");
+            assert!(peak_speed < 30.0, "{model:?}: jump joint snaps");
+            for boundary in [0.0_f32, JUMP_TAKEOFF, JUMP_LANDING, 1.0] {
+                let low = (boundary - 0.0001).max(0.0);
+                let high = (boundary + 0.0001).min(1.0);
+                let a = sample(Some(low));
+                let b = sample(Some(high));
+                for leg in legs.into_iter().flatten() {
+                    if posed_ankle(&a, &rig, leg).distance(posed_ankle(&b, &rig, leg)) > 0.003 {
+                        failures.push(format!("{model:?}: ankle snaps at {boundary}"));
+                    }
+                    for j in [leg.thigh, leg.shin, leg.foot] {
+                        if a.rot[j as usize].angle_between(b.rot[j as usize]) > 0.025 {
+                            failures.push(format!("{model:?}/{j:?}: joint snaps at {boundary}"));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn four_foot_jump_preserves_walk_entry_and_landing_ownership() {
+        let (_, grasping, _, _) =
+            spawn_one(&Look::with_choice(CreatureModel::Jabberwock, 42, None));
+        assert!(!four_foot_support(&grasping));
+        for model in [
+            CreatureModel::Hellhound,
+            CreatureModel::Centaur,
+            CreatureModel::Unicorn,
+        ] {
+            let (_, rig, _, _) = spawn_one(&Look::with_choice(model, 42, None));
+            let mut anim = Anim::new(42, Vec3::ZERO);
+            anim.speed = 0.6;
+            anim.walk = 1.2;
+            grounded_world_walk(&mut Pose::new(), &rig, &mut anim, 0.15, true);
+            let owner = rig.joint(J::Lift);
+            assert_eq!(anim.contacts.rig, owner);
+            anim.act(Move::Jump);
+            assert_eq!(anim.contacts.rig, owner);
+            for (t, supported) in [
+                (0.0, true),
+                (0.04, true),
+                (0.08, false),
+                (0.3, false),
+                (0.5, false),
+                (0.7, true),
+                (0.9, true),
+            ] {
+                anim.action = Some((Move::Jump, t));
+                assert_eq!(uses_walk_support(&rig, &anim), supported, "{model:?} {t}");
+            }
+            // At the two boundaries the airborne cue must not replace the
+            // ordinary local gait or its equipment carriage.
+            let sample = |phase: Option<f32>| {
+                let mut anim = Anim::new(42, Vec3::ZERO);
+                anim.quiet = true;
+                anim.speed = 0.6;
+                anim.walk = 1.2;
+                anim.action = phase.map(|t| (Move::Jump, t));
+                pose(&rig, &mut anim, 0.0, 0.0, false, true)
+            };
+            let gait = sample(None);
+            for t in [0.0, 1.0] {
+                let boundary = sample(Some(t));
+                for j in 0..JOINTS {
+                    assert!(
+                        boundary.rot[j].abs_diff_eq(gait.rot[j], 1e-5),
+                        "{model:?} joint {j}, t={t}"
+                    );
+                    assert!(
+                        boundary.off[j].abs_diff_eq(gait.off[j], 1e-5),
+                        "{model:?} offset {j}, t={t}"
+                    );
                 }
             }
         }
