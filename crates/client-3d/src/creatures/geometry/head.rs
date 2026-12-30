@@ -310,6 +310,10 @@ impl Recipe {
                     accessory_parts::face_jewelry(p, recipe);
                 }
                 match headwear {
+                    // Permanent crown anatomy owns its volume regardless
+                    // of whether the visible piece is issued or decorative.
+                    _ if crown_clearance == CrownClearance::PermanentCrown
+                        && equipment_headwear::emit_wardrobe_open_crown(p, headwear) => {}
                     Headwear::Equipment(kind) => {
                         equipment_headwear::emit_dyed_for_crown(
                             p,

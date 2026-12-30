@@ -911,14 +911,31 @@ fn visor_face(p: &mut Parts, dye: crate::props::Finish, brow: f32, opaque_slit: 
     }
 }
 
-/// Permanent crowns have living or otherwise non-removable volume at the
-/// scalp. The lower headwear assembly remains wearable: the lined shell
-/// ends at the brow, leaving the crown free, and the issued finish and
-/// lower-face/ear claims remain independent of that opening.
+const OPEN_CROWN_TOP: f32 = 0.205;
+const OPEN_CROWN_RADIUS: f32 = 0.142;
+
+/// The shared lined lower shell for headwear that cannot occupy the crown.
+fn open_crown_band(b: &mut Builder, facets: usize, color: Vec3, trim: Vec3, lower_trim: Vec3) {
+    CrownRecipe {
+        profile: &[
+            (0.18, OPEN_CROWN_RADIUS),
+            (OPEN_CROWN_TOP, OPEN_CROWN_RADIUS),
+        ],
+        facets,
+        color,
+        faceted: false,
+        dented: false,
+    }
+    .emit_open_top(b);
+    compact_rim(b, OPEN_CROWN_TOP, OPEN_CROWN_RADIUS, 0.003, trim);
+    compact_rim(b, 0.182, OPEN_CROWN_RADIUS, 0.003, lower_trim);
+}
+
+/// The issued finish and lower-face/ear claims remain independent of the open crown.
 fn open_crown(p: &mut Parts, kind: HeadwearKind, dye: crate::props::Finish, opaque_slit: bool) {
     use HeadwearKind::*;
-    const TOP: f32 = 0.205;
-    const RADIUS: f32 = 0.142;
+    const TOP: f32 = OPEN_CROWN_TOP;
+    const RADIUS: f32 = OPEN_CROWN_RADIUS;
     let (color, trim, facets, soft, brim) = match kind {
         LeatherHat => (dye.leather(LEATHER), dye.trim(BRASS), 16, true, 0.015),
         Fedora => (
@@ -967,21 +984,12 @@ fn open_crown(p: &mut Parts, kind: HeadwearKind, dye: crate::props::Finish, opaq
     } else {
         &mut p.metal
     };
-    CrownRecipe {
-        profile: &[(0.18, RADIUS), (TOP, RADIUS)],
-        facets,
-        color,
-        faceted: false,
-        dented: false,
-    }
-    .emit_open_top(builder);
-    compact_rim(builder, TOP, RADIUS, 0.003, trim);
     let lower_trim = if kind == Plumed {
         dye.secondary(Vec3::new(0.90, 0.84, 0.65))
     } else {
         trim
     };
-    compact_rim(builder, 0.182, RADIUS, 0.003, lower_trim);
+    open_crown_band(builder, facets, color, trim, lower_trim);
     if brim > 0.0 {
         // A front bill retains the visual character of brimmed gear without
         // threading a rigid full brim through the lateral crown.
@@ -1014,6 +1022,246 @@ fn open_crown(p: &mut Parts, kind: HeadwearKind, dye: crate::props::Finish, opaq
     if kind.covers_face() {
         visor_face(p, dye, TOP + 0.015, opaque_slit);
     }
+}
+
+/// Dress headwear uses the same proven collar around permanent cranial
+/// anatomy as issued helmets. Its identity is carried by the material,
+/// color, frontal silhouette and ornament rather than by a solid dome.
+/// Keep crown decorations in the frontal, lower band instead of forcing
+/// them between independent animated appendages.
+pub(super) fn emit_wardrobe_open_crown(p: &mut Parts, headwear: Headwear) -> bool {
+    use Headwear::*;
+    #[derive(Clone, Copy)]
+    enum Ornament {
+        None,
+        Brim { width: f32, folded: bool },
+        Jewel { stone: Vec3, count: usize },
+        Leaves,
+        Winged(Vec3),
+        Veil(Vec3),
+    }
+    let (color, trim, soft, ornament) = match headwear {
+        Tricorn { color, trim } => (
+            color,
+            trim,
+            true,
+            Ornament::Brim {
+                width: 0.058,
+                folded: true,
+            },
+        ),
+        WitchHat { color, band } => (
+            color,
+            band,
+            true,
+            Ornament::Brim {
+                width: 0.080,
+                folded: false,
+            },
+        ),
+        WingedHelm { metal, feathers } => (metal, GILT, false, Ornament::Winged(feathers)),
+        Crown { metal, gem } => (
+            metal,
+            metal * 1.2,
+            false,
+            Ornament::Jewel {
+                stone: gem,
+                count: 3,
+            },
+        ),
+        Circlet { color, gem, .. } => (
+            color,
+            color * 1.2,
+            false,
+            gem.map_or(Ornament::None, |stone| Ornament::Jewel { stone, count: 1 }),
+        ),
+        Diadem { metal, trim, .. } => (
+            metal,
+            trim,
+            false,
+            Ornament::Jewel {
+                stone: trim,
+                count: 1,
+            },
+        ),
+        Wreath(color) | LeafCrown(color) => (color * 0.8, color, false, Ornament::Leaves),
+        FlowerSprig { leaf, trim } => (
+            leaf,
+            trim,
+            false,
+            Ornament::Jewel {
+                stone: trim,
+                count: 1,
+            },
+        ),
+        FoldedCap(color) => (color, color * 0.9, true, Ornament::None),
+        Veiled { cap, veil } => (cap, GILT, true, Ornament::Veil(veil)),
+        _ => return false,
+    };
+    let mut authored = Parts::default();
+    for (source, target) in [
+        (&mut authored.matte, &p.matte),
+        (&mut authored.metal, &p.metal),
+        (&mut authored.satin, &p.satin),
+        (&mut authored.sheer, &p.sheer),
+    ] {
+        source.res = target.res;
+        source.sides_mul = target.sides_mul;
+        source.smooth = target.smooth;
+    }
+    let builder = if soft {
+        &mut authored.matte
+    } else {
+        &mut authored.metal
+    };
+    open_crown_band(builder, 24, color, trim, trim);
+    match ornament {
+        Ornament::None => {}
+        Ornament::Brim { width, folded } => {
+            fore_brim(builder, 0.18, OPEN_CROWN_RADIUS, width, color);
+            // The turned-up pirate brim retains its two folded panels and
+            // gold edge; the witch's broader bill retains a contrasting bow.
+            let edge: Vec<_> = (0..=12)
+                .map(|i| {
+                    let t = i as f32 / 12.0;
+                    ring_point(
+                        (t * 2.0 - 1.0) * 1.05,
+                        0.184,
+                        OPEN_CROWN_RADIUS + 0.005 + width * (PI * t).sin(),
+                    )
+                })
+                .collect();
+            let trim_edge: Vec<_> = edge
+                .iter()
+                .enumerate()
+                .map(|(i, &p)| {
+                    let t = i as f32 / 12.0;
+                    let rise = if folded {
+                        0.037 * (1.0 - (2.0 * t - 1.0).abs()).max(0.0)
+                    } else {
+                        0.0
+                    };
+                    p + Vec3::Y * rise
+                })
+                .collect();
+            if folded {
+                for i in 0..edge.len() - 1 {
+                    let span = edge[i + 1] - edge[i];
+                    let width = span.length();
+                    let start = (trim_edge[i] - edge[i]).y;
+                    let end = (trim_edge[i + 1] - edge[i + 1]).y;
+                    let mut profile = vec![Vec2::ZERO, Vec2::new(width, 0.0)];
+                    if end > 0.0001 {
+                        profile.push(Vec2::new(width, end));
+                    }
+                    if start > 0.0001 {
+                        profile.push(Vec2::new(0.0, start));
+                    }
+                    builder.extrude(&profile, edge[i], span.normalize(), Vec3::Y, 0.004, color);
+                }
+            } else {
+                let at = ring_point(0.0, 0.198, OPEN_CROWN_RADIUS + width * 0.8);
+                for side in [-1.0f32, 1.0] {
+                    builder.blob(
+                        at + Vec3::X * side * 0.017,
+                        Vec3::new(0.019, 0.010, 0.009),
+                        1,
+                        0.0,
+                        trim,
+                    );
+                }
+                builder.blob(at, Vec3::splat(0.009), 1, 0.0, trim * 1.15);
+            }
+            tube(builder, &trim_edge, &[(0.0025, 0.0025); 13], trim);
+        }
+        Ornament::Jewel { stone, count } => {
+            for i in 0..count {
+                let angle = (i as f32 - (count - 1) as f32 * 0.5) * 0.37;
+                let out = Vec3::new(angle.sin(), 0.0, angle.cos());
+                let center = ring_point(
+                    angle,
+                    if count > 1 { 0.215 } else { 0.202 },
+                    OPEN_CROWN_RADIUS,
+                );
+                let size = if i * 2 + 1 == count { 1.0 } else { 0.75 };
+                radial_parts::mounted_oval(
+                    &mut authored.metal,
+                    center + out * 0.003,
+                    out,
+                    Vec3::new(0.016, if count > 1 { 0.029 } else { 0.021 }, 0.007) * size,
+                    trim,
+                );
+                radial_parts::mounted_oval(
+                    &mut authored.satin,
+                    center + out * 0.009,
+                    out,
+                    Vec3::new(0.011, if count > 1 { 0.017 } else { 0.013 }, 0.006) * size,
+                    stone,
+                );
+            }
+        }
+        Ornament::Leaves => {
+            for i in 0..6 {
+                let a = (i as f32 - 2.5) * 0.29;
+                let root = ring_point(a, 0.194, OPEN_CROWN_RADIUS + 0.006);
+                let along = Vec3::new(a.cos(), 0.0, -a.sin()) * a.signum();
+                ornament_parts::leaf(
+                    &mut authored.metal,
+                    root,
+                    (along + Vec3::Y * 0.21).normalize(),
+                    0.041,
+                    0.014,
+                    trim,
+                );
+            }
+        }
+        Ornament::Winged(feathers) => {
+            guards_to(&mut authored, color, trim, OPEN_CROWN_TOP);
+            // A low feather motif on each temple keeps the helmet's livery
+            // while the permanent crown occupies the usual raised wings.
+            for side in [-1.0f32, 1.0] {
+                for i in 0..4 {
+                    let a = side * (0.50 + 0.17 * i as f32);
+                    let root = ring_point(a, 0.195, OPEN_CROWN_RADIUS + 0.005);
+                    let direction = Vec3::new(side * a.cos(), -0.22, -side * a.sin());
+                    ornament_parts::leaf(
+                        &mut authored.matte,
+                        root,
+                        direction.normalize(),
+                        0.028,
+                        0.009,
+                        if i < 2 { feathers } else { CREAM },
+                    );
+                }
+            }
+        }
+        Ornament::Veil(veil) => {
+            // A narrow rear attachment descends beside the lower head before
+            // the sheer cloth opens over the neck, under the mobile crown.
+            authored.sheer.extrude(
+                &[
+                    Vec2::new(-0.07, 0.0),
+                    Vec2::new(0.07, 0.0),
+                    Vec2::new(0.13, 0.42),
+                    Vec2::new(-0.13, 0.42),
+                ],
+                Vec3::new(0.0, 0.18, -0.142),
+                Vec3::X,
+                Vec3::new(0.0, -1.0, -0.12).normalize(),
+                0.004,
+                veil,
+            );
+        }
+    }
+    for (target, source) in [
+        (&mut p.matte, authored.matte),
+        (&mut p.metal, authored.metal),
+        (&mut p.satin, authored.satin),
+        (&mut p.sheer, authored.sheer),
+    ] {
+        target.absorb_fitted(source, seated_point);
+    }
+    true
 }
 
 fn fore_brim(b: &mut Builder, y: f32, radius: f32, width: f32, color: Vec3) {

@@ -971,11 +971,89 @@ mod medusa_scalp_tests {
         }
     }
 
-    #[test]
-    fn worn_headgear_clears_the_actual_permanent_serpent_crown() {
+    fn crown_contacts(bare: &Look, worn: &Look, case: &str, failures: &mut Vec<String>) {
         use crate::creatures::skirt_contact_tests::{crossing, spawn_fixture, triangles};
         use std::collections::HashSet;
         let key = |tri: [Vec3; 3]| tri.map(|p| (p * 100_000.0).round().as_ivec3().to_array());
+        let (mut naked_world, naked_root) = spawn_fixture(bare, 42);
+        let (mut world, root) = spawn_fixture(worn, 42);
+        let mut naked_schedule = crate::review_script::animation_schedule();
+        let mut schedule = crate::review_script::animation_schedule();
+        for tick in 0..=14 {
+            for (world, root, schedule) in [
+                (&mut naked_world, naked_root, &mut naked_schedule),
+                (&mut world, root, &mut schedule),
+            ] {
+                world.resource_mut::<Time>().advance_by(if tick == 0 {
+                    std::time::Duration::ZERO
+                } else {
+                    std::time::Duration::from_millis(50)
+                });
+                if tick == 6 {
+                    world.get_mut::<Anim>(root).unwrap().act(Move::Gaze);
+                }
+                schedule.run(world);
+            }
+            if ![2, 14].contains(&tick) {
+                continue;
+            }
+            let faces = |world: &World, root, include_crown: bool| {
+                let rig = world.get::<Rig>(root).unwrap();
+                let head = rig.joint(J::Head).unwrap();
+                let inverse = world
+                    .get::<GlobalTransform>(head)
+                    .unwrap()
+                    .affine()
+                    .inverse();
+                if include_crown {
+                    assert_eq!(
+                        rig.segments.len(),
+                        11,
+                        "permanent serpents cannot be hidden"
+                    );
+                    rig.segments
+                        .iter()
+                        .flat_map(|&e| triangles(world, e, inverse))
+                        .collect::<Vec<_>>()
+                } else {
+                    triangles(world, head, inverse)
+                }
+            };
+            let naked: HashSet<_> = faces(&naked_world, naked_root, false)
+                .into_iter()
+                .map(key)
+                .collect();
+            let headgear: Vec<_> = faces(&world, root, false)
+                .into_iter()
+                .filter(|f| !naked.contains(&key(*f)))
+                .collect();
+            assert!(headgear.len() > 100, "headwear must still render");
+            let crown = faces(&world, root, true);
+            let naked_crown = faces(&naked_world, naked_root, true);
+            assert_eq!(crown.len(), naked_crown.len(), "unchanged serpent topology");
+            assert!(
+                crown
+                    .iter()
+                    .zip(naked_crown)
+                    .all(|(a, b)| a.iter().zip(b).all(|(a, b)| a.distance_squared(b) < 1e-8)),
+                "permanent anatomy motion changed"
+            );
+            let intersections = headgear
+                .iter()
+                .map(|a| crown.iter().filter(|b| crossing(*a, **b).is_some()).count())
+                .sum::<usize>();
+            eprintln!(
+                "{case}/{tick}: {intersections} actual intersections, {} added faces",
+                headgear.len()
+            );
+            if intersections != 0 {
+                failures.push(format!("{case}/{tick}: {intersections}"));
+            }
+        }
+    }
+
+    #[test]
+    fn worn_headgear_clears_the_actual_permanent_serpent_crown() {
         let mut failures = Vec::new();
         for woman in [false, true] {
             for build in 0..3 {
@@ -1005,82 +1083,61 @@ mod medusa_scalp_tests {
                     let mut equipment = Equipment::default();
                     equipment.select(item).unwrap();
                     let worn = bare.clone().equipped(equipment);
-                    let (mut naked_world, naked_root) = spawn_fixture(&bare, 42);
-                    let (mut world, root) = spawn_fixture(&worn, 42);
-                    let mut naked_schedule = crate::review_script::animation_schedule();
-                    let mut schedule = crate::review_script::animation_schedule();
-                    for tick in 0..=14 {
-                        for (world, root, schedule) in [
-                            (&mut naked_world, naked_root, &mut naked_schedule),
-                            (&mut world, root, &mut schedule),
-                        ] {
-                            world.resource_mut::<Time>().advance_by(if tick == 0 {
-                                std::time::Duration::ZERO
-                            } else {
-                                std::time::Duration::from_millis(50)
-                            });
-                            if tick == 6 {
-                                world.get_mut::<Anim>(root).unwrap().act(Move::Gaze);
-                            }
-                            schedule.run(world);
-                        }
-                        if ![2, 14].contains(&tick) {
-                            continue;
-                        }
-                        let faces = |world: &World, root, include_crown: bool| {
-                            let rig = world.get::<Rig>(root).unwrap();
-                            let head = rig.joint(J::Head).unwrap();
-                            let inverse = world
-                                .get::<GlobalTransform>(head)
-                                .unwrap()
-                                .affine()
-                                .inverse();
-                            if include_crown {
-                                assert_eq!(
-                                    rig.segments.len(),
-                                    11,
-                                    "permanent serpents cannot be hidden"
-                                );
-                                rig.segments
-                                    .iter()
-                                    .flat_map(|&e| triangles(world, e, inverse))
-                                    .collect::<Vec<_>>()
-                            } else {
-                                triangles(world, head, inverse)
-                            }
-                        };
-                        let naked: HashSet<_> = faces(&naked_world, naked_root, false)
-                            .into_iter()
-                            .map(key)
-                            .collect();
-                        let headgear: Vec<_> = faces(&world, root, false)
-                            .into_iter()
-                            .filter(|f| !naked.contains(&key(*f)))
-                            .collect();
-                        assert!(headgear.len() > 100, "equipped item must still render");
-                        let crown = faces(&world, root, true);
-                        let naked_crown = faces(&naked_world, naked_root, true);
-                        assert_eq!(crown.len(), naked_crown.len(), "unchanged serpent topology");
-                        assert!(
-                            crown.iter().zip(naked_crown).all(|(a, b)| a
-                                .iter()
-                                .zip(b)
-                                .all(|(a, b)| a.distance_squared(b) < 1e-8)),
-                            "permanent anatomy motion changed"
-                        );
-                        let intersections = headgear
-                            .iter()
-                            .map(|a| crown.iter().filter(|b| crossing(*a, **b).is_some()).count())
-                            .sum::<usize>();
-                        eprintln!(
-                            "{woman}/{build}/{item}/{tick}: {intersections} actual intersections, {} added faces",
-                            headgear.len()
-                        );
-                        if intersections != 0 {
-                            failures
-                                .push(format!("{woman}/{build}/{item}/{tick}: {intersections}"));
-                        }
+                    crown_contacts(
+                        &bare,
+                        &worn,
+                        &format!("{woman}/{build}/{item}"),
+                        &mut failures,
+                    );
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn wardrobe_headwear_clears_the_actual_permanent_serpent_crown() {
+        let mut failures = Vec::new();
+        for woman in [false, true] {
+            for build in 0..3 {
+                for wardrobe in Wardrobe::ALL {
+                    if wardrobe.recipe_for(woman) != wardrobe {
+                        continue;
                     }
+                    let worn = Look::with_choice(
+                        CreatureModel::Medusa,
+                        42,
+                        Some(Variant {
+                            woman,
+                            build,
+                            ..default()
+                        }),
+                    )
+                    .dressed(wardrobe);
+                    if !matches!(
+                        Outfit::worn(&worn).head,
+                        Headwear::Tricorn { .. }
+                            | Headwear::WitchHat { .. }
+                            | Headwear::WingedHelm { .. }
+                            | Headwear::Crown { .. }
+                            | Headwear::Circlet { .. }
+                            | Headwear::Diadem { .. }
+                            | Headwear::Wreath(_)
+                            | Headwear::LeafCrown(_)
+                            | Headwear::FlowerSprig { .. }
+                            | Headwear::FoldedCap(_)
+                            | Headwear::Veiled { .. }
+                    ) {
+                        continue;
+                    }
+                    let mut bare = worn.clone();
+                    bare.outfit.as_mut().unwrap().head = Headwear::Bare;
+                    crown_contacts(
+                        &bare,
+                        &worn,
+                        &format!("{woman}/{build}/{wardrobe:?}"),
+                        &mut failures,
+                    );
                 }
             }
         }
