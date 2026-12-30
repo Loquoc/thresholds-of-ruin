@@ -4425,8 +4425,7 @@ A few had spent up to 360,000 ticks on one floor, while a meal lasts about 130,0
 All 480 games were compared with the policy before both changes. The mean deepest floor rose by 0.03 ± 0.04, which is
 no measurable gain, with eight victories against seven. Few games changed. The two that showed the faults went from
 floor 5 to 11 and from floor 3 to 10, and one that had found its door on an early lucky search went from
-floor 13 to 3. FAINT
-The changes stay because they correct mistakes and show no sign of harm.
+floor 13 to 3. The changes stay because they correct mistakes and show no sign of harm.
 
 ### Waiting for a monster that has just appeared
 
