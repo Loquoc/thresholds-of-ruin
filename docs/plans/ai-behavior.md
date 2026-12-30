@@ -827,5 +827,7 @@ defaults. The remaining open decisions take the proposed values:
   typed fact rather than a sentence, and every other built-in line became one
   with it ([perceptions](../reference/protocol.md#perceptions)): protocol 98 and
   save format 116. The scenario format and ruleset stay.
+  [AI commands cost 1.4% more](../development/performance.md#footstep-loudness-hearing-messages-and-typed-perceptions-december-30-2026)
+  at the median, within the 5% budget.
 - Still open from the delivered steps: script door effects are silent, no
   ability has an authored `sound`, and breaking items make no sound.
