@@ -9644,6 +9644,69 @@ fn drain_action_keeps_attached_weapons_clear_of_the_head() {
     assert!(failures.is_empty(), "{failures:?}");
 }
 
+/// A corpse should not retain the reaching arms of a standing undead.
+#[test]
+fn settled_biped_corpses_relax_reaching_arms_toward_the_ground() {
+    let mut failures = Vec::new();
+    for woman in [false, true] {
+        for build in 0..3 {
+            for seed in [2.0, 7.0] {
+                let look = Look::preview_adjusted(CreatureModel::Zombie, 42, |v| {
+                    v.woman = woman;
+                    v.build = build;
+                });
+                let (mut app, root) = animate_look(look, 2, |_| Vec3::ZERO);
+                for motion in [
+                    DeathMotion::Collapse,
+                    DeathMotion::Stagger,
+                    DeathMotion::Dramatic,
+                ] {
+                    {
+                        let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+                        anim.seed = seed;
+                        anim.death_motion = motion;
+                        anim.dead = Some(1.0);
+                        anim.quiet = true;
+                    }
+                    app.update();
+                    let world = app.world();
+                    let rig = world.get::<Rig>(root).unwrap();
+                    for side in GripSide::ALL {
+                        let hand = rig.joint(side.joint()).unwrap();
+                        let mut e = hand;
+                        let mut frame = Affine3A::IDENTITY;
+                        while e != root {
+                            frame = world.get::<Transform>(e).unwrap().compute_affine() * frame;
+                            e = world.get::<ChildOf>(e).unwrap().parent();
+                        }
+                        let wrist = frame.translation.y / rig.scale;
+                        // The live client clears held props on death. Check
+                        // the actual bare or clothed hand mesh, not an item.
+                        let faces = posed_contact_triangles(world, root, hand);
+                        let low = faces
+                            .iter()
+                            .flatten()
+                            .map(|p| p.y / rig.scale)
+                            .fold(f32::INFINITY, f32::min);
+                        let high = faces
+                            .iter()
+                            .flatten()
+                            .map(|p| p.y / rig.scale)
+                            .fold(f32::NEG_INFINITY, f32::max);
+                        eprintln!(
+                            "{woman}/{build}/{seed}/{motion:?}/{side:?}: wrist {wrist:.3}, hand mesh [{low:.3}, {high:.3}]"
+                        );
+                        if wrist > 0.25 || high > 0.30 || low < -0.10 {
+                            failures.push((woman, build, seed, motion, side, wrist, low, high));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "unrelaxed corpse arms: {failures:?}");
+}
+
 #[test]
 fn jabberwock_holds_its_snarl_until_the_claw_rake() {
     let (mut app, root) = animate_look(Look::of(CreatureModel::Jabberwock, 42), 12, |_| Vec3::ZERO);

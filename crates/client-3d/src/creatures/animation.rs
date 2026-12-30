@@ -3690,6 +3690,59 @@ fn mend_hands(p: &mut Pose, hands: HandAvailability, kneel: f32, wrap: f32) {
     }
 }
 
+/// Neutral authored carriage for a standing pair of arms. Gait, gestures
+/// and the fall all refer to this same relaxed local frame.
+#[derive(Clone, Copy)]
+struct RelaxedBipedArm {
+    splay: f32,
+    bend: f32,
+    wrist: f32,
+}
+
+impl RelaxedBipedArm {
+    fn for_side(side: GripSide) -> Self {
+        match side {
+            GripSide::Left => Self {
+                splay: 0.10,
+                bend: 0.25,
+                wrist: 0.0,
+            },
+            GripSide::Right => Self {
+                splay: -0.10,
+                bend: 0.30,
+                wrist: -0.8,
+            },
+        }
+    }
+
+    fn rotations(self) -> [Quat; 3] {
+        [
+            Quat::from_rotation_z(self.splay),
+            fwd(self.bend),
+            fwd(self.wrist),
+        ]
+    }
+}
+
+/// Let the standing carriage yield to the shared terminal arm frame.
+/// A large persistent reach (or a guarded wrist) must not be added again
+/// to the fall's already authored loose-arm rotations.
+fn release_biped_carriage(p: &mut Pose, rig: &Rig, fall: f32) {
+    // The crawling body never uses standing-arm carriage in biped_pose.
+    if fall <= 0.0 || !rig.has_hand_cues() || rig.model == CreatureModel::BileDemon {
+        return;
+    }
+    for side in GripSide::ALL {
+        let target = RelaxedBipedArm::for_side(side).rotations();
+        for (joint, rotation) in side.arm_chain().into_iter().zip(target) {
+            let current = &mut p.rot[joint as usize];
+            if *current != rotation {
+                *current = current.slerp(rotation, fall);
+            }
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn biped_pose(
     p: &mut Pose,
@@ -3781,16 +3834,18 @@ fn biped_pose(
         let roll = -lead * 0.045;
         p.r(J::Lift, Quat::from_rotation_z(roll));
     } else {
+        let left = RelaxedBipedArm::for_side(GripSide::Left);
+        let right = RelaxedBipedArm::for_side(GripSide::Right);
         p.r(
             J::ArmL,
-            fwd(-arm_swing) * Quat::from_rotation_z(0.1 + breath * 0.01),
+            fwd(-arm_swing) * Quat::from_rotation_z(left.splay + breath * 0.01),
         );
         p.r(
             J::ArmR,
-            fwd(arm_swing) * Quat::from_rotation_z(-0.1 - breath * 0.01),
+            fwd(arm_swing) * Quat::from_rotation_z(right.splay - breath * 0.01),
         );
-        p.r(J::ForeL, fwd(0.25 + 0.2 * s));
-        p.r(J::ForeR, fwd(0.3 + 0.2 * s));
+        p.r(J::ForeL, fwd(left.bend + 0.2 * s));
+        p.r(J::ForeR, fwd(right.bend + 0.2 * s));
         if rig.style == Style::Phantom && blend > 0.0 {
             // Open both arms as the body passes over the planted foot.
             // The elbows trail the shoulders, like cloth in a current.
@@ -3808,7 +3863,10 @@ fn biped_pose(
     p.r(J::Head, bow(-rig.hunch * 0.7 + breath * 0.02));
     // At rest the weapon hangs point-down from the fist; a move takes it over.
     if !zombie {
-        p.r(J::HandR, fwd(-0.8 * (1.0 - busy)));
+        p.r(
+            J::HandR,
+            fwd(RelaxedBipedArm::for_side(GripSide::Right).wrist * (1.0 - busy)),
+        );
     }
     let Some(m) = m else {
         return;
@@ -4469,7 +4527,9 @@ fn death_pose(p: &mut Pose, rig: &Rig, d: f32, seed: f32) {
                 * Quat::from_rotation_y(side * FRAC_PI_2 * d)
                 * Quat::from_rotation_x(0.08 * d);
             p.off[J::Lift as usize] = Vec3::new(side * 0.86 * d, 0.1 * d, 0.0);
-            // Arms flung loose to the floor, elbows soft.
+            // Arms flung loose to the floor, elbows soft. Release the
+            // persistent living carriage before applying the death shape.
+            release_biped_carriage(p, rig, d);
             p.r(
                 J::ArmL,
                 Quat::from_rotation_z((0.85 + v(1)) * d) * fwd(-0.35 * d),
