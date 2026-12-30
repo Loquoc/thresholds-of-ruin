@@ -633,7 +633,7 @@ pub(super) fn biped(kit: &mut Kit, lift: Entity, look: &Look) {
         &figure.waist_support,
         detail_support,
     );
-    kit.finish_shin_profiles();
+    kit.finish_leg_profiles();
     cloak(kit, &figure, torso);
 }
 
@@ -2295,6 +2295,7 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
         && skirt_stack
             .iter()
             .any(|(_, skirt, _)| skirt.length > body.thigh.length);
+    let upper_thigh_contact = trousered && armor_panel.is_none() && skirt_stack.len() == 1;
     for (index, skirt, surface) in skirt_stack {
         let name = if index == 0 {
             "skirt".to_owned()
@@ -2378,10 +2379,15 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
                     .with_shin_mesh_contact(shin_mesh_contact),
             )
         } else if thigh_following {
-            Some(skirt_motion::PanelFit::thigh(
-                follows_belt(index),
-                skirt.swing_ease,
-            ))
+            Some(
+                skirt_motion::PanelFit::thigh(follows_belt(index), skirt.swing_ease)
+                    .with_thigh_mesh_contact(
+                        upper_thigh_contact
+                            && !skirt.sheer
+                            && !skirt.cutaway
+                            && skirt.swing_ease == skirt_motion::FrontEase::None,
+                    ),
+            )
         } else if follows_belt(index) {
             Some(skirt_motion::PanelFit::belt_drape())
         } else {

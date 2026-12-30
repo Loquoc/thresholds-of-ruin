@@ -4183,3 +4183,38 @@ All sixteen recorded workload results matched the old indexed
 algorithm bit for bit. This is a contact-kernel correctness comparison,
 not a requirement for camera-dependent pixel equality or a frame-rate
 benchmark.
+
+## Upper-thigh clearance of short trousered tunics
+
+Ambient-only captures of each male Vampire build reproduced an
+upper-thigh crescent even without the front apron. The
+[actual-triangle walk regression](../../crates/client-3d/src/creatures/skirt_contact_tests.rs)
+samples the band above the earlier apron witness, in the same 20 Hz
+motion as the capture. Unchanged production protruded 16–20 mm on
+Vampires and 46–66 mm on Humans; rest poses were clear. The first
+candidate used the existing angular swing-ease profile but failed
+retained-skirt/apron, armored layering and idle-publication contracts,
+despite removing the measured penetrations. It was rejected.
+
+The ordinary single short tunic instead uses the compact profile of
+its composed thigh mesh, shared with the existing limb contact
+infrastructure. The correction is limited to the upper front and
+relative to the neutral envelope, leaving the pinned waist, free
+hem, equipment and explicit relief recipes in their existing owners.
+The same actual-triangle oracle exercises all three builds of both
+models plus an equipped Vampire and the worst Human build; it also
+checks the retained panel against the actual apron back face and
+requires no rejected outer solves. The
+[paced/full motion oracle](../../crates/client-3d/src/creatures/skirt_motion.rs)
+checks that the compact profile is active and bounded reuse compares
+against the last published mesh.
+Repeated forward rays reuse the posed limb bounds and one transformed
+ray direction per limb; the [independent forward-query
+oracle](../../crates/client-3d/src/creatures/visual_contact.rs)
+compares 24,600 rays across six paired leg bends with the uncropped
+cylinder calculation, including positive and empty contact. This
+preserves the same correction and narrow-phase arithmetic.
+A separate local experiment used 32 actual native Human and Vampire
+motion requests (14,864 upper-cloth queries, including 2,544 positive
+contacts) and compared every result bit for bit with the uncropped
+calculation. It measured the contact kernel, not renderer FPS.

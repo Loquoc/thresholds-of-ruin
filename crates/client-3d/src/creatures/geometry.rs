@@ -925,7 +925,9 @@ struct Kit<'a, 'w, 's> {
     fit_arm_details: bool,
     fitted_arms: [Option<Model>; 2],
     /// Composed shin silhouette, collected only for dependent long relief panels.
-    shin_profiles: super::visual_contact::ShinProfiles,
+    shin_profiles: super::visual_contact::LimbProfiles,
+    /// Composed upper leg profile, only for dependent tunics.
+    thigh_profiles: super::visual_contact::LimbProfiles,
 }
 
 impl Kit<'_, '_, '_> {
@@ -1079,8 +1081,19 @@ impl Kit<'_, '_, '_> {
                     .iter()
                     .any(super::skirt_motion::Panel::wants_shin_profiles)
             });
+            let thigh_side = match j {
+                J::LegL => Some(0),
+                J::LegR => Some(1),
+                _ => None,
+            }
+            .filter(|_| {
+                self.rig
+                    .hip_garments
+                    .iter()
+                    .any(super::skirt_motion::Panel::wants_thigh_profiles)
+            });
             let apron = !self.rig.aprons.is_empty();
-            if apron || shin_side.is_some() {
+            if apron || shin_side.is_some() || thigh_side.is_some() {
                 let part = super::visual_contact::Part::from_model(
                     path.to_vec(),
                     &model,
@@ -1090,6 +1103,9 @@ impl Kit<'_, '_, '_> {
                 );
                 if let Some(side) = shin_side {
                     self.shin_profiles[side] = part.compact_cylinders();
+                }
+                if let Some(side) = thigh_side {
+                    self.thigh_profiles[side] = part.compact_cylinders();
                 }
                 if apron {
                     self.rig.apron_contacts.push(part);
@@ -1125,13 +1141,22 @@ impl Kit<'_, '_, '_> {
 
     /// Share the one composed contact profile with every retained long
     /// layer, including details attached after the legs were built.
-    fn finish_shin_profiles(&mut self) {
-        if self.shin_profiles.iter().all(Vec::is_empty) {
-            return;
+    fn finish_leg_profiles(&mut self) {
+        if self.shin_profiles.iter().any(|p| !p.is_empty()) {
+            let profiles = std::sync::Arc::new(std::mem::take(&mut self.shin_profiles));
+            for panel in &mut self.rig.hip_garments {
+                panel.attach_shin_profiles(&profiles);
+            }
         }
-        let profiles = std::sync::Arc::new(std::mem::take(&mut self.shin_profiles));
-        for panel in &mut self.rig.hip_garments {
-            panel.attach_shin_profiles(&profiles);
+        if self.thigh_profiles.iter().any(|p| !p.is_empty()) {
+            let profiles = std::sync::Arc::new(std::mem::take(&mut self.thigh_profiles));
+            let roots = [
+                self.rig.rest[J::LegL as usize],
+                self.rig.rest[J::LegR as usize],
+            ];
+            for panel in &mut self.rig.hip_garments {
+                panel.attach_thigh_profiles(&profiles, roots);
+            }
         }
     }
 
@@ -1273,6 +1298,7 @@ impl Kit<'_, '_, '_> {
                 super::skirt_motion::Panel::new(entity, part.mesh.clone(), proportion, self.meshes)
                     .with_motion(fit.motion)
                     .with_shin_profile_dependency(fit.shin_mesh_contact)
+                    .with_thigh_profile_dependency(fit.thigh_mesh_contact)
                     .with_belt_anchor(fit.belt)
                     .with_front_swing(kind, fit.swing_ease),
             );
@@ -1624,6 +1650,7 @@ pub(super) fn spawn_with_mount(
         fit_arm_details: false,
         fitted_arms: [None, None],
         shin_profiles: default(),
+        thigh_profiles: default(),
         hair_key: hair_envelope::cache_key(look),
         ghost: look.style.ghostly(),
         loose_hair: loose_fall(look),
