@@ -321,6 +321,28 @@ class FootworkPolicyTests(unittest.TestCase):
         action, reason = player.choose(turn)
         self.assertEqual((action.direction.offset, reason), ((1, 0, 0), "engage_blocker"))
 
+    def test_walks_up_to_a_distant_foe_that_has_long_closed_the_only_way_to_the_stairs(self):
+        hall = [cell(f"{x},0", x, down=x == 9) for x in range(-3, 10)]
+        walls = [tile(x, y, wall=True) for x in range(-3, 10) for y in (-1, 1)]
+        detour = [row for row in walls if row["position"]["y"] != 1 or not 4 <= row["position"]["x"] <= 8]
+        detour += [tile(x, 1) for x in range(4, 9)]
+        for name, cells, health, waited, engages in (
+                ("blocked", hall + walls, 100, 5_000, True),
+                ("seen again too soon", hall + walls, 100, 4_900, False),
+                ("a way around", hall + detour, 100, 5_000, False),
+                ("too costly", hall + walls, 25, 5_000, False)):
+            with self.subTest(name):
+                player = self.player(depth=18)
+                vitals = {"hp": health, "max_hp": health}
+                foe = creature("troll", 6)
+                player.observe(seen(cells, [foe], combat=vitals, tick=0))
+                turn = seen(cells, [foe], combat=vitals, tick=waited)
+                player.observe(turn)
+                action, reason = player.choose(turn)
+                self.assertEqual(reason == "engage_blocker", engages, reason)
+                if engages:
+                    self.assertEqual(action, Move(Direction.EAST))
+
     def test_walks_up_to_a_parked_foe_only_when_it_would_then_fight(self):
         hall = [tile(x, 0) for x in range(-3, 5)] + [tile(x, y, wall=True) for x in range(-3, 5) for y in (-1, 1)]
         for health, engages in ((100, True), (25, False)):

@@ -144,6 +144,11 @@ class FoeClocks:
         _, first_seen, approached = self.posts.get(foe.target, (None, tick, False))
         return approached and tick - first_seen >= ROOTED_TICKS
 
+    def has_stayed(self, foe: Creature, tick: int) -> bool:
+        """True once a foe has been found on the same square again after a long time, however far off it was seen."""
+        _, first_seen, _ = self.posts.get(foe.target, (None, tick, False))
+        return tick - first_seen >= STAYED_TICKS
+
     def left_floor(self) -> None:
         """Forget positions on the floor just left. A pursuer that follows is seen again on arrival."""
         self.sightings.clear()
@@ -171,6 +176,8 @@ def ground_square(turn: Turn, foe: Creature) -> str | None:
 
 # A waking or wandering foe leaves its square well within this time.
 ROOTED_TICKS = 1500
+# A foe found on one square again after this long is not coming, even if the player never went near it.
+STAYED_TICKS = 5_000
 
 
 class Opponent(NamedTuple):

@@ -2754,6 +2754,40 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         self.assertTrue(goals.recover_arrows)
         self.assertFalse(goals.essential or goals.weapons or goals.nearby or goals.supplies)
 
+    def arrow_trips_leave_a_guard(self, recovery, foes):
+        """Meet each foe on a trip to one pile, then find nothing in view beside it. Say whether it stays guarded."""
+        from tor_client_bot import CombatReport
+
+        here, pile = cell("here"), cell("pile", 2)
+        arrows = {"id": "arrows", "name": "arrows", "identity": "item.weapon.arrow", "class": "weapon",
+                  "quantity": 5, "identified": True}
+        ground = [{**pile, "item": arrows, "reachable": False}]
+        guarded = []
+        for name in foes:
+            foe = {"id": name, "name": name, "position": cell("foe", 3)["position"]}
+            recovery.proposed = "pile"
+            recovery.admitted("recover_arrows")
+            recovery.observe(player_turn([here, pile], ground=ground, actors=[foe], hostiles=[name]),
+                             CombatReport("player", ()))
+            self.assertEqual(recovery.guards, {"pile": {name}})
+            recovery.observe(player_turn([here, pile], ground=ground), CombatReport("player", ()))
+            guarded.append("pile" in recovery.guards)
+        return guarded
+
+    def test_a_guard_met_on_every_trip_keeps_the_arrows_until_it_dies(self):
+        from rogue_loot import ArrowRecovery
+        from tor_client_bot import CombatReport
+
+        recovery = ArrowRecovery()
+        self.assertEqual(self.arrow_trips_leave_a_guard(recovery, ["snake"] * 3), [False, False, True])
+        recovery.observe(player_turn([cell("here")]), CombatReport("player", ({"type": "died", "actor": "snake"},)))
+        self.assertFalse(recovery.guards)
+
+    def test_different_foes_met_on_the_way_do_not_add_up_to_a_guard(self):
+        from rogue_loot import ArrowRecovery
+
+        self.assertEqual(self.arrow_trips_leave_a_guard(ArrowRecovery(), ["snake", "bat", "orc", "kestrel"]), [False] * 4)
+
     def test_low_arrow_stock_grants_priority_on_the_return_route(self):
         here, stash = cell("exit", up=True), cell("stash", 1)
         bow = {"id": "bow", "name": "bow", "identity": "item.weapon.shortbow",

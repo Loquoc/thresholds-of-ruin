@@ -1189,7 +1189,12 @@ class Adventurer:
         if len(turn.hostiles) != 1 or health is None or 10 * health.current < 7 * health.maximum:
             return None
         foe = turn.hostiles[0]
-        if (turn.in_contact(foe) or not self.foe_clocks.is_holding_post(foe, turn.tick)
+        square = ground_square(turn, foe)
+        memory = self.maps.get(self.depth)
+        if square is None or memory is None:
+            return None
+        in_the_way = self.foe_clocks.has_stayed(foe, turn.tick) and self.way_on_is_blocked(turn, memory)
+        if (turn.in_contact(foe) or not (in_the_way or self.foe_clocks.is_holding_post(foe, turn.tick))
                 or self.carrying_objective(turn) or self.opponents.is_drainer(foe)
                 or self.opponents.species_speed(foe) > 2):
             return None
@@ -1200,13 +1205,17 @@ class Adventurer:
                                                  depth=self.depth)
         if attacks * blows * self.opponents.expected_harm(foe, depth=self.depth) > ROOTED_FIGHT_SHARE * health.current:
             return None
-        square = ground_square(turn, foe)
-        memory = self.maps.get(self.depth)
-        if square is None or memory is None:
-            return None
         beside = {key for key in memory.passages(square) if key not in self.hazard_sites}
-        step = memory.toward_avoiding_traps(turn, beside, max_steps=4)
+        # A foe that fills the only way on is worth a longer walk. Turning back would bring the player here again.
+        max_steps = None if in_the_way else 4
+        step = memory.toward_avoiding_traps(turn, beside, max_steps=max_steps)
         return step if isinstance(step, Move) else None
+
+    def way_on_is_blocked(self, turn: Turn, memory: FloorMap) -> bool:
+        """Whether a visible body closes every known route to the stairs, or else to unexplored ground."""
+        goals = self.safe_stairs(turn, Direction.DOWN) or memory.frontier
+        return (turn.cell is not None and turn.cell.key not in goals
+                and memory.distance(turn.cell.key, goals) is not None and memory.toward(turn, goals) is None)
 
     def fight_visible_hostiles(self, turn: Turn, exposure: MeleeExposure) -> tuple[Action, str] | None:
         health = turn.health

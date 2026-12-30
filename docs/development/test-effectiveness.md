@@ -3981,6 +3981,12 @@ Tests covered a nearby foe interrupting a search once, and a thorough search ret
 the same foe repeatedly or a run of bad luck beside a room. A review of games that ended in fainting exposed both. The new
 regressions cover those cases, a bot at low Health that must still turn back, and joined corridors that only look like a room.
 
+A twenty-fourth and a twenty-fifth [kept the bot pacing in front of a monster that never moved](rogue-o-matic-findings.md#pacing-in-front-of-a-monster-that-never-moves).
+Tests covered a standing foe within two squares and a pile whose guard had left. None had a foe that blocked the only way
+from farther off, or a guard that darkness hid. A count of ticks spent repeating one decision on one square exposed both. The
+new regressions cover those cases, a foe seen again too soon, a way around it, a fight that would cost too much, and
+different foes met on the way to one pile.
+
 While fixing the scare-monster ward, two existing simulation tests caught faults in the first drafts before any
 game was played. `a_pass_without_a_settled_record_reads_the_owner_index_and_every_owner` failed because the new
 check read the whole item table, and `warm_contact_endpoints_reuse_source_geometry_but_resolve_live_target`

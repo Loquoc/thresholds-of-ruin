@@ -4427,6 +4427,29 @@ no measurable gain, with eight victories against seven. Few games changed. The t
 floor 5 to 11 and from floor 3 to 10, and one that had found its door on an early lucky search went from
 floor 13 to 3. The changes stay because they correct mistakes and show no sign of harm.
 
+### Pacing in front of a monster that never moves
+
+In 19 of the same 480 games the bot lost more than 3,000 ticks repeating one decision on one square. The two worst
+cases were faults in the policy:
+
+- **A monster in the only corridor.** A bot at full Health turned away whenever it saw an ice monster on the way to
+  the stairs, forgot it once it was out of sight and came back. This took 160,000 ticks, more than a meal lasts. A
+  bot with at least 70% of its Health now walks up to a lone foe found on the same square 5,000 ticks later, if it
+  closes every known way on and the fight is affordable. The older rule applied only to foes it had come within two
+  squares of.
+- **Arrows beside a hidden guard.** Coming near a pile with no foe in view used to mean that its guard had left. A
+  snake hidden by darkness sent one bot back from the same arrows again and again for 85,000 ticks. A guard that has
+  interrupted the same trip three times now keeps the pile until it dies.
+
+The two floors then took 60,000 ticks instead of 271,000, and 73,000 instead of 197,000. Eight of the 480 games changed:
+four ended deeper, three ended higher and one on the same floor. The mean deepest floor changed by -0.03 ± 0.04, with
+seven victories against eight. That is no measurable gain or loss, and one long game that ended on floor 9 instead of
+24 accounts for most of it. Only the 308 games in which either rule seemed able to act were replayed, so a rare effect
+elsewhere could be missed. A first version gave up a pile after three interruptions by any foes. It changed four more
+games without stopping any further loop, so interruptions are counted for each foe.
+
+Most of the remaining repeated steps are a hurt bot pacing while it recovers Health, which costs no more than resting.
+
 ### Waiting for a monster that has just appeared
 
 A monster first seen two squares away usually closes in and strikes a bot that goes on exploring. A trial had the
