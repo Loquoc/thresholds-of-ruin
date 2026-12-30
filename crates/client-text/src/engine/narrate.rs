@@ -975,6 +975,7 @@ fn tell(teller: &mut Teller, beats: &[Beat]) {
                 teller.say("you have achieved your goal, and may keep exploring")
             }
             Beat::Goal(text) => teller.alone(format!("Your goal: {text}")),
+            Beat::Told(text) => teller.alone(text.clone()),
             Beat::UserMessage { style, text } => teller.alone(match style {
                 UserMessageStyle::Tutorial => format!("Tutorial: {text}"),
                 UserMessageStyle::Hint => format!("Hint: {text}"),

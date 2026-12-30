@@ -2,6 +2,7 @@
 //! historical descriptions, not targeting capabilities or input permissions.
 use crate::*;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Private causal receipt position used while capturing disclosed outcomes.
@@ -123,6 +124,76 @@ pub fn direction_name(direction: Direction) -> &'static str {
         Direction::Up => "up",
         Direction::Down => "down",
     }
+}
+
+/// Surface wear that was actually disclosed for this item.
+pub fn disclosed_wear(knowledge: ItemKnowledge) -> impl Iterator<Item = &'static str> {
+    [
+        knowledge
+            .condition
+            .corrosion
+            .filter(|&value| value > 0)
+            .map(|_| "rusted"),
+        knowledge
+            .condition
+            .armor_deterioration
+            .filter(|&value| value > 0)
+            .map(|_| "worn"),
+    ]
+    .into_iter()
+    .flatten()
+}
+
+/// Format a label from disclosed facts only; callers supply the visible name.
+pub fn disclosed_item_name(
+    name: &str,
+    knowledge: ItemKnowledge,
+    charges: Option<u16>,
+) -> Cow<'_, str> {
+    let mut label = String::new();
+    match knowledge.buc {
+        BucStatus::Unknown => {}
+        BucStatus::Uncursed => label.push_str("uncursed "),
+        BucStatus::Cursed => label.push_str("cursed "),
+    }
+    for wear in disclosed_wear(knowledge) {
+        label.push_str(wear);
+        label.push(' ');
+    }
+    if knowledge.condition.protected == Some(true) {
+        label.push_str("rust-protected ");
+    }
+
+    use std::fmt::Write as _;
+    let enchantment = knowledge.enchantments;
+    if let Some(armor) = enchantment.armor {
+        let _ = write!(label, "+{armor} ");
+    }
+    match (enchantment.hit, enchantment.damage) {
+        (Some(hit), Some(damage)) if hit == damage => {
+            let _ = write!(label, "{hit:+} ");
+        }
+        (hit, damage) => {
+            if let Some(hit) = hit {
+                let _ = write!(label, "{hit:+} hit ");
+            }
+            if let Some(damage) = damage {
+                let _ = write!(label, "{damage:+} damage ");
+            }
+        }
+    }
+    if let Some(potency) = enchantment.potency {
+        let _ = write!(label, "{potency:+} potency ");
+    }
+
+    if label.is_empty() && charges.is_none() {
+        return Cow::Borrowed(name);
+    }
+    label.push_str(name);
+    if let Some(charges) = charges {
+        let _ = write!(label, " [charges: {charges}]");
+    }
+    Cow::Owned(label)
 }
 
 /// Attach a remembered, not necessarily current, device charge count.
@@ -450,7 +521,15 @@ pub enum OutcomeFact {
         #[serde(deserialize_with = "crate::user_message::read_segments")]
         segments: Vec<UserMessageSegment>,
     },
-    /// Server-authored tutorial, hint or narration text. Controls are named
+    /// What the observer perceived of a built-in event.
+    Perceived {
+        perceived: crate::Perceived,
+    },
+    /// The player's own action could not complete.
+    ActionInterrupted {
+        reason: crate::ActionInterruption,
+    },
+    /// A scenario author's tutorial, hint or narration text. Controls are named
     /// by the client; the message grants no input permission.
     UserMessage {
         style: UserMessageStyle,
@@ -1207,6 +1286,12 @@ impl OutcomeFacts {
                 OutcomeFact::UserMessage { segments, .. } | OutcomeFact::Goal { segments }
                     if !crate::valid_user_message(segments) =>
                 {
+                    return Err(InvalidState::InvalidPresentation);
+                }
+                OutcomeFact::Perceived { perceived } if !perceived.valid() => {
+                    return Err(InvalidState::InvalidPresentation);
+                }
+                OutcomeFact::ActionInterrupted { reason } if !reason.valid() => {
                     return Err(InvalidState::InvalidPresentation);
                 }
                 _ => {}

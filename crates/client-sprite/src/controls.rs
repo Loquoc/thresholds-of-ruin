@@ -490,13 +490,13 @@ const STAYED: &str = "You try to move but stay in place.";
 /// result, never an older journal line or a guess based on the previous trap.
 pub fn action_feedback(message: &str, picture: Option<&View>) -> String {
     if message == STAYED {
-        if let Some(line) = picture.filter(|v| v.has_control).and_then(|v| {
-            v.narration
+        if let Some(struggle) = picture.filter(|v| v.has_control).and_then(|v| {
+            v.perceived
                 .iter()
                 .rev()
-                .find(|line| line.starts_with("You ") && line.contains("bear trap"))
+                .find(|fact| matches!(fact, tor_protocol::Perceived::BearTrap { .. }))
         }) {
-            return line.clone();
+            return tor_client_common::perceived::text(struggle);
         }
     }
     explanation(message).to_owned()

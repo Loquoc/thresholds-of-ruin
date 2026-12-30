@@ -633,23 +633,18 @@ impl Game {
                 .spec
                 .identified_presentation_knowledge(owner.known_equipment.disclosed(id));
             let charges = owner.known_charges.confirmed_balance(id);
-            let label = crate::item_knowledge::disclosed_item_name(&identified, knowledge, charges);
-            let learned_no_protection =
+            let unprotected =
                 prior_protection.is_none() && knowledge.condition.protected == Some(false);
-            let details: std::borrow::Cow<'_, str> = if learned_no_protection {
-                format!("{label} (not rust protected)").into()
-            } else {
-                label
-            };
-            let generic = if before == identified {
-                format!("You identify the {identified}.")
-            } else {
-                format!("You identify the {before}: {identified}.")
-            };
-            let private = (before != details.as_ref())
-                .then(|| format!("You identify the {before}: {details}."))
-                .filter(|line| line != &generic && line.len() <= crate::scripting::MAX_TEXT_BYTES);
-            self.narrate_gameplay_with_item_detail(actor, generic, private);
+            self.perceive(
+                actor,
+                crate::perceived::Perceived::Identified {
+                    before: before.to_string(),
+                    name: identified.to_string(),
+                    knowledge,
+                    charges,
+                    unprotected,
+                },
+            );
         }
         Ok(())
     }

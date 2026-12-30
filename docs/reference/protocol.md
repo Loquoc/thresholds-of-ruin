@@ -361,7 +361,7 @@ extension paired.
 The first frame authenticates and declares a frontend label:
 
 ```json client-message
-{"type":"hello","protocol":97,"token":"<session token>","frontend":"text"}
+{"type":"hello","protocol":98,"token":"<session token>","frontend":"text"}
 ```
 
 The server sends `welcome` with the authenticated user, authorized actor IDs, and
@@ -417,7 +417,7 @@ to spectators, and does not assert the target moved or identify an obstruction.
 The protocol also carries the character's item-use label
 from the start of the action. Its archive retains those facts and perceptible
 resistance feedback. Character-private Travel stops and controller-private
-manual transfer refusals use `private_narration` with recipient `local`. Live underfoot,
+manual transfer refusals use `private_facts` with recipient `local`. Live underfoot,
 pickup and drop messages and History share committed, character-known labels,
 limited to facts that apply to each item's actual capabilities.
 
@@ -680,7 +680,48 @@ learned only when that actor next acts. The acting actor gains an
 ("The goblin drinks the bubbly potion.") and use the other kinds for presentation
 timing only.
 
-A `user_message` fact carries server-authored text for the player:
+#### Perceptions
+
+A `perceived` fact states what the observer perceived of a built-in event:
+`{"kind":"perceived","perceived":{"kind":"heard","sound":"door_opening","way":"north_east"}}`.
+The server sends no sentence for one. Each client chooses its own words, or a
+picture or sound instead; the shared English is in
+[`client-common`](../../crates/client-common/src/perceived.rs).
+
+| `perceived.kind` | Other fields | Meaning |
+| --- | --- | --- |
+| `heard` | `sound`, `way` | [Footsteps, fighting, a door or a cry](ai.md#what-characters-hear) out of sight, and the way it came |
+| `magic_sound` | `sound`, `nearby`, `distorted` | The laughter or wail of a scroll the observer read |
+| `reading` | `effect`, `distorted` | What a scroll did to its reader, as felt or seen |
+| `hands_charged` | `seen`, `distorted` | The observer's hands took a charge |
+| `creature` | `name`, `reaction` | A creature in sight `appeared`, `stopped`, was `confused` or `fled` |
+| `recognized` | `name` | The observer learned a kind of item by its use |
+| `identified` | `before`, `item`, `unprotected` | The observer identified an item |
+| `nothing_happened`, `strength_returned`, `sight_returned`, `woke_up`, `room_lit`, `figure_changed`, `resisted`, `weakened`, `someone_fell` | none | As named |
+| `bitten` | `by` | Teeth; `by` is null when the observer could not tell whose |
+| `armor_corroded` | `name` | Worn armor corroded; `name` is null when its wearer could not see it |
+| `step_blocked` | `by` | A `wall` or `closed_door` stopped a step |
+| `bear_trap` | `result` | A struggle ended `free`, `held_by_another` or `held` |
+| `trapdoor_opened` | `beneath`, `seen`, `distorted` | A trapdoor opened beneath the observer or in its sight |
+| `fell_through_trapdoor`, `teleported` | `seen`, `distorted` | It happened to the observer |
+
+`distorted` marks what a hallucinating observer perceived, and `seen` separates
+what it saw from what it only felt. A fact never names a cause, effect or
+creature that the observer could not tell: a weapon *glowed*; it was not
+*enchanted*. Spectators receive the same facts, except that `identified` omits
+the item's private `knowledge` and charges and reports `unprotected` as false.
+
+An `action_interrupted` fact tells only the player why their own admitted action
+could not complete. `reason.type` is `door_already_open`, `door_already_closed`,
+`melee_out_of_reach` (with a required-nullable `target` name) or
+`mutual_sight_unavailable`.
+
+Names are at most 512 bytes, not blank, and hold no control characters. Unknown
+kinds and fields are rejected.
+
+#### Authored messages
+
+A `user_message` fact carries text that a scenario's author wrote for the player:
 `{"kind":"user_message","style":"tutorial","segments":[{"text":"Press "},{"control":"pick_up"},{"text":" to take it."}]}`.
 `style` is `tutorial`, `hint` or `narration`. Each segment is exactly one of
 `{"text": …}` or `{"control": …}`. Controls come from a closed vocabulary:
@@ -1488,14 +1529,27 @@ Snapshots contain up to 100 recent visible entries in chronological order.
 `older_before` provides the next pagination cursor. Filtering happens before
 pagination, so private entries do not create visible gaps or total-count leaks.
 
-A history entry may include `narration`, a bounded list of literal lines recorded
-for the entry's actor. These are the words disclosed at the action's original
-resolution, not a new description based on the actor's current senses.
-A perception caused by another actor can appear as a narration-only entry.
-It discloses neither that actor's command nor its private history payload.
+A history entry may include `facts`, a list of at most 16 typed facts recorded
+for the entry's actor. They hold what was disclosed at the action's original
+resolution, not a new projection of the actor's current senses, and clients put
+them into words as they do live facts. The kinds are `perceived` and
+`action_interrupted`, exactly as in [outcomes](#perceptions), and:
 
-A queued manual pickup refused for insufficient stack capacity records the same
-explanation in `private_narration` for the player who made the attempt. The entry
+| `kind` | Other fields | Meaning |
+| --- | --- | --- |
+| `strike_unavailable` | `strike`, optional `reason` | A follow-up strike was not attempted |
+| `refused` | `reason` | The server refused an admitted action: `pickup_stack_capacity`, `transfer_quantity_unavailable`, `transfer_item_unavailable` or `unfunded` |
+| `travel_stopped` | `obstruction` | Travel ended early |
+| `item_started` | `work`, `item` | Timed item work began |
+| `item_taken`, `item_dropped` | `item`, `quantity` | A transfer, under the label the character knew then |
+| `item_found` | `direction`, `item`, `quantity` | A step ended on these items |
+
+A perception caused by another actor can appear as an entry whose content is
+`perceived`. It discloses neither that actor's command nor its private history
+payload.
+
+A queued manual pickup refused for insufficient stack capacity records the
+reason in `private_facts` for the player who made the attempt. The entry
 is backend-authored and does not include the action or selected items. If control
 changed and the pending pickup was explicitly resumed, the resumer receives the
 entry. The account and attached actor must match, and spectator sessions never

@@ -1777,7 +1777,12 @@ impl Game {
             change,
         })?;
         if let Some(name) = learned_source {
-            self.narrate_gameplay(actor, format!("You recognize the {name}."));
+            self.perceive(
+                actor,
+                crate::perceived::Perceived::Recognized {
+                    name: name.to_string(),
+                },
+            );
         }
         Ok(())
     }

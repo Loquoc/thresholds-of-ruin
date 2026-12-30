@@ -106,8 +106,8 @@ impl HistoryIndex {
             return;
         }
         let mut cues = record
-            .historic_cues()
-            .filter(|(recipient, _)| record.accepts_extra_history_cue_for(*recipient))
+            .perceptions()
+            .filter(|(recipient, _)| record.accepts_extra_perception_for(*recipient))
             .peekable();
         if cues.peek().is_none() {
             return;

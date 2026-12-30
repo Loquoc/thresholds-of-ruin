@@ -340,21 +340,19 @@ fn sleep_expiry_narrates_once_after_extension_and_never_from_queries() {
     }
     game.advance_physics(100).unwrap();
     game.observe(actor).unwrap();
-    assert!(game.take_script_report().gameplay_narration.is_empty());
+    assert!(game.take_script_report().perceived.is_empty());
     assert!(game.actors[&actor].under_sleep_effect());
     game.advance_physics(200).unwrap();
     assert!(!game.actors[&actor].under_sleep_effect());
     let report = game.take_script_report();
-    assert_eq!(report.gameplay_narration.len(), 1);
+    assert_eq!(report.perceived.len(), 1);
     assert_eq!(
-        report.gameplay_narration[0].segments,
-        [crate::scripting::MessageSegment::Text(
-            "You wake up.".into()
-        )]
+        report.perceived[0].perceived,
+        crate::perceived::Perceived::WokeUp
     );
     game.observe(actor).unwrap();
     game.advance_physics(300).unwrap();
-    assert!(game.take_script_report().gameplay_narration.is_empty());
+    assert!(game.take_script_report().perceived.is_empty());
 }
 
 #[test]

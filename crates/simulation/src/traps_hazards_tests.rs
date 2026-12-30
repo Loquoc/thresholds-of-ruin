@@ -10,16 +10,23 @@ fn at(x: i32) -> Location {
         position: Position { x, y: 1, z: 0 },
     }
 }
-fn trapdoor_lines(game: &mut Game, actor: ActorId) -> Vec<String> {
-    use crate::scripting::{Audience, MessageSegment};
+/// What `actor` perceived since the last call.
+fn perceived(game: &mut Game, actor: ActorId) -> Vec<Perceived> {
     game.take_script_report()
-        .gameplay_narration
+        .perceived
         .into_iter()
-        .filter(|message| message.audience == Audience::Actor(actor))
-        .flat_map(|message| message.segments)
-        .filter_map(|segment| match segment {
-            MessageSegment::Text(text) if text.to_lowercase().contains("trapdoor") => Some(text),
-            _ => None,
+        .filter(|fact| fact.actor == actor)
+        .map(|fact| fact.perceived)
+        .collect()
+}
+fn trapdoor_facts(game: &mut Game, actor: ActorId) -> Vec<Perceived> {
+    perceived(game, actor)
+        .into_iter()
+        .filter(|fact| {
+            matches!(
+                fact,
+                Perceived::TrapdoorOpened { .. } | Perceived::FellThroughTrapdoor { .. }
+            )
         })
         .collect()
 }
@@ -742,13 +749,9 @@ fn persistent_bear_trap_has_paid_attempts_but_no_expiry_or_teleport_roll() {
         assert_eq!(outcome.kind, crate::OutcomeKind::Waited);
         assert_eq!(game.actors[&actor].location, at(2));
     };
-    for (dc, escapes, line) in [
-        (
-            100,
-            false,
-            "You struggle, but the bear trap still holds you.",
-        ),
-        (0, true, "You break free of the bear trap."),
+    for (dc, escapes, result) in [
+        (100, false, BearTrapStruggle::Held),
+        (0, true, BearTrapStruggle::Free),
     ] {
         let (mut game, actor) = fixture(vec![]);
         place(
@@ -767,7 +770,7 @@ fn persistent_bear_trap_has_paid_attempts_but_no_expiry_or_teleport_roll() {
         }
         assert_eq!(game.tick, 400);
         assert_eq!(game.draws.clone(), rng_before_waiting);
-        assert!(game.take_script_report().gameplay_narration.is_empty());
+        assert!(game.take_script_report().perceived.is_empty());
         let mut shared = crate::checkpoint::SharedState::default();
         let mut game = Game::restore_checkpoint(
             game.checkpoint(&mut shared),
@@ -784,10 +787,10 @@ fn persistent_bear_trap_has_paid_attempts_but_no_expiry_or_teleport_roll() {
         assert_ne!(game.draws.clone(), rng_before_waiting);
         assert_eq!(game.bear_trap_struggle(actor), !escapes);
         let report = game.take_script_report();
-        assert_eq!(report.gameplay_narration.len(), 1);
+        assert_eq!(report.perceived.len(), 1);
         assert_eq!(
-            report.gameplay_narration[0].segments,
-            [crate::scripting::MessageSegment::Text(line.into())]
+            report.perceived[0].perceived,
+            Perceived::BearTrap { result }
         );
         if !escapes {
             let after_failure = game.draws.clone();
@@ -924,21 +927,11 @@ fn floor_with_trapdoor(game: &mut Game) -> Location {
 
 #[test]
 fn teleport_trap_owner_narration_respects_blindness_before_hallucination() {
-    use crate::scripting::{Audience, MessageSegment};
-    for (conditions, expected) in [
-        (&[][..], "You suddenly find yourself somewhere else."),
-        (
-            &["fixture_blind"][..],
-            "You feel a sudden jolt as you're whisked away.",
-        ),
-        (
-            &["fixture_hallucination"][..],
-            "The world seems to blink, and you're somewhere else.",
-        ),
-        (
-            &["fixture_blind", "fixture_hallucination"][..],
-            "You feel a sudden jolt as you're whisked away.",
-        ),
+    for (conditions, seen, distorted) in [
+        (&[][..], true, false),
+        (&["fixture_blind"][..], false, false),
+        (&["fixture_hallucination"][..], true, true),
+        (&["fixture_blind", "fixture_hallucination"][..], false, true),
     ] {
         let (mut game, actor) = fixture(vec![]);
         game.set_gravity(RegionId(1), [0, 0, -1]).unwrap();
@@ -959,15 +952,10 @@ fn teleport_trap_owner_narration_respects_blindness_before_hallucination() {
         let location = game.actors[&actor].location;
         assert_eq!(location.region, RegionId(1));
         assert_ne!(location, at(2));
-        let report = game.take_script_report();
-        let [message] = report.gameplay_narration.as_slice() else {
-            panic!(
-                "expected one private relocation cue: {:?}",
-                report.gameplay_narration
-            );
-        };
-        assert_eq!(message.audience, Audience::Actor(actor));
-        assert_eq!(message.segments, [MessageSegment::Text(expected.into())]);
+        assert_eq!(
+            perceived(&mut game, actor),
+            [Perceived::Teleported { seen, distorted }]
+        );
     }
 }
 
@@ -1055,41 +1043,16 @@ fn teleport_trap_with_no_landing_does_not_claim_relocation() {
     assert_eq!(game.actors[&actor].location, at(1));
     assert!(game.feature_family_known(actor, ConcealedFeatureId::Trap(1)));
     assert_eq!(game.draws.clone(), rng);
-    assert!(game.take_script_report().gameplay_narration.is_empty());
+    assert!(game.take_script_report().perceived.is_empty());
 }
 
 #[test]
 fn trapdoor_owner_narration_uses_sight_and_hallucination_at_each_event() {
-    use crate::scripting::{Audience, MessageSegment};
-    for (conditions, expected) in [
-        (
-            &[][..],
-            [
-                "A trapdoor opens beneath you.",
-                "You fall through the trapdoor.",
-            ],
-        ),
-        (
-            &["fixture_blind"][..],
-            [
-                "The floor drops away beneath you.",
-                "You feel yourself falling.",
-            ],
-        ),
-        (
-            &["fixture_hallucination"][..],
-            [
-                "The floor seems to melt beneath you.",
-                "Your stomach lurches as you tumble downward.",
-            ],
-        ),
-        (
-            &["fixture_blind", "fixture_hallucination"][..],
-            [
-                "The floor drops away beneath you.",
-                "Your stomach lurches as you tumble downward.",
-            ],
-        ),
+    for (conditions, seen, distorted) in [
+        (&[][..], true, false),
+        (&["fixture_blind"][..], false, false),
+        (&["fixture_hallucination"][..], true, true),
+        (&["fixture_blind", "fixture_hallucination"][..], false, true),
     ] {
         let (mut game, actor) = fixture(vec![]);
         let landing = floor_with_trapdoor(&mut game);
@@ -1108,24 +1071,22 @@ fn trapdoor_owner_narration_uses_sight_and_hallucination_at_each_event() {
             .unwrap();
         game.advance_physics(200).unwrap();
         assert_eq!(game.actors[&actor].location.region, landing.region);
-        let report = game.take_script_report();
-        let lines: Vec<_> = report
-            .gameplay_narration
-            .iter()
-            .filter(|message| message.audience == Audience::Actor(actor))
-            .flat_map(|message| message.segments.iter())
-            .cloned()
-            .collect();
         assert_eq!(
-            lines,
-            expected.map(|line| MessageSegment::Text(line.into()))
+            perceived(&mut game, actor),
+            [
+                Perceived::TrapdoorOpened {
+                    beneath: true,
+                    seen,
+                    distorted,
+                },
+                Perceived::FellThroughTrapdoor { seen, distorted },
+            ]
         );
     }
 }
 
 #[test]
 fn trapdoor_witness_seeing_only_the_lid_gets_no_fall_cue() {
-    use crate::scripting::{Audience, MessageSegment};
     let (mut game, actor) = fixture(vec![]);
     let landing = floor_with_trapdoor(&mut game);
     let witness = game
@@ -1144,15 +1105,14 @@ fn trapdoor_witness_seeing_only_the_lid_gets_no_fall_cue() {
     assert_eq!(game.actors[&actor].location.region, landing.region);
     let (_, final_sight) = game.scene_snapshot(witness).unwrap();
     assert!(!game.actor_visible_in_sight(witness, actor, &final_sight));
-    let report = game.take_script_report();
-    let lines: Vec<_> = report
-        .gameplay_narration
-        .iter()
-        .filter(|message| message.audience == Audience::Actor(witness))
-        .flat_map(|message| message.segments.iter())
-        .cloned()
-        .collect();
-    assert_eq!(lines, [MessageSegment::Text("A trapdoor opens.".into())]);
+    assert_eq!(
+        perceived(&mut game, witness),
+        [Perceived::TrapdoorOpened {
+            beneath: false,
+            seen: true,
+            distorted: false,
+        }]
+    );
 }
 
 #[test]
@@ -1465,8 +1425,12 @@ fn occupied_trapdoor_landing_opens_but_uses_collision_not_an_alternate_destinati
         TrapKind::TrapDoor { open: true, .. }
     ));
     assert_eq!(
-        trapdoor_lines(&mut game, actor),
-        ["A trapdoor opens beneath you."]
+        trapdoor_facts(&mut game, actor),
+        [Perceived::TrapdoorOpened {
+            beneath: true,
+            seen: true,
+            distorted: false
+        }]
     );
 }
 
@@ -1984,8 +1948,11 @@ fn walking_into_an_already_open_known_trapdoor_falls_without_an_avoidance_roll()
     game.advance_physics(200).unwrap();
     assert_eq!(game.actors[&actor].location.region, target.region);
     assert_eq!(
-        trapdoor_lines(&mut game, actor),
-        ["You fall through the trapdoor."]
+        trapdoor_facts(&mut game, actor),
+        [Perceived::FellThroughTrapdoor {
+            seen: true,
+            distorted: false
+        }]
     );
 }
 

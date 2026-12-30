@@ -1,5 +1,6 @@
 """Encoded Service contract for atomic pickup at the stack quantity limit."""
 import json
+from perceived_facts import item_name, refused
 from pathlib import Path
 import tomllib
 
@@ -10,6 +11,7 @@ from utility_potions_service_contracts import UtilityServiceHarness
 ROOT = Path(__file__).resolve().parent.parent
 LARGE_PILE = (1 << 63) - 1
 CAPACITY_MESSAGE = "The destination stack cannot hold the selected amount. Try a smaller amount."
+CAPACITY_REFUSAL = refused("pickup_stack_capacity")
 
 
 def fixture():
@@ -156,8 +158,8 @@ class TransferCapacityServiceContracts(UtilityServiceHarness):
         for branch in (None, current["branch"]):
             owner = page(second, branch)
             refusal, = owner["entries"]
-            self.assertEqual(refusal.get("narration"), [CAPACITY_MESSAGE])
-            self.assertEqual(refusal["content"], {"type": "private_narration", "recipient": "resumer"})
+            self.assertEqual(refusal.get("facts"), [CAPACITY_REFUSAL])
+            self.assertEqual(refusal["content"], {"type": "private_facts", "recipient": "resumer"})
             self.assertEqual(owner["older_before"], refusal["id"])
             older = page(second, branch, refusal["id"])
             self.assertIsNone(older["older_before"])
@@ -224,11 +226,11 @@ class TransferCapacityServiceContracts(UtilityServiceHarness):
         for branch in (None, before["branch"]):
             from_owner = page(owner, branch)
             from_successor = page(successor, branch)
-            self.assertEqual([r.get("narration") for r in from_owner["entries"]], [[CAPACITY_MESSAGE]])
-            self.assertEqual([r.get("narration") for r in from_successor["entries"]], [[CAPACITY_MESSAGE]])
+            self.assertEqual([r.get("facts") for r in from_owner["entries"]], [[CAPACITY_REFUSAL]])
+            self.assertEqual([r.get("facts") for r in from_successor["entries"]], [[CAPACITY_REFUSAL]])
             refusal, = from_successor["entries"]
             self.assertEqual(refusal["id"], from_owner["entries"][0]["id"])
-            self.assertEqual(refusal["content"], {"type": "private_narration", "recipient": "successor"})
+            self.assertEqual(refusal["content"], {"type": "private_facts", "recipient": "successor"})
             watched = page(spectator, branch)
             self.assertEqual(watched, page(successor, branch, refusal["id"]))
             self.assertIsNone(watched["older_before"])
@@ -301,9 +303,9 @@ class TransferCapacityServiceContracts(UtilityServiceHarness):
                 page, = [m["page"] for m in query(peer, req) if m["type"] == "history"]
                 entry, = [row for row in page["entries"]
                           if (row["content"].get("event") or {}).get("type") == "taken"]
-                views[label] = (entry["id"], entry.get("narration"))
+                views[label] = (entry["id"], entry.get("facts"))
             entry_id = views["resumer"][0]
-            known = (entry_id, ["You pick up the stack token."])
+            known = (entry_id, [{"kind": "item_taken", "item": item_name("stack token"), "quantity": "1"}])
             self.assertEqual(views, {
                 "admitter": known,
                 "resumer": known,

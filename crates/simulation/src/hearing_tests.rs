@@ -1,20 +1,20 @@
 //! What a player's character is told it hears, and what it is not.
 use super::QUIET_TICKS;
-use crate::scripting::{Audience, MessageSegment};
+use crate::perceived::{HeardNoise, Perceived, SoundWay};
 use crate::sound::tests::{ai_turn, at, begin, room, sleep, spawn};
 use crate::{Action, ActorId, Direction, Game};
 
-/// Every line told since the last call, each to `hero` alone.
-fn told(game: &mut Game, hero: ActorId) -> Vec<String> {
+/// Every sound told since the last call, each to `hero` alone.
+fn told(game: &mut Game, hero: ActorId) -> Vec<(HeardNoise, SoundWay)> {
     game.take_script_report()
-        .gameplay_narration
+        .perceived
         .into_iter()
-        .map(|cue| {
-            assert_eq!(cue.audience, Audience::Actor(hero));
-            match cue.segments.as_slice() {
-                [MessageSegment::Text(text)] => text.clone(),
-                other => panic!("one line of text, not {other:?}"),
+        .filter_map(|fact| match fact.perceived {
+            Perceived::Heard { sound, way } => {
+                assert_eq!(fact.actor, hero);
+                Some((sound, way))
             }
+            _ => None,
         })
         .collect()
 }
@@ -53,8 +53,8 @@ fn a_character_hears_an_unseen_door_and_which_way_it_lies() {
     // The door at (5, 2) stands west and two rows off; the wall hides the
     // guard who moves it.
     for (open, text) in [
-        (true, "You hear a door open to the southwest."),
-        (false, "You hear a door close to the southwest."),
+        (true, (HeardNoise::DoorOpening, SoundWay::SouthWest)),
+        (false, (HeardNoise::DoorClosing, SoundWay::SouthWest)),
     ] {
         let mut game = room(true, 2, Some(!open));
         let hero = spawn(&mut game, 7, 0, "hero", "unit_subject");
@@ -71,11 +71,11 @@ fn the_way_follows_the_sound_s_path_and_the_character_s_own_frame() {
     // The guard stands due west behind the wall; its cry comes around the
     // wall's end at (5, 4), two rows south.
     for (orientation, text) in [
-        (0, "You hear a cry to the southwest."),
+        (0, (HeardNoise::Cry, SoundWay::SouthWest)),
         // Turned about the vertical axis, the same way has another name.
-        (1, "You hear a cry to the southeast."),
-        (2, "You hear a cry to the northeast."),
-        (3, "You hear a cry to the northwest."),
+        (1, (HeardNoise::Cry, SoundWay::SouthEast)),
+        (2, (HeardNoise::Cry, SoundWay::NorthEast)),
+        (3, (HeardNoise::Cry, SoundWay::NorthWest)),
     ] {
         let mut game = room(true, 4, None);
         let hero = spawn(&mut game, 7, 2, "hero", "unit_subject");
@@ -98,9 +98,9 @@ fn a_character_is_not_told_of_what_it_sees_does_or_cannot_hear() {
     begin(&mut game, hero, &[]);
     game.take_script_report();
     act(&mut game, guard, Action::Move(Direction::North));
-    assert_eq!(told(&mut game, hero), [""; 0], "seen");
+    assert_eq!(told(&mut game, hero), [], "seen");
     act(&mut game, hero, Action::Move(Direction::South));
-    assert_eq!(told(&mut game, hero), [""; 0], "its own steps");
+    assert_eq!(told(&mut game, hero), [], "its own steps");
 
     // A door eight steps off is out of earshot.
     let mut game = room(true, 2, Some(false));
@@ -109,7 +109,7 @@ fn a_character_is_not_told_of_what_it_sees_does_or_cannot_hear() {
     begin(&mut game, hero, &[]);
     game.take_script_report();
     act(&mut game, guard, set_door(true));
-    assert_eq!(told(&mut game, hero), [""; 0], "too far");
+    assert_eq!(told(&mut game, hero), [], "too far");
 
     // Asleep, or the door moved by one of its own.
     for (asleep, faction) in [(true, "guard"), (false, "hero")] {
@@ -122,7 +122,7 @@ fn a_character_is_not_told_of_what_it_sees_does_or_cannot_hear() {
         }
         game.take_script_report();
         act(&mut game, other, set_door(true));
-        assert_eq!(told(&mut game, hero), [""; 0], "asleep: {asleep}");
+        assert_eq!(told(&mut game, hero), [], "asleep: {asleep}");
     }
 }
 
@@ -140,10 +140,10 @@ fn footsteps_are_told_once_until_a_quiet_spell_passes() {
         act(game, guard, Action::Move(direction));
         told(game, hero)
     };
-    let line = ["You hear footsteps to the north."];
+    let line = [(HeardNoise::Footsteps, SoundWay::North)];
     assert_eq!(step(&mut game, Direction::South), line);
-    assert_eq!(step(&mut game, Direction::North), [""; 0], "still pacing");
-    assert_eq!(step(&mut game, Direction::South), [""; 0], "still pacing");
+    assert_eq!(step(&mut game, Direction::North), [], "still pacing");
+    assert_eq!(step(&mut game, Direction::South), [], "still pacing");
     // The spell's clock runs from the last renewal, never past the limit.
     assert!(game.tick < 2 * QUIET_TICKS);
     game.tick += QUIET_TICKS;
@@ -166,11 +166,17 @@ fn a_fresh_fight_is_told_over_footsteps_but_its_later_blows_are_not() {
     begin(&mut game, hero, &[]);
     game.take_script_report();
     act(&mut game, guard, Action::Move(Direction::South));
-    assert_eq!(told(&mut game, hero), ["You hear footsteps to the north."]);
+    assert_eq!(
+        told(&mut game, hero),
+        [(HeardNoise::Footsteps, SoundWay::North)]
+    );
     blow(&mut game, guard, prey);
-    assert_eq!(told(&mut game, hero), ["You hear fighting to the north."]);
+    assert_eq!(
+        told(&mut game, hero),
+        [(HeardNoise::Fighting, SoundWay::North)]
+    );
     blow(&mut game, prey, guard);
-    assert_eq!(told(&mut game, hero), [""; 0]);
+    assert_eq!(told(&mut game, hero), []);
 }
 
 #[test]
@@ -185,7 +191,7 @@ fn a_real_attack_is_heard_and_a_seen_or_own_fight_is_not() {
     ai_turn(&mut game, guard);
     let lines = told(&mut game, hero);
     assert!(
-        lines.contains(&"You hear fighting to the north.".to_owned()),
+        lines.contains(&(HeardNoise::Fighting, SoundWay::North)),
         "{lines:?}"
     );
 
@@ -196,7 +202,5 @@ fn a_real_attack_is_heard_and_a_seen_or_own_fight_is_not() {
     begin(&mut game, hero, &[guard]);
     game.take_script_report();
     ai_turn(&mut game, guard);
-    assert!(told(&mut game, hero)
-        .iter()
-        .all(|line| !line.starts_with("You hear")));
+    assert_eq!(told(&mut game, hero), []);
 }

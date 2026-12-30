@@ -14,6 +14,7 @@ import unittest
 from unittest.mock import Mock
 
 from arena_matrix import toml_source
+from perceived_facts import item_name, perceived
 from process_harness import ProcessTestCase, ROOT, SPECTATOR_TOKEN
 from headless_frames import completed_state
 from status_condition_package import checkpoint
@@ -358,7 +359,7 @@ value = { id = "fixture.blindness", family = "fixture.blindness", name = "Blind"
         start = len(reader.transcript)
         self.paid(reader, {"type": "wait"})
         self.assertIsNotNone(self.shown_condition(walker, "fixture.scared"))
-        cue = "The ward walker recoils and flees."
+        cue = perceived("creature", name="ward walker", reaction="fled")
         for _ in range(2):
             self.paid(reader, {"type": "wait"})
         facts = []
@@ -369,21 +370,20 @@ value = { id = "fixture.blindness", family = "fixture.blindness", name = "Blind"
             body = (message.get("update") or {}).get("body") or {}
             if body.get("type") == "outcome":
                 facts.extend(fact for fact in body["facts"]["facts"]
-                             if fact["kind"] == "user_message" and
-                             fact["segments"] == [{"text": cue}])
+                             if fact == cue)
         self.assertEqual(len(facts), 1)
         history = self.raw_history(reader)
-        row, = [entry for entry in history["page"]["entries"] if entry.get("narration")]
-        self.assertEqual(row["narration"], [cue])
+        row, = [entry for entry in history["page"]["entries"] if entry.get("facts")]
+        self.assertEqual(row["facts"], [cue])
         self.assertEqual(row["actor"], "1")
-        self.assertEqual(row["content"], {"type": "narration"})
+        self.assertEqual(row["content"], {"type": "perceived"})
         self.assertEqual(row["author"], {"type": "backend", "component": "perception"})
         older = self.raw_history(reader, before=row["id"], limit=1)
         self.assertNotIn(row["id"], [entry["id"] for entry in older["page"]["entries"]])
         other = self.raw_history(walker)
         recorded_move, = [entry for entry in other["page"]["entries"] if entry["id"] == row["id"]]
         self.assertEqual(recorded_move["content"]["event"]["type"], "moved")
-        self.assertNotIn("narration", recorded_move)
+        self.assertNotIn("facts", recorded_move)
         checkpoint(self, reader)
         reader.stop()
         walker.stop()
@@ -392,7 +392,7 @@ value = { id = "fixture.blindness", family = "fixture.blindness", name = "Blind"
         self.server("--checkpoint-interval", 1, scenario=ROOT / "scenarios/two-room", seed=None)
         restored, _ = self.client()
         after = self.raw_history(restored)
-        self.assertEqual([entry for entry in after["page"]["entries"] if entry.get("narration")], [row])
+        self.assertEqual([entry for entry in after["page"]["entries"] if entry.get("facts")], [row])
         self.ward_narration_sample = after
 
     def test_paid_blind_scroll_cue_is_unchanged_in_history_after_sight_returns(self):
@@ -408,7 +408,7 @@ value = { id = "fixture.blindness", family = "fixture.blindness", name = "Blind"
         self.assertIsNotNone(self.shown_condition(owner, "fixture.blindness"))
         start = len(owner.transcript)
         self.paid(owner, {"type": "read", "item": page})
-        cue = "Your hands begin to tingle."
+        cue = perceived("hands_charged", seen=False, distorted=False)
         outcomes = []
         for line in owner.transcript[start:]:
             if not line.startswith("{"):
@@ -416,7 +416,7 @@ value = { id = "fixture.blindness", family = "fixture.blindness", name = "Blind"
             message = json.loads(line).get("message") or {}
             update = message.get("update") or {}
             body = update.get("body") or {}
-            if body.get("type") == "outcome" and cue in json.dumps(body["facts"]):
+            if body.get("type") == "outcome" and cue in body["facts"]["facts"]:
                 outcomes.append(message)
         self.assertEqual(len(outcomes), 1, "one paid read produces one live perceptual cue")
         for _ in range(15):
@@ -424,15 +424,15 @@ value = { id = "fixture.blindness", family = "fixture.blindness", name = "Blind"
                 break
             self.paid(owner, {"type": "wait"})
         self.assertIsNone(self.shown_condition(owner, "fixture.blindness"))
-        def wording(message):
-            return [(entry["id"], entry["narration"]) for entry in message["page"]["entries"]
-                    if entry.get("narration")]
+        def recorded(message):
+            return [(entry["id"], entry["facts"]) for entry in message["page"]["entries"]
+                    if entry.get("facts")]
         first = self.raw_history(owner)
-        self.assertEqual([lines for _, lines in wording(first)], [
-            ["You pick up the blind draught."],
-            ["You pick up the bewildering page."],
-            ["You begin to drink the blind draught."],
-            ["You begin to read the bewildering page.", cue],
+        self.assertEqual([lines for _, lines in recorded(first)], [
+            [{"kind": "item_taken", "item": item_name("blind draught"), "quantity": "1"}],
+            [{"kind": "item_taken", "item": item_name("bewildering page"), "quantity": "1"}],
+            [{"kind": "item_started", "work": "drink", "item": item_name("blind draught")}],
+            [{"kind": "item_started", "work": "read", "item": item_name("bewildering page")}, cue],
         ])
         checkpoint(self, owner)  # prove the paid action is durable before source-free reopen
         owner.stop()
@@ -442,7 +442,7 @@ value = { id = "fixture.blindness", family = "fixture.blindness", name = "Blind"
         restored, _ = self.client()
         self.assertIsNone(self.shown_condition(restored, "fixture.blindness"))
         later = self.raw_history(restored)
-        self.assertEqual(wording(later), wording(first))
+        self.assertEqual(recorded(later), recorded(first))
         self.scroll_narration_samples = {"history": later, "live": outcomes[0]}
 
     def test_paid_scare_pickup_curse_crumble_remove_curse_and_restart(self):
@@ -496,8 +496,7 @@ value = { id = "fixture.blindness", family = "fixture.blindness", name = "Blind"
             body = (json.loads(line).get("message") or {}).get("update", {}).get("body", {})
             if body.get("type") == "outcome":
                 cues.extend(fact for fact in body["facts"]["facts"]
-                            if fact.get("kind") == "user_message" and
-                            fact["segments"] == [{"text": "You feel a weight lift."}])
+                            if fact == perceived("reading", effect="weight_lifted", distorted=False))
         self.assertEqual(len(cues), 1, "the real curse removal produces one tactile cue")
         ward = self.item(cleared, "ward page", quantity=1)
         dropped = self.paid(owner, {"type": "drop", "item": ward, "quantity": None})

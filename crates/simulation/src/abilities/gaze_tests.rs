@@ -223,7 +223,7 @@ fn interrupted_gaze_records_unmet_mutual_sight_only_for_disclosed_target() {
             .instances()
             .all(|entry| entry.condition != condition().id));
         let report = game.take_script_report();
-        assert!(report.gameplay_narration.is_empty());
+        assert!(report.perceived.is_empty());
         explained.push((intention, report.committed_action_feedback));
     }
     use crate::scripting::{ActionInterruptionReason, CommittedActionFeedback};

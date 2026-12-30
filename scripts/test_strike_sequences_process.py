@@ -425,11 +425,12 @@ class StrikeSequenceProcesses(StrikeSequenceFixture):
                                    "reason": "melee_out_of_reach"} for ordinal in (1, 2)])
         phrases = [f"You couldn't complete strike {number}: the target was out of reach."
                    for number in (2, 3)]
-        phrase = phrases[0]
+        reasons = [{"kind": "strike_unavailable", "strike": strike, "reason": "melee_out_of_reach"}
+                   for strike in (1, 2)]
         page = self.one_history_row(player)["page"]
         private, = page["entries"]
-        self.assertEqual((private["id"], int(private["tick"]), private["narration"]),
-                         (entry["id"], 338, phrases))
+        self.assertEqual((private["id"], int(private["tick"]), private["facts"]),
+                         (entry["id"], 338, reasons))
         self.assertEqual(page["older_before"], entry["id"])
         self.assertEqual(self.one_history_row(player, before=entry["id"])["type"], "history")
         spectator_page = self.one_history_row(spectator)["page"]
@@ -438,7 +439,7 @@ class StrikeSequenceProcesses(StrikeSequenceFixture):
         self.assertEqual(self.one_history_row(spectator, before=entry["id"])["type"], "error")
         fellow, = self.one_history_row(peer)["page"]["entries"]
         self.assertEqual(fellow["id"], peer_row)
-        self.assertNotIn(phrase, fellow.get("narration", []))
+        self.assertNotIn("facts", fellow)
         player.stop(save=False)
         text, _ = self.text_client()
         live = text.command("history")
@@ -512,7 +513,8 @@ class NativeStrikeSequenceProcesses(StrikeSequenceFixture):
             self.assertNotIn(f"{neutral} (x", spectator_prose)
         self.assertNotIn("the target was out of reach", spectator_prose)
         history, = self.one_history_row(player)["page"]["entries"]
-        self.assertEqual(history["narration"], expected)
+        self.assertEqual(history["facts"], [
+            {"kind": "strike_unavailable", "strike": strike, "reason": "melee_out_of_reach"} for strike in (1, 2)])
 
         # The frame's message buffer may have wrapped this line onto a later
         # page. Read presented rows, paging locally without controlling the PC.

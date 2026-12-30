@@ -16,6 +16,7 @@ import subprocess
 import unittest
 
 from arena_matrix import toml_source
+from perceived_facts import perceived, told
 from process_harness import ProcessTestCase, WIZARD_TOKEN
 from outcome_scripts import apply
 from process_work_budget import ProcessWorkBudget
@@ -484,7 +485,8 @@ class RogueCorrosionRayProcesses(ProcessTestCase):
         if species == "rattlesnake":
             miss = "the rattlesnake tries to bite the warrior, but misses."
             contact = "the rattlesnake bites the warrior."
-            private = "The rattlesnake bites you."
+            private = perceived("bitten", by="rattlesnake")
+            private_words = "the rattlesnake bites you."
             label = "venomous bite"
         elif species == "ice_monster":
             miss = "the ice monster strikes at the warrior, but misses."
@@ -500,15 +502,15 @@ class RogueCorrosionRayProcesses(ProcessTestCase):
         else:
             miss = "the aquator strikes at the warrior, but misses."
             contact = "the aquator attacks the warrior."
-            private = "Your ring mail rusts."
+            private = perceived("armor_corroded", name="ring mail")
+            private_words = "your ring mail rusts."
             label = "corrode"
 
         def private_lines(client, start):
             for frame in disclosed_frames(client, start):
                 body = (frame.get("message") or {}).get("update", {}).get("body", {})
                 if body.get("type") == "outcome":
-                    yield from ("".join(segment.get("text", "") for segment in fact["segments"])
-                                for fact in body["facts"]["facts"] if fact["kind"] == "user_message")
+                    yield from told(body["facts"]["facts"])
 
         self.snapshot(player)
         witness_lines = list(private_lines(witness, starts[0]))
@@ -516,8 +518,8 @@ class RogueCorrosionRayProcesses(ProcessTestCase):
             self.assertIn(private, list(private_lines(player, starts[1])),
                           "the target must actually receive the private effect cue")
             self.assertNotIn(private, witness_lines)
-            self.assertNotIn(private.lower(), rendered)
-        self.assertNotIn("You feel weaker.", witness_lines)
+            self.assertNotIn(private_words, rendered)
+        self.assertNotIn(perceived("weakened"), witness_lines)
         self.assertNotIn("you feel weaker.", rendered)
         self.assertEqual(rendered.count(miss), sum(event["outcome"] == "miss" for event in events))
         self.assertEqual(rendered.count(contact), 1)
@@ -566,6 +568,7 @@ class RogueCorrosionRayProcesses(ProcessTestCase):
         floor_contacts = 0
         previous = 2
         cue = "Your ring mail rusts."
+        rusted = perceived("armor_corroded", name="ring mail")
         confirmed_history = set()
         wearer_primary = {"miss": [], "rust": [], "at_floor": []}
         false_flashes = []
@@ -576,9 +579,7 @@ class RogueCorrosionRayProcesses(ProcessTestCase):
                 message = frame.get("message") or {}
                 body = message.get("update", {}).get("body", {})
                 if body.get("type") == "outcome":
-                    yield from (fact for fact in body["facts"]["facts"]
-                                if fact["kind"] == "user_message"
-                                and fact["segments"] == [{"text": cue}])
+                    yield from (fact for fact in body["facts"]["facts"] if fact == rusted)
 
         for _ in range(32):
             wearer_before = self.snapshot(player)
@@ -600,7 +601,6 @@ class RogueCorrosionRayProcesses(ProcessTestCase):
             seen.add(remaining)
             notices = list(rust_notices(player, wearer_start))
             self.assertEqual(len(notices), int(remaining < previous))
-            self.assertTrue(all(fact["style"] == "narration" for fact in notices))
             self.assertEqual(list(rust_notices(foe, start)), [])
             if remaining < previous:
                 # This cue belongs to the wearer, not the other actor's command.
@@ -610,15 +610,15 @@ class RogueCorrosionRayProcesses(ProcessTestCase):
                 self.frame(player, lambda frame: frame["type"] == "ready")
                 entries = response["message"]["page"]["entries"]
                 row, = [e for e in entries
-                        if cue in e.get("narration", []) and e["id"] not in confirmed_history]
-                self.assertEqual(row["narration"], [cue])
+                        if rusted in e.get("facts", []) and e["id"] not in confirmed_history]
+                self.assertEqual(row["facts"], [rusted])
                 self.assertEqual(row["actor"], "1")
                 # The scheduler may settle the foe's contact during our own
                 # paid wait. History can keep that wait, never the foe's aim.
                 if row["content"]["type"] == "action":
                     self.assertEqual(row["content"]["action"], {"type": "wait"})
                 else:
-                    self.assertEqual(row["content"], {"type": "narration"})
+                    self.assertEqual(row["content"], {"type": "perceived"})
                 confirmed_history.add(row["id"])
             events = list(resolved_events(disclosed_frames(foe, start), before,
                                           "rogue.corrode", target))

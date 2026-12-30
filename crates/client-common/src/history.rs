@@ -3,19 +3,24 @@ use tor_protocol::*;
 
 use crate::direction_name;
 
-/// The exact wording the actor previously received, when the server recorded it.
-pub fn recorded_narration(entry: &HistoryEntry) -> Option<String> {
-    (!entry.narration.is_empty()).then(|| entry.narration.join(" "))
+/// What the server recorded for the entry's actor at the time, in words.
+pub fn recorded_facts(entry: &HistoryEntry) -> Option<String> {
+    let lines: Vec<_> = entry
+        .facts
+        .iter()
+        .map(crate::perceived::history_fact_text)
+        .collect();
+    (!lines.is_empty()).then(|| lines.join(" "))
 }
 
 /// One history entry as a line.
 pub fn text(entry: &HistoryEntry) -> String {
-    if let Some(text) = recorded_narration(entry) {
+    if let Some(text) = recorded_facts(entry) {
         return text;
     }
     match &entry.content {
-        HistoryContent::Narration {} | HistoryContent::PrivateNarration { .. } => {
-            "No narration was recorded.".into()
+        HistoryContent::Perceived {} | HistoryContent::PrivateFacts { .. } => {
+            "Nothing was recorded.".into()
         }
         HistoryContent::PlaceRenamed { name, .. } => format!("Place named {}.", name),
         HistoryContent::Travel { .. } => "Travel requested.".into(),

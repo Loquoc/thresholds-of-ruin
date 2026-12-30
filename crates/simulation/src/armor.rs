@@ -504,15 +504,14 @@ impl crate::Game {
     }
     /// Report only to the wearer; the impact does not disclose equipment or
     /// a hidden protection source to other observers. The name is event-time.
-    pub(crate) fn narrate_armor_corrosion(
+    pub(crate) fn perceive_armor_corrosion(
         &mut self,
         outcome: &crate::lifecycle::ActorOutcome,
         item: crate::ItemId,
         placement: crate::abilities::Placement,
     ) {
-        const GENERIC: &str = "Your armor deteriorates.";
         let owner = outcome.id;
-        let named_line = self.items.get(&item).and_then(|item| {
+        let name = self.items.get(&item).and_then(|item| {
             if !outcome.state.perception().sight
                 || crate::hallucination_clock::hallucination_instance(&outcome.state).is_some()
                 || (item.spec.concealed && !outcome.state.knowledge.contains(&item.spec.identity))
@@ -536,11 +535,9 @@ impl crate::Game {
             if !visible {
                 return None;
             }
-            let line = format!("Your {} rusts.", item.spec.name);
-            crate::scripting::valid_message(&[crate::scripting::MessageSegment::Text(line.clone())])
-                .then_some(line)
+            crate::perceived::presentable(&item.spec.name).then(|| item.spec.name.to_string())
         });
-        self.narrate_gameplay(owner, named_line.unwrap_or_else(|| GENERIC.into()));
+        self.perceive(owner, crate::perceived::Perceived::ArmorCorroded { name });
     }
 }
 

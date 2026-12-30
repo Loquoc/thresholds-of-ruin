@@ -618,7 +618,8 @@ defaults. The remaining open decisions take the proposed values:
     exist yet. Script door effects are silent.
   - Hearing an ally's shout requires the same nonempty faction, standing in for
     area 2's ally relation.
-  - Characters get no hearing messages yet, so the protocol is unchanged.
+  - Characters got no hearing messages until the
+    [follow-up](#follow-ups-to-the-delivered-steps) below.
   - Flood results are cached by the world like sight scenes rather than in a
     per-region sound graph.
   - Compatibility: the save and ContentPackage formats gained the new
@@ -672,8 +673,7 @@ defaults. The remaining open decisions take the proposed values:
     held weapon that shoots and the injury band, with fixed weights rather
     than authored ones. Adjacency is the one-step case of route length. The
     worn row gained a `ranged` mark for the weapon term, which clients also
-    use to draw an unfamiliar ranged weapon as a bow; that bumps the protocol
-    to 97.
+    use to draw an unfamiliar ranged weapon as a bow; that bumped the protocol.
   - A strike makes the striker the creature's foe, as before, unless the
     creature is fighting a visible foe that struck it in this bout.
   - Morale has no pack-leader term until step 5's packs. The lair stands in
@@ -689,8 +689,8 @@ defaults. The remaining open decisions take the proposed values:
   - Ambush defaults off. As a default it would undo step 1's investigation.
   - The lookahead (3e) stays in step 6, as the delivery order has it.
   - Compatibility: the save and ContentPackage formats record the six new
-    species fields and the per-creature morale and foe memory, and protocol
-    97 carries the `ranged` mark. The scenario format and ruleset are
+    species fields and the per-creature morale and foe memory, and the
+    protocol carries the `ranged` mark. The scenario format and ruleset are
     unchanged, as in steps 1 and 2.
 - **Step 4, script AI inputs and hooks (5b–5c):** implemented
   ([script inputs](../reference/ai.md#script-inputs-and-hooks),
@@ -819,6 +819,13 @@ defaults. The remaining open decisions take the proposed values:
   does. Both read saved facts that already exist, so no format or protocol
   changes, and the ruleset stays as in the earlier steps. Rogue has no packs and
   its monsters never flee, so there only footsteps change.
+- **Hearing messages (area 1):** implemented and on by default. A player's
+  character is told the kind of sound and the way it came
+  ([what characters hear](../reference/ai.md#what-characters-hear)). Unlike the
+  proposal, a message gives no distance, and footsteps and fighting are reported
+  once per quiet spell rather than at every step or blow. The server sends a
+  typed fact rather than a sentence, and every other built-in line became one
+  with it ([perceptions](../reference/protocol.md#perceptions)): protocol 98 and
+  save format 116. The scenario format and ruleset stay.
 - Still open from the delivered steps: script door effects are silent, no
-  ability has an authored `sound`, breaking items make no sound, and characters
-  get no messages for what they hear.
+  ability has an authored `sound`, and breaking items make no sound.

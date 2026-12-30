@@ -74,6 +74,8 @@ pub struct View {
     pub identify: Option<Vec<ItemTarget>>,
     /// One-shot lines attached by the transport to their outcome. Plain pictures carry none.
     pub narration: Vec<String>,
+    /// The built-in perceptions among those lines, as facts.
+    pub perceived: Vec<tor_protocol::Perceived>,
     /// The shared status rows: attributes and place, then health, pools,
     /// gold, hunger, time, holds and combat state.
     pub status: [String; 2],
@@ -639,6 +641,7 @@ pub fn view(state: &ClientState, palette: &Palette) -> View {
                     .collect()
             }),
         narration: Vec::new(),
+        perceived: Vec::new(),
         status: tor_client_common::status::lines(state, &[]),
         hud,
         hp: o.combat.as_ref().map(|c| (c.hp, c.max_hp)),

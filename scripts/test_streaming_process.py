@@ -16,6 +16,7 @@ from contextlib import closing
 from checkpoint_payload import (
     encode_package_index, encode_region_source, read_package_index, read_region_sources,
 )
+from perceived_facts import item_name
 from process_harness import ProcessTestCase, TOKEN, SPECTATOR_TOKEN, WIZARD_TOKEN, package_path
 
 
@@ -263,8 +264,9 @@ class StreamingProcesses(StreamingFixture, ProcessTestCase):
                 event = row["content"].get("event", {})
                 direction = event.get("direction")
                 if (event.get("type") == "moved" and direction in ("east", "west")
-                        and row.get("narration") == [f"You move {direction}. You notice the pebble."]):
-                    row = {key: value for key, value in row.items() if key != "narration"}
+                        and row.get("facts") == [{"kind": "item_found", "direction": direction,
+                                                  "item": item_name("pebble"), "quantity": "1"}]):
+                    row = {key: value for key, value in row.items() if key != "facts"}
                     saw_encounter = True
                 expected.append(row)
             self.assertEqual(shown["history"], expected)

@@ -434,11 +434,6 @@ pub struct ScriptMessage {
     pub audience: Audience,
     pub style: MessageStyle,
     pub segments: Vec<MessageSegment>,
-    /// Engine-produced alternative to the generic line, visible only to an
-    /// attachment allowed to read this actor's private item knowledge.
-    /// Scenario-authored messages cannot set this field.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub private_item_detail: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -690,9 +685,6 @@ pub struct DispatchRecord {
     pub effects: Vec<ScriptEffect>,
 }
 
-/// Keep all disclosed built-in cues representable on the recipient's history row.
-pub const MAX_GAMEPLAY_NARRATION_LINES: usize = 16;
-
 /// Character-bound feedback from an actual committed resolution. The
 /// transaction that settled it need not belong to this character.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -739,10 +731,10 @@ impl CommittedActionFeedback {
 #[serde(default, deny_unknown_fields)]
 pub struct ScriptReport {
     pub messages: Vec<ScriptMessage>,
-    /// Event-time built-in narration. Like script output, replay compares the
-    /// exact emitted wording; unlike tutorials, this also belongs in history.
+    /// What actors perceived of built-in events. Unlike tutorials, these
+    /// facts also belong in history.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub gameplay_narration: Vec<ScriptMessage>,
+    pub perceived: Vec<crate::perceived::PerceivedBy>,
     /// Private, typed facts retaining the original action rather than the
     /// actor whose transaction happened to settle it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -779,7 +771,7 @@ impl std::ops::DerefMut for ReportSlot {
 impl ScriptReport {
     pub fn is_empty(&self) -> bool {
         self.messages.is_empty()
-            && self.gameplay_narration.is_empty()
+            && self.perceived.is_empty()
             && self.committed_action_feedback.is_empty()
             && self.dispatches.is_empty()
             && self.failures.is_empty()

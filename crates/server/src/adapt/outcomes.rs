@@ -428,41 +428,6 @@ pub(crate) fn singular_landing_label(view: &s::Observation) -> Option<(p::Outcom
     Some((ground_item_label(item, charges), item.quantity))
 }
 
-pub(crate) fn recorded_item_line(
-    event: &p::Event,
-    kind: crate::engine::ItemPresentationKind,
-    label: &p::OutcomeName,
-) -> Option<String> {
-    use crate::engine::ItemPresentationKind;
-    if let (ItemPresentationKind::Operand, p::Event::ItemStarted { action }) = (kind, event) {
-        let (work, _) = p::ItemWorkKind::from_action(action)?;
-        let line = work.begin_line(&label.item_label());
-        return p::valid_history_narration_line(&line).then_some(line);
-    }
-    let (verb, quantity) = match (kind, event) {
-        (ItemPresentationKind::Operand, p::Event::Taken { quantity, .. }) => {
-            ("You pick up".to_owned(), *quantity)
-        }
-        (ItemPresentationKind::Operand, p::Event::Dropped { quantity, .. }) => {
-            ("You drop".to_owned(), *quantity)
-        }
-        (ItemPresentationKind::Landing { quantity }, p::Event::Moved { direction }) => (
-            format!("You move {}. You notice", p::direction_name(*direction)),
-            quantity,
-        ),
-        _ => return None,
-    };
-    let name = p::disclosed_item_name(label.bare_name(), label.knowledge.unwrap_or_default(), None);
-    let object = if quantity == 1 {
-        format!("the {name}")
-    } else {
-        format!("{quantity} x {name}")
-    };
-    let object = p::annotate_last_known_charges(object, label.last_known_charges);
-    let line = format!("{verb} {object}.");
-    p::valid_history_narration_line(&line).then_some(line)
-}
-
 fn ground_name(
     presentation: Option<&s::appearance_catalog::ObjectPresentation>,
     item_name: &str,

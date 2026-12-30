@@ -1,10 +1,11 @@
-//! What a character is told it hears: a private line naming the kind of sound
-//! and the way it came, never who made it or how far off it was. See
+//! What a character is told it hears: the kind of sound and the way it
+//! came, never who made it or how far off it was. See
 //! `docs/reference/ai.md#what-characters-hear`.
 use tor_world::{Direction, Location, SoundField};
 
 use crate::awareness::LocationAlert;
 use crate::behavior::RECENT_STRIKE_TICKS;
+use crate::perceived::{HeardNoise, Perceived, SoundWay};
 use crate::{ActorId, Game, GameError};
 
 /// How long footsteps or fighting must stay unheard before a character is
@@ -30,20 +31,20 @@ pub(crate) enum Noise {
 }
 
 impl Noise {
-    fn words(self) -> &'static str {
+    fn heard(self) -> HeardNoise {
         match self {
-            Self::Footsteps { .. } => "footsteps",
-            Self::Fighting { .. } => "fighting",
-            Self::Door { open: true } => "a door open",
-            Self::Door { open: false } => "a door close",
-            Self::Cry => "a cry",
+            Self::Footsteps { .. } => HeardNoise::Footsteps,
+            Self::Fighting { .. } => HeardNoise::Fighting,
+            Self::Door { open: true } => HeardNoise::DoorOpening,
+            Self::Door { open: false } => HeardNoise::DoorClosing,
+            Self::Cry => HeardNoise::Cry,
         }
     }
 }
 
 /// Where a sound comes from in the listener's own frame, given whether each
 /// of its neighbors in that frame lies on a shortest way to the source.
-fn bearing(toward: impl Fn(Direction) -> bool) -> &'static str {
+fn bearing(toward: impl Fn(Direction) -> bool) -> SoundWay {
     let axis = |one, other| match (toward(one), toward(other)) {
         (true, false) => Some(true),
         (false, true) => Some(false),
@@ -53,18 +54,18 @@ fn bearing(toward: impl Fn(Direction) -> bool) -> &'static str {
         axis(Direction::North, Direction::South),
         axis(Direction::East, Direction::West),
     ) {
-        (Some(true), None) => "to the north",
-        (Some(false), None) => "to the south",
-        (None, Some(true)) => "to the east",
-        (None, Some(false)) => "to the west",
-        (Some(true), Some(true)) => "to the northeast",
-        (Some(true), Some(false)) => "to the northwest",
-        (Some(false), Some(true)) => "to the southeast",
-        (Some(false), Some(false)) => "to the southwest",
+        (Some(true), None) => SoundWay::North,
+        (Some(false), None) => SoundWay::South,
+        (None, Some(true)) => SoundWay::East,
+        (None, Some(false)) => SoundWay::West,
+        (Some(true), Some(true)) => SoundWay::NorthEast,
+        (Some(true), Some(false)) => SoundWay::NorthWest,
+        (Some(false), Some(true)) => SoundWay::SouthEast,
+        (Some(false), Some(false)) => SoundWay::SouthWest,
         (None, None) => match axis(Direction::Up, Direction::Down) {
-            Some(true) => "above",
-            Some(false) => "below",
-            None => "nearby",
+            Some(true) => SoundWay::Above,
+            Some(false) => SoundWay::Below,
+            None => SoundWay::Nearby,
         },
     }
 }
@@ -142,7 +143,13 @@ impl Game {
             let actor = &self.actors[&listener];
             let toward = self.world.sound_bearing(field, actor.location);
             let way = bearing(|local| toward.contains(&local.rotated(actor.orientation)));
-            self.narrate_gameplay(listener, format!("You hear {} {way}.", noise.words()));
+            self.perceive(
+                listener,
+                Perceived::Heard {
+                    sound: noise.heard(),
+                    way,
+                },
+            );
         }
         Ok(())
     }

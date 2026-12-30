@@ -933,7 +933,7 @@ impl Game {
                 if let Some(applied) =
                     self.corrode_armor_in_outcome(&mut transition, slot, *amount)?
                 {
-                    self.narrate_armor_corrosion(&transition, applied.item, placement);
+                    self.perceive_armor_corrosion(&transition, applied.item, placement);
                     outcome.effects[applied_count] = ResolvedEffect::CorrodeArmor {
                         slot: slot.clone(),
                         amount: applied.amount,
@@ -1677,7 +1677,7 @@ impl Game {
             && self.actors[&id].under_sleep_effect()
             && !outcome.state.under_sleep_effect()
         {
-            self.narrate_gameplay(id, "You wake up.".into());
+            self.perceive(id, crate::perceived::Perceived::WokeUp);
         }
         self.actors.insert(id, outcome.state);
         self.relocate_body_return_authority(id, from, from_orientation);

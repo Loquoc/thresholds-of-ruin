@@ -381,7 +381,7 @@ fn view() -> StateView {
 
 fn action(event: Event) -> HistoryEntry {
     HistoryEntry {
-        narration: vec![],
+        facts: vec![],
         id: EntryId("e".into()),
         branch: BranchId("main".into()),
         actor: ActorId(1),

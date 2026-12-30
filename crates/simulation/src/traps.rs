@@ -1,5 +1,6 @@
 //! Floor-contact hazards. Actor-owned contact identity survives saves; a bounded
 //! private work queue prevents teleport chains from recursively dispatching.
+use crate::perceived::{BearTrapStruggle, Perceived};
 use crate::{ActorId, Game, GameError};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, VecDeque};
@@ -283,14 +284,14 @@ impl Game {
             )?;
             self.reconcile_spatial_condition_anchors(actor)?;
         }
-        let line = if escaped && !self.bear_trap_struggle(actor) {
-            "You break free of the bear trap."
+        let result = if escaped && !self.bear_trap_struggle(actor) {
+            BearTrapStruggle::Free
         } else if escaped {
-            "You break free of one bear trap, but another still holds you."
+            BearTrapStruggle::HeldByAnother
         } else {
-            "You struggle, but the bear trap still holds you."
+            BearTrapStruggle::Held
         };
-        self.narrate_gameplay(actor, line.into());
+        self.perceive(actor, Perceived::BearTrap { result });
         Ok(())
     }
 
@@ -714,7 +715,7 @@ impl Game {
             }
             if self.apply_trap_contact(actor, at, kind)? {
                 for &observer in &observers {
-                    self.narrate_trapdoor_opening(actor, observer)?;
+                    self.perceive_trapdoor_opening(actor, observer)?;
                 }
             }
             for observer in observers {
@@ -727,27 +728,23 @@ impl Game {
         Ok(())
     }
 
-    fn narrate_trapdoor_opening(
+    fn perceive_trapdoor_opening(
         &mut self,
         actor: ActorId,
         observer: ActorId,
     ) -> Result<(), GameError> {
-        let sight = self.actors[&observer].perception().sight;
-        let hallucinating = self.projected_hallucination(observer)?.is_some();
-        let cue = match (observer == actor, sight, hallucinating) {
-            (true, false, _) => "The floor drops away beneath you.",
-            (true, true, true) => "The floor seems to melt beneath you.",
-            (true, true, false) => "A trapdoor opens beneath you.",
-            (false, _, true) => "The floor seems to fold open.",
-            (false, _, false) => "A trapdoor opens.",
+        let opened = Perceived::TrapdoorOpened {
+            beneath: observer == actor,
+            seen: self.actors[&observer].perception().sight,
+            distorted: self.projected_hallucination(observer)?.is_some(),
         };
-        self.narrate_gameplay(observer, cue.into());
+        self.perceive(observer, opened);
         Ok(())
     }
 
     /// Called only after physics accepts the crossing and publishes the new
     /// placement. A lid opening alone never licenses this cue.
-    pub(crate) fn narrate_trapdoor_fall(
+    pub(crate) fn perceive_trapdoor_fall(
         &mut self,
         actor: ActorId,
         from: Location,
@@ -761,14 +758,11 @@ impl Game {
         {
             return Ok(());
         }
-        let sight = self.actors[&actor].perception().sight;
-        let hallucinating = self.projected_hallucination(actor)?.is_some();
-        let cue = match (sight, hallucinating) {
-            (true, false) => "You fall through the trapdoor.",
-            (_, true) => "Your stomach lurches as you tumble downward.",
-            (false, false) => "You feel yourself falling.",
+        let fell = Perceived::FellThroughTrapdoor {
+            seen: self.actors[&actor].perception().sight,
+            distorted: self.projected_hallucination(actor)?.is_some(),
         };
-        self.narrate_gameplay(actor, cue.into());
+        self.perceive(actor, fell);
 
         // Seeing the lid or a head still protruding at the source is not
         // enough. The witness needs sight of the far side as well as the body.
@@ -792,7 +786,7 @@ impl Game {
             }
         }
         for observer in witnesses {
-            self.narrate_gameplay(observer, "You see someone fall.".into());
+            self.perceive(observer, Perceived::SomeoneFell);
         }
         Ok(())
     }
@@ -909,14 +903,11 @@ impl Game {
                 // The trap work queue processes landing contacts after this
                 // payload. Record feedback only for an accepted relocation.
                 if moved.is_some() {
-                    let cue = if !self.actors[&actor].perception().sight {
-                        "You feel a sudden jolt as you're whisked away."
-                    } else if self.projected_hallucination(actor)?.is_some() {
-                        "The world seems to blink, and you're somewhere else."
-                    } else {
-                        "You suddenly find yourself somewhere else."
+                    let teleported = Perceived::Teleported {
+                        seen: self.actors[&actor].perception().sight,
+                        distorted: self.projected_hallucination(actor)?.is_some(),
                     };
-                    self.narrate_gameplay(actor, cue.into());
+                    self.perceive(actor, teleported);
                 }
             }
             TrapKind::Arrow {

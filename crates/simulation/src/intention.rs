@@ -619,7 +619,7 @@ impl Game {
             match (&action, &outcome) {
                 (Some(Action::Move(direction)), Err(GameError::Blocked)) => {
                     if let Some(context) = intention.movement_context {
-                        self.narrate_disclosed_step_refusal(actor, *direction, context);
+                        self.explain_blocked_step(actor, *direction, context);
                     }
                 }
                 (
@@ -660,12 +660,13 @@ impl Game {
 
     /// Name only a disclosed obstacle on the exact admitted one-cell step.
     /// Diagonals, body contacts and crossings retain their generic refusal.
-    fn narrate_disclosed_step_refusal(
+    fn explain_blocked_step(
         &mut self,
         actor: ActorId,
         direction: tor_world::Direction,
         context: MovementContext,
     ) {
+        use crate::perceived::{Perceived, StepObstacle};
         use tor_world::Direction::{East, North, South, West};
 
         let Some(state) = self.actors.get(&actor) else {
@@ -693,18 +694,18 @@ impl Game {
         {
             return;
         }
-        let cue = if self.world.is_wall(to) {
-            "A wall blocks your step."
+        let by = if self.world.is_wall(to) {
+            StepObstacle::Wall
         } else if self
             .disclosed_door_at(actor, to)
             .is_some_and(|door| !door.open)
         {
-            "A closed door blocks your step."
+            StepObstacle::ClosedDoor
         } else {
             return;
         };
         if self.scene_contains(actor, to).unwrap_or(false) {
-            self.narrate_gameplay(actor, cue.into());
+            self.perceive(actor, Perceived::StepBlocked { by });
         }
     }
 

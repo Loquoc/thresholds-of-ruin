@@ -6,6 +6,7 @@ import unittest
 from contextlib import closing
 
 from headless_frames import transcript_frames
+from perceived_facts import perceived, recorded
 from process_harness import ProcessTestCase, non_graphical
 from rogue_test_support import disclosed_frames, ordered_combat_events
 
@@ -201,8 +202,7 @@ traps = [{{ id = 1, at = [2,1,0], dc = 99, kind = {{ kind = "teleport" }} }}]
                 "type": "history", "before": None, "limit": 50}}))
             frame = self.frame(probe, lambda f: (f.get("message") or {}).get("type") == "history")
             probe.stop(save=False)
-            return [line for row in frame["message"]["page"]["entries"]
-                    for line in row.get("narration", [])]
+            return recorded(frame["message"]["page"]["entries"])
 
         live_history = history()
         self.flush_save()
@@ -215,7 +215,7 @@ traps = [{{ id = 1, at = [2,1,0], dc = 99, kind = {{ kind = "teleport" }} }}]
         self.game = self.server("--checkpoint-interval", 0, seed=None, spectator=False)
         replayed_history = history()
         self.assertEqual(turn.count(cue), 1, turn)
-        self.assertEqual(live_history.count(cue), 1)
+        self.assertEqual(live_history.count(perceived("teleported", seen=True, distorted=False)), 1)
         self.assertEqual(replayed_history, live_history)
 
     @non_graphical
@@ -259,9 +259,8 @@ traps = [{{ id = 1, at = [2,1,0], dc = 99, kind = {{ kind = "teleport" }} }}]
         player.write(json.dumps({"type": "request", "request": {
             "type": "history", "before": None, "limit": 50}}))
         history = self.frame(player, lambda f: (f.get("message") or {}).get("type") == "history")
-        narration = [line for entry in history["message"]["page"]["entries"]
-                     for line in entry.get("narration", [])]
-        self.assertEqual(narration.count("You suddenly find yourself somewhere else."), 1)
+        facts = recorded(history["message"]["page"]["entries"])
+        self.assertEqual(facts.count(perceived("teleported", seen=True, distorted=False)), 1)
         cues = ordered_combat_events(disclosed_frames(player, start), after=before)
         self.assertFalse(any(event["type"] == "effect" and event["presentation"]["style"]
                              in ("teleport.departure", "teleport.arrival") for event in cues))

@@ -49,6 +49,7 @@ pub use map_memory::MapCell;
 pub mod narration;
 mod palette;
 mod pending_request;
+pub mod perceived;
 pub mod presentation;
 pub mod public_plan;
 mod state;

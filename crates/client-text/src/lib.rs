@@ -926,12 +926,12 @@ pub fn stats(state: &StateView) -> String {
 }
 
 pub fn history(entry: &HistoryEntry) -> String {
-    let content = if let Some(narration) = tor_client_common::history::recorded_narration(entry) {
-        safe(&narration)
+    let content = if let Some(facts) = tor_client_common::history::recorded_facts(entry) {
+        safe(&facts)
     } else {
         match &entry.content {
-            HistoryContent::Narration {} | HistoryContent::PrivateNarration { .. } => {
-                "No narration was recorded.".into()
+            HistoryContent::Perceived {} | HistoryContent::PrivateFacts { .. } => {
+                "Nothing was recorded.".into()
             }
             HistoryContent::PlaceRenamed { name, .. } => format!("Place named {}.", safe(name)),
             HistoryContent::Travel { .. } => "Travel requested.".into(),

@@ -348,7 +348,7 @@ fn ability_preparation_history_names_the_technique() {
         ),
     ] {
         let entry = HistoryEntry {
-            narration: vec![],
+            facts: vec![],
             id: EntryId("ability".into()),
             branch: BranchId("test".into()),
             actor: ActorId(1),
@@ -1992,7 +1992,7 @@ fn keys_skip_an_active_journey_and_changed_observations_clear_selection() {
                     phase: TravelPhase::Active,
                 },
                 entry: Some(Box::new(HistoryEntry {
-                    narration: vec![],
+                    facts: vec![],
                     id: EntryId("trip".into()),
                     branch: BranchId("test".into()),
                     actor: ActorId(1),
@@ -2045,7 +2045,7 @@ fn a_travel_obstruction_replaces_generic_ascii_feedback() {
             body: UpdateBody::Travel {
                 status: status.clone(),
                 entry: Some(Box::new(HistoryEntry {
-                    narration: vec![],
+                    facts: vec![],
                     id: status.id.clone(),
                     branch: client.branch().clone(),
                     actor: ActorId(1),

@@ -464,7 +464,7 @@ impl Game {
         let definition = self.content.rules().ability(&ability.ability);
         let narrate_bite = ability.actor != ability.target
             && self.combat.characters.contains(&ability.target)
-            && definition.is_some_and(super::contact_narration::is_natural_bite);
+            && definition.is_some_and(super::contact_perception::is_natural_bite);
         if definition.is_some_and(|definition| {
             definition.interaction == crate::rules::Interaction::HostileToTarget
         }) {
@@ -527,7 +527,7 @@ impl Game {
         let felt_bite =
             narrate_bite && primary.selected_branch == Some(crate::rules::RiderTrigger::Success);
         let mut contact_feedback = felt_bite.then(|| {
-            let mut feedback = super::contact_narration::ContactFeedback::default();
+            let mut feedback = super::contact_perception::ContactFeedback::default();
             feedback.record(&primary.outcome);
             feedback
         });
@@ -612,7 +612,7 @@ impl Game {
         }
         self.seal_participant_events()?;
         if let Some(feedback) = contact_feedback {
-            self.narrate_felt_bite(primary_receipt, &primary.outcome, feedback)?;
+            self.perceive_felt_bite(primary_receipt, &primary.outcome, feedback)?;
         }
         self.provoke_from_strike(&primary.outcome, primary_receipt, awareness)?;
         Ok(primary.outcome)

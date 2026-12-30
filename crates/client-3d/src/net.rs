@@ -363,6 +363,9 @@ fn merge(older: Box<View>, mut newer: Box<View>) -> Box<View> {
     let mut narration = older.narration;
     narration.append(&mut newer.narration);
     newer.narration = narration;
+    let mut perceived = older.perceived;
+    perceived.append(&mut newer.perceived);
+    newer.perceived = perceived;
     let mut spans = older.activity.spans;
     for (index, span) in std::mem::take(&mut newer.activity.spans) {
         // A later span carries all previously seen strikes plus any new
@@ -546,6 +549,11 @@ fn picture_event(connection: &Connection, message: &ServerMessage) -> Option<Eve
             };
             let mut picture = view(&connection.state, &connection.palette);
             picture.narration = gameplay_narration(connection.state.narration_lines());
+            picture.perceived =
+                tor_client_common::narration::perceptions(connection.state.narration_lines())
+                    .into_iter()
+                    .cloned()
+                    .collect();
             picture.work = tor_client_3d_model::work_cues(facts);
             picture
                 .events

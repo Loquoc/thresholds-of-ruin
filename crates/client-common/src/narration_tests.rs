@@ -1452,9 +1452,8 @@ fn described_contact_skips_only_its_own_event_in_a_shared_passage() {
                 event: miss.clone(),
                 basic_attack: false,
             },
-            OutcomeFact::UserMessage {
-                style: UserMessageStyle::Narration,
-                segments: vec![UserMessageSegment::Text("You feel a sharp bite.".into())],
+            OutcomeFact::Perceived {
+                perceived: Perceived::Bitten { by: None },
             },
         ],
     };

@@ -1,4 +1,5 @@
 mod outcomes;
+pub(crate) mod perceived;
 pub(crate) use outcomes::outcome_observation_keyed;
 
 use tor_protocol as p;
@@ -2482,6 +2483,4 @@ mod boundary_face_style_tests {
     }
 }
 
-pub(crate) use outcomes::{
-    prepared_operand_label, recorded_item_line, singular_landing_label, transfer_label,
-};
+pub(crate) use outcomes::{prepared_operand_label, singular_landing_label, transfer_label};

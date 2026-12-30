@@ -313,12 +313,12 @@ fn rust_floor_exemptions_and_replay_preserve_exact_items() {
 
 #[test]
 fn corrosion_narrates_only_a_real_change_to_its_owner() {
-    use crate::scripting::{Audience, MessageSegment, MessageStyle};
+    use crate::perceived::Perceived;
 
     for (lit, concealed, rustproof, expected) in [
-        (true, false, false, Some("Your mail rusts.")),
-        (false, false, false, Some("Your armor deteriorates.")),
-        (true, true, false, Some("Your armor deteriorates.")),
+        (true, false, false, Some(Some("mail"))),
+        (false, false, false, Some(None)),
+        (true, true, false, Some(None)),
         (true, false, true, None),
     ] {
         let mut game = fixture(
@@ -349,15 +349,19 @@ fn corrosion_narrates_only_a_real_change_to_its_owner() {
             u32::from(!rustproof)
         );
         let report = game.take_script_report();
-        let expected = expected
+        let perceived: Vec<_> = report
+            .perceived
             .into_iter()
-            .map(|text| MessageSegment::Text(text.into()));
-        for (message, text) in report.gameplay_narration.iter().zip(expected.clone()) {
-            assert_eq!(message.audience, Audience::Actor(owner));
-            assert_eq!(message.style, MessageStyle::Narration);
-            assert_eq!(message.segments, vec![text]);
-        }
-        assert_eq!(report.gameplay_narration.len(), expected.count());
+            .map(|fact| (fact.actor, fact.perceived))
+            .collect();
+        let expected: Vec<_> = expected
+            .into_iter()
+            .map(|name: Option<&str>| {
+                let name = name.map(Into::into);
+                (owner, Perceived::ArmorCorroded { name })
+            })
+            .collect();
+        assert_eq!(perceived, expected);
     }
 }
 

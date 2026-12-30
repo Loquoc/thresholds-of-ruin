@@ -33,6 +33,7 @@ import subprocess
 import unittest
 
 from arena_matrix import toml_source
+from perceived_facts import interrupted
 from process_harness import ProcessTestCase
 from outcome_scripts import apply
 from process_work_budget import ProcessWorkBudget
@@ -611,7 +612,8 @@ class RoguePerceptionProcesses(ProcessTestCase):
             self.assertIsNone(self.frame(client, lambda f: f["type"] == "ready")["error"])
             return message["message"]["page"]["entries"]
 
-        ours = [r for r in history(foe) if cue in r.get("narration", [])]
+        fact = interrupted("mutual_sight_unavailable")
+        ours = [r for r in history(foe) if fact in r.get("facts", [])]
         private, = ours
         watcher_rows = history(spectator)
         self.assertNotIn(private["id"], [r["id"] for r in watcher_rows])
@@ -636,7 +638,7 @@ class RoguePerceptionProcesses(ProcessTestCase):
         self.server("--checkpoint-interval", 0, wizard=True, seed=None)
         restored, _ = self.client(actor=3)
         reopened_spectator, _ = self.client(SPECTATOR_TOKEN, observe=True, actor=3)
-        self.assertEqual([r for r in history(restored) if cue in r.get("narration", [])], ours)
+        self.assertEqual([r for r in history(restored) if fact in r.get("facts", [])], ours)
         self.assertEqual(history(reopened_spectator), watcher_rows)
 
     def medusa_contract(self):

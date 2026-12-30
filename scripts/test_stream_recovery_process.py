@@ -4,6 +4,7 @@ import threading
 import unittest
 from stream_relay import StreamRelay
 
+from perceived_facts import item_name
 from process_harness import ProcessTestCase, AdventureProcess, SPECTATOR_TOKEN
 
 
@@ -23,8 +24,9 @@ class StreamRecoveryFixture:
         projected = []
         for entry in player_frame['history']:
             if entry['content'].get('event') == {'type': 'moved', 'direction': 'west'}:
-                self.assertEqual(entry.get('narration'), ['You move west. You notice the copper token.'])
-                entry = {key: value for key, value in entry.items() if key != 'narration'}
+                self.assertEqual(entry.get('facts'), [{'kind': 'item_found', 'direction': 'west',
+                                                       'item': item_name('copper token'), 'quantity': '1'}])
+                entry = {key: value for key, value in entry.items() if key != 'facts'}
             projected.append(entry)
         return projected
 

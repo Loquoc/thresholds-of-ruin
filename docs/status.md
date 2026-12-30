@@ -24,17 +24,20 @@ live; additional narrowing needs evidence that the affected contracts stay cover
 
 ## Current compatibility
 
-**Current formats:** protocol **97**, save format **115**, scenario format **39**,
+**Current formats:** protocol **98**, save format **116**, scenario format **39**,
 ruleset **`interactions-v75`**, scenario validator **`tor-scenario-53`**.
-Unsupported identities are rejected rather than migrated. Save format 115
-records generated regions' creature `groups`. Scenario format 39
+Unsupported identities are rejected rather than migrated. Save format 116
+records what characters perceived as typed facts instead of sentences; finish
+existing format-115 games with the
+[format-115 build](https://github.com/Loquoc/thresholds-of-ruin/blob/61165f6140505baa8434db3fce3cb78a3b200f95/README.md#play-from-source). Scenario format 39
 supports named item recipes, accepts the `investigate`, `alarm`,
 `group_tactics`, judgment, home, `lookahead` and `hoard` behavior fields, each
 with a default, the creature script hooks, faction `relations` and region
 actors' `pack`, `home` and `patrol`, generated creature `groups` and the
-`ctx:set_pack` effect. Protocol 97 marks visibly worn weapons
-that shoot. The current ruleset adds an attack's attribute and skill rank to its
-[damage roll](reference/combat.md); finish existing format-115 games of
+`ctx:set_pack` effect. Protocol 98 sends
+[perceptions](reference/protocol.md#perceptions) as typed facts that clients put
+into words, including the sounds a character hears. The current ruleset adds an attack's attribute and skill rank to its
+[damage roll](reference/combat.md); finish format-115 games of
 the previous ruleset with its
 [last build](https://github.com/Loquoc/thresholds-of-ruin/blob/c46725ea6ddc483cfd5e1511e072c62e4faa1086/README.md#play-from-source).
 Finish existing format-114 games with the

@@ -1113,7 +1113,7 @@ impl Service {
             if reason.intention_status().is_none() {
                 self.send_action_refusal(
                     owner,
-                    &Failure::new(ErrorCode::InvalidAction, &reason.player_message()),
+                    &Failure::new(ErrorCode::InvalidAction, &reason.disclosed().description()),
                 );
             }
         }
@@ -1284,7 +1284,7 @@ impl Service {
             });
             let recorded_item = own_entry
                 .and_then(|entry| self.engine.committed_item_presentation(entry, actor, role));
-            let (recorded_item, recorded_narration) = match recorded_item {
+            let (recorded_item, recorded_facts) = match recorded_item {
                 Some(item) => {
                     let presentation = match item.kind {
                         crate::engine::ItemPresentationKind::Operand => {
@@ -1297,7 +1297,7 @@ impl Service {
                             ))
                         }
                     };
-                    (Some(presentation), Some(item.narration))
+                    (Some(presentation), Some(item.facts))
                 }
                 None => (None, None),
             };
@@ -1330,7 +1330,7 @@ impl Service {
                     }
                 }
                 if let Some(result) = result {
-                    facts.facts.extend(self.engine.transaction_user_messages(
+                    facts.facts.extend(self.engine.transaction_report_facts(
                         result,
                         actor,
                         role != AccessRole::Spectator,
@@ -1395,8 +1395,8 @@ impl Service {
                         facts,
                         event: own_entry.map(|entry| {
                             let mut entry = entry.clone();
-                            if let Some(narration) = recorded_narration {
-                                entry.narration = narration;
+                            if let Some(facts) = recorded_facts {
+                                entry.facts = facts;
                             }
                             Box::new(entry)
                         }),
@@ -1412,7 +1412,7 @@ impl Service {
     /// A game nobody has acted in yet shows what its scripts said when the run
     /// started, right after the attachment snapshot.
     fn opening_messages(&mut self, id: u64, actor: ActorId) {
-        let facts = self.engine.opening_user_messages(actor);
+        let facts = self.engine.opening_report_facts(actor);
         let Some(observation) = self
             .clients
             .get(&id)

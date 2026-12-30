@@ -2,7 +2,7 @@
 //! can manufacture an item use, identify a target or grant control.
 use tor_client_3d_model::{self as model, AbilityTarget, Cmd, View};
 use tor_client_common::{items::ItemOperation, test_support, ClientState, Palette};
-use tor_protocol::{
+use tor_protocol::{BearTrapStruggle, Perceived, 
     AbilityTargetKind, CellView, Direction, DoorTarget, DoorView, Position, Snapshot,
     StreamContext, StreamId, TrapTarget, TrapView,
 };
@@ -1055,15 +1055,20 @@ fn a_paid_step_in_place_does_not_prove_the_way_is_blocked() {
 fn a_step_in_place_uses_only_the_current_characters_disclosed_struggle() {
     let mut v = picture();
     let stayed = "You try to move but stay in place.";
-    for result in [
-        "You break free of the bear trap.",
-        "You break free of one bear trap, but another still holds you.",
-        "You struggle, but the bear trap still holds you.",
+    for (struggle, result) in [
+        (BearTrapStruggle::Free, "You break free of the bear trap."),
+        (
+            BearTrapStruggle::HeldByAnother,
+            "You break free of one bear trap, but another still holds you.",
+        ),
+        (
+            BearTrapStruggle::Held,
+            "You struggle, but the bear trap still holds you.",
+        ),
     ] {
-        v.narration = vec![
-            "Time passes.".into(),
-            result.into(),
-            "You can act again.".into(),
+        v.perceived = vec![
+            Perceived::BearTrap { result: struggle },
+            Perceived::NothingHappened {},
         ];
         assert_eq!(controls::action_feedback(stayed, Some(&v)), result);
         assert_eq!(
@@ -1073,7 +1078,9 @@ fn a_step_in_place_uses_only_the_current_characters_disclosed_struggle() {
         v.has_control = false;
         assert_eq!(controls::action_feedback(stayed, Some(&v)), stayed);
         v.has_control = true;
-        v.narration = vec!["You can act again.".into()];
+        // An author's words about a trap are not the character's struggle.
+        v.perceived = vec![Perceived::NothingHappened {}];
+        v.narration = vec![result.into()];
         assert_eq!(controls::action_feedback(stayed, Some(&v)), stayed);
     }
 }

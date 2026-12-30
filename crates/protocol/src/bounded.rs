@@ -88,3 +88,13 @@ where
     }
     d.deserialize_seq(Visitor::<T, N>(std::marker::PhantomData))
 }
+
+/// An option whose field must be present, so that a dropped name is an error
+/// rather than an unknown one.
+pub(crate) fn required_option<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::deserialize(deserializer)
+}

@@ -511,8 +511,32 @@ every region a sound reaches, and for an attack sees none of the attacker's body
 regions, is proven unaffected without reading it. Seeing into a region where the
 sound is heard does not count, because hearing depends only on the listener's
 own cell. The world reuses a flood from the same cell while the geometry and
-doors it read are unchanged. Characters do not yet receive messages for what
-they hear.
+doors it read are unchanged.
+
+### What characters hear
+
+A player's character hears the same sounds by the same rule
+([hearing.rs](../../crates/simulation/src/hearing.rs)). When it hears one and
+sees nobody who made it, its player is told the kind of sound (footsteps,
+fighting, a door opening or closing, or a cry) and the way it came: one of eight
+directions in the character's own frame, above, below, or nearby when no one way
+led to it. The message never says who made the sound or how far away it was, and
+the way is that of the first step along the sound's path, so a noise around a
+corner is heard from the corner.
+
+- An ally's footsteps, doors and cries are not reported; its fights are.
+- Doors and cries are always reported.
+- Footsteps and fighting go on, so they are reported when they break a quiet
+  spell of 1,000 ticks, or the species' `memory_ticks` if shorter. A fight that
+  has just begun is reported even over other noise. A species with no memory
+  hears only doors and cries.
+- A sleeping character hears nothing. A blind one sees no maker, so it is told of
+  every sound that reaches it under these rules.
+- Hearing something takes no time and interrupts nothing.
+
+The report is a [perception](protocol.md#perceptions) that each client puts into
+words. The quiet spell lives in the character's own alert, which only an AI would
+act on.
 
 ## Group tactics
 
