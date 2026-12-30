@@ -436,15 +436,42 @@ class FootworkPolicyTests(unittest.TestCase):
         scroll = {"id": "escape", "name": "scroll", "class": "scroll", "quantity": 1, "identified": True,
                   "identity": "item.scroll.teleportation"}
         offers = {"inventory": [{"item": "escape", "readable": True}]}
-        for foe, damage, health, reads in (("troll", 14, 52, False), ("troll", 14, 26, True), ("bat", 2, 26, False)):
-            with self.subTest(foe=foe, health=health):
+        for foe, damage, health, injury, reads in (
+                ("troll", 14, 52, "wounded", False), ("troll", 14, 26, "wounded", True),
+                ("bat", 2, 26, "wounded", False), ("troll", 14, 26, "near_death", False)):
+            with self.subTest(foe=foe, health=health, injury=injury):
                 player = self.player(depth=13)
                 player.opponents.damage_by_target[foe] = damage
-                turn = seen(hall, [creature(foe, 1)], combat={"hp": health, "max_hp": 52}, inventory=(scroll,),
-                            interactions=offers, stats={"nutrition": dict(NUTRITION, reserve=1000)})
+                turn = seen(hall, [creature(foe, 1)], combat={
+                    "hp": health, "max_hp": 52,
+                    "actors": [{"actor": foe, "hostile": True, "injury": injury}]},
+                            inventory=(scroll,), interactions=offers, stats={"nutrition": dict(NUTRITION, reserve=1000)})
                 player.observe(turn)
                 with patch.object(player, "outrun", return_value=None):
                     self.assertEqual(player.choose(turn)[1] == "escape_pursuit", reads)
+
+    def test_a_known_healing_potion_is_drunk_before_a_planned_fight_can_kill(self):
+        # Average damage makes each of these fights look affordable. Two more bad exchanges would end the first.
+        hall = [tile(x, 0) for x in range(-6, 7)]
+        hall += [tile(x, y, wall=True) for x in range(-6, 7) for y in (-1, 1)]
+        potion = {"id": "dose", "name": "potion", "class": "potion", "quantity": 1, "identified": True,
+                  "identity": "item.potion.healing"}
+        offers = {"inventory": [{"item": "dose", "drinkable": True}]}
+        for name, health, injury, expected in (("two exchanges could kill", 11, "wounded", "heal"),
+                                               ("three exchanges are affordable", 26, "wounded", "melee"),
+                                               ("the next blow should win", 11, "near_death", "melee")):
+            with self.subTest(name):
+                player = self.player(depth=9)
+                player.opponents.damage_by_target["centaur"] = 8
+                turn = seen(hall, [creature("centaur", 1)], combat={
+                    "hp": health, "max_hp": 29,
+                    "actors": [{"actor": "centaur", "hostile": True, "injury": injury}]},
+                            inventory=(potion,), interactions=offers,
+                            stats={"nutrition": dict(NUTRITION, reserve=1000)})
+                player.observe(turn)
+                fight = turn.attack(turn.hostiles[0]), "melee"
+                with patch.object(player, "footwork", return_value=fight):
+                    self.assertEqual(player.choose(turn)[1], expected)
 
     def test_exploration_does_not_return_to_a_foe_before_reaching_the_other_edge(self):
         # Unexplored ground lies three steps west, past the foe, and eight steps east.

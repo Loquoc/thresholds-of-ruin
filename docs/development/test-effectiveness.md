@@ -3987,6 +3987,11 @@ from farther off, or a guard that darkness hid. A count of ticks spent repeating
 new regressions cover those cases, a foe seen again too soon, a way around it, a fight that would cost too much, and
 different foes met on the way to one pile.
 
+A twenty-sixth and a twenty-seventh [kept healing potions and wasted escape scrolls in planned fights](rogue-o-matic-findings.md#potions-and-scrolls-kept-while-losing-a-planned-fight).
+Tests covered drinking outside a planned fight, and replaced the check for a nearly beaten foe with a fixed answer, so none
+noticed that it was always false. A count of the healing potions left at death exposed the first, and the new test for it
+exposed the second. The new regressions use the real check for both items.
+
 While fixing the scare-monster ward, two existing simulation tests caught faults in the first drafts before any
 game was played. `a_pass_without_a_settled_record_reads_the_owner_index_and_every_owner` failed because the new
 check read the whole item table, and `warm_contact_endpoints_reuse_source_geometry_but_resolve_live_target`

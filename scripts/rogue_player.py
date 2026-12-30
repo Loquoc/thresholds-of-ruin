@@ -1175,13 +1175,25 @@ class Adventurer:
         return None
 
     def read_before_losing(self, turn: Turn, decision: tuple[Action, str]) -> tuple[Action, str]:
-        """Escape rather than trade another blow that the player may not be able to afford."""
-        return (self.escape_by_scroll(turn) if decision[1] == "melee" else None) or decision
+        """Escape or heal rather than trade another blow that the player may not be able to afford."""
+        if decision[1] != "melee":
+            return decision
+        return self.escape_by_scroll(turn) or self.drink_before_losing(turn) or decision
+
+    def drink_before_losing(self, turn: Turn) -> tuple[Action, str] | None:
+        """Drink a known healing potion once two more exchanges of blows could kill.
+
+        A fight judged affordable on average damage can still go badly, and drinking costs an exchange itself.
+        """
+        exposure = self.opponents.melee_exposure(turn)
+        if (exposure.foes and exposure.threatens(turn.health, rounds=2) and not self.nearly_beaten(exposure.foes)
+                and (potion := exposure.healing_potion(turn))):
+            return UseItem(potion, ItemUse.DRINK), "heal"
+        return None
 
     def nearly_beaten(self, foes: Sequence[Creature]) -> bool:
-        """Whether one more blow is likely to finish the only foe in contact."""
-        chance = HIT_CHANCE_DEEP if self.depth >= 8 else HIT_CHANCE_SHALLOW
-        return len(foes) == 1 and self.opponents.attacks_to_kill(foes[0], chance, depth=self.depth) <= 1.5
+        """Whether the next blow to land should finish the only foe in contact."""
+        return len(foes) == 1 and self.opponents.attacks_to_kill(foes[0], 1.0, depth=self.depth) <= 1.0
 
     def approach_blocker(self, turn: Turn) -> Move | None:
         """Close with a lone foe that has held one square for a long time instead of turning back from it again."""

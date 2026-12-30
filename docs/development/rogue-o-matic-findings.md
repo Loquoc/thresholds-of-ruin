@@ -4450,6 +4450,18 @@ games without stopping any further loop, so interruptions are counted for each f
 
 Most of the remaining repeated steps are a hurt bot pacing while it recovers Health, which costs no more than resting.
 
+### Potions and scrolls kept while losing a planned fight
+
+Each run already lists what the bot carried at its last decision. Of 474 deaths, 12 left a healing potion in the
+pack. In some of those the bot was at half Health or less and kept striking. Its fight plan weighs average damage
+and was followed before the check for a drink. A bot in such a fight already read a teleportation scroll once two
+more exchanges of blows could kill it. It now drinks a known healing potion at the same point.
+
+Both are skipped when one more blow should win. That exception had never applied. It allowed 1.5 swings including
+misses, while its estimate never fell below 1.54. It now counts only the blows that land.
+
+About a quarter of games ever hold one of these items by name, so a trial has to replay only those.
+
 ### Waiting for a monster that has just appeared
 
 A monster first seen two squares away usually closes in and strikes a bot that goes on exploring. A trial had the
