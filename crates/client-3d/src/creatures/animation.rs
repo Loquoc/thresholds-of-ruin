@@ -3782,31 +3782,69 @@ fn biped_pose(
             p.r(J::LegR, fwd(-0.6 * drive));
         }
         Move::Filch => rogue::filch(p, rig, hands, t, busy),
-        Move::Gesture => {
-            let k = envelope(t, 0.0, 0.25, 0.7, 1.0);
-            p.r(J::ArmR, fwd(0.6 * k));
-            p.r(J::ForeR, fwd(0.4 * k));
-            p.r(J::Head, bow(0.1 * k));
-        }
-        Move::Focus => {
-            let k = envelope(t, 0.0, 0.25, 0.8, 1.0);
-            p.r(J::ArmR, fwd(1.2 * k) * Quat::from_rotation_z(0.35 * k));
-            p.r(J::ForeR, fwd(1.0 * k));
-            p.r(J::HandR, fwd(-0.7 * k));
-            p.r(J::ArmL, fwd(0.5 * k) * Quat::from_rotation_z(0.3 * k));
-            p.r(
-                J::Head,
-                Quat::from_rotation_z(0.18 * k * (t * 6.0).sin()) * bow(0.1 * k),
-            );
-            p.r(J::Torso, Quat::from_rotation_y(0.25 * k));
-            // A planted deep crouch puts both knees hard into a floor-length
-            // robe. Keep a small weight shift when that garment is actually
-            // worn; the hands and torso still carry the channeling gesture.
-            let dip = if rig.robe.is_some() { 0.025 } else { 0.08 };
-            p.o(J::Lift, Vec3::Y * (-dip * k));
-            p.r(J::LegL, fwd(0.35 * k));
-            p.r(J::LegR, fwd(-0.3 * k));
-            p.r(J::ShinR, fwd(-0.3 * k));
+        Move::Gesture | Move::Focus => {
+            let focus = m == Move::Focus;
+            let k = envelope(t, 0.0, 0.25, if focus { 0.8 } else { 0.7 }, 1.0);
+            let lead = hands.lead_grip();
+            // Use the actual available arm, not the prop in an occupied
+            // socket. Ease toward a chest-height, outward assessment pose
+            // so the observer's own hand never masks the opponent.
+            for side in GripSide::ALL {
+                let Some([arm, fore, hand]) =
+                    free_gesture_chain(p, hands, side, if zombie { 0.0 } else { busy })
+                else {
+                    continue;
+                };
+                let sign = if side == GripSide::Left { 1.0 } else { -1.0 };
+                if Some(side) == lead {
+                    let (upper, elbow, wrist, spread) = if focus {
+                        (1.08, 0.64, -0.58, 0.28)
+                    } else {
+                        (0.60, 0.68, 0.0, 0.10)
+                    };
+                    for (joint, target) in [
+                        (arm, fwd(upper) * Quat::from_rotation_z(sign * spread)),
+                        (fore, fwd(elbow)),
+                        (hand, fwd(wrist)),
+                    ] {
+                        let rot = &mut p.rot[joint as usize];
+                        *rot = rot.slerp(target, k);
+                    }
+                } else if focus {
+                    // Only a second free hand supplies the balancing gesture.
+                    p.r(arm, fwd(0.5 * k) * Quat::from_rotation_z(sign * 0.3 * k));
+                }
+            }
+            if focus {
+                p.r(
+                    J::Head,
+                    Quat::from_rotation_z(0.18 * k * (t * 6.0).sin()) * bow(0.1 * k),
+                );
+                let sign = match lead {
+                    Some(GripSide::Right) => 1.0,
+                    Some(GripSide::Left) => -1.0,
+                    None => 0.0,
+                };
+                p.r(J::Torso, Quat::from_rotation_y(sign * 0.25 * k));
+                // A planted deep crouch puts both knees hard into a floor-length
+                // robe. Keep a small weight shift when that garment is actually
+                // worn; the head and torso still carry the assessment.
+                let dip = if rig.robe.is_some() { 0.025 } else { 0.08 };
+                p.o(J::Lift, Vec3::Y * (-dip * k));
+                p.r(J::LegL, fwd(0.35 * k));
+                p.r(J::LegR, fwd(-0.3 * k));
+                p.r(J::ShinR, fwd(-0.3 * k));
+            } else {
+                // No pretend hand movement if both grips are occupied:
+                // a head and chest acknowledgement still reads as a cue.
+                p.r(
+                    J::Head,
+                    bow(if lead.is_some() { 0.1 * k } else { 0.18 * k }),
+                );
+                if lead.is_none() {
+                    p.r(J::Torso, bow(0.06 * k));
+                }
+            }
         }
         Move::Fear => {
             let (draw, cry) = attack_phases(m, t, 0.22, 0.75);

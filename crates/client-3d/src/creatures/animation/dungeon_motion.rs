@@ -18,19 +18,26 @@ struct Beats {
     fall: f32,
 }
 
+/// Release signature carriage for authored weapon motion, not for a
+/// gesture that deliberately selects only free grips. The same envelope
+/// governs the normal, gait and rear-platform weapon carriers.
+fn weapon_carry_weight(rig: &Rig, anim: &Anim) -> f32 {
+    anim.action.map_or(1., |(motion, phase)| {
+        if rig.plan == Plan::Biped && motion.uses_free_grip_gesture() {
+            1.
+        } else {
+            1. - envelope(phase, 0., 0.21, 0.79, 1.)
+        }
+    })
+}
+
 fn carry_weapon(p: &mut Pose, rig: &Rig, a: &Anim, travel: f32) {
     use CreatureModel::*;
     let m = rig.model;
     // Carry the pole upright and the greatsword point down, easing back
     // into the authored attack. The grip itself stays locked to the palm.
     if matches!(m, HornedReaper | DarkAngel) && a.dead.is_none() {
-        let weight = a.action.map_or(1., |(mv, t)| {
-            if mv.invocation().is_some() && rig.plan == Plan::Biped {
-                1.
-            } else {
-                1. - envelope(t, 0., 0.21, 0.79, 1.)
-            }
-        }) * (1. - 0.28 * travel);
+        let weight = weapon_carry_weight(rig, a) * (1. - 0.28 * travel);
         for (side, arm, fore, hand, sign) in [
             (GripSide::Right, J::ArmR, J::ForeR, J::HandR, 1.),
             (GripSide::Left, J::ArmL, J::ForeL, J::HandL, -1.),

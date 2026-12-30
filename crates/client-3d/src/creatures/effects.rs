@@ -887,6 +887,97 @@ mod authoritative_tests {
     }
 
     #[test]
+    fn fallback_cast_refreshes_the_actual_grip_before_launch_only() {
+        use crate::creatures::rogue_tests::{animate_look, attach_test_items};
+        use crate::ItemModel::{Staff, Wand};
+        use bevy::ecs::system::RunSystemOnce;
+
+        let (mut app, root) = animate_look(Look::of(CreatureModel::RedMage, 42), 3, |_| Vec3::ZERO);
+        let mut materials = Assets::<StandardMaterial>::default();
+        let mut library = PropLibrary::new(PropMaterials::new(&mut materials));
+        let right = attach_test_items(&mut app, root, &mut library, [Some(Staff), None])[0];
+        let cue = Move::Cast(Accent::Ember);
+        {
+            let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+            anim.quiet = true;
+            anim.action = Some((cue, cue.impact()));
+        }
+        let refresh = |world: &mut World| {
+            world.entity_mut(root).insert(PoseRefresh);
+            world.run_system_once(refresh_pose).unwrap();
+        };
+        refresh(app.world_mut());
+        let clock = app.world().get::<Anim>(root).unwrap().time;
+        assert_eq!(
+            app.world().get::<Anim>(root).unwrap().held_props,
+            [true, false]
+        );
+
+        // Stage the delayed effect while the staff still occupies the right
+        // socket. Neither transforms nor the ownership decision are frozen
+        // at stage time; they come from the pose actually displayed at launch.
+        app.world_mut()
+            .resource_scope(|world, mut meshes: Mut<Assets<Mesh>>| {
+                stage(
+                    &mut world.commands(),
+                    &mut library,
+                    &mut meshes,
+                    cue,
+                    (root, Vec3::ZERO, 1.0),
+                    Some((Vec3::Z * 3., 1.)),
+                    false,
+                );
+                world.flush();
+            });
+        let left = {
+            let world = app.world_mut();
+            assert!(world.despawn(right));
+            attach_test_items(&mut app, root, &mut library, [None, Some(Wand)])[0]
+        };
+        refresh(app.world_mut());
+        let world = app.world_mut();
+        let anim = world.get::<Anim>(root).unwrap();
+        assert_eq!(anim.held_props, [false, true]);
+        assert_eq!(anim.time, clock, "refresh must not advance the cue");
+        assert_eq!(anim.action, Some((cue, cue.impact())));
+        let rig = world.get::<Rig>(root).unwrap();
+        let hand = |side: GripSide| {
+            let mut point = Vec3::ZERO;
+            let mut node = rig.joint(side.joint()).unwrap();
+            loop {
+                point = world.get::<Transform>(node).unwrap().transform_point(point);
+                let Some(parent) = world.get::<ChildOf>(node) else {
+                    break point;
+                };
+                node = parent.parent();
+            }
+        };
+        let expected = hand(GripSide::Right);
+        assert!(expected.distance(hand(GripSide::Left)) > 0.1);
+        world.insert_resource(library);
+        world
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(400));
+        world.run_system_once(effects).unwrap();
+        let bolt_entity = world
+            .query_filtered::<Entity, With<Bolt>>()
+            .single(world)
+            .unwrap();
+        let bolt = world.get::<Bolt>(bolt_entity).unwrap();
+        assert!(bolt.source.is_none() && bolt.delay.is_zero());
+        assert!(bolt.from.distance(expected) < 1e-5);
+
+        // An equipment refresh after launch cannot move an existing bolt.
+        assert!(world.despawn(left));
+        refresh(world);
+        world
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(20));
+        world.run_system_once(effects).unwrap();
+        assert_eq!(world.get::<Bolt>(bolt_entity).unwrap().from, expected);
+    }
+
+    #[test]
     fn fallback_reaction_follows_the_leading_bolt_and_misses_never_flash() {
         for landed in [true, false] {
             for action in [

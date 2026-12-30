@@ -1888,6 +1888,15 @@ impl Move {
         }
     }
 
+    /// These biped cues reserve their gesture for available grips. Native
+    /// weapon carriage should not release an occupied hand during them.
+    fn uses_free_grip_gesture(self) -> bool {
+        matches!(
+            self,
+            Self::Cast(_) | Self::Hex | Self::Focus | Self::Gesture | Self::Filch | Self::Gaze
+        )
+    }
+
     /// Whether the move uses an attack’s drive into its target.
     pub fn offensive(self) -> bool {
         !matches!(
@@ -2008,11 +2017,12 @@ enum InvocationHands {
 
 impl InvocationKind {
     fn hands(self, available: HandAvailability) -> InvocationHands {
-        match available.free {
-            [true, true] if self == Self::Hex => InvocationHands::Pair,
-            [true, _] => InvocationHands::Lead(GripSide::Right),
-            [false, true] => InvocationHands::Lead(GripSide::Left),
-            [false, false] => InvocationHands::Braced,
+        if self == Self::Hex && available.free == [true, true] {
+            InvocationHands::Pair
+        } else {
+            available
+                .lead_grip()
+                .map_or(InvocationHands::Braced, InvocationHands::Lead)
         }
     }
 }
@@ -2038,6 +2048,12 @@ impl HandAvailability {
 
     fn free_grip(self, side: GripSide) -> bool {
         self.free[side.index()]
+    }
+
+    /// Prefer the authored right-side gesture, then its left counterpart.
+    /// No available grip means the cue must use non-hand body language.
+    fn lead_grip(self) -> Option<GripSide> {
+        GripSide::ALL.into_iter().find(|&side| self.free_grip(side))
     }
 
     fn free_palm(self, side: GripSide) -> bool {

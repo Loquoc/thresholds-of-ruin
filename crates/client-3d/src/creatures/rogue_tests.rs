@@ -707,6 +707,125 @@ pub(super) fn attach_test_items(
         })
 }
 
+/// Read-the-Rhythm is a visual observation, not a weapon swing. Ordinary
+/// gestures likewise must not bring an occupied grip through the face.
+#[test]
+fn focus_and_gesture_respect_actual_attached_grips() {
+    use crate::ItemModel::{LongSword, Staff, Wand};
+
+    for model in [
+        CreatureModel::RedMage,
+        CreatureModel::DarkElf,
+        CreatureModel::Human,
+        CreatureModel::Vampire,
+    ] {
+        for woman in [false, true] {
+            for (items, shield) in [
+                ([Some(Staff), None], false),
+                ([None, Some(Wand)], false),
+                ([Some(Wand), Some(LongSword)], false),
+                ([None, None], false),
+                ([None, None], true),
+                ([Some(Staff), None], true),
+            ] {
+                let occupied = items.map(|item| item.is_some());
+                let blocked = [occupied[0], occupied[1] || shield];
+                let mut look = Look::preview_adjusted(model, 42, |v| {
+                    v.woman = woman;
+                    v.build = 1;
+                })
+                .with_grip_occupancy(occupied);
+                if shield {
+                    look = look.equipped(Equipment {
+                        shield: Some(tor_protocol::livery::Livery::ROYAL),
+                        ..default()
+                    });
+                }
+                let (mut app, root) = animate_look(look, 3, |_| Vec3::ZERO);
+                let mut materials = Assets::<StandardMaterial>::default();
+                let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+                attach_test_items(&mut app, root, &mut library, items);
+                app.world_mut().get_mut::<Anim>(root).unwrap().quiet = true;
+                app.update();
+                let rotations = |world: &World| {
+                    let rig = world.get::<Rig>(root).unwrap();
+                    let rotation = |j| {
+                        world
+                            .get::<Transform>(rig.joint(j).unwrap())
+                            .unwrap()
+                            .rotation
+                    };
+                    (
+                        GripSide::ALL.map(|side| side.arm_chain().map(rotation)),
+                        rotation(J::Head),
+                        rotation(J::Torso),
+                    )
+                };
+                let frame = |world: &World, joint| {
+                    let rig = world.get::<Rig>(root).unwrap();
+                    let mut at = rig.joint(joint).unwrap();
+                    let mut frame = Affine3A::IDENTITY;
+                    while at != root {
+                        frame = world.get::<Transform>(at).unwrap().compute_affine() * frame;
+                        at = world.get::<ChildOf>(at).unwrap().parent();
+                    }
+                    frame
+                };
+                let resting = rotations(app.world());
+                for cue in [Move::Focus, Move::Gesture] {
+                    for phase in [0.12, 0.5, 0.92, 0.995] {
+                        app.world_mut().get_mut::<Anim>(root).unwrap().action =
+                            Some((cue, phase - 0.016 / cue.duration()));
+                        app.update();
+                        let world = app.world();
+                        let actual = rotations(world);
+                        assert_eq!(world.get::<Anim>(root).unwrap().held_props, occupied);
+                        for side in GripSide::ALL {
+                            let i = side.index();
+                            if blocked[i] {
+                                for (a, b) in actual.0[i].into_iter().zip(resting.0[i]) {
+                                    assert!(a.angle_between(b) < 0.08,
+                                        "{model:?} {woman} {blocked:?} {cue:?} {phase}: occupied {side:?} grip left its carry");
+                                }
+                            } else if phase == 0.5 && i == usize::from(blocked[0]) {
+                                assert!(
+                                    actual.0[i][0].angle_between(resting.0[i][0]) > 0.45,
+                                    "{model:?} {cue:?} {blocked:?}: missing free-lead gesture"
+                                );
+                                if cue == Move::Focus {
+                                    let wrist = frame(world, J::Head).inverse()
+                                        * frame(world, side.joint());
+                                    assert!(wrist.translation.y < 0.055,
+                                        "{model:?} {woman} {side:?}: observation hand covers eye level {:?}", wrist.translation);
+                                }
+                            }
+                        }
+                        if phase == 0.5 && blocked == [true, true] {
+                            assert!(
+                                actual.1.angle_between(resting.1) > 0.07
+                                    || actual.2.angle_between(resting.2) > 0.07,
+                                "both occupied must still show a visible cue"
+                            );
+                        }
+                        if phase == 0.995 {
+                            for i in 0..2 {
+                                for (a, b) in actual.0[i].into_iter().zip(resting.0[i]) {
+                                    assert!(
+                                        a.angle_between(b) < 0.08,
+                                        "{model:?} {cue:?}: unrecovered {blocked:?}"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    app.world_mut().get_mut::<Anim>(root).unwrap().action = None;
+                    app.update();
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn freezing_touch_reaches_with_one_ice_fan_and_returns_it() {
     let touch = Move::for_ability("rogue.freezing_touch", None);

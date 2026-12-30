@@ -65,9 +65,7 @@ pub(super) fn filch(p: &mut Pose, rig: &Rig, hands: HandAvailability, phase: f32
 
     // Prefer the authored right reach, but let the other free hand perform
     // it when the right grip is occupied. Never use a held prop as a hand.
-    let reaching = GripSide::ALL
-        .into_iter()
-        .find(|&side| hands.free_grip(side));
+    let reaching = hands.lead_grip();
     let sign = if reaching == Some(GripSide::Left) {
         -1.0
     } else {

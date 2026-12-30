@@ -39,15 +39,13 @@ pub(super) fn animate(p: &mut Pose, rig: &Rig, a: &Anim) {
                 }
             })
         };
-        let weight = a.action.map_or(1., |(action, t)| {
-            if matches!(action, Move::Strike | Move::Thrust | Move::Combo(_))
-                || (rig.plan == Plan::Biped && action.invocation().is_some())
-            {
-                1.
-            } else {
-                1. - envelope(t, 0., 0.21, 0.79, 1.)
-            }
-        });
+        let weight = if a.action.is_some_and(|(action, _)| {
+            matches!(action, Move::Strike | Move::Thrust | Move::Combo(_))
+        }) {
+            1.
+        } else {
+            weapon_carry_weight(rig, a)
+        };
         if centaur {
             let carry = Quat::from_rotation_z(sign * 0.16) * fwd(1.57);
             let parent = support * p.rot[arm as usize] * p.rot[fore as usize];

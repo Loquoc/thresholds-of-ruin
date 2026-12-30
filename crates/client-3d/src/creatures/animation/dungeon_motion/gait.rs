@@ -180,9 +180,7 @@ pub(super) fn animate(p: &mut Pose, rig: &Rig, a: &Anim, k: f32) {
     // Carry the pole outboard of the horns and let the greatsword trail
     // behind the wing stroke. Cancel the moving elbow frame at the wrist.
     if matches!(rig.model, HornedReaper | DarkAngel) {
-        let k = k * a
-            .action
-            .map_or(1., |(_, t)| 1. - envelope(t, 0., 0.21, 0.79, 1.));
+        let k = k * weapon_carry_weight(rig, a);
         for (side, arm, fore, hand, sign) in [
             (GripSide::Right, J::ArmR, J::ForeR, J::HandR, 1.),
             (GripSide::Left, J::ArmL, J::ForeL, J::HandL, -1.),
