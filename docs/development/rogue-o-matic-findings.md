@@ -4462,6 +4462,10 @@ misses, while its estimate never fell below 1.54. It now counts only the blows t
 
 About a quarter of games ever hold one of these items by name, so a trial has to replay only those.
 
+Over the four seed sets from 108001 to 111120, 121 of 480 games could be affected and 13 changed. The mean deepest
+floor was 8.8 both ways (paired difference +0.01 ± 0.02), with 8 victories against 6. That shows no measurable gain in depth
+and no harm. The change was kept because it corrects a real mistake.
+
 ### Waiting for a monster that has just appeared
 
 A monster first seen two squares away usually closes in and strikes a bot that goes on exploring. A trial had the
