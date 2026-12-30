@@ -112,6 +112,96 @@ fn surface_floor(part: &anatomy::JointFloorSupport, frame: Affine3A) -> f32 {
             .fold(f32::INFINITY, f32::min)
 }
 
+/// The actual lowest rigid surface and the supported central mass in the
+/// posed floor frame. Cached children are emitted in parent-first order.
+struct ArthropodFloor {
+    lowest: f32,
+    central: f32,
+    head: f32,
+}
+
+fn arthropod_floor(p: &Pose, rig: &Rig) -> ArthropodFloor {
+    let lift = J::Lift as usize;
+    let mut frames = [Affine3A::IDENTITY; JOINTS];
+    frames[lift] = Affine3A::from_rotation_translation(p.rot[lift], p.off[lift]);
+    let mut floor = ArthropodFloor {
+        lowest: f32::INFINITY,
+        central: f32::INFINITY,
+        head: f32::INFINITY,
+    };
+    for part in &rig.ground_support {
+        let joint = part.joint as usize;
+        let parent = part.parent.unwrap_or(lift);
+        let frame = frames[parent]
+            * Affine3A::from_rotation_translation(p.rot[joint], rig.rest[joint] + p.off[joint]);
+        frames[joint] = frame;
+        let height = surface_floor(part, frame);
+        floor.lowest = floor.lowest.min(height);
+        if matches!(part.joint, J::Body | J::Tail) {
+            floor.central = floor.central.min(height);
+        } else if part.joint == J::Head {
+            floor.head = height;
+        }
+    }
+    floor
+}
+
+/// Rest a rigid arthropod on its actual surface throughout the tumble.
+/// If the forward head is propping up the abdomen, incline the whole
+/// assembly as it settles, rather than sinking or dislocating the head.
+pub(super) fn fit_arthropod_floor(p: &mut Pose, rig: &Rig, fall: f32) {
+    if rig.plan != Plan::Arthropod || fall <= 0.0 {
+        return;
+    }
+    let lift = J::Lift as usize;
+    let mut floor = arthropod_floor(p, rig);
+    if !floor.lowest.is_finite() {
+        return;
+    }
+    let settle = ease((fall - 0.55) / 0.45);
+    let gap = (floor.central - floor.lowest).max(0.0);
+    let incline = ease((gap - 0.06) / 0.06) * settle;
+    if incline > 0.0 && floor.head.is_finite() {
+        // Test a modest incline against all rigid support surfaces. A
+        // longer antenna or wing can otherwise become a new fulcrum.
+        // Fit the minimum of the local three-sample support curve instead
+        // of snapping between a set of discrete terminal attitudes.
+        let original = p.rot[lift];
+        let step = 0.18 * incline;
+        let loss = |f: &ArthropodFloor| f.central - f.lowest;
+        let low = loss(&floor);
+        p.rot[lift] = Quat::from_rotation_x(-step) * original;
+        let mid = loss(&arthropod_floor(p, rig));
+        p.rot[lift] = Quat::from_rotation_x(-2.0 * step) * original;
+        let high = loss(&arthropod_floor(p, rig));
+        let curvature = low - 2.0 * mid + high;
+        let index = if curvature > 1e-5 {
+            (1.0 + 0.5 * (low - high) / curvature).clamp(0.0, 2.0)
+        } else if high < low {
+            2.0
+        } else {
+            0.0
+        };
+        p.rot[lift] = Quat::from_rotation_x(-step * index) * original;
+        let tilted = arthropod_floor(p, rig);
+        if loss(&tilted) < low {
+            floor = tilted;
+        } else {
+            p.rot[lift] = original;
+        }
+    }
+    // Contact is one-sided while the creature is actively tumbling:
+    // acquire it as the pose leaves the standing gait, then do not
+    // pull a genuinely airborne body down against its natural path.
+    let correction = -0.005 - floor.lowest;
+    let weight = if correction > 0.0 {
+        ease(fall / 0.09)
+    } else {
+        settle
+    };
+    p.off[lift].y += correction * weight;
+}
+
 /// Relax a radial appendage toward the floor without translating its root.
 /// Seek the first attitude that no longer props the central body up. Use
 /// the actual outline to judge contact, including the curved tip.

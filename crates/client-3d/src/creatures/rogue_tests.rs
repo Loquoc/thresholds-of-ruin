@@ -11109,3 +11109,157 @@ fn magic_eye_surface_clears_the_floor_during_motion_and_death() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// Sample rendered rigid surfaces in the actor's local floor frame.
+fn swarm_surface_floors(world: &World, root: Entity) -> [f32; 4] {
+    use bevy::mesh::VertexAttributeValues;
+    let rig = world.get::<Rig>(root).unwrap();
+    let meshes = world.resource::<Assets<Mesh>>();
+    let body = rig.joint(J::Body).unwrap();
+    let head = rig.joint(J::Head).unwrap();
+    let tail = rig.joint(J::Tail);
+    let mut floors = [f32::INFINITY; 4];
+    let mut stack = vec![(root, Affine3A::IDENTITY, root)];
+    while let Some((node, at, parent)) = stack.pop() {
+        if let Some(mesh) = world.get::<Mesh3d>(node).and_then(|m| meshes.get(&m.0)) {
+            let Some(VertexAttributeValues::Float32x3(vertices)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("corpse mesh positions");
+            };
+            let normal = Vec3::new(
+                at.matrix3.x_axis.y,
+                at.matrix3.y_axis.y,
+                at.matrix3.z_axis.y,
+            );
+            let lowest = vertices
+                .iter()
+                .map(|&v| (at.translation.y + Vec3::from(v).dot(normal)) / rig.scale)
+                .fold(f32::INFINITY, f32::min);
+            floors[0] = floors[0].min(lowest);
+            if parent == body {
+                floors[1] = floors[1].min(lowest);
+            } else if parent == head {
+                floors[2] = floors[2].min(lowest);
+            } else if Some(parent) == tail {
+                floors[3] = floors[3].min(lowest);
+            }
+        }
+        if let Some(children) = world.get::<Children>(node) {
+            for child in children.iter() {
+                let local = world.get::<Transform>(child).unwrap().compute_affine();
+                stack.push((child, at * local, node));
+            }
+        }
+    }
+    floors
+}
+
+#[test]
+fn rigid_arthropods_acquire_ground_support_through_their_fall() {
+    let mut failures = Vec::new();
+    for model in [
+        CreatureModel::Spider,
+        CreatureModel::Beetle,
+        CreatureModel::Fly,
+        CreatureModel::Firefly,
+    ] {
+        for woman in [false, true] {
+            for build in 0..3 {
+                let look = Look::preview_adjusted(model, 42, |v| {
+                    v.woman = woman;
+                    v.build = build;
+                });
+                let (mut app, root) = animate_look(look, 2, |_| Vec3::ZERO);
+                // Support samples follow the emitted rigid hierarchy, with no
+                // unsampled intermediate parent silently treated as identity.
+                {
+                    let rig = app.world().get::<Rig>(root).unwrap();
+                    let mut emitted = [false; JOINTS];
+                    emitted[J::Lift as usize] = true;
+                    for part in &rig.ground_support {
+                        assert!(part.parent.is_some_and(|j| emitted[j]));
+                        assert!(!part.points.is_empty());
+                        emitted[part.joint as usize] = true;
+                    }
+                    assert!(emitted[J::Body as usize] && emitted[J::Head as usize]);
+                }
+                for seed in [2.0, 7.0] {
+                    for motion in [
+                        DeathMotion::Collapse,
+                        DeathMotion::Stagger,
+                        DeathMotion::Dramatic,
+                    ] {
+                        let body_frame = |world: &World| {
+                            let rig = world.get::<Rig>(root).unwrap();
+                            let lift = world.get::<Transform>(rig.joint(J::Lift).unwrap()).unwrap();
+                            let body = world.get::<Transform>(rig.joint(J::Body).unwrap()).unwrap();
+                            (
+                                lift.translation / rig.scale + lift.rotation * body.translation,
+                                lift.rotation * body.rotation,
+                            )
+                        };
+                        {
+                            let mut a = app.world_mut().get_mut::<Anim>(root).unwrap();
+                            a.seed = seed;
+                            a.quiet = true;
+                            a.preview_death(motion);
+                        }
+                        let mut previous = body_frame(app.world());
+                        let mut max_step = 0.0_f32;
+                        let mut max_turn = 0.0_f32;
+                        let mut minimum = f32::INFINITY;
+                        let mut peak = f32::NEG_INFINITY;
+                        for _ in 0..240 {
+                            app.update();
+                            let world = app.world();
+                            let progress = world.get::<Anim>(root).unwrap().death_fall();
+                            let frame = body_frame(world);
+                            max_step = max_step.max(frame.0.distance(previous.0));
+                            max_turn = max_turn.max(frame.1.angle_between(previous.1));
+                            previous = frame;
+                            let floor = swarm_surface_floors(world, root)[0];
+                            if progress >= 0.12 {
+                                minimum = minimum.min(floor);
+                                peak = peak.max(floor);
+                            }
+                            if progress == 1.0 {
+                                break;
+                            }
+                        }
+                        let [floor, body, head, tail] = swarm_surface_floors(app.world(), root);
+                        let core = body.min(tail);
+                        assert!(app.world().get::<Anim>(root).unwrap().death_fall() == 1.0);
+                        // Ground contact, not empty box corners or an antenna
+                        // holding the core high above the floor.
+                        if !(-0.025..=0.035).contains(&floor) || core > 0.15 || minimum < -0.035 {
+                            failures.push(format!("{model:?}/{woman}/{build}/{seed}/{motion:?}: floor {floor:.3} core {core:.3} minimum {minimum:.3}"));
+                        }
+                        app.world_mut().get_mut::<Anim>(root).unwrap().dead = None;
+                        for _ in 0..180 {
+                            app.update();
+                            let world = app.world();
+                            let frame = body_frame(world);
+                            max_step = max_step.max(frame.0.distance(previous.0));
+                            max_turn = max_turn.max(frame.1.angle_between(previous.1));
+                            previous = frame;
+                            if world.get::<Anim>(root).unwrap().death_fall() == 0.0 {
+                                break;
+                            }
+                        }
+                        eprintln!(
+                            "{model:?}/{woman}/{build}/{seed}/{motion:?}: floor {floor:.3} body {body:.3} head {head:.3} tail {tail:.3} minimum {minimum:.3} peak {peak:.3} step {max_step:.3} turn {max_turn:.3}"
+                        );
+                        // Retain bounded motion through the contact correction
+                        // and its reverse on revival (16 ms native updates).
+                        if max_step > 0.13 || max_turn > 0.40 {
+                            failures.push(format!("{model:?}/{woman}/{build}/{seed}/{motion:?}: discontinuity step {max_step:.3}, turn {max_turn:.3}"));
+                        }
+                        assert_eq!(app.world().get::<Anim>(root).unwrap().death_fall(), 0.0);
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}

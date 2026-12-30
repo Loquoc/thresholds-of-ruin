@@ -1518,6 +1518,7 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
     }
     dungeon_motion::dungeon_motion(&mut p, rig, a);
     fall_contact::fit_heads(&mut p, rig, a.death_fall());
+    fall_contact::fit_arthropod_floor(&mut p, rig, a.death_fall());
     pendant::fit(&mut p, rig);
     p
 }

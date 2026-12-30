@@ -975,7 +975,8 @@ impl Kit<'_, '_, '_> {
             matches!(
                 self.rig.model,
                 CreatureModel::Hellhound | CreatureModel::DragonWhelp
-            ) && matches!(j, J::Head | J::Jaw | J::SecondHead | J::SecondJaw);
+            ) && matches!(j, J::Head | J::Jaw | J::SecondHead | J::SecondJaw)
+                || self.rig.plan == Plan::Arthropod;
         let model = self.part(part, |parts| {
             build(parts);
             parts.study_ground_support |= study_ground_support;
@@ -1022,6 +1023,7 @@ impl Kit<'_, '_, '_> {
                 .ground_support
                 .push(super::anatomy::JointFloorSupport {
                     joint: j,
+                    parent: self.rig.joints.iter().position(|e| *e == Some(parent)),
                     points: points.iter().map(|point| *point * proportion).collect(),
                 });
         }
