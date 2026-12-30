@@ -900,6 +900,25 @@ class LayoutTests(unittest.TestCase):
         history.missed.update(dict.fromkeys(everywhere, 1e-9))
         self.assertIsNone(history.promising_site(turn, memory, thorough=True))
 
+    def test_bad_luck_does_not_rule_out_a_corridor_that_ends_beside_a_room(self):
+        # Two hidden doors stood back to back. The first is open, and its square now looks like a dead end.
+        room = [{**square, "lit": False} for square in self.room(-1, -1, 10, 6)]
+        stub = {(8, 2)}
+        # Corridors that run together can look like a small room, and one that ends beside them is an ordinary dead end.
+        clump = {(x, 2) for x in range(8, 13)} | {(x, y) for x in (10, 11, 12) for y in (1, 2, 3)} | {(13, 2)}
+        for end, halls, expected in (("8,2", stub, True), ("13,2", clump, False)):
+            cells = {square["key"]: square for square in room} | {f"{x},{y}": tile(x, y) for x, y in halls}
+            for (x, y), dx, dy in product(halls, (-1, 0, 1), (-1, 0, 1)):
+                cells.setdefault(f"{x + dx},{y + dy}", tile(x + dx, y + dy, wall=True))
+            cells["76,19"] = tile(76, 19, wall=True)
+            turn, memory, history = player_turn(cells.values()), memory_of(cells.values()), SearchHistory()
+            # Nine failed searches there, and none anywhere else.
+            walls = [cell.key for cell in memory.adjacent(end) if cell.wall]
+            history.missed.update(dict.fromkeys(walls, 0.625 ** 9))
+            with self.subTest(end=end):
+                self.assertNotEqual(history.promising_site(turn, memory), end)
+                self.assertEqual(history.promising_site(turn, memory, thorough=True) == end, expected)
+
     def test_a_thorough_search_covers_corridor_sides(self):
         cells = [tile(x, 0) for x in range(-2, 3)] + [tile(x, y, wall=True) for x in range(-2, 3) for y in (-1, 1)]
         turn = player_turn(cells)
@@ -960,14 +979,15 @@ class LayoutTests(unittest.TestCase):
         self.assertGreater(0.06, 0.5 / 10)
         self.assertGreater(visit_value(0.5, 1.0, 9), visit_value(0.06, 0.12, 0))
 
-    def searching_player(self, foes=(), tick=0, player=None):
+    def searching_player(self, foes=(), tick=0, player=None, **options):
         """A dark hall with a dead end three squares west and another ten squares east."""
         hall = [{**tile(x, 0), "lit": False} for x in range(-3, 11)]
         hall += [tile(x, y, wall=True) for x in range(-4, 12) for y in (-1, 0, 1) if y or x in (-4, 11)]
         search = {"id": "rogue.search", "name": "Search", "cooldown_remaining": 0, "cost": None,
                   "basic_attack": False, "target_kind": "self_only", "reach": {"kind": "self_only"}}
         player = player or Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=2)
-        turn = player_turn(hall, actors=foes, hostiles=[foe["id"] for foe in foes], abilities=[search], tick=tick)
+        turn = player_turn(hall, actors=foes, hostiles=[foe["id"] for foe in foes], abilities=[search], tick=tick,
+                           **options)
         player.observe(turn)
         return player, player.search_promising_site(turn, player.maps[2])
 
@@ -987,6 +1007,21 @@ class LayoutTests(unittest.TestCase):
                          (Move(Direction.EAST), "search"))
         self.assertIsNone(self.searching_player([creature("bat", 6)], tick=300, player=player)[1])
         self.assertEqual(self.searching_player(tick=400, player=player)[1], (Move(Direction.WEST), "search"))
+
+    def test_a_creature_that_never_leaves_does_not_bar_a_search_site_forever(self):
+        # The creature stands five squares off, near enough to turn the player back and too far to fight.
+        for health, expected in ((20, (Move(Direction.WEST), "search")), (13, None)):
+            with self.subTest(health=health):
+                combat = {"hp": health, "max_hp": 20}
+                player = None
+                for visit in range(3):
+                    player, step = self.searching_player(tick=1000 * visit, player=player, combat=combat)
+                    self.assertEqual(step, (Move(Direction.WEST), "search"))
+                    _, met = self.searching_player([creature("guard", 5)], tick=1000 * visit + 100, player=player,
+                                                   combat=combat)
+                    self.assertEqual(met, expected if visit == 2 else None)
+                    # A long absence, after which the bot has forgotten the danger.
+                    player.dangers_since_search.clear()
 
     def test_a_search_does_not_return_to_a_foe_before_trying_elsewhere(self):
         player, _ = self.searching_player([creature("snake", -2)])

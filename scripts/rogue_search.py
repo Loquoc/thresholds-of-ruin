@@ -20,6 +20,10 @@ LIKELY_WALL_SEARCHES = 6
 FIND_CHANCES = (0.617, 0.375, 0.175)
 # A corridor that ends has to lead somewhere, so its walls together weigh as much as a room side facing a gap.
 DEAD_END_WEIGHT = 1.0
+# The generator never ends a corridor right outside a room, so there a run of failures is bad luck, not evidence.
+STUB_WEIGHT = 100.0
+# Squares in the smallest generated room. Corridors that run together can form a smaller block.
+SMALLEST_ROOM = 12
 # Below this chance per search the floor plan has no more to say, and the general sweeps take over.
 LEAST_PROMISING_SEARCH = 0.01
 # A thorough search also allows every other wall this chance of hiding a door, so bad luck beside the right wall
@@ -325,13 +329,16 @@ class SearchHistory:
         distances = {cell.key: (cell, distance) for cell, distance in
                      memory.reachable(turn.cell.key, avoid=set(avoid) | memory.known_traps)}
         weights = doorway_weights(memory, here[0], {cell.key for cell, _ in memory.reachable(turn.cell.key)})
+        rooms = list(mapped_rooms(memory, here[0]))
+        room_squares = set().union(*(room.squares for room in rooms if len(room.squares) >= SMALLEST_ROOM))
         ends = {}
         for key, (cell, _) in distances.items():
             if is_searchable_dead_end(cell, memory):
                 walls = [wall.key for wall in memory.adjacent(key) if wall.wall]
                 ends[key] = walls
+                stub = thorough and any(cell.key in room_squares for cell in memory.adjacent(key))
                 for wall in walls:
-                    weights[wall] = max(weights.get(wall, 0.0), DEAD_END_WEIGHT / len(walls))
+                    weights[wall] = max(weights.get(wall, 0.0), (STUB_WEIGHT if stub else DEAD_END_WEIGHT) / len(walls))
         beside_walls = {}
         for key, (walls, chance) in corridor_bends(memory, here[0]).items():
             if key in distances:
@@ -366,7 +373,7 @@ class SearchHistory:
             offer(key, [(wall, rate) for wall in walls])
         for key, walls in beside_walls.items():
             offer(key, [(wall, FIND_CHANCES[1]) for wall in walls])
-        for room in mapped_rooms(memory, here[0]):
+        for room in rooms:
             faces = {}
             for key in room.squares:
                 for cell in memory.adjacent(key):

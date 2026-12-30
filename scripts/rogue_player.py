@@ -107,6 +107,8 @@ MAX_SEARCH_APPROACH_STEPS = 120
 BARRED_SITE_TICKS = 20_000
 # A foe at least this far away does not interrupt the walk to a search site.
 DISTANT_FOE = 8
+# A creature that has turned a healthy player back from one search site this often is not going to leave.
+MAX_SEARCH_RETREATS = 2
 # Exploring past a known danger from one square this often without finding new ground means something keeps turning it back.
 MAX_REPEATED_CROSSINGS = 5
 # The share of Health worth spending on a foe that never follows. Breaking off from it costs only a few steps.
@@ -251,6 +253,8 @@ class Adventurer:
     # Search sites that the player could not reach, and the steps taken toward sites since its last search.
     barred_search_sites: dict[str, int] = field(default_factory=dict)
     steps_since_search: int = 0
+    # How often a creature has turned the player back from each search site.
+    search_retreats: Counter[str] = field(default_factory=Counter)
     previous_health: int | None = None
     opponents: OpponentHistory = field(default_factory=OpponentHistory)
     defer_potion_sampling: bool = field(default=False, kw_only=True)
@@ -2149,6 +2153,14 @@ class Adventurer:
         """Search where the floor plan and earlier failures leave the best chance of a hidden door."""
         search = self.ready_search(turn)
         if any(turn.distance_to(foe) < DISTANT_FOE for foe in turn.hostiles):
+            goal, health = self.search_goal, turn.health
+            if goal is not None:
+                healthy = health is not None and 10 * health.current >= 7 * health.maximum
+                if (healthy and self.search_retreats[goal] >= MAX_SEARCH_RETREATS
+                        and (step := self.step_past_distant_bodies(turn, memory))):
+                    self.steps_since_search += 1
+                    return step, "search"
+                self.search_retreats[goal] += 1
             self.search_goal = None
             return None
         if search is None:

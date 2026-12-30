@@ -4408,6 +4408,26 @@ skipped a step that costs as much as standing still. Almost nothing changed over
 the swap on the way to a staircase as well mostly led to the same step, because the planner finds it the least bad one.
 These steps come from being cornered at low Health. They do not cause it, so neither rule was kept.
 
+### Searches that lasted until the food ran out
+
+In 38 of the 480 games on seeds 108001 to 108120, 109001 to 109120, 110001 to 110120 and 111001 to 111120 the bot
+starved until it fainted, and 32 of those died soon after. Most had found too little food for the floors they explored.
+A few had spent up to 360,000 ticks on one floor, while a meal lasts about 130,000. Two faults caused the worst cases:
+
+- **A creature that never leaves.** A foe within seven squares made the bot drop its search site. Two hobgoblins
+  standing in a doorway turned back a bot at full Health for 160,000 ticks: too near to walk past and too far to
+  fight. A bot with at least 70% of its Health now walks on once a site has been given up twice for this reason.
+- **A dead end beside a room.** Two hidden doors can stand back to back, so finding the first shows only a
+  dead end. One bot searched there six times without luck, which ranked the place below ordinary walls. A
+  thorough search now keeps returning to a dead end that touches a room of at least 12 squares. Without the size limit
+  the rule also fired where corridors run together, and one replay wasted 21 searches there.
+
+All 480 games were compared with the policy before both changes. The mean deepest floor rose by 0.03 ± 0.04, which is
+no measurable gain, with eight victories against seven. Few games changed. The two that showed the faults went from
+floor 5 to 11 and from floor 3 to 10, and one that had found its door on an early lucky search went from
+floor 13 to 3. FAINT
+The changes stay because they correct mistakes and show no sign of harm.
+
 ### Waiting for a monster that has just appeared
 
 A monster first seen two squares away usually closes in and strikes a bot that goes on exploring. A trial had the
