@@ -11583,3 +11583,15 @@ fn winged_biped_styled_back_panels_clear_distal_wings() {
         "styled cape crosses distal wings: {failures:?}"
     );
 }
+
+#[test]
+fn asymmetric_cape_sweep_clears_the_distal_wings() {
+    let mut gear = Equipment::default();
+    gear.select("tattered-cape").unwrap();
+    let look = Look::preview_adjusted(CreatureModel::DarkAngel, 42, |v| {
+        v.woman = true;
+        v.build = 2;
+    })
+    .equipped(gear);
+    assert_eq!(winged_cloak_contacts(look)[1], 0);
+}
