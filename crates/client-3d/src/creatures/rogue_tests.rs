@@ -6447,6 +6447,73 @@ fn bile_demon_wrapping_replaces_decorative_bracers_with_actual_windings() {
 }
 
 #[test]
+fn salamander_arm_material_and_outer_covering_follow_equipped_layers() {
+    use outfit::Equipment;
+    use tor_protocol::livery::{Livery, Metal, Rgb};
+
+    let robe = Livery {
+        primary: Some(Rgb::hex(0x0000dd)),
+        trim: Some(Rgb::hex(0xdd0000)),
+        ..default()
+    };
+    let plate = Livery { metal: Some(Metal::Bronze), ..default() };
+    let wrap = Livery { primary: Some(Rgb::hex(0x3366ff)), ..default() };
+    let pigment = |color: Vec3| {
+        let linear = Color::srgb(color.x, color.y, color.z).to_linear();
+        Vec3::new(linear.red, linear.green, linear.blue).normalize()
+    };
+    let bronze = pigment(super::geometry::insignia::metal(Metal::Bronze));
+    let cloth = outfit::outerwear::OuterwearAppearance::MummyWrapping
+        .recipe_dyed(Some(wrap))
+        .cloth;
+    let winding_colors: Vec<_> = (0..4)
+        .map(|band| pigment(cloth * (0.78 + 0.07 * band as f32)))
+        .collect();
+    let count = |samples: &[(Vec3, Vec3)], color: Vec3| {
+        samples.iter().filter(|(_, c)| c.normalize_or_zero().distance(color) < 0.001).count()
+    };
+    for (woman, build) in [(false, 0), (true, 2)] {
+        let wearer = Look::preview_adjusted(CreatureModel::Salamander, 42, |v| {
+            v.woman = woman;
+            v.build = build;
+        });
+        let (native_world, native_rig, _, native_meshes) = spawn_one(&wearer);
+        let mut armor = Equipment::default();
+        armor.select_finished("plate-mail", Some(plate)).unwrap();
+        let armored = wearer.clone().equipped(armor);
+        armor.select_finished("robe", Some(robe)).unwrap();
+        let layered = wearer.clone().equipped(armor);
+        let mut wraps = Equipment::default();
+        wraps.select_finished("mummy-wrapping", Some(wrap)).unwrap();
+        let wrapped = wearer.clone().equipped(wraps);
+        let restored = wrapped.clone().equipped(Equipment::default());
+        let (plate_world, plate_rig, _, plate_meshes) = spawn_one(&armored);
+        let (robe_world, robe_rig, _, robe_meshes) = spawn_one(&layered);
+        let (wrap_world, wrap_rig, _, wrap_meshes) = spawn_one(&wrapped);
+        let (restored_world, restored_rig, _, restored_meshes) = spawn_one(&restored);
+        for joint in [J::ArmL, J::ArmR, J::ForeL, J::ForeR] {
+            let native = joint_surface_samples_in(&native_world, &native_rig, &native_meshes, joint, true);
+            let plate = joint_surface_samples_in(&plate_world, &plate_rig, &plate_meshes, joint, true);
+            let robe = joint_surface_samples_in(&robe_world, &robe_rig, &robe_meshes, joint, true);
+            let wraps = joint_surface_samples_in(&wrap_world, &wrap_rig, &wrap_meshes, joint, true);
+            let back = joint_surface_samples_in(&restored_world, &restored_rig, &restored_meshes, joint, true);
+            assert!(count(&plate, bronze) > 100, "missing plate {woman}/{joint:?}");
+            assert!(count(&robe, bronze) > 100, "missing retained armour {woman}/{joint:?}");
+            assert!(count(&robe, Vec3::Z) > 1000, "missing robe {woman}/{joint:?}");
+            assert_eq!(count(&plate, Vec3::Z), 0);
+            if matches!(joint, J::ForeL | J::ForeR) {
+                assert!(count(&robe, Vec3::X) > 100, "missing lined cuff trim");
+            }
+            for &winding in &winding_colors {
+                assert!(count(&wraps, winding) >= 48, "missing winding {woman}/{joint:?}");
+            }
+            assert_eq!(surface_signature(native), surface_signature(back));
+            assert_eq!(native_rig.rest[joint as usize], robe_rig.rest[joint as usize]);
+        }
+    }
+}
+
+#[test]
 fn salamander_worn_gloves_keep_their_cuffs_on_the_actual_forearm() {
     use super::geometry::equipment_gloves::GloveAppearance;
     for woman in [false, true] {
