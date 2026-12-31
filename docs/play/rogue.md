@@ -37,8 +37,9 @@ one level deeper. Normally passive monsters defend these rooms aggressively.
 Dropping a Scare Monster scroll wards its square for 10,000 simulation ticks
 (100 ordinary turns). The dropper and creatures in the dropper's faction can
 enter voluntarily. Others can cross when the ward expires or the scroll leaves
-the ground. A scroll found on the floor starts unwarded. Forced movement and
-attacks can cross a ward. Wandering monsters have no living-count cap in Rogue.
+the ground. Creatures it keeps out cannot strike anyone standing on it in melee.
+A scroll found on the floor starts unwarded. Forced movement, projectiles, breath
+and gazes can cross a ward. Wandering monsters have no living-count cap in Rogue.
 
 Sleeping gas retains its poison immunity and resistance check. On failed resistance,
 it puts the creature to sleep for a uniformly rolled 400–600 active ticks.

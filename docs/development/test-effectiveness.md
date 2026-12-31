@@ -3820,6 +3820,44 @@ which it now fights; the test keeps that expectation for an injured bot, and a
 new one covers the healthy case. The other checks the food budget at a stair and
 now starts after the rest of the floor has stopped attracting the player.
 
+## Bot search order and healing on the run
+
+Development games, not tests, exposed three policy defects: a last-resort search
+that never searched, a player sealed off from known stairs that stopped searching
+thoroughly, and a layout sample that ruled out one side of a room. Each now has a
+unit regression that failed before its fix. None counts as natural detection.
+
+One unit test and four live process tests were stale. They set only the older
+search counters, or expected the player to walk to a wall before its first search
+in a lit room. The process tests failed only when the full live class ran, after
+the unit suites had passed.
+
+`test_bot_launches_from_the_outer_half_of_a_shortbows_short_range` failed once on
+a busy machine. The bot's shot was correct. The test asked only once whether the
+enemy was ready to act, and if it was not, nobody advanced the clock. The test
+now keeps asking. This is a harness race, not a production defect.
+
+A new regression for the persistent search first passed with that search disabled,
+because later stages reached the same answer. It now checks that the search runs
+before them, and fails without it.
+
+Two more search defects came from a stalled game and a generated floor: hidden
+doors at corridor bends and beside a staircase were never offered as places to
+search. Each has a unit regression that failed first. Neither was found by a test.
+One live test of the older sweep then went stale. It relied on the staircase being
+excluded to keep the newer ranking out of the way, and now turns that ranking off.
+
+A game that starved on floor 2 exposed a loop between two unexplored edges. Its
+unit regression failed first. No test had found it.
+
+Two more games paced for hundreds of thousands of ticks, one between exploring
+and searching and one between search sites. These are two separate defects. Their
+three regressions failed first, and again only whole games had shown them.
+
+Running `test_rogue_o_matic.py` directly executes no tests, because the file has
+no entry point, and the command still succeeds. Earlier passes reported that way
+during this work were empty. Run it through `unittest` and check the test count.
+
 ## Species rebuilt from Hit Dice
 
 Rebuilding the Rogue species gave their attacks the adventurer's 72-tick tempo.
@@ -3840,6 +3878,12 @@ The encounter study had its own blind spot. Per-blow ratios were in band while
 foes swung as rarely as a tenth as often as Rogue's, so fights were far too easy.
 It now also judges attack tempo and win rate.
 
+Merging this change into the bot branch left four policy tests stale. They relied on
+a black unicorn that could not strike a walking player, a cheap troll, and a weak
+unknown species. They now use species that still have those properties. The same run
+caught one real merge defect: the branch still called a function that `main` no
+longer imported there. Git had merged both sides without a conflict.
+
 ## Attack bonus in damage
 
 No test had asked whether an attack's attribute and skill rank reach its damage.
@@ -3855,6 +3899,187 @@ The seeds were chosen again for the unchanged assertions. Two expected values no
 come from the attacker's own hit check, so they no longer depend on a creature's
 rolled attributes. One seed could no longer show an absorbed bite whose venom still
 lands, so that assertion moved to a sample with a deliberately weakened bite.
+
+## An impact that outlived its item
+
+One production defect stopped a development campaign:
+[an arrow merged with a pile that had just landed](server-bugs.md#an-arrow-landing-on-a-fresh-pile-froze-the-clock).
+It does not count as natural detection. Existing tests already merged a landed
+arrow and restored the result, but their older pile never had an impact on record.
+The regression adds one and fails at the validity check that rejected the region.
+
+## Work that fails during someone else's turn
+
+Two production defects stopped four development campaigns:
+[armor corroded while a scroll was read, and a form past the skill cap](server-bugs.md#work-that-could-not-finish-froze-the-clock).
+Neither counts as natural detection. An existing test covered a changed armor
+condition, but only as a refusal by the validator. No test finished the reading
+during another actor's turn, where that refusal stops the clock.
+
+The regressions failed with the errors the campaigns recorded. A first version of
+the general rule copied the game whenever work came due. Existing tests
+caught that before it was committed: they require a direct action to roll back
+completely, and a release to make no extra copy. The rule now applies only when an
+admitted turn has already been refused.
+
+## Shots that could not reach their target
+
+One bot policy defect surfaced while reviewing recorded Rogue-O-Matic games that
+ended in hunger: [the bot shot at foes it could see but not hit](rogue-o-matic-findings.md#shooting-at-a-foe-behind-a-corner).
+It does not count as natural detection. Policy fixtures offered a shot without
+asking whether it could arrive, and two were stale: they put a foe where no floor
+was known. They now include the floor. New process tests compare the predicted
+path with what the real server's arrow does.
+
+## A body measured without its feet
+
+Reviewing a recorded Rogue-O-Matic game that starved at full Health exposed one
+client library defect and one [open server defect](server-bugs.md#a-fall-onto-a-low-creature-leaves-the-player-stuck-in-the-shaft).
+Neither counts as natural detection. Existing falling tests always landed on a bare
+floor, and three places in the library already worked around the missing square
+instead of correcting it. The regression reproduces the fall on the real server and
+failed because the bot tried to walk away.
+
+## Goals that undo each other
+
+Recorded Rogue-O-Matic games exposed three bot policy defects in which
+[two goals took turns moving the player](rogue-o-matic-findings.md#pacing-between-two-squares).
+None counts as natural detection. Policy tests checked single decisions, and each
+decision was reasonable alone. Two of the new regressions play a short sequence and
+follow where the player ends up. The third counts broken-off trips across turns.
+
+A later set of recordings exposed a fourth, in which
+[weapon swaps for the bow turned back halfway](rogue-o-matic-findings.md#bow-draws-that-turned-back-halfway).
+An existing test covered the memory of a stowed weapon, but set that memory by hand, so
+nothing checked when it should be set. The new regression makes the swap itself.
+
+The next recordings exposed a fifth policy defect, in which a player
+[starved beside an unread teleportation scroll](rogue-o-matic-findings.md#starving-in-a-sealed-area-with-a-way-out).
+The existing test of that rule covered only a well-fed player. The new one adds hunger.
+Run reports could not show such cases by themselves: the list of what a player still
+carried was always empty after a death, because it was read once the player was dead.
+It now keeps the last inventory seen alive.
+
+That list then exposed a sixth and a seventh policy defect, both
+[escapes that came too late](rogue-o-matic-findings.md#escapes-that-came-too-late). No
+policy test covered a dropped scare-monster scroll, and the policy followed a rule from
+the original game that the server had replaced. The late teleport had a test, but only at
+the point where one blow could kill.
+
+Timing measured in the same recordings exposed an eighth, in which
+[fast monsters were thought slower than they are](rogue-o-matic-findings.md#fast-monsters-thought-slower-than-they-are).
+Tests checked each species' Speed and attack timing against the catalog, but its walking
+pace only at Speeds 0 to 3. The new regressions check the pace of every species, and when a
+rattlesnake's first blow lands.
+
+A ninth had the player
+[turn on a follower at the foot of the stairs](rogue-o-matic-findings.md#turning-to-fight-a-follower-at-the-foot-of-the-stairs).
+Policy tests placed fights on open, fully seen floors, where the rule behaved. The new
+regression repeats the decision with one and two squares seen around the player.
+
+A tenth sent a fleeing player onto
+[a diagonal that a foe could strike at, when a free step was open](rogue-o-matic-findings.md#walks-that-were-working-until-the-last-step).
+Tests of the last-resort step ranked squares by contact and distance, and none checked it
+against the planner's timing. The new regression does, for three species.
+
+An eleventh let a player who was safely circling open ground
+[walk back out of it into a passage](rogue-o-matic-findings.md#open-ground-where-a-pursuer-never-lands-a-blow).
+Tests checked one step from a square where staying happened to be best, and a long chase in a
+closed room with no way out. The new regressions add positions beside the passage and an
+80-step chase in a room that has one.
+
+A twelfth had [every foe strike until the last one fell](rogue-o-matic-findings.md#foes-that-kept-striking-after-they-fell)
+when pricing a fight. Tests checked the attacks needed against one foe at a time, and none
+priced a group. The new regression adds up each foe's blows until its own fall, for groups of
+two and three.
+
+A thirteenth left [better armor in the pack](rogue-o-matic-findings.md#better-armor-left-in-the-pack).
+A test did cover it, but it asserted the overcautious rule: that scale mail is not worth trying
+over ring mail. Its expected value was a stale oracle, corrected here from the published curse odds.
+
+A fourteenth had the player
+[wait for a closing monster with the bow still in hand](rogue-o-matic-findings.md#changing-weapons-beside-a-monster),
+then change weapons under its blows. Tests checked the choice of weapon once a foe was in
+contact, and none checked what the turns before contact were spent on. The new regression
+covers a foe two and three squares away, with the bow in hand and with empty hands.
+
+A fifteenth had the player
+[go down onto a visible monster with the bow in hand](rogue-o-matic-findings.md#monsters-beside-the-player-on-a-new-floor).
+Tests of descending used an empty landing. The new regression puts a monster on it.
+
+A sixteenth [repeated one failing step until the action budget ran out](rogue-o-matic-findings.md#a-step-that-is-accepted-and-then-fails).
+Tests covered a step refused before admission, and none covered one that was admitted and then failed. A paired
+trial exposed it, not a test. The new regression checks both a failure in no time and one that took time.
+
+A seventeenth [wrote off unidentified wands that a monster had resisted](rogue-o-matic-findings.md#wands-written-off-after-a-monster-resisted-them).
+Tests covered wands that named themselves and wands that did nothing, and none covered an effect shown without
+a name. The new regression checks a resisted effect, and that the wand is tried again only in desperation.
+
+An eighteenth [walked up to xerocs disguised as maces](rogue-o-matic-findings.md#maces-that-were-really-xerocs).
+No test covered a disguised item. The first regression passed while the fix did nothing, because its fixture gave
+the disguise a known identity that the server never sends. A paired trial exposed that, and also that the bot
+then walked into the maces while exploring. The regressions now use the item as the server shows it, and cover
+both collecting and exploring.
+
+A nineteenth [kept later copies of scrolls that never name themselves](rogue-o-matic-findings.md#further-copies-of-scrolls-that-never-name-themselves).
+Tests covered the first reading of an unknown scroll, and none covered a second copy of a type already read.
+A review of what dead bots carried exposed it. The new regression offers a further copy and expects it to be read.
+
+A twentieth [traded blows beside a charged elemental wand](rogue-o-matic-findings.md#elemental-wands-that-were-never-fired).
+Tests covered firing at a distant monster, and none asked what a fight in contact did with the wand. A review of what
+dead bots carried exposed it. A first version of the fix passed its test and almost never fired in real games, because the
+fixture had more clear squares than a dark corridor shows. The regressions now also cover a near wall, too little
+Health for the risk, and immune species.
+
+A twenty-first [kept trading blows that two exchanges could lose](rogue-o-matic-findings.md#reading-teleportation-instead-of-a-losing-blow)
+with a teleportation scroll in the pack. The rule existed, but its test covered only a player whose other rules had
+nothing to offer. A review of what happened before each late reading exposed it. The new regression has each of the two
+earlier rules plan a blow and expects the scroll, with boundary, unreadable and nearly beaten cases.
+
+A twenty-second and a twenty-third [kept the bot searching one floor until it starved](rogue-o-matic-findings.md#searches-that-lasted-until-the-food-ran-out).
+Tests covered a nearby foe interrupting a search once, and a thorough search returning to the likeliest wall. None met
+the same foe repeatedly or a run of bad luck beside a room. A review of games that ended in fainting exposed both. The new
+regressions cover those cases, a bot at low Health that must still turn back, and joined corridors that only look like a room.
+
+A twenty-fourth and a twenty-fifth [kept the bot pacing in front of a monster that never moved](rogue-o-matic-findings.md#pacing-in-front-of-a-monster-that-never-moves).
+Tests covered a standing foe within two squares and a pile whose guard had left. None had a foe that blocked the only way
+from farther off, or a guard that darkness hid. A count of ticks spent repeating one decision on one square exposed both. The
+new regressions cover those cases, a foe seen again too soon, a way around it, a fight that would cost too much, and
+different foes met on the way to one pile.
+
+A twenty-sixth and a twenty-seventh [kept healing potions and wasted escape scrolls in planned fights](rogue-o-matic-findings.md#potions-and-scrolls-kept-while-losing-a-planned-fight).
+Tests covered drinking outside a planned fight, and replaced the check for a nearly beaten foe with a fixed answer, so none
+noticed that it was always false. A count of the healing potions left at death exposed the first, and the new test for it
+exposed the second. The new regressions use the real check for both items.
+
+A twenty-eighth [stopped fight planning whenever a flying monster was near](rogue-o-matic-findings.md#flying-monsters-that-stopped-fight-planning).
+Every footwork fixture put its foes on the floor. Logging why no plan could be made exposed it. The new regression covers a
+flyer beside the player, one directly overhead, one on another floor and one above a staircase.
+
+A twenty-ninth [broke off fights with phantoms that were nearly won](rogue-o-matic-findings.md#finishing-a-fight-with-a-phantom).
+The fixtures checked only that a wounded player stopped striking. Following every such fight to its end exposed it. The new
+regression covers Health and blows landed on both sides of the limit.
+
+A client defect [let the timing of polling change the names of cells](rogue-o-matic-findings.md#two-games-that-split-without-a-cause),
+so one seed could be played two ways. The existing test gave every picture to the caller, so it never passed one over. Two
+games that split where the tested change had no effect exposed it. The new regression passes over pictures between decisions.
+
+A thirtieth [took an old floor's magic map for the current one](rogue-o-matic-findings.md#reading-a-second-magic-map).
+Each chart fixture held one chart, drawn on the floor in play. Counting unread maps at the end of recorded games exposed it.
+The new regressions carry an earlier floor's chart onto the next floor.
+
+A simulation test pinned a defect on purpose: it required [see invisible to need a lit square](server-bugs.md#see-invisible-never-revealed-a-phantom-in-rogue).
+Recorded games in which the potion never revealed a phantom exposed it. Fixing it left one stale fixture,
+`item_preparation_keeps_known_threat_reference_domains_separate`, which used blindness to make a revealed creature unnamed.
+
+While fixing the scare-monster ward, two existing simulation tests caught faults in the first drafts before any
+game was played. `a_pass_without_a_settled_record_reads_the_owner_index_and_every_owner` failed because the new
+check read the whole item table, and `warm_contact_endpoints_reuse_source_geometry_but_resolve_live_target`
+failed because it worked out the target's body twice. Both drafts gave the right gameplay answer.
+
+A production defect [made teleport items do nothing on a partly loaded floor](server-bugs.md#a-teleport-scroll-wand-or-ring-did-nothing-when-part-of-the-floor-was-not-loaded).
+Tests of teleport scrolls, wands and rings used floors that were loaded whole. A search for emergency scrolls that had not moved
+the bot exposed it. The new regressions leave the far end of the floor unloaded, for all three items.
 
 ## 3D client render passes and painted rock
 

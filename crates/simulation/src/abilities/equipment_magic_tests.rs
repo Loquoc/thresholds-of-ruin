@@ -555,3 +555,137 @@ fn rust_leaves_ward_and_psychic_damage_bypasses_it_in_actual_actor_effects() {
         .unwrap();
     assert_eq!(game.health(ActorId(1)).unwrap().0, before - 4);
 }
+
+/// The reader has begun `page` and a foe acts before the reading ends.
+fn reading_beside_a_foe(game: &mut Game, page: ItemId) {
+    game.actors.get_mut(&ActorId(2)).unwrap().ready_at = game.tick + 1;
+    game.admit_intention(
+        ActorId(1),
+        Action::Read { item: page },
+        IntentionOrigin::Human,
+    )
+    .unwrap();
+    game.execute_next_intention().unwrap().outcome.unwrap();
+    assert!(game.preparation(ActorId(1)).is_some(), "still reading");
+    assert_eq!(game.next_actor(), Some(ActorId(2)));
+}
+
+fn corrode_worn_armor(game: &mut Game) {
+    let mut outcome = game.settled_actor_outcome(ActorId(1)).unwrap();
+    let body = EquipmentSlot::new("body_armor").unwrap();
+    let applied = game
+        .corrode_armor_in_outcome(&mut outcome, &body, 1)
+        .unwrap();
+    assert_eq!(applied.unwrap().amount, 1);
+    game.apply_outcome(outcome).unwrap();
+}
+
+#[test]
+fn armor_corroded_during_a_reading_is_still_enchanted_as_it_now_stands() {
+    for alteration in [
+        EquipmentAlteration::EnchantArmor,
+        EquipmentAlteration::ProtectArmor,
+    ] {
+        let mut game = fixture();
+        let worn = armor(&mut game, 20, true);
+        let page = scroll(&mut game, 30, vec![effect(alteration)]);
+        reading_beside_a_foe(&mut game, page);
+        corrode_worn_armor(&mut game);
+        assert_eq!(game.items[&worn].condition.corrosion, 1);
+
+        // Verifying a failure recorded before this rule still fails.
+        let mut recorded = game.clone();
+        recorded.replaying_intention_failure = true;
+        assert_eq!(
+            recorded.act(ActorId(2), Action::Wait),
+            Err(GameError::ItemUnavailable)
+        );
+
+        let tick = game.tick;
+        game.act(ActorId(2), Action::Wait).unwrap();
+        assert!(game.tick > tick, "the foe's turn moves the clock");
+        assert!(!game.items.contains_key(&page), "the scroll was read");
+        let condition = game.items[&worn].condition;
+        match alteration {
+            EquipmentAlteration::EnchantArmor => assert_eq!(condition.armor_enchantment, 1),
+            _ => {
+                assert!(condition.protected);
+                assert_eq!(condition.corrosion, 1, "protection repairs nothing");
+            }
+        }
+    }
+}
+
+#[test]
+fn armor_lost_during_a_reading_is_not_replaced_by_another_target() {
+    let mut game = fixture();
+    let worn = armor(&mut game, 20, true);
+    let page = scroll(
+        &mut game,
+        30,
+        vec![effect(EquipmentAlteration::EnchantArmor)],
+    );
+    reading_beside_a_foe(&mut game, page);
+    let slot = *game.actors[&ActorId(1)]
+        .equipment
+        .iter()
+        .find(|(_, item)| **item == worn)
+        .unwrap()
+        .0;
+    game.actors
+        .get_mut(&ActorId(1))
+        .unwrap()
+        .equipment
+        .remove(&slot);
+    game.items.remove(&worn);
+    let spare = armor(&mut game, 21, true);
+    game.act(ActorId(2), Action::Wait).unwrap();
+    assert!(!game.items.contains_key(&page), "the scroll was read");
+    assert_eq!(game.items[&spare].condition.armor_enchantment, 0);
+}
+
+#[test]
+fn work_that_cannot_finish_is_interrupted_without_refusing_another_actors_turn() {
+    for monster in [false, true] {
+        let mut game = fixture();
+        let worn = armor(&mut game, 20, true);
+        let page = scroll(
+            &mut game,
+            30,
+            vec![effect(EquipmentAlteration::EnchantArmor)],
+        );
+        reading_beside_a_foe(&mut game, page);
+        // The armor reaches the largest enchantment while the scroll is read,
+        // so applying one more is refused.
+        let largest = crate::limits::NUMERIC as u32 - 2;
+        game.items
+            .edit(worn, |item| item.condition.armor_enchantment = largest)
+            .unwrap();
+        if monster {
+            game.configure_ai(ActorId(2), crate::ai::AiProfile::general())
+                .unwrap();
+            game.admit_ai_intention(ActorId(2)).unwrap();
+        } else {
+            game.admit_intention(ActorId(2), Action::Wait, IntentionOrigin::Human)
+                .unwrap();
+        }
+
+        // Verifying a failure recorded before this rule still fails.
+        let mut recorded = game.clone();
+        let crate::CandidateStep::Settled(replayed) =
+            recorded.replay_failed_intention_for_host().unwrap()
+        else {
+            panic!("a refusal needs no regions")
+        };
+        assert!(replayed.outcome.is_err());
+        assert_eq!(recorded.tick, game.tick);
+
+        let tick = game.tick;
+        game.execute_next_intention().unwrap().outcome.unwrap();
+        assert!(game.tick > tick, "the other actor's turn moves the clock");
+        assert_eq!(game.abandoning_work_during, None);
+        assert!(game.preparation(ActorId(1)).is_none(), "the reading ended");
+        assert_eq!(game.items[&page].quantity, 1, "nothing was spent");
+        assert_eq!(game.items[&worn].condition.armor_enchantment, largest);
+    }
+}

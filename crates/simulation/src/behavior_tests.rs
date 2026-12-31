@@ -1327,3 +1327,53 @@ fn drop_ward_admission_uses_faction_at_drop_until_the_exact_expiry_tick() {
     game.tick += 1;
     assert!(game.wards_allow_move(visitor, at(1), 0));
 }
+
+#[test]
+fn a_melee_ward_protects_whoever_stands_on_it_until_it_expires() {
+    use crate::rules::Reach;
+    let owner = ActorId(1);
+    let visitor = ActorId(2);
+    for bars_melee in [false, true] {
+        let mut game = fixture(Disposition::Passive, 1000);
+        let mut spec =
+            crate::ItemSpec::ordinary("item.fixture.stone".parse().unwrap(), "ward stone".into());
+        spec.drop_ward_ticks = std::num::NonZeroU32::new(1000);
+        spec.drop_ward_bars_melee = bars_melee;
+        let item = game.place_item_stack(100, at(1), None, 1, spec).unwrap();
+        game.actors
+            .get_mut(&visitor)
+            .unwrap()
+            .combat
+            .as_mut()
+            .unwrap()
+            .identity
+            .faction = "outsiders".into();
+        let strikes = |game: &Game, from: ActorId, to: ActorId| {
+            let scene = game.scene(from).unwrap();
+            let open = game.attack_available(from, to);
+            assert_eq!(open, game.attack_available_in_scene(from, to, &scene));
+            assert_eq!(
+                open,
+                !matches!(
+                    game.melee_contact_in_scene(from, to, &scene),
+                    crate::combat::contact::MeleeContact::Unreachable
+                )
+            );
+            open
+        };
+        // A scroll that nobody dropped protects nobody.
+        assert!(strikes(&game, visitor, owner));
+        game.arm_dropped_ward(item, owner).unwrap();
+        assert_eq!(strikes(&game, visitor, owner), !bars_melee);
+        assert!(strikes(&game, owner, visitor), "the ward does not disarm");
+        let sight = Reach::Sight { range: 5 };
+        assert!(
+            game.target_in_reach_snapshot(visitor, owner, &sight, None),
+            "a ward stops no attack from a distance"
+        );
+        game.tick += 999;
+        assert_eq!(strikes(&game, visitor, owner), !bars_melee);
+        game.tick += 1;
+        assert!(strikes(&game, visitor, owner));
+    }
+}

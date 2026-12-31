@@ -2350,6 +2350,48 @@ fn projectile_recoverable_launch_merges_fresh_identity_without_consumption() {
 }
 
 #[test]
+fn a_pile_that_landed_and_then_merged_leaves_no_impact_behind() {
+    let (mut game, plan, _, ammo) =
+        paid_launch_fixture(crate::projectile_profiles::HitRecovery::Recoverable);
+    let target = game.actors[&ActorId(2)].location;
+    let condition = game.items[&ammo].condition;
+    let destination = game
+        .spawn_item_stack(target, None, 3, (*game.items[&ammo].spec).clone())
+        .unwrap();
+    game.items
+        .edit(destination, |item| item.condition = condition)
+        .unwrap();
+    start_plan(&mut game, &plan);
+    // The older arrows struck the floor earlier in this same turn.
+    let struck = |entity| crate::Impact {
+        entity,
+        at_tick: game.tick,
+        location: target,
+        axis: 2,
+        normal: [0, 0, 1],
+        other_actor: None,
+        incoming_velocity: -2048,
+        mass: 3,
+    };
+    let bystander = struck(crate::PhysicsEntity::Actor(ActorId(2)));
+    let landed = struck(crate::PhysicsEntity::Item(destination));
+    game.physics.impacts = vec![landed, bystander.clone()];
+    assert!(game.physics_valid());
+    finish_fixture_preparation(&mut game);
+    assert!(
+        !game.items.contains_key(&destination),
+        "merging replaced the older pile"
+    );
+    assert!(game.physics_valid(), "a region can still load");
+    assert_eq!(game.physics_impacts(), [bystander]);
+    let mut shared = crate::checkpoint::SharedState::default();
+    let snap = game.checkpoint(&mut shared);
+    let decoded = serde_json::from_value(serde_json::to_value(shared).unwrap()).unwrap();
+    let snap = serde_json::from_value(serde_json::to_value(snap).unwrap()).unwrap();
+    assert!(Game::restore_checkpoint(snap, &decoded, game.content().clone()).is_ok());
+}
+
+#[test]
 fn projectile_private_claims_keep_one_public_pile_and_guard_ordinary_take() {
     use crate::{projectile_recovery::ProjectileClaims, ItemLocation};
     let (mut game, plan, _, ammo) =

@@ -19,7 +19,7 @@ def view(frame):
 
 
 class GroundScareControlProcesses(ProcessTestCase):
-    def package(self, drop_ward=False):
+    def package(self, drop_ward=False, bars_melee=False):
         package = self.directory / "occupied-scare"
         shutil.copytree(ROOT / "scenarios/tests/magic-items", package)
         path = package / "scenario.toml"
@@ -31,6 +31,8 @@ class GroundScareControlProcesses(ProcessTestCase):
             "ground_scare": {"condition": "fixture.flee", "duration": 1000}}}
         if drop_ward:
             manifest["archetypes"]["ward"]["drop_ward_ticks"] = 10000
+        if bars_melee:
+            manifest["archetypes"]["ward"]["drop_ward_bars_melee"] = True
         manifest["appearance_pools"] = {}
         manifest["factions"] = {"neutral": ["foe"], "foe": ["neutral"]}
         manifest["ai_profiles"] = {"pursuer": {
@@ -123,6 +125,27 @@ value = { id = "fixture.flee", family = "fixture.flee", name = "Frightened", lif
             if self.distance(current) == 1:
                 break
         self.assertEqual(self.distance(current), 1)
+
+    def health_lost_on_a_dropped_ward(self, bars_melee):
+        self.server("--checkpoint-interval", 1, seed=42,
+                    scenario=self.package(drop_ward=True, bars_melee=bars_melee))
+        player, current = self.client()
+        item = view(current)["ground_items"][0]["item"]["id"]
+        current = self.execute(player, {"type": "take", "item": item})
+        item = next(row["id"] for row in view(current)["inventory"] if row["name"] == "ground ward")
+        current = self.execute(player, {"type": "drop", "item": item})
+        health = int(view(current)["combat"]["hp"])
+        for _ in range(20):
+            current = self.execute(player, {"type": "wait"})
+            # The pursuer stays beside the player, so only the ward can hold its blows back.
+            self.assertEqual(self.distance(current), 1)
+        return health - int(view(current)["combat"]["hp"])
+
+    def test_a_ward_that_bars_melee_protects_the_player_standing_on_it(self):
+        self.assertEqual(self.health_lost_on_a_dropped_ward(True), 0)
+
+    def test_a_ward_that_only_bars_entry_lets_blows_through(self):
+        self.assertGreater(self.health_lost_on_a_dropped_ward(False), 0)
 
     def test_occupied_ground_scroll_causes_retreat_then_expires_across_restart(self):
         package = self.package()

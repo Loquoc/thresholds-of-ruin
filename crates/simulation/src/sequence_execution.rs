@@ -84,7 +84,7 @@ impl Game {
         }
         // Includes equal-offset rows without rescanning every actor per rider.
         for strike in 0..=crate::limits::STRIKES {
-            match self.advance_preparation(id)? {
+            match self.advance_or_abandon_preparation(id)? {
                 PreparationStep::Again => {}
                 // A later boundary follows a change, so only a first one
                 // leaves the whole visit unchanged.
@@ -98,6 +98,26 @@ impl Game {
             }
         }
         Ok(PreparationVisit::Changed)
+    }
+
+    /// Work that finishes during another actor's turn belongs to its owner. If
+    /// it cannot finish, refusing that turn leaves it due, and every later turn
+    /// is refused too. A turn retried for that reason interrupts it instead.
+    fn advance_or_abandon_preparation(
+        &mut self,
+        id: crate::ActorId,
+    ) -> Result<PreparationStep, GameError> {
+        if self.abandoning_work_during.is_none_or(|turn| turn == id) {
+            return self.advance_preparation(id);
+        }
+        let before = self.clone();
+        self.advance_preparation(id).or_else(|refusal| {
+            *self = before;
+            let mut outcome = self.actor_outcome(id)?;
+            outcome.interrupt(crate::lifecycle::Interruption::Discard, self.tick)?;
+            self.apply_outcome(outcome).map_err(|_| refusal)?;
+            Ok(PreparationStep::NextActor)
+        })
     }
 
     #[cfg(debug_assertions)]

@@ -127,6 +127,9 @@ impl RelocationBook {
     pub(crate) fn pending(&self) -> bool {
         !self.pending.is_empty()
     }
+    pub(crate) fn worn(&self) -> bool {
+        !self.sources.is_empty()
+    }
     pub(crate) fn next_in(&self, alive: bool) -> Option<u64> {
         alive
             .then(|| {

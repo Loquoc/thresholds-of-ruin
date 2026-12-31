@@ -9,7 +9,7 @@ from time import sleep
 
 from rogue_equipment_history import EquipmentHistory
 from rogue_player import Adventurer
-from tor_client_bot import Action, Decision, Direction, Move, Outcome, Result, Session, TrainingRefused, Turn, Wait, describe_action
+from tor_client_bot import Action, ActivityPhase, Decision, Direction, Move, Outcome, Result, Session, TrainingRefused, Turn, Wait, describe_action
 
 
 # An invisible body can make the server refuse a step that looks open. Stop if other steps are refused too.
@@ -40,6 +40,12 @@ def is_refused_step(action: Action | None, result: Result) -> bool:
     """True when the server definitely turned down one step before admitting it."""
     return (isinstance(action, Move) and result.status is Outcome.REJECTED and result.code == "invalid_action"
             and result.intention is None)
+
+
+def failed_in_place(turn: Turn, previous: Result | None, submitted_at: int) -> bool:
+    """True when the server admitted a step and then failed it without letting any time pass."""
+    return (previous is not None and turn.tick == submitted_at
+            and turn.outcome_of(previous) is ActivityPhase.FAILED)
 
 
 def trace_result(result: Result) -> dict:
@@ -160,16 +166,6 @@ def trace_threats(turn: Turn) -> dict:
     ]}
 
 
-def trace_supplies(turn: Turn) -> dict:
-    """Name what the player still carried when the run ended, including unused means of escape."""
-    worn = {slot.occupant.target for slot in turn.equipment if slot.occupant}
-    return {"carried": [
-        {"item": item.identity or item.name, "category": item.category, "quantity": item.quantity,
-         "recognized": item.identity is not None, "worn": item.target in worn}
-        for item in turn.inventory
-    ]}
-
-
 def trace_decision(decision: Decision, player: Adventurer, *, record_decisions: bool) -> dict:
     """Describe what was visible when the player chose the current action."""
     turn = decision.turn
@@ -204,6 +200,7 @@ def play(game: Session, player: Adventurer, budget: int, emit: Callable[[dict], 
     save_backoff = SaveBackoff()
     refused_steps = 0
     refused_action: Action | None = None
+    admitted_step: tuple[int, Move] | None = None
     seen_hostiles: set[tuple[int, str]] = set()
     if decisions is None:
         decisions = game.decisions(include_stalls=True)
@@ -222,6 +219,15 @@ def play(game: Session, player: Adventurer, budget: int, emit: Callable[[dict], 
             break
         player.observe(turn, combat)
         deepest = max(deepest, player.depth)
+        if admitted_step is not None:
+            submitted_at, step = admitted_step
+            admitted_step = None
+            if failed_in_place(turn, previous, submitted_at):
+                # The view has not changed, so the policy would choose this step again.
+                player.step_refused(turn, step)
+                refused_steps, refused_action = refused_steps + 1, step
+            else:
+                refused_steps, refused_action = 0, None
         if count >= budget:
             reason = "action_budget"
             break
@@ -272,7 +278,10 @@ def play(game: Session, player: Adventurer, budget: int, emit: Callable[[dict], 
             continue
         if result.status is Outcome.CONFIRMED:
             if action is not None:
-                refused_steps, refused_action = 0, None
+                if isinstance(action, Move):
+                    admitted_step = turn.tick, action
+                else:
+                    refused_steps, refused_action = 0, None
                 player.admitted(turn, action, result, reason=reason)
                 equipment.admitted(action)
         elif not result.stale:
@@ -291,7 +300,6 @@ def play(game: Session, player: Adventurer, budget: int, emit: Callable[[dict], 
     detail.update(
         **trace_health(turn),
         **equipment.report(),
-        **trace_supplies(turn),
         **trace_first_sightings(turn, player.depth, seen_hostiles),
         estimated_ascent_ticks_by_floor=ascent_by_floor,
         estimated_ascent_ticks=sum(ascent_by_floor.values()),

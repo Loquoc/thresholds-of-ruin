@@ -140,7 +140,7 @@ def _armor_protection(item: Item, *, account_for_curse: bool = False) -> int | N
     return base
 
 
-def choose_armor(turn: Turn, *, depth: int = 1) -> tuple[Action, str] | None:
+def choose_armor(turn: Turn) -> tuple[Action, str] | None:
     candidates = [choice for choice in turn.equip_choices()
                   if choice.slot.kind == "body_armor" and not choice.item.known_cursed]
     if not candidates:
@@ -166,19 +166,14 @@ def choose_armor(turn: Turn, *, depth: int = 1) -> tuple[Action, str] | None:
         base = BASE_PROTECTION.get(item.identity or "")
         if rating is None or current is None:
             continue
-        # Trial unmeasured high-tier armor when upside outweighs curse risk:
-        # scale+ when naked (worst-case -3 ties 0 AC), splint/banded (or F6+ chain) over AC <= 2,
-        # and plate-mail over AC 3 (worst-case -3 still ties 3 AC).
+        # Four suits in five are uncursed and a curse costs three points at most, so on
+        # average a trial pays as soon as the catalog lists more protection than is worn.
         worth_gamble = (
             not has_cure
             and not slot.removal_blocked
             and item.physical_reduction is None
             and base is not None
-            and (
-                (current <= 0 and base >= 3)
-                or (current <= 2 and (base >= 5 or (depth >= 6 and base >= 4)))
-                or (current == 3 and base >= 6)
-            )
+            and base > current
         )
         if rating <= current and not worth_gamble:
             continue
@@ -408,11 +403,17 @@ def can_wield_shortbow(turn: Turn) -> bool:
                for choice in turn.equip_choices())
 
 
-def ready_weapon_for_range(turn: Turn, nearest: int) -> tuple[Action, str] | None:
-    """With arrows available, keep the current weapon at three or four cells."""
-    if nearest <= 2:
+def ready_weapon_for_range(turn: Turn, nearest: int, *, closing: bool = False,
+                           wants_bow: bool = True) -> tuple[Action, str] | None:
+    """With arrows available, hold the bow for distant foes and a melee weapon for near ones.
+
+    A swap takes two actions, in which a foe that is closing covers two or three squares. Swap early enough to
+    meet it with a melee weapon in hand, and draw the bow only when there will be time to use it.
+    """
+    stow, draw = (4, 8) if closing else (2, 5)
+    if nearest <= stow:
         return ready_weapon(turn, bow=False)
-    if nearest >= 5:
+    if nearest >= draw and wants_bow:
         return ready_weapon(turn, bow=True)
     return None
 

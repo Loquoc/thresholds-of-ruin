@@ -211,6 +211,18 @@ acceleration into the obstruction without repeated impacts. No torque or balance
 is modeled, so a small ledge can support a large body. Stable identity order
 resolves competing bodies; there are no simultaneous swaps or momentum transfer.
 
+A living creature supports others like any other obstruction unless the ruleset
+sets `constants.creatures_slide_off_creatures = true`. Then a creature that has
+come to rest on nothing but other creatures slides off. The engine finds where it
+would stand with nobody beneath it, walks outward from there and moves it to
+one of the nearest squares with clearance for its body and terrain under it.
+Its own draw stream settles ties. The creature beneath never moves, and
+impact damage is settled before the slide. Any body cell on solid ground keeps
+it in place, and flight and levitation leave nothing pulling it down. With no free
+square it stays on top, its steps are refused with that reason, and it tries again
+each time physics advances. Rogue and its tutorial set the constant. Saves pin
+their rules, so earlier games keep the old support.
+
 Impact records carry entity, tick, reference location, collision axis,
 region-local normal, applicable other actor, incoming normal velocity and mass.
 Ordinary acceleration and portal coordinate changes do not cause impact events.

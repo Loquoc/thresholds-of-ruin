@@ -755,8 +755,11 @@ impl Game {
     ) -> Result<(), GameError> {
         if from.region == to.region
             || !self.world.trap(from).is_some_and(|trap| {
-                matches!(&trap.kind, TrapKind::TrapDoor { open: true, destination }
-                    if self.world.named_anchor(destination) == Some(to))
+                matches!(trap.kind, TrapKind::TrapDoor { open: true, .. })
+                    && self
+                        .world
+                        .passage(from, tor_world::Direction::Down)
+                        .is_some_and(|passage| passage.to == to)
             })
         {
             return Ok(());
@@ -895,6 +898,11 @@ impl Game {
                 self.anchor_bear_trap_condition(actor, at, condition)?;
             }
             TrapKind::TrapDoor { .. } => {
+                // Before a lid could open beside a taken landing, this step
+                // failed. A recorded failure must still fail when replayed.
+                if self.replaying_intention_failure && self.world.trapdoor_landing_taken(at) {
+                    return Err(GameError::InvalidLocation);
+                }
                 let opened = self
                     .world
                     .open_trapdoor(at)

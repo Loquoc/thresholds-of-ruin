@@ -454,7 +454,7 @@ impl Game {
         }
         let (scene, sight) = self.scene_snapshot(observer).ok()?;
         if self
-            .perception_projection(observer, &scene, &sight)
+            .perception_projection(observer, &scene)
             .ok()?
             .get(&subject)?
             .disclosure

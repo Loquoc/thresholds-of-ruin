@@ -153,6 +153,7 @@ pub(super) struct PreparedArchetype {
     pub readable: Option<tor_simulation::ReadableSpec>,
     pub ground_scare: Option<tor_simulation::control_scrolls::ScareSpec>,
     pub drop_ward_ticks: Option<std::num::NonZeroU32>,
+    pub drop_ward_bars_melee: bool,
     pub suspends_baseline_hunger: bool,
     pub device: Option<tor_simulation::DeviceSpec>,
     pub initial_charges: Option<tor_simulation::ChargeRange>,
@@ -249,6 +250,7 @@ impl PreparedArchetype {
                 .transpose()?,
             ground_scare: author.ground_scare.clone(),
             drop_ward_ticks: author.drop_ward_ticks,
+            drop_ward_bars_melee: author.drop_ward_bars_melee,
             suspends_baseline_hunger: author.suspends_baseline_hunger,
             readable: author
                 .readable
@@ -911,6 +913,7 @@ impl PreparedDefinitions {
             readable: inherited.readable.clone(),
             ground_scare: inherited.ground_scare.clone(),
             drop_ward_ticks: inherited.drop_ward_ticks,
+            drop_ward_bars_melee: inherited.drop_ward_bars_melee,
             suspends_baseline_hunger: inherited.suspends_baseline_hunger,
             device: inherited.device.clone(),
             held_light: inherited.held_light,

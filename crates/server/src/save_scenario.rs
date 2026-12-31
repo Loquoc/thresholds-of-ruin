@@ -1105,6 +1105,8 @@ struct Archetype {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     drop_ward_ticks: Option<std::num::NonZeroU32>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    drop_ward_bars_melee: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     suspends_baseline_hunger: bool,
     #[serde(with = "mapped")]
     device: Option<source::DeviceSpec>,
@@ -1250,6 +1252,10 @@ struct RulesAnatomySpec {
 struct RulesConstants {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     polymorph_exact_roster: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    random_teleport_loads_floor: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    creatures_slide_off_creatures: bool,
     base_defense: i32,
     attribute_cap: u16,
     derived_attribute_cap: u16,

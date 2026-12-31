@@ -144,6 +144,10 @@ closes admission before the next picture necessarily replaces the prompt.
   turns. Its `toward` method prefers a trap-free route when one is known.
   To head for a remembered exit, use `memory.toward(turn, memory.stairs(Direction.UP))`.
   The keys come from the latest sighting of each cell and persist when it leaves view.
+  The server chooses keys at random for each game. To replay a seed exactly, connect with
+  `Session.connect(..., repeatable_cells=True)`, which names cells by the order in which they were
+  first seen in a turn given to the policy, and fix `PYTHONHASHSEED` for the policy process. Those names start again with each
+  connection, so don't carry a `FloorMap` from one connection to another.
   Pass `prefer_safe=False` to prioritize the shortest known route.
   Pass `avoid={cell.key}` to exclude a cell from every candidate route.
   When several destinations are eligible, `memory.route_avoiding_traps(turn, goals)`
@@ -175,6 +179,8 @@ closes admission before the next picture necessarily replaces the prompt.
   Chebyshev distance between the visible bodies after translating the observer.
   Use `turn.walkable_directions` to choose candidate steps before scoring them.
   When `turn.falling` is true, Rogue-O-Matic waits until it lands before choosing a step.
+  A trapdoor can drop the observer onto a low creature, where every step is refused.
+  `turn.held_up_by` names that creature. Killing it lets the observer fall the rest of the way.
   In Rogue, a Move while caught in a bear trap spends one turn attempting to
   break free in place. Even a blocked direction works for this attempt. Waiting
   does not release the trap. The actor can still choose available melee actions.
@@ -212,6 +218,14 @@ closes admission before the next picture necessarily replaces the prompt.
   reach in cells for that delivery. An offset is in range when its largest
   absolute component, including height, is at most `long_cells`.
   `ranged_attacks(max_distance=n)` also applies the caller's distance limit.
+- `turn.flight_reaches(shot.offset, foe)` reports whether a projectile aimed at
+  that offset would meet the creature before a wall, closed door or other creature
+  in view. A creature can be visible past a corner that stops an arrow. Cells out
+  of view count as open.
+- `turn.clear_aim(foe, max_distance)` returns an offset whose line does reach the
+  creature, or `None`. When a corner stops every direct line, this can be a cell
+  beside or beyond the creature. Give it to a shot with
+  `dataclasses.replace(shot, offset=aim)`.
 
 ### Comparing armor
 

@@ -656,6 +656,26 @@ with Session.connect(sys.argv[1], os.environ["TOR_SERVER_TOKEN"], 1) as game:
                   for event in turn["events_since_previous_action"]]
         self.assertTrue(any(event["type"] == "ability" for event in events), events)
 
+    def test_one_seed_played_twice_gives_the_same_game(self):
+        """The server names cells at random in each game, so a tie settled by name would split the two."""
+        self.install_bot_extension()
+        games = []
+        for name in ("first", "second"):
+            output = self.directory / name
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/rogue_o_matic_cohort.py"),
+                 "--server", str(self.bin / ("tor-server" + self.suffix)),
+                 "--output", str(output), "--budget", "250", "102003"],
+                cwd=self.directory, env={**os.environ, "PYTHONPATH": str(self.directory)},
+                text=True, capture_output=True, timeout=100,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            rows = map(json.loads, (output / "seed-102003/turns.jsonl").read_text(encoding="utf-8").splitlines())
+            games.append([(row["tick"], row["reason"], row["action"].get("direction"), row["health"])
+                          for row in rows if "action" in row])
+        self.assertEqual(len(games[0]), 250)
+        self.assertEqual(games[0], games[1])
+
     def test_bot_does_not_repeat_a_failed_throw_at_a_stalled_tick(self):
         from discovery_package import write_package
         from utility_potions_package import fixture
@@ -1735,6 +1755,7 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
     player.search_history.wall_searches.update({key: 2 for key in walls(east) | walls(west)})
     # Rank the sites on their own merits, without the floor plan pointing at one wall.
     rogue_player.hidden_doorway_walls = lambda memory, component: frozenset()
+    player.search_promising_site = lambda *args, **options: None
     # V2: sites whose wall faces are still unmapped are swept before better-covered sites.
     step, reason = player.choose(turn)
     assert (step, reason) == (Move(Direction.WEST), "search"), (step, reason)
@@ -2094,7 +2115,8 @@ with campaign(server, scenario, 47, database) as (game, _, _):
         from discovery_package import fixture, write_package
 
         contents = fixture(dc=100)
-        contents["regions"][0]["traps"] = []
+        # In a lit room the first searches need no approach, because one search covers every wall in view.
+        contents["regions"][0].update(traps=[], lit=False)
         scenario = write_package(self, contents, "search-study")
         self.install_bot_extension()
 
@@ -2134,11 +2156,14 @@ with campaign(server, scenario, 47, database) as (game, _, _):
         later = run_study("search-pairs", "later", "--at-tick", str(pair["tick"] + 1))
         self.assertEqual(later["pairs"], [])
         self.assertEqual(later["requested_tick"], pair["tick"] + 1)
-        # The chosen wall is two steps away, so the next move is another approach.
-        next_approach = pair["tick"] + 100
-        targeted = run_study("search-pairs", "targeted", "--at-tick", str(next_approach))
+        # The player searches beside the first wall, then approaches the next one. How often it searches is policy.
+        for steps in range(1, 11):
+            next_approach = pair["tick"] + 100 * steps
+            targeted = run_study("search-pairs", f"targeted-{steps}", "--at-tick", str(next_approach))
+            if targeted["pairs"]:
+                break
         self.assertEqual(targeted["pairs"][0]["tick"], next_approach)
-        revisit = run_study("revisit", "replayed", "--positions", str(self.directory / "targeted"))
+        revisit = run_study("revisit", "replayed", "--positions", str(self.directory / f"targeted-{steps}"))
         self.assertEqual(revisit["pairs"], targeted["pairs"])
 
     def test_early_identification_changes_recovery_only_when_the_dose_helps(self):
@@ -2598,6 +2623,93 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
     assert current.cell.stairs_up
     assert take(current, Move(Direction.UP)).cell.stairs_down
 """)
+
+    def drop_onto(self, archetype, name, code, *, slides=False):
+        """Walk east onto a trapdoor whose landing square holds a creature of this kind."""
+        from utility_potions_package import fixture
+
+        contents = fixture()
+        if slides:
+            contents["rules"] += """
+[[overrides]]
+op = "add"
+path = ["constants", "creatures_slide_off_creatures"]
+value = true
+"""
+        upper, = contents["regions"]
+        upper.update(actors=[], traps=[{"id": 1, "at": [2, 2, 0], "dc": 12,
+                                       "kind": {"kind": "trap_door", "open": False,
+                                                "destination": {"region": 2, "name": "landing"}}}])
+        contents["regions"].append(
+            {"id": 2, "name": "Lower room", "size": [7, 7, 2], "chamber": True, "gravity": [0, 0, -1],
+             "anchors": {"landing": [3, 3, 1]},
+             "actors": [{"archetype": archetype, "id": 3, "controller": "external",
+                         "at": [3, 3, 0], "turn_ticks": 1000000}]})
+        self.check_policy_scenario(contents, name, """
+import os
+from rogue_player import Adventurer
+from tor_client_bot import Direction, Move, Outcome, Session, Wait
+
+address, token = os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKEN"]
+with Session.connect(address, token, 1) as game, Session.connect(address, token, 3) as enemy:
+    player = Adventurer(26, "item.amulet.amulet-of-yendor")
+    assert game.wait_for_decision().submit(Move(Direction.EAST)).status is Outcome.CONFIRMED
+    assert enemy.wait_for_decision().submit(Wait()).status is Outcome.CONFIRMED
+    turn = game.wait_for_decision()
+    while turn.falling:
+        assert turn.submit(Wait()).status is Outcome.CONFIRMED
+        turn = game.wait_for_decision()
+""" + code)
+
+    def test_bot_fights_its_way_down_when_a_low_creature_stops_its_fall(self):
+        self.drop_onto("rogue.aquator", "held-up", """
+    foe, = turn.hostiles
+    hanging = turn.cell.key
+    assert turn.held_up_by == foe and turn.in_contact(foe), (turn.body, foe.cells)
+    for direction in (step for step in Direction if step.offset[2] == 0):
+        assert turn.submit(Move(direction)).status is Outcome.REJECTED, direction
+        turn = game.observe()
+
+    for _ in range(40):
+        player.observe(turn)
+        action, reason = player.choose(turn)
+        if turn.cell.key != hanging:
+            break
+        assert reason in ("strike_underfoot", "melee", "settle_fall"), (action, reason)
+        assert turn.submit(action).status is Outcome.CONFIRMED
+        turn = game.wait_for_decision()
+    assert turn.cell.key != hanging and not turn.hostiles
+    assert turn.submit(Move(Direction.EAST)).status is Outcome.CONFIRMED
+""")
+
+    def test_a_tall_creature_below_a_trapdoor_leaves_the_bot_free_to_walk_away(self):
+        self.drop_onto("rogue.hobgoblin", "held-above", """
+    assert turn.hostiles and turn.held_up_by is None
+    origin = turn.cell.key
+    assert turn.submit(Move(Direction.EAST)).status is Outcome.CONFIRMED
+    turn = game.wait_for_decision()
+    assert turn.cell.key != origin and not turn.falling
+""")
+
+    def slide_off(self, archetype, name):
+        self.drop_onto(archetype, name, """
+    foe, = turn.hostiles
+    assert turn.held_up_by is None and turn.in_contact(foe), (turn.body, foe.cells)
+    # Both stand on the lower floor, side by side.
+    assert any(level == 0 for _, _, level in foe.cells), foe.cells
+    # Fought or not, the faller can walk off along the lower floor.
+    origin = turn.cell.key
+    moves = [step for step in Direction if step.offset[2] == 0]
+    assert any(turn.submit(Move(step)).status is Outcome.CONFIRMED for step in moves)
+    turn = game.wait_for_decision()
+    assert turn.cell.key != origin and not turn.falling
+""", slides=True)
+
+    def test_a_fall_onto_a_low_creature_slides_to_the_floor_beside_it_under_the_rule(self):
+        self.slide_off("rogue.aquator", "slide-low")
+
+    def test_a_fall_onto_a_tall_creature_slides_to_the_floor_beside_it_under_the_rule(self):
+        self.slide_off("rogue.hobgoblin", "slide-tall")
 
     def test_pursuit_study_attacks_after_two_moves_leave_a_vampire_in_contact(self):
         from utility_potions_package import fixture
@@ -3388,7 +3500,8 @@ with Session.connect(sys.argv[1], os.environ["TOR_SERVER_TOKEN"], 1) as session:
         server.stop(save=False)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         first, terminal = (json.loads(line) for line in result.stdout.splitlines())
-        self.assertEqual((first["action"]["type"], first["reason"]), ("move", "search"), first)
+        self.assertEqual((first["action"]["type"], first["action"].get("id"), first["reason"]),
+                         ("use_ability", "rogue.search", "search"), first)
         self.assertEqual(first["result"]["status"], "confirmed")
         self.assertGreater(terminal["tick"], first["tick"])
 
@@ -3498,6 +3611,8 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
     walls = {c.key for c in memory.adjacent(end) if c.wall}
     assert len(walls) == 3
     player.search_history.wall_searches.update(walls)
+    # Earlier searches have all but ruled out the room's other walls.
+    player.search_history.missed.update({c.key: 0.0001 for c in memory.cells.values() if c.wall and c.key not in walls})
     memory.visited.update(memory.cells)
     player.search_history.completed_end_searches.update({key: 6 for key in memory.cells if key != end and memory.is_dead_end(key)})
     action, reason = player.choose(turn)
@@ -4070,16 +4185,21 @@ with Session.connect(address, token, 1) as game, Session.connect(address, token,
     def test_bot_equips_a_sight_ring_to_reveal_an_invisible_attacker(self):
         self.check_unseen_attack(sight="ring")
 
+    def test_a_sight_ring_reveals_an_invisible_attacker_in_the_dark(self):
+        self.check_unseen_attack(sight="ring", dark=True)
+
     def test_cohort_attributes_a_live_unseen_attack_as_the_cause_of_death(self):
         self.check_unseen_attack(let_die=True)
 
-    def check_unseen_attack(self, *, sight="", injured=False, let_die=False):
+    def check_unseen_attack(self, *, sight="", injured=False, let_die=False, dark=False):
         from discovery_package import write_package
         from utility_potions_package import fixture
 
         contents = fixture()
         region, = contents["regions"]
         region["actors"][0].update(at=[2, 2, 0], turn_ticks=100)
+        if dark:
+            region["lit"] = False
         character = contents["manifest"]["characters"][0]
         character["loadout"] = []
         if injured:
@@ -4257,12 +4377,12 @@ with Session.connect(os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKE
         before = turn.recovery.elapsed_ticks
         origin = turn.cell.key
         if limited:
-            assert isinstance(action, Move) and reason == "search", (action, reason)
+            assert action == player.ready_search(turn) and reason == "search", (action, reason)
         else:
             assert (action, reason) == (Wait(), "recover")
         after = submit(turn, action)
         assert after.recovery.elapsed_ticks > before
-        assert (after.cell.key == origin) == (not limited)
+        assert after.cell.key == origin
     else:
         if not limited:
             memory = player.maps[player.depth]
@@ -4637,6 +4757,60 @@ with Session.connect(sys.argv[1], os.environ["TOR_SERVER_TOKEN"], 1) as game:
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_bot_aims_past_a_corner_that_stops_the_direct_shot(self):
+        self.check_slanting_shot(wall=(2, 3), direct=False)
+
+    def test_bot_takes_a_slanting_shot_that_passes_one_side_of_a_corner(self):
+        self.check_slanting_shot(wall=(2, 2), direct=True)
+
+    def check_slanting_shot(self, *, wall, direct):
+        """The foe stands four east and two south, and is in view either way. The first step slants."""
+        from utility_potions_package import fixture
+
+        contents = fixture()
+        character, = contents["manifest"]["characters"]
+        character["loadout"] = [{"archetype": "rogue.shortbow", "equipped_slot": 0, "quantity": 1},
+                                {"archetype": "rogue.arrow", "quantity": 3}]
+        character["known_identities"].extend(("item.weapon.shortbow", "item.weapon.arrow"))
+        region, = contents["regions"]
+        region["walls"] = [[*wall, z] for z in range(2)]
+        region["actors"] = [{"archetype": "rogue.hobgoblin", "id": 3, "controller": "external",
+                             "at": [5, 4, 0], "turn_ticks": 1000000}]
+        self.check_policy_scenario(contents, "slanting-shot", f"""
+import os
+from rogue_player import Adventurer
+from tor_client_bot import Outcome, Session, Wait
+
+address, token = os.environ["BOT_TEST_ADDRESS"], os.environ["TOR_SERVER_TOKEN"]
+with Session.connect(address, token, 1) as game, Session.connect(address, token, 3) as enemy:
+    turn = game.wait_for_decision()
+    foe, = turn.hostiles
+    shot = next(shot for shot in turn.ranged_attacks(hostile_only=True) if shot.launcher)
+    assert shot.offset == (4, 2, 0), shot.offset
+    policy = Adventurer(26, "item.amulet.amulet-of-yendor")
+    policy.observe(turn)
+    chosen, reason = policy.ranged_combat(turn, [])
+    assert reason == "launch_projectile" and chosen.target == foe, (chosen, reason)
+    assert (chosen.offset == shot.offset) is {direct}, chosen.offset
+    assert turn.flight_reaches(shot.offset, foe) is {direct}
+
+    def shoot(turn, shot):
+        assert turn.submit(shot).status is Outcome.CONFIRMED
+        if turn.tick == 0:
+            assert enemy.wait_for_decision().submit(Wait()).status is Outcome.CONFIRMED
+        after = game.wait_for_decision()
+        return after, any(effect.target == foe.target for effect in after.recent_combat.outgoing)
+
+    # Take the direct shot first, even when the bot would not, to see what the server makes of it.
+    turn, reached = shoot(turn, shot)
+    assert reached is {direct}
+    if not reached:
+        again, _ = policy.ranged_combat(turn, [])
+        assert again.offset == chosen.offset, again
+        turn, reached = shoot(turn, again)
+        assert reached, chosen.offset
+""")
+
     def test_bot_launches_at_a_dangerous_enemy_from_a_clear_distance(self):
         self.check_archer_opening(distance=4)
 
@@ -4678,10 +4852,11 @@ try:
     assert action.target.hostile and action.projectile is arrows
     result = turn.submit(action)
     assert result.status is Outcome.CONFIRMED, result
-    other = enemy.observe()
-    if other.can_act:
-        assert other.submit(Wait()).status in {Outcome.CONFIRMED, Outcome.STALE}
+    waited = False
     for _ in range(150):
+        # The enemy may only become ready after the shot is confirmed, and time stands still until it chooses.
+        if not waited and (other := enemy.observe()).can_act:
+            waited = other.submit(Wait()).status is Outcome.CONFIRMED
         after = player.observe()
         remaining = next(item.quantity for item in after.inventory if item.target == arrows.target)
         if remaining == 2:

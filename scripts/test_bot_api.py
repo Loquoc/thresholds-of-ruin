@@ -3,7 +3,7 @@
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "crates/client-bot/python"))
 from tor_client_bot import Direction, FloorMap, ItemUse, Move, OpenDoor, Outcome, Turn, UseItem
@@ -309,6 +309,27 @@ class BotApiTests(unittest.TestCase):
                     meeting = picture(cells, [*bodies, foe])
                     self.assertEqual(meeting.in_contact(next(c for c in meeting.creatures if c.target == "foe")), open_side)
 
+    def test_a_body_hanging_above_a_low_creature_can_strike_what_holds_it_up(self):
+        def hang(*below, feet=False):
+            rows = [("me", z) for z in ((0, 1) if feet else (1,))] + [("foe", z) for z in below]
+            actors = [{"id": name, "name": name, "position": {"x": 0, "y": 0, "z": z}} for name, z in rows]
+            cells = [{"key": str(z), "position": {"x": 0, "y": 0, "z": z}, "wall": False,
+                      "stairs_up": False, "stairs_down": False} for z in range(-2, 2)]
+            return Turn({"state": {"observation": {"visible_cells": cells, "visible_actors": actors,
+                                                   "self_target": "me"}}, "readiness": {}})
+
+        # The server's picture leaves out the feet, which hang in the opening.
+        for feet in (False, True):
+            with self.subTest(feet=feet):
+                turn = hang(-1, feet=feet)
+                foe, = turn.creatures
+                self.assertEqual(turn.body, ((0, 0, 0), (0, 0, 1)))
+                self.assertEqual(turn.distance_to(foe), 1)
+                self.assertTrue(turn.in_contact(foe))
+                self.assertEqual(turn.held_up_by, foe)
+        self.assertIsNone(hang(-1, -2).held_up_by)
+        self.assertIsNone(hang(-2).held_up_by)
+
     def test_travel_costs_weigh_diagonals_and_skip_blocked_squares(self):
         cells = [{"key": f"{x},{y}", "position": {"x": x, "y": y, "z": 0}, "wall": False,
                   "stairs_up": False, "stairs_down": False}
@@ -415,6 +436,58 @@ class BotApiTests(unittest.TestCase):
             self.assertEqual(turn.aim_device(device, foe).target.offset, (2, 0, 0))
             aimed = turn.aim_device(device, foe, clear_horizontal_ray=True)
             self.assertEqual(aimed.target.offset if aimed else None, (2, 2, 0) if side_open else None)
+
+    @staticmethod
+    def firing_range(foe, *, walls=(), bystanders=(), closed=(), opened=(), unseen=()):
+        """Six squares by six with the shooter in a corner. Returns the turn and the foe."""
+        def position(at):
+            return {"x": at[0], "y": at[1], "z": 0}
+
+        cells = [{"key": f"{x},{y}", "position": position((x, y)), "wall": (x, y) in walls,
+                  "stairs_up": False, "stairs_down": False,
+                  **({"door": {"id": f"{x},{y}", "reachable": False, "open": (x, y) in opened}}
+                     if (x, y) in {*closed, *opened} else {})}
+                 for x in range(6) for y in range(6) if (x, y) not in unseen]
+        actors = [{"id": name, "name": name, "position": position(at)}
+                  for name, places in (("self", [(0, 0)]), ("foe", foe), ("bystander", bystanders)) for at in places]
+        view = {"self_target": "self", "visible_cells": cells, "visible_actors": actors}
+        turn = Turn({"state": {"observation": view}, "readiness": {}})
+        return turn, next(creature for creature in turn.creatures if creature.target == "foe")
+
+    def test_line_of_flight_stops_at_walls_doors_and_bodies(self):
+        def reaches(*foe, **surroundings):
+            turn, target = self.firing_range(foe, **surroundings)
+            return turn.flight_reaches((*foe[-1], 0), target)
+
+        self.assertTrue(reaches((4, 0)))
+        self.assertFalse(reaches((4, 0), walls=[(2, 0)]))
+        self.assertTrue(reaches((4, 0), walls=[(5, 0), (2, 1)]))
+        self.assertFalse(reaches((4, 0), closed=[(2, 0)]))
+        self.assertTrue(reaches((4, 0), opened=[(2, 0)]))
+        self.assertFalse(reaches((4, 0), bystanders=[(2, 0)]))
+        self.assertTrue(reaches((4, 0), bystanders=[(5, 0)]))
+        self.assertTrue(reaches((3, 0), (4, 0)))
+        self.assertTrue(reaches((4, 0), unseen=[(2, 0)]))
+        # A line to (3, 1) passes (1, 0) and (2, 1), and slants between them around (2, 0) and (1, 1).
+        self.assertFalse(reaches((3, 1), walls=[(2, 1)]))
+        self.assertTrue(reaches((3, 1), walls=[(2, 0)]))
+        self.assertTrue(reaches((3, 1), walls=[(1, 1)]))
+        self.assertFalse(reaches((3, 1), walls=[(2, 0), (1, 1)]))
+        with self.assertRaises(ValueError):
+            turn, foe = self.firing_range([(4, 0)])
+            turn.flight_reaches((0, 0, 0), foe)
+
+    def test_aims_beside_a_foe_when_a_corner_stops_the_direct_line(self):
+        turn, foe = self.firing_range([(4, 2)])
+        self.assertEqual(turn.clear_aim(foe, 5), (4, 2, 0))
+        # The direct line begins (1, 1). Aiming at (5, 2) passes (1, 0), (2, 1), (3, 1) and (4, 2) instead.
+        turn, foe = self.firing_range([(4, 2)], walls=[(1, 1)])
+        self.assertFalse(turn.flight_reaches((4, 2, 0), foe))
+        self.assertEqual(list(turn.flight((5, 2, 0))), [(1, 0, 0), (2, 1, 0), (3, 1, 0), (4, 2, 0), (5, 2, 0)])
+        self.assertEqual(turn.clear_aim(foe, 5), (5, 2, 0))
+        self.assertIsNone(turn.clear_aim(foe, 4), "The aimed cell has to be within reach")
+        turn, foe = self.firing_range([(4, 0)], walls=[(2, 0), (2, 1)])
+        self.assertIsNone(turn.clear_aim(foe, 5))
 
     def test_reflecting_device_requires_disclosed_clearance_for_the_shooters_body(self):
         def aim(terrain, target, body=((0, 0),), *, steps=6):
@@ -575,6 +648,51 @@ class BotApiTests(unittest.TestCase):
         turn = Session(transport).wait_for_decision()
         self.assertEqual(turn.identification.choice, "next")
         self.assertTrue(turn.needs_identification)
+
+    def test_repeatable_cells_have_the_same_keys_in_two_games_with_different_server_keys(self):
+        from tor_client_bot import Session
+
+        def play(server_key, *, repeatable, reverse=False):
+            """Keys by square for a view of squares 0 to 2, then of 1 to 3 after one step east."""
+            pictures = []
+            for origin in (0, 1):
+                cells = [{"key": server_key(square), "position": {"x": square - origin, "y": 0, "z": 0}}
+                         for square in range(origin, origin + 3)]
+                pictures.append(Mock(**{"data.return_value": {"readiness": {}, "state": {"observation": {
+                    "visible_cells": cells[::-1] if reverse else cells}}}}))
+            transport = Mock()
+            transport.observe.side_effect = pictures
+            game = Session(transport, repeatable_cells=repeatable)
+            return [{origin + cell.offset[0]: cell.key for cell in game.observe().visible_cells} for origin in (0, 1)]
+
+        first, second = play("a{}".format, repeatable=True)
+        self.assertEqual([first, second], play("z{}".format, repeatable=True, reverse=True))
+        self.assertEqual({square: first[square] for square in (1, 2)}, {square: second[square] for square in (1, 2)})
+        self.assertEqual(len(set({**first, **second}.values())), 4)
+        # Without the option the server's own keys stand.
+        self.assertEqual(play(str, repeatable=False), [{0: "0", 1: "1", 2: "2"}, {1: "1", 2: "2", 3: "3"}])
+
+    def test_repeatable_cells_do_not_depend_on_pictures_passed_over_while_waiting(self):
+        from tor_client_bot import Session
+
+        def play(*pictures):
+            """Keys of the squares in each decision, where a picture is whether the player may act and what they see."""
+            transport = Mock()
+            transport.observe.side_effect = [
+                Mock(**{"data.return_value": {"readiness": {"admission": can_act}, "state": {"observation": {
+                    "ready": can_act, "tick": str(tick), "visible_cells": [
+                        {"key": f"s{square}", "position": {"x": square, "y": 0, "z": 0}} for square in squares]}}}})
+                for tick, (can_act, squares) in enumerate(pictures)]
+            game = Session(transport, repeatable_cells=True)
+            with patch("tor_client_bot.game.time.sleep"):
+                return [{cell.offset[0]: cell.key for cell in game.wait_for_decision().visible_cells}
+                        for _ in range(sum(can_act for can_act, _ in pictures))]
+
+        start, arrival = (True, (0, 1)), (True, (2, 3, 4))
+        expected = play(start, arrival)
+        self.assertEqual(len({key for keys in expected for key in keys.values()}), 5)
+        self.assertEqual(play(start, (False, (4,)), arrival), expected)
+        self.assertEqual(play(start, (False, (9,)), (False, (3, 4)), arrival), expected)
 
     def test_readiness_timeout_retains_the_last_observed_turn(self):
         from tor_client_bot import ReadinessTimeout, Session
@@ -1199,7 +1317,8 @@ class BotApiTests(unittest.TestCase):
         snap.data.return_value = {
             "state": {
                 "observation": {
-                    "charts": [{"kind": "mapping", "chart": "token"}, {"kind": "monsters", "chart": None}]
+                    "charts": [{"kind": "mapping", "chart": "token", "acquired_at": "120"},
+                               {"kind": "monsters", "chart": None, "acquired_at": None}]
                 }
             },
             "readiness": {},
@@ -1218,6 +1337,9 @@ class BotApiTests(unittest.TestCase):
         }
         turn = attached(session, snap)
         self.assertEqual(turn.available_charts, (ChartKind.MAPPING,))
+        self.assertEqual([turn.chart_acquired_at(kind) for kind in (ChartKind.MAPPING, ChartKind.MONSTERS, ChartKind.FOOD)],
+                         [120, None, None])
+        session.chart.assert_not_called()
         chart = turn.chart(ChartKind.MAPPING)
         (mark,) = chart.marks
         self.assertEqual(

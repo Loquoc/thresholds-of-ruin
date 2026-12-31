@@ -16,6 +16,23 @@ A later revision that maps floors 1–14 before descending won seven of 20 furth
 seeds, against three for that version. See
 [whole floors](rogue-o-matic-findings.md#whole-floors-unseen-bodies-and-a-server-freeze-fresh-seeds-8300183020).
 
+Those win rates predate the rebuilt Rogue monsters and do not describe the current game.
+Against the rebuilt monsters, the version from pull request 261 and the revision that
+[stops counting blows from fallen foes](rogue-o-matic-findings.md#foes-that-kept-striking-after-they-fell)
+played the same 240 fresh seeds on the same server, with a budget of 40,000 actions each:
+
+| | Seeds 110001 to 110120 | Seeds 111001 to 111120 | All 240 |
+| --- | --- | --- | --- |
+| Mean deepest floor | 6.5 to 7.9 | 5.6 to 7.4 | 6.0 to 7.7 |
+| Paired difference | +1.48 ± 0.64 | +1.85 ± 0.60 | +1.67 ± 0.44 |
+| Games ending by floor 3 | 40 to 37 | 58 to 39 | 98 to 76 |
+| Games reaching floor 12 | 21 to 28 | 17 to 27 | 38 to 55 |
+| Amulets | 0 to 2 | 0 to 2 | 0 to 4 |
+| Wins | 0 to 1 | 0 to 2 | 0 to 3 |
+
+Errors are one standard error. Most single changes between the two versions were too small to
+measure alone, so this shows their sum and not which of them helped.
+
 ## What runs in a normal game
 
 | Review area | Behavior and code |

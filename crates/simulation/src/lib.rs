@@ -538,6 +538,7 @@ pub enum GameError {
     Occupied,
     Blocked,
     StepNeedsSupport,
+    HeldUpByCreature,
     /// Transient admission refusal for a disclosed door on the attempted Travel step.
     TravelBlockedByClosedDoor,
     /// A plane shift has no counterpart, or the body would not fit there.
@@ -878,6 +879,9 @@ pub struct Game {
     host_region_continuation: bool,
     /// Transient compatibility mode while verifying a recorded intention failure.
     replaying_intention_failure: bool,
+    /// Whose turn is being retried after a refusal, while other actors' work
+    /// that cannot finish is interrupted. Transient, like the mode above.
+    abandoning_work_during: Option<ActorId>,
     /// Plane rules and stays; `None` for games that declare no planes.
     planes: Option<planes::PlaneState>,
     /// Persisted scenario script values; `None` for unscripted games.
@@ -936,6 +940,7 @@ impl Clone for Game {
             body_return_finalization: self.body_return_finalization.clone(),
             host_region_continuation: self.host_region_continuation,
             replaying_intention_failure: self.replaying_intention_failure,
+            abandoning_work_during: self.abandoning_work_during,
             planes: self.planes.clone(),
             script: self.script.clone(),
             hook_mask: self.hook_mask,
@@ -1184,6 +1189,7 @@ impl Game {
             body_return_finalization: Default::default(),
             host_region_continuation: false,
             replaying_intention_failure: false,
+            abandoning_work_during: None,
             planes: None,
             script: None,
             hook_mask: 0,

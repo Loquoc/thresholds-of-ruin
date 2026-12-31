@@ -31,7 +31,7 @@ def main():
     def emit(row):
         print(json.dumps(row), flush=True)
 
-    with Session.connect(args.connect, os.environ["TOR_SERVER_TOKEN"], args.actor) as game:
+    with Session.connect(args.connect, os.environ["TOR_SERVER_TOKEN"], args.actor, repeatable_cells=True) as game:
         player = Adventurer(args.retrieval_depth, args.objective_identity)
         report = play(game, player, args.budget, emit, record_decisions=args.record_decisions)
         emit(report)

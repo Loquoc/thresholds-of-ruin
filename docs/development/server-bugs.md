@@ -407,6 +407,90 @@ subsequently escaped with the Amulet.
 [Placement code at the reproduced revision](https://github.com/Loquoc/thresholds-of-ruin/blob/7b71fad1/crates/simulation/src/unique_retrieval.rs#L290-L294)
 [Campaign evidence](https://github.com/Loquoc/thresholds-of-ruin/pull/178)
 
+### A fall onto a low creature leaves the player stuck in the shaft
+
+A trapdoor drops a player into a room two squares
+high. If a creature one square tall, such as an aquator or snake, is on the landing
+square, the player comes to rest on it with their feet in the room and their head in
+the shaft. The server then refuses every horizontal step with "Intention is
+unavailable", because head and feet would arrive on different floors. Creatures
+below can still strike. Moving up is accepted, but the player falls straight back
+and can take fall damage.
+
+In a campaign on seed 96073 the player hung over floor 15 for 470,000 ticks at full
+Health, until it starved. On seed 92039 it was killed while stuck above floor 6. The process test
+`test_bot_fights_its_way_down_when_a_low_creature_stops_its_fall` reproduces it on
+the release server.
+
+**Fixed for new Rogue and tutorial games.** The maintainer asked for a general rule instead of a special case for
+trapdoors. With the ruleset constant `creatures_slide_off_creatures`, a creature that gravity rests on another slides
+to the nearest free floor. This covers trapdoors, ledges and lost levitation, for players and monsters alike. The
+[geometry guide](../architecture/geometry.md#support-motion-and-impact) describes it. If no floor is free, the refusal now
+says that a creature is holding the player up. The regressions are in `creature_slide_tests.rs`.
+
+Existing saves and other scenarios keep the old support. There the player can strike the creature underfoot and falls
+when it dies, which the bot still does.
+
+### An arrow landing on a fresh pile froze the clock
+
+**Fixed a Rogue-O-Matic campaign that stopped while shooting at a bat.** On an
+earlier build, seed 90016 stopped at tick 56,510. A creature's turn failed with a
+storage error, so autonomy paused, and Continue failed the same way.
+
+Merging an arrow into a pile replaces the pile with a new item. The older pile had
+struck the floor at tick 56,515, earlier in the same turn, and its impact stayed
+on record after the merge. Loading a region checks the whole game, and an impact
+of an item that no longer exists is invalid. The turn needed region 7, so it was
+rejected each time. A save written at that moment would not have opened either.
+
+An item removed for good now takes its impacts with it, whether it was merged,
+spent or removed by a script. A copy of the save opened on its own revision with
+this fix finished the turn and played on. The regression
+`a_pile_that_landed_and_then_merged_leaves_no_impact_behind` failed at the same
+check before the fix.
+
+### Work that could not finish froze the clock
+
+**Fixed four Rogue-O-Matic campaigns that stopped during another creature's
+turn.** The server already had the 32-refusal limit described
+[below](#a-wanderer-born-without-health-froze-the-clock), so each paused autonomy
+and said so. Continue tried again and failed the same way, so the game was lost.
+Any player could meet either cause.
+
+Seeds 94043, 92079 and 92015 were reading a scroll that improves armor beside an
+aquator, at ticks 455,321, 546,965 and 619,133. A reading captured its target's
+exact condition when it began. The aquator corroded that armor before the
+reading ended, and finishing it returned `ItemUnavailable`. Seed 89005 stopped in
+the same situation on an earlier build.
+
+Seed 92053 had polymorphed a medusa, at tick 856,660. A changed creature keeps its
+own trained skills. A jabberwock's body trains Discipline and Survival to the cap
+of 5, so a medusa's Discipline would have reached 6 and the change returned
+`RankCap`. Nine species of Rogue's roster cannot become a jabberwock for this
+reason. Every other pairing stays within the cap.
+
+Both errors refused whichever creature's turn reached them. The work stayed due,
+so every later turn was refused as well. Three changes keep that from happening:
+
+- A scroll still alters only the items chosen when the reading began, but in the
+  condition they have when it ends. An item no longer worn or carried is left out,
+  and nothing takes its place.
+- A form whose skills would pass the cap does not fit. The change is blocked and
+  stays paid, like one without room.
+- If a turn is refused while another actor has work under way, the turn is taken
+  again. Any of that work which cannot finish is interrupted, and its item is not
+  spent. This covers causes not yet known. It does not cover work that fails while
+  a turn waits for regions to load.
+
+Verifying a recorded failure keeps the rules it was recorded under. The fixed
+server opened copies of all four saves, finished the stuck turn, played on and
+opened each again. Two of those characters then died in the fights they were in.
+The regressions are
+`armor_corroded_during_a_reading_is_still_enchanted_as_it_now_stands`,
+`armor_lost_during_a_reading_is_not_replaced_by_another_target`,
+`a_form_whose_skills_exceed_the_rank_cap_blocks_the_change` and
+`work_that_cannot_finish_is_interrupted_without_refusing_another_actors_turn`.
+
 ### A wanderer born without Health froze the clock
 
 **Fixed two Rogue-O-Matic campaigns that stopped with no activity and no
@@ -692,6 +776,75 @@ reaches the trapdoor's region. Before the fix the full settle needed the
 trapdoor's region 13 while the shortcut reported nothing to grow. The seed-8
 walkthrough then runs without the assertion.
 
+### Two trapdoors that share a landing cannot both open
+
+**Fixed.** Seed 110052 of the `rogue` scenario, floor 25: a step east from the corner of a dark room was accepted
+and then failed, every time, at the same tick. The player was shown an open square, no obstacle, no message and no
+failure reason. A bot that kept choosing the step spent 30,337 actions there. Two of 9,791 recorded games stopped
+this way, both on this floor.
+
+The square, `(11, 1)` in region 218, holds a closed, undiscovered trapdoor. A second trapdoor in the same region,
+at `(10, 2)`, had already opened. Both name `trapdoor_landing_0` in region 227.
+`place_hidden_traps` in `crates/server/src/generation_features.rs` numbers a region's traps with
+`ordinal % landing_slots`. The scenario allows ten traps and sets `landing_slots = 2`, so the third trap in a room
+reuses the first one's landing. Opening the first trapdoor joins the landing's ceiling to it.
+`World::open_trapdoor` then refuses the second with `DuplicateExit`, the trap contact turns that into
+`InvalidLocation`, and the whole step is undone. The square acts as an invisible wall for the rest of the game.
+
+A ceiling square joins one opening to one floor above, so the two openings really did overlap. A trapdoor whose
+landing is taken now opens over the nearest free square of the same room, away from doorways, stairs and traps.
+Both openings stay ordinary two-way ones. The choice draws no random numbers, and generated floors are unchanged.
+A recorded failure of the old step still fails when it is replayed.
+
+On a copy of a save made by the old server just after the failed step, the old server refused the step again at the
+same tick. The new server opened the save, dropped the player to the floor below, saved, and reopened there. The
+regressions are `a_second_trapdoor_lands_beside_a_landing_that_is_taken`,
+`an_alternative_landing_stays_in_the_room_and_off_traps`, `a_trapdoor_stays_shut_when_no_landing_is_left` and
+`two_trapdoors_naming_one_landing_both_drop_the_player`.
+
+**Bot workaround, kept for other causes:** the bot treats a step that was admitted and then failed in no time as a refused step, and goes
+round the square. The same game then retrieves the Amulet and wins. The regression is
+`test_an_admitted_step_that_fails_in_no_time_is_not_repeated_forever`.
+
+### A teleport scroll, wand or ring did nothing when part of the floor was not loaded
+
+On a generated floor a finished teleportation scroll could be spent without moving
+the reader or saying why. In 480 Rogue-o-matic games (seeds 108001 to 108120, 109001 to 109120, 110001 to 110120
+and 111001 to 111120) this happened to 10 of the 48 emergency readings that were completed. Three of those ten players
+died within 2,000 ticks, against one of the 38 who were moved. Seed 110061 shows it on floor 10 at tick 429,527. In
+Rogue 5.4 the scroll always moves the reader.
+
+`random_relocation_candidates_in` offers no landing at all unless every region of the floor is loaded. A teleport trap
+and a stealing nymph load the whole floor first. A scroll did so only on an authored level, and a wand of teleport away
+never did. Large floors keep only the regions near the player loaded, so the effect found no landing. The ring of
+teleportation had the same defect.
+
+**Fixed for new Rogue and tutorial games.** The ruleset constant `random_teleport_loads_floor` makes a scroll or wand load
+the affected floor while the action is prepared, and keeps the floor loaded around anyone wearing the ring. The
+[item reference](../reference/magic-items.md) describes it. Existing saves pin their rules, so they replay as before and
+still have the defect. The other scenarios leave it off. The regressions in `theft_residency_tests.rs` use a five-region
+floor whose last region is not loaded. Each of the three items moves someone with the constant and nobody without it.
+
+### See invisible never revealed a phantom in Rogue
+
+**Fixed for every scenario, as the maintainer decided.** A potion or ring of see invisible revealed an invisible creature
+only on a lit square. In the dark, a neighbor stayed an unnamed body, while an ordinary monster there was named. A test
+fixed this rule on purpose.
+
+Rogue's phantoms live on floors 15 to 24. The scenario's `darkness_roll = 10` makes every room dark from floor 11, so unless
+the player lit the room, the potion and ring did nothing against the only monster that is naturally invisible. In 960
+recorded bot games, players drank the potion against an unseen attacker five times and at least two met one with the ring
+on. None saw a phantom.
+
+Someone who can see invisible now perceives an invisible creature wherever they would perceive an ordinary one, by any sense:
+light, awareness of the next square, or their Awareness range in the dark or while blind. Abilities that need sight still
+need light, and a staircase's far landing still reveals nothing. `see_invisible_identifies_a_neighbor_without_light_but_does_not_license_sight`
+and `see_invisible_perceives_exactly_where_an_ordinary_creature_would_be` cover the rule, and a live test puts the ring on in
+a dark room beside a phantom. See [perception](../architecture/perception.md#ambient-illumination-and-local-awareness).
+
+The save format and ruleset name are unchanged, so existing saves still load. A save whose last moves put a player with see
+invisible beside an unseen creature in the dark could replay differently and be refused.
+
 ## Investigated reports
 
 ### Starting and found arrows stay separate
@@ -797,6 +950,30 @@ surface a client timeout first. The historical databases settle the
 durability question. The original runs lack writer-stage timings, so the
 specific reason for their delay under build load remains unknown.
 [Original close observations](rogue-o-matic-findings.md#save-lag-at-close)
+
+### A dropped scare-monster scroll does not stop melee attacks
+
+**Fixed for new games.** The Rogue scenario's dropped scroll kept other factions from entering
+its square, but an adjacent monster still attacked someone standing on it. In Rogue 5.4 the
+same check that keeps a monster off the square also prevents the attack: `chase()` in `chase.c` skips
+a square holding the scroll, and `do_chase()` attacks only when `chase()` has chosen the player's
+square. `rndmove()` applies the check to confused monsters and bats. Dragon fire is decided before
+the check, so it still reaches the player.
+
+Two other differences come from the same item rule. The original has no time limit, where ours lapses
+after 10,000 ticks, and a scroll that has never been picked up also bars its square there but not here.
+The rule arrived in `8163a53d`, which meant to move the scenario closer to 5.4.4, and
+[the player guide](../play/rogue-mechanics.md#monster-control-scrolls) describes it. The time limit and
+the rule for found scrolls stay as they are.
+
+An item can now set `drop_ward_bars_melee`, and Rogue's scroll does. Anyone the ward keeps out then
+cannot strike whoever stands in the square. The rule is part of the item, so a game saved before the
+change keeps the old rule and its recorded blows still replay. The regressions are
+`a_melee_ward_protects_whoever_stands_on_it_until_it_expires` and two process tests in
+`test_living_dungeon_control_process.py`, with and without the setting.
+
+The Rogue-o-matic had been changed to drop the scroll and step past it. It now stands on it again.
+[Recorded games](rogue-o-matic-findings.md#escapes-that-came-too-late)
 
 ## Verified historical fixes
 

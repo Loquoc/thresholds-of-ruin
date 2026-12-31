@@ -396,8 +396,8 @@ approach at tick 120480. One moved south and one moved west. One exhausted
 its routes on floor 4; the other reached floor 8. A policy regression
 independently reproduced a cause of variation: exchanging the opaque keys of
 two otherwise equivalent search sites reversed the preferred direction.
-Search now breaks ties using map traversal order. Other sources of run-to-run
-variation remain possible.
+Search now breaks ties using map traversal order. The remaining variation is
+explained under [Paired games that were not paired](#paired-games-that-were-not-paired).
 
 ## Save backlog and an unknown movement outcome
 
@@ -3304,3 +3304,1324 @@ confirmed.
 
 Still open: black unicorns and griffins on floors 15–25, and long flights from
 foes the player cannot outrun.
+
+## Healing on the run and choosing where to search (seeds 84001–84020)
+
+Two larger changes came from the 13 deaths on seeds 83001–83020. Three fixes
+came from recorded games in which the bot was stuck.
+
+- **Healing on the run.** A pursuer about as fast as the player rarely lands a
+  blow while the player keeps walking. A badly hurt player now circles until it
+  is back to 90% Health. It does so only while food lasts, and only on a loop
+  that costs little Health.
+- **Choosing where to search.** In a lit room one search covers every wall in
+  view, with better odds for nearer walls. In the dark it covers only the walls
+  beside the player. The bot now [scores each square](../../scripts/rogue_search.py)
+  by its chance of finding a door for the time needed to reach it, and lowers the
+  odds of walls that earlier searches covered.
+- **Sealed off from known stairs.** A teleport scroll can move the player behind
+  a hidden door after it has found the stairs. The bot treated the stairs as
+  found and gave up its thorough searches. It now checks that it can reach them.
+- **Pacing without searching.** The last-resort search walked back and forth
+  across the known floor without ever searching. It now searches after each walk.
+- **Uneven sampling of floor positions.** The layout model checks about a dozen
+  of the positions the floor could have, taken at a fixed step. For a
+  full-height room those could all share one row, which ruled out doors on one side. Two
+  recorded games searched 103 and 197 times before finding such a door.
+
+The merged bot (`c46725ea`) and this revision, without the sampling fix, played
+the same 20 seeds. None had been used during development.
+
+| | Merged | Revised |
+| --- | --- | --- |
+| Victories | 8 | 10 |
+| Reached the Amulet | 8 | 11 |
+| Mean deepest floor | 21.9 | 22.4 |
+| Median deepest floor | 23.5 | 26 |
+| Search ticks per floor | 5,200 | 4,700 |
+| Games ended by giving up | 1 | 0 |
+
+This does not show that the revision wins more often. The paired difference in
+deepest floor averages 0.5 with a standard error of 1.0. Replays of one seed also
+diverge from the first action, so pairing removes little of the variation. The
+stuck games are the firmer evidence, because each has a known cause and a test.
+
+With the sampling fix the bot played the same seeds again. It also won 10 and
+averaged floor 22.4, with search down to 3,900 ticks per floor. Two games
+starved instead of four. These seeds had been examined by then, so this run
+checks for harm and is not a fresh comparison.
+
+Still open: starvation, which ended four of the ten losing games in the table.
+Two of those had spent more than 260,000 ticks searching a single floor. Even
+with the sampling fix one floor took 237,000. Black unicorns also remain deadly
+on floors 17 and below.
+
+## Cheaper exploration and a persistent search
+
+Exploration is the largest use of food. On floors 1–14 it takes about 64% of all
+ticks, and 44% of those ticks revealed no new square. Real games vary too much to
+judge small changes to it, so these were measured on generated floors without
+monsters. A local simulator copied the shipped room, corridor, lighting and
+hidden-door rules, and its exploration cost at depth 10 (53,000 ticks) was close
+to recorded games (about 50,000). It has no monsters, items, traps or mazes.
+
+- **Hidden doors lie on middle lines.** The generator joins the centres of
+  neighbouring rooms, so a doorway lies on a room's own middle row or column, or
+  on its neighbour's where the corridor turns inside the room. The bot now
+  weights walls that way. On 124 recorded hidden doors the true one ranked in
+  the top six 90 times, up from 72.
+- **Rooms the player cannot reach** count as new places for a door to lead.
+- **Unreachable search sites are set aside.** A site that takes over 120 steps
+  to approach without a search is skipped for a while.
+- **Leftovers first once the stairs are known.** The bot chose edges near rooms
+  that might hold the stairs even after it had found them. It now takes the
+  closest edges, preferring wide views and small remnants that would be costly
+  to come back for.
+- **Persistent search.** After the likely walls failed, the bot fell back on
+  sweeps that ignored what it knew. It now keeps the same ranking and gives every
+  other wall a small chance, so bad luck at the right wall sends it back there.
+
+| Generated floors | Before | After |
+| --- | --- | --- |
+| Exploration, depth 5 (80 floors) | 39,600 | 37,100 |
+| Exploration, depth 12 (80 floors) | 53,000 | 49,400 |
+| Search, depth 12 (80 floors) | 9,400 | 4,200 |
+| Search, depth 18 (160 floors) | 2,500 | 2,500 |
+
+Values are mean ticks per floor. The search gain at depth 12 comes from one floor
+that fell from 550,000 ticks to 136,000. The other floors did not change, so it
+says little about the average. The exploration floors were not used for tuning.
+
+This revision and the merged bot (`c46725ea`) then played seeds 86001–86020,
+which had not been used before.
+
+| | Merged | Revised |
+| --- | --- | --- |
+| Victories | 6 | 9 |
+| Reached the Amulet | 7 | 11 |
+| Mean deepest floor | 21.9 | 23.3 |
+| Median deepest floor | 24 | 26 |
+| Search ticks per floor | 6,100 | 3,500 |
+| Exploration ticks per floor, floors 1–14 | 35,900 | 34,000 |
+| Floors with over 40,000 search ticks | 12 | 5 |
+| Games starved | 5 | 3 |
+
+Long searches are clearly rarer. The other differences are not conclusive: the
+paired gain in deepest floor averages 1.5 with a standard error of 1.1. On seeds
+85001–85020 the version with the middle-line model won 7 games and the version
+before it won 9, which is just as compatible with no change.
+
+- **Doors at corridor bends.** Both bots starved on floor 8 of seed 86017 after
+  about 300,000 ticks of searching. A replay recorded the map. The stairs were in
+  a room whose only door was hidden at a corridor bend. Two corridors meet there
+  on the way in, and with the door hidden the bend looks like the junction an
+  omitted room leaves. The model gave bends no chance at all. A bend in a slot
+  with no known room now counts as a place to search. About 3% of generated
+  floors hide the stairs this way.
+- **Doors beside a staircase.** In the dark a hidden door can be felt only from
+  the square next to it. The site ranking never offered staircase squares, so a
+  door beside the stairs could not be found by it. One generated floor went
+  unsolved for 567,000 ticks for this reason. Staircase squares now count.
+
+On 400 generated floors with the stairs behind a hidden door, these two fixes
+changed mean search time from 9,500 to 9,100 ticks. That is a small gain on
+average. Their purpose is to remove floors that could never be solved. The games
+in the table above were played before both fixes.
+
+### Food reserve and black unicorns (seeds 87001–87020)
+
+The bot stops mapping whole floors once its food falls below 700. Raising that to
+1,000 did not help. On 20 new seeds it won 9 games instead of 10, starved in 3
+instead of 2, and averaged floor 21.6 instead of 22.8. The paired difference is
+1.1 floors with a standard error of 0.9. The limit stays at 700.
+
+The unchanged setting is the current bot with both search fixes, so its 10
+victories in 20 games are also its result on seeds it had not seen.
+
+Black unicorns appear in about half of the late deaths, but rarely kill alone. In
+80 recorded games the bot met one 334 times. It died in 3 of 231 encounters with
+no other monster in view, and in 13 of 103 with company. The open problem is a
+fight against two strong monsters, often after a long run has drawn in the second.
+
+### Two strong monsters (seeds 88001–88020)
+
+- **Pinned between two foes.** With a strong monster on each side in a corridor
+  the planner refuses the fight and no route leads out. A later rule then struck
+  back and kept unknown wands and scrolls until Health was nearly gone. The bot
+  now uses them, and any known teleport scroll, while it is still healthy. This
+  position was reproduced in a test. Recorded games do not store positions, so
+  how many deaths it explains is unknown.
+
+On 20 new seeds the version with this change won 8 games and the one before it
+won 6, which is no evidence either way. The bot used magic nine times above half
+Health with two foes in contact and lived each time, against once before. Deaths
+in fights with two strong monsters did not fall: 8 in 104, against 8 in 111.
+
+- **Turning on a lone pursuer: tried and removed.** Those deaths often began as a
+  run from one black unicorn at full Health. In 120 games the bot met a lone one
+  386 times while healthy. It died in none of the 250 meetings without a run, and
+  in 14 of the 51 with more than 20 steps of running. A trial made the bot turn
+  after 8 steps instead of 40. On seeds 89001–89020 the long runs disappeared, but
+  it died in 4 of 56 such meetings against 5 of 66, won 6 games against 7, and
+  averaged 2.2 floors less with a standard error of 1.8. Long runs seem to mark
+  hard fights more than they cause deaths.
+
+### Turning back from unexplored ground
+
+One game on seed 89013 starved on floor 2. It had two unexplored edges left, one
+beside an ice monster. On seeing the monster the bot set off for the other edge.
+The warning lapsed after 1,200 ticks, before it arrived, and the nearer edge drew
+it back. It repeated this for 250,000 ticks. The bot now remembers dangerous
+squares until its map grows. A replay of that seed finished floor 2 in 59,000
+ticks and went on to win, though replays of one seed do not repeat exactly.
+
+### Planning whole visits to search sites
+
+Most search time went to walking between likely sites, not to the fallback. The
+ranking divided the chance of one search by the time to walk there and search
+once, which undervalued distant sites and sent the player back and forth. It now
+scores the best visit of one to three searches.
+
+| Generated floors with hidden-door stairs | Before | After |
+| --- | --- | --- |
+| Depth 18 (300 floors), mean search ticks | 11,700 | 8,300 |
+| Depth 18, floors over 40,000 ticks | 25 | 14 |
+| Depth 8 (150 floors), mean search ticks | 11,200 | 10,600 |
+| Depth 8, floors over 40,000 ticks | 11 | 12 |
+
+These floors were not used to choose the setting. The gain is clear at depth 18
+and absent at depth 8. Allowing six searches did no better than three. Lowering
+the small chance given to every other wall made no useful difference.
+
+### Trial on seeds 90001–90020, and pacing without progress
+
+The branch bot, before the changes below, won 11 of 20 games against 6 for the
+bot on `main`. It reached the Amulet 11 times against 8, and averaged 20.6 floors
+against 19.1. Four games starved in each arm. Twenty games cannot rule out chance.
+
+Two of the branch bot's losses were pacing loops:
+
+- On floor 8 one unexplored edge lay past a sleeping ice monster and a crowded
+  room. Exploring stepped into view of them, searching stepped back out, and this
+  repeated for 760,000 ticks.
+- On floor 2 a snake 14 squares away turned the player back from a search site.
+  The warning lapsed after 1,200 ticks and drew it back again, for 380,000 ticks.
+
+The bot now does three things differently:
+
+- A foe eight or more squares away does not interrupt a walk to a search site.
+- Search sites near a recent danger wait until another place has been searched,
+  if there is one.
+- After setting out across a danger five times from one square without finding new
+  ground, exploration leaves that edge alone for 20,000 ticks.
+
+Replays of both seeds passed those floors without a long loop. Replays of one seed
+do not repeat exactly.
+
+### Trial on seeds 91001–91020, and lasting warnings
+
+With the pacing changes the branch bot won 8 games against 5 for `main`, reached
+the Amulet 9 times against 8, and starved 4 times against 9. The average floor was
+20.4 against 20.7. Over seeds 86001–86020, 90001–90020 and 91001–91020 the branch
+won 28 of 60 games against 17 of 60. All of these games used the monsters from
+before the Hit Dice rebuild.
+
+One game still paced for 212,000 ticks, between an arrow pile and an ice monster
+beside it. Another starved on floor 1 because each glimpse of a distant bat or
+snake changed which search site looked best. Two further changes address them:
+
+- A warning about a square doubles in length, from 1,200 ticks up to 38,400, each
+  time the same square earns it again.
+- The player keeps to a chosen search site until it has searched there, unless a
+  foe comes within eight squares or the map grows.
+
+### Monsters rebuilt from Hit Dice
+
+`main` then rebuilt every species, and the branch now includes that change. All
+win rates above predate it and do not carry over. Under the planner's model with
+three points of armor:
+
+- Species no longer attack more slowly than the player. Stepping away between
+  blows gains nothing, and a fight costs about one foe attack per swing.
+- Beating a black unicorn from full Health costs about 66 Health, a vampire 70, a
+  griffin 103 and a dragon 126.
+- Trolls, vampires, medusas, griffins and dragons still cannot strike a player who
+  keeps walking. Unicorns, phantoms, wraiths, xerocs, yetis, centaurs and
+  jabberwocks can.
+
+The first trials on these monsters were far worse than before. On seeds
+92001–92020 neither the branch bot nor the one on `main` won a game or reached the
+Amulet, and both averaged 4.8 floors. Most games ended by floor 6. Half the Health
+lost on floors 1–5 went on ordinary exchanges of blows. Much of the rest was
+avoidable, and two changes came from it:
+
+- **Standing against a faster foe.** Kestrels, rattlesnakes and bats outpace the
+  player and strike it as it runs. By a simple exact model, a new character with 5
+  Health still beats an unhurt kestrel 60% of the time. The bot now fights on when
+  a foe strikes a walking player anyway, no exit is close, and the expected cost of
+  winning is under 1.5 times its Health. It no longer cancels its own blow there.
+- **Swapping weapons sooner.** All the Health lost while changing weapons was lost
+  to foes one or two squares away when the change began. The bot now puts its bow
+  away when a closing foe is four squares off, and draws it only at eight.
+
+| Forty games, seeds 92001–92040 | Mean floor | Reached floor 12 | Dead by floor 3 |
+| --- | --- | --- | --- |
+| Standing only | 5.7 ± 0.7 | 4 | 18 |
+| Standing and earlier swaps | 7.5 ± 1.0 | 10 | 15 |
+| Both, and riskier fights at low level | 5.7 ± 0.7 | 6 | 19 |
+
+The last idea accepted fights costing up to 0.9 of Health instead of 0.5 while
+recovery is slow. It did not help and was dropped. No game reached the Amulet.
+
+### Ideas that did not beat the committed policy
+
+Each idea below was tried on seeds 92001–92080 against the same 80 seeds played
+by the committed policy.
+
+| Eighty games each | Mean floor | Dead by floor 3 | Reached floor 12 | Wins |
+| --- | --- | --- | --- | --- |
+| Committed policy | 8.0 | 22 | 20 | 0 |
+| Keep a mace in hand on every floor, not the bow | 7.8 | 25 | 17 | 3 |
+| Mace in hand, and exact odds for both sides | 7.0 ± 0.7 | 32 | 16 | 1 |
+| Exact odds, no charge for a drain with no Strength left, and run from a faster foe only for reachable stairs | 7.2 ± 0.6 | 25 | 14 | 0 |
+| Wait at the stairs of floors 1–3 for wandering monsters, to gain Hit Dice | 7.1 ± 0.6 | 24 | 13 | 1 |
+
+| Go down from floors 3–12 as soon as stairs are known | 6.5 ± 0.6 | 32 | 14 | 1 |
+| Go down from floors 3–25 as soon as stairs are known | 8.0 ± 0.6 | 27 | 21 | 0 |
+
+None is clearly better, so none was kept. The mace in hand had three wins and four
+Amulets against none, so it met the committed policy again on fresh seeds
+94002–94081. It would be kept only if it reached the Amulet more often again
+without losing depth. It did not:
+
+| Eighty games each, fresh seeds | Mean floor | Dead by floor 3 | Amulets | Wins |
+| --- | --- | --- | --- | --- |
+| Committed policy | 6.7 ± 0.7 | 34 | 2 | 1 |
+| Keep a mace in hand on every floor | 7.4 ± 0.6 | 23 | 1 | 0 |
+
+The committed policy's 8.0 above was partly luck. Over all 160 games it averages
+7.4 floors, with two Amulets and one win.
+
+Two limits already in the policy, and the early descent again, were later tried
+on seeds 105001–105120 against the policy with both pursuit fixes. The change is
+the mean of the paired differences:
+
+| 120 games each | Mean floor | Change | Dead by floor 3 | Reached floor 12 | Amulets | Wins |
+| --- | --- | --- | --- | --- | --- | --- |
+| Committed policy | 8.9 | | 25 | 30 | 0 | 0 |
+| Go down as soon as stairs are known, from floor 3 | 8.8 | −0.15 ± 0.46 | 25 | 32 | 0 | 0 |
+| Explore fully down to floor 20, not 14 | 8.8 | −0.06 ± 0.08 | 25 | 30 | 0 | 0 |
+| Stand against a faster foe at odds of 4, not 1.5 | 8.9 | −0.02 ± 0.31 | 23 | 30 | 2 | 1 |
+
+None was kept. The two Amulets and the win are too few to count: the mace above
+had more and did not repeat them. How much is explored and when the
+bot turns to fight both seem to sit on a flat stretch, where changing the number
+moves individual games but not their average.
+
+What the trials showed about the monsters:
+
+- **The odds can be computed.** A blow lands when 3d6 plus an attribute, a skill
+  rank and the weapon's bonus reaches 10 + Strength + Speed, plus 2 for Tough
+  Hide. The server shows a player its own attributes, ranks and defenses. The
+  bot still assumes a 50% chance above floor 8. On floors 4–7 it measured 55%
+  against a hobgoblin, 40% against a kestrel and 25% against a rattlesnake.
+- **Rattlesnakes cost the most.** On floors 1–7 the bot lost 9.5 Health per
+  rattlesnake killed, against 3.1 for a kestrel or hobgoblin.
+- **Every bite that lands also takes a point of Strength**, and the player starts
+  with 2. In 90 of 160 games it took four bites or more. With no bites taken it
+  hit snakes, hobgoblins, emus and orcs 56% of the time on floors 1–8. After four
+  or more, 43%, even though it had usually gained levels by then. Some of those
+  games had Strength restored by an unidentified potion, which the logs do not show.
+- **They are hard to avoid.** The bot met 264 in 80 games, and first saw 138 of
+  them within two squares.
+- **Most early deaths are single fights.** In 33 of 54 deaths by floor 8, only one
+  monster struck the player in the last 4,000 ticks.
+- **Running from a faster foe roughly breaks even.** It lost 0.09 Health a step,
+  against 0.6 for a blow traded, but it never ends the fight.
+
+**Holding potions back for a losing fight** also failed. The committed policy drank
+223 of 224 untried potions at 80% Health or more in 80 games, where one that heals
+is mostly wasted. A trial held back two, and drank them below a third of Health
+when a close fight was going badly. It tried them at once when Strength had been
+drained. The trial had to go clearly deeper with fewer deaths by floor 3 over both
+seed sets, and it did not:
+
+| 160 games each | Mean floor | Dead by floor 3 | Amulets | Wins |
+| --- | --- | --- | --- | --- |
+| Committed policy | 7.4 | 56 | 2 | 1 |
+| Potions held back | 7.1 | 54 | 3 | 1 |
+
+The potions worked as expected. Of 115 drunk in such a fight, 21 healed, and in 40
+cases the player was alive 5,000 ticks later. That did not carry it any deeper.
+
+### What the rattlesnake's Strength drain costs
+
+To see how far one rule holds the bot back, the committed policy also played a
+private copy of the package in which a venomous bite takes no Strength. Nothing
+else differed, and the package in the repository is unchanged. On the same 144 seeds:
+
+| 144 games each | Mean floor | Dead by floor 3 | Reached floor 12 | Amulets | Wins |
+| --- | --- | --- | --- | --- | --- |
+| Current package | 7.5 | 49 | 30 | 2 | 1 |
+| Bites take no Strength | 10.0 | 41 | 50 | 3 | 3 |
+
+The bot went 2.5 ± 0.7 floors deeper without the drain. No policy change tried on
+the rebuilt monsters did as much. The run was stopped before its last 16 games,
+and four games still in progress count at the floor they had reached.
+
+The tuning study matches how often a bite poisons, at 0.25 a foe action against
+Rogue's 0.20. It does not judge what a point is worth. A Rogue character starts
+with 16 Strength, and this one with 2, where each point changes the player's hit
+chance, damage and defense.
+
+Later records show how a long rattlesnake fight defeats itself. Over 17,809 attacks on a lone
+rattlesnake, the bot hit 41% of the time before its first bite, 26% after two, 19% after
+three or four and 16% after six or more. Standing still therefore looked much worse than stepping
+away between attacks, at 11 to 15 Health lost per kill against 4 to 5. With the number of bites held
+equal the two hit about as often, so the difference came from who was already weakened. Changing
+weapon is no way round it: the shortbow uses Speed, which the bite spares, but at four squares or
+more it hit a rattlesnake only 17% of the time. Fleeing instead made no visible difference to survival.
+
+Rattlesnakes were the main foe in 73 of 92 deaths on floors 4 to 6, by far the largest single cause
+of death there. Centaurs lead on floors 7 to 9, with 43 of 78, and trolls and centaurs share floors 10 to 14,
+with 22 and 21 of 90. A rattlesnake cannot open a door, and the bot has never closed one, but there is
+little to gain. Ordinary room entrances have no door, and the bot opened only 622 over 1,074 floors.
+
+### Fights the bot could have declined
+
+Bats, centaurs, ice monsters, jabberwocks, leprechauns, nymphs, phantoms, wraiths and yetis are born asleep.
+The server does not tell the player that one is asleep, though it can be guessed from a lair species that stays
+put. The bot treats a sleeper like any other foe, and strikes or shoots first in most of these fights: 304 of
+455 centaurs in one count of 360 games.
+
+Over 600 games it started 3,764 such fights, and 54 ended in its death there. Of 497 against centaurs, 28 did.
+The plainly bad bets were the 26 centaur fights begun below 80% Health, of which 8 were fatal. That is about
+1% of games, too little for a trial to detect, and leaving sleepers alone would also give up their experience.
+No rule was added.
+
+### Shooting at a foe behind a corner
+
+The bot could see a foe and shoot at it without checking the arrow's path, which
+differs from the line of sight. A corner can stop an arrow short of a visible foe.
+In one game it spent about 240,000 ticks on floor 2, mostly shooting at an ice
+monster it could not hit. In eight games replayed for their poor shooting, 1,351
+of 1,362 shots with a blocked path reached nothing.
+
+`Turn.flight_reaches` and `Turn.clear_aim` now repeat the server's path on the
+cells the player can see. The bot aims beside or beyond a foe when that gets past
+the corner, and does not shoot when no aim does. It draws the bow only for a foe
+that is closing in or that it has a clear aim at. Two process tests check the
+predicted path against the real server.
+
+On the same 120 new seeds:
+
+| 120 games each | Shots | Reached the foe | No result after 3 or more in a row | Mean floor | Dead by floor 3 | Reached floor 12 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Before | 11,482 | 65% | 866 | 8.2 | 35 | 28 |
+| With the path check | 10,456 | 77% | 96 | 8.0 | 40 | 30 |
+
+"Reached" counts misses as well as hits. "In a row" means from the same cell at the
+same foe. Shooting improved but the bot went no deeper: the paired difference is
+−0.2 ± 0.6 floors. All games ended in death without the Amulet, and five in each
+group ended out of food. The change is kept because it corrects a false assumption
+and stops the long standoffs, not because it wins more games.
+
+### Stuck on a creature under a trapdoor
+
+The trial above also held one game that stood still for 470,000 ticks and starved at
+full Health. It had fallen through a trapdoor onto an aquator, where the server
+[refuses every step](server-bugs.md#a-fall-onto-a-low-creature-leaves-the-player-stuck-in-the-shaft).
+Of about 1,460 recorded games, two ended while stuck like this.
+
+The bot did not strike the aquator because the client library thought it was out of
+reach. The server's picture left out the player's feet, and the library measured
+distance from the head. It now always counts the square the player stands on, and
+the bot strikes a low creature underfoot when it would otherwise try to step away.
+Two process tests cover a low creature, which holds the player in the shaft, and a
+tall one, which leaves them free to walk away on the floor above.
+
+### Using wands before running from a losing fight
+
+In 64 of the 240 games above the bot died holding a wand it had never tried. When a
+fight cannot be won cheaply it starts to run before it reaches its rules for wands.
+A trial fired a known attack wand, or tried an unknown one, once Health was below
+half and a foe that can wound was within two squares. On the same 120 new seeds:
+
+| 120 games each | Mean floor | Dead by floor 3 | Reached floor 12 | Amulets | Wins |
+| --- | --- | --- | --- | --- | --- |
+| Committed policy | 8.6 | 31 | 26 | 3 | 2 |
+| Wands before running | 8.2 | 31 | 29 | 1 | 1 |
+
+The paired difference is −0.5 ± 0.5 floors, so the change was reverted. It fired a
+wand below half Health 36 times, against 9 before. In 10 of the 36 cases the player
+was alive 5,000 ticks later. In 30 games it still died with an untried wand, against
+37 before, so holding a wand at death mostly marks a fight that was already lost.
+
+### Pacing between two squares
+
+The recordings above showed a player stepping between two squares with no foe in
+sight, once for 195,000 ticks. An item can be in view from one square only. The
+player stepped towards it, lost sight of it, turned back for another goal, and saw
+it again. A guard against this covered only one kind of loot trip. It now covers
+weapons, food and spent arrows too.
+
+On the same 120 seeds, the mean floor went from 8.6 to 9.8 (+1.2 ± 0.6), and 41
+games reached floor 12 against 26. Ten games had lost more than 5,000 ticks to
+pacing before, and three did afterwards. These seeds include the games in which the
+fault was found, so they favour the fix.
+
+Two more loops turned up in the new games:
+
+- **A drainer that does not follow.** The player stepped back from a rattlesnake at
+  full Health, came forward again, and repeated this for 220,000 ticks until it
+  starved. A dodge only counted once every foe was out of sight. A player with at
+  least three quarters of its Health now stops backing away once it is pacing.
+- **Broken-off food trips.** One player set out for the same food 102 times and
+  turned back each time a snake came into view. Other floors had at most three such
+  trips. After four, the food now waits until the player is hungry.
+
+On 120 seeds that had not been played before, all of these fixes together made no
+measurable difference: the mean floor was 8.9 before and after (0.0 ± 0.5), 35 games
+of each reached floor 12, and Amulets went from 0 to 3. The gain above therefore came
+from the choice of seeds, or from luck. The loops themselves are rarer: four games
+had lost more than 5,000 ticks to pacing, and two did afterwards. They are real
+faults, but too few games meet them to move the average.
+
+### Bow draws that turned back halfway
+
+The fresh games showed one more loop. An orc 15 squares away kept slipping in and out
+of view. The player put its sword away to draw the bow, lost sight of the orc, and
+drew the sword again, 443 times on one floor and for 77,000 ticks.
+
+The player remembers when it has stowed a weapon for a better one, so that it does not
+pick up the bow by mistake. That memory was also set when the weapon was stowed for
+the bow. It is now set only when a better melee weapon is waiting. The fault was not
+confined to the long loops. About a quarter of all bow draws against distant foes ended
+with the sword back in hand, in some 95 of every 120 games.
+
+On 120 more seeds that had not been played before, such reversals fell from 407 to 23.
+The mean floor went from 8.0 to 8.8 (+0.8 ± 0.5), deaths by floor 3 from 36 to 28, and
+games reaching floor 12 from 30 to 37. Each version found two Amulets, and wins went
+from one to two. That favours the fix but is not conclusive, being one and a half
+standard errors.
+
+A second trial, on another 120 unplayed seeds, went the other way: 8.8 floors before the
+fix and 8.4 after (−0.4 ± 0.7), with deaths by floor 3 going from 40 to 38 and games
+reaching floor 12 from 39 to 35. Over both trials the difference is +0.2 ± 0.4 floors.
+The first gain was mostly luck. The fix is kept because the reversals were a real fault.
+
+### Starving in a sealed area with a way out
+
+One of those games ended with the player giving up. It was starving in a small sealed
+area, looking for a hidden door, and carried an identified scroll of teleportation. Both
+rules that read the scroll there required some food to be left, and the search before
+them had used it up. A starving player now reads the scroll before searching. This was
+one game among 240.
+
+Deaths while resuming an interrupted action were also checked, 29 in 360 games. Nearly
+all were last attempts by a player already losing the fight, so nothing was changed.
+
+### Escapes that came too late
+
+Run reports now list what the player carried when it died, which led to two faults.
+
+**Standing on a scare-monster scroll.** The player dropped the scroll and stayed on it,
+as in the original game, where monsters will not attack someone standing there. Here the
+scroll only stops foes from entering its square, and their attacks still land. While on
+it the player also ruled out fleeing, footwork and teleporting. In 840 recorded games it
+did this 15 times and died within 600 ticks 8 times. It now drops the scroll only where
+the known map gives pursuers no other way through, then steps past it. In three uses in
+check games the pursuer was held back, and the player took no damage from it after
+stepping past the scroll. Reading the scroll is no alternative, because picking it up
+curses it and a cursed copy ends fear. The guide to [Rogue
+mechanics](../play/rogue-mechanics.md#monster-control-scrolls) described the old rule
+and has been corrected.
+
+The missing protection was then [fixed on the server](server-bugs.md#a-dropped-scare-monster-scroll-does-not-stop-melee-attacks).
+In new games a melee attack no longer reaches a player on the scroll, so the bot stands on it again. In a dangerous fight it
+drops the scroll underfoot, strikes whatever comes into reach and rests while anything waits nearby. It does not
+rely on the scroll against a dragon, after 10,000 ticks, or once the scroll is gone. The chance is rare: of 480
+recorded games, 9 held an identified scare-monster scroll and 4 dropped one.
+
+Four recorded games were replayed on the new server, each identical up to the first drop. The bot dropped six scrolls
+at 10 to 52 Health and lost none while standing on them. The deepest floors went from 8, 20, 18 and 22 to 14, 21, 19
+and 23. That is too few games, chosen because they used the scroll, to measure a gain.
+
+**Reading teleportation too late.** A known scroll was read only when a single exchange
+of blows could kill, but reading takes about as long as one exchange. Of 23 readings
+begun below 10 Health, 12 ended in death; of 15 begun at 20 or more, 1 did. The player
+already stopped its own attack to escape once two exchanges could kill, but could then
+attack or step away again without reading. It now reads the scroll at that point if it
+cannot outrun the foe and is not about to finish it.
+
+Together the two changes made no measurable difference to depth. On seeds 101001–101120
+the mean went from 8.6 to 8.5 floors (−0.1 ± 0.5). Both escapes are rare. The barrier came
+up in 3 of 120 games; it held the pursuer back each time and no one died near it. The
+teleportation scroll was read 8 times, with 3 deaths, against 13 times with 3 deaths
+before, which is too few to compare.
+
+### Reading unknown scrolls on the first floors
+
+The player reads an unknown scroll calmly only at a safe exit, from floor 3 down. In 120
+recorded games 38 players died with unread scrolls, many of them on floors 1–5. A trial
+version also read them on floors 1–4 wherever nothing hostile had been seen lately.
+
+It was no better, so it was dropped. On seeds 101001–101120 the mean went from 8.5 to 8.0
+floors (−0.5 ± 0.5), with 30 and 29 deaths by floor 3 and 33 and 26 games reaching floor
+12. The early readings did no direct harm: 135 on floors 1 and 2 were followed by no death
+within 600 ticks. What the scrolls gave so early just did not save the player later.
+
+### Fast monsters thought slower than they are
+
+The footwork planner's table of walking paces stopped at Speed 4 and used that pace for
+anything faster. Bats, kestrels and rattlesnakes have Speed 5 and walk a step in 72 ticks,
+not 84, by the [published walking rule](../reference/combat.md). Recorded games gave it
+away. When the player stepped straight back and then attacked, the planner expected a
+rattlesnake's or kestrel's blow 27 ticks into the attack. Most of those that hurt landed at
+15: 707 for rattlesnakes and 327 for kestrels, with none at 27 among the five commonest
+times. The table now covers Speed 5, and a test checks every species against the published
+pace.
+
+### Turning to fight a follower at the foot of the stairs
+
+A hurt player could walk away from a hobgoblin for dozens of steps, regaining Health, take
+the stairs, and then turn and attack it on arrival with 5 Health left. The planner treats
+the edge of the map as a wall. On a new floor only a few squares are known, so it expected
+the player to be cornered, and the rule for faster foes, which strike a walking player
+anyway, made it stand and fight a foe that was no faster.
+
+In 360 recorded games a lone foe no faster than the player followed it by the stairs while
+it was below 60% Health 32 times. Of the 4 players that attacked at once, 3 died within
+1,500 ticks. The 13 that walked on toward new ground lost no Health. The player now makes
+that stand against such a foe only if no way past the known map is open.
+
+The planner also assumed that a follower had been ready to strike since the player arrived.
+It needs a step to come through, so its first blow is now expected that much later.
+
+As first written, both changes reached further than this evidence. The first applied to any
+hurt player near unexplored ground, with no follower present. The second also counted a foe
+standing on a dark square of the same floor as having come by the stairs. They changed play
+in 47 of the first 60 pairs of a replayable trial, without a clear effect on depth
+(−0.9 ± 0.9 floors in those 47). Both now apply only to a foe last seen on another level.
+
+### Retreat steps that avoid diagonals
+
+In 360 recorded games a foe struck on 0.1% of the steps that carried straight on, and 38%
+of those that turned a corner. Beside a rattlesnake, a diagonal step was attacked nearly
+every time. A trial version swapped such retreat steps for safer ones, and also weighed
+longer routes without diagonals. It was dropped. On seeds 101001–101120 the mean went from
+8.5 to 8.3 floors (−0.1 ± 0.6). The diagonal steps themselves hardly became rarer, at 143
+against 170, probably because most are taken where there is no other way out.
+
+### Walks that were working until the last step
+
+Of 360 recorded games, 169 ended within 20 decisions of a walk that had kept a pursuer from
+striking for eight steps or more, at half Health or less. The pursuer was most often a
+rattlesnake (54), a centaur (22) or a kestrel (21). In 78 of them a blow ended the walk. In
+most of the rest the bot stopped by choice, to fight (35) or to read an unknown scroll (25).
+
+Twenty-eight of these games were set to replay with the planner's forecast logged at each
+step, and the parts that finished give 36 blows struck at a walking player. In 11 the planner knew a step that no foe could strike
+at, and the bot took another. The most common case was the last-resort `retreat` step.
+It was struck 7 times out of 9 when it took a diagonal instead of that free step. A diagonal takes 142
+ticks, which gives a follower time to catch up and strike. A straight step takes 100 and
+does not.
+
+The cause was the order of preferences. A square not crossed recently ranked above
+everything that says whether a step can be struck at, so a player going back over old
+ground was sent onto the diagonal. The bot now takes the planner's free step when
+the chosen one would let a foe strike. It still prefers a stair, and never steps beside
+another foe to do so. Other steps are unchanged, unlike the trial described above, which
+rerouted walks to the stairs as well.
+
+On seeds 106001–106120 it changed 16 of 120 games. Diagonal `retreat` steps beside a foe
+that cost Health fell from 47 to 34, and the mean floor stayed at 8.0 (−0.06 ± 0.04). It is
+kept as a correction, not as a gain.
+
+### Open ground where a pursuer never lands a blow
+
+In 360 recorded games, a player at half Health or less with a foe within three squares was
+back above 80% Health in only 32 of 1,008 cases, and 340 of the cases ended in death. Yet a
+foe that walks no faster than the player and winds up slowly can be led in a circle for
+nothing. Turning a corner costs the player 142 ticks. Such a foe needs at least 100 to
+follow and 43 more to strike.
+
+How much room that takes was simulated with the planner's own pursuit rules, over 150 steps:
+
+| Clear floor | Blows from a foe with a step of 100 and a wind-up of 43 |
+| --- | --- |
+| 3 × 3 | 208 |
+| 4 × 4 | 98 |
+| 8 × 4 | 42 |
+| 5 × 5 | 0 |
+| 12 × 5 | 0 |
+
+From every starting position in a 5 × 5 room, blows stop within 12 steps. Getting into the circle
+costs half a blow on average. Quicker walkers and quick strikers do land blows, about one at
+every turn. The species that can be circled include hobgoblins, orcs, zombies, quaggas and
+trolls, but not centaurs, rattlesnakes or kestrels.
+
+The bot already circled to heal when it happened to stand in a good place. Three things
+kept it from doing so more often:
+
+- It never went to such a place.
+- While circling, it left by any stairs it could reach, with the foe following.
+- The rule compared Health with the worst blow seen, which is 0 for a hobgoblin, orc or
+  zombie that has not yet hit the player.
+
+A hurt player now makes for known open ground when every pursuer can be circled there, and
+walks around it until 90% Health. It starts at half Health, or as soon as one blow could
+kill. The food reserve still limits it. Known floor is needed: in a dark room or a first
+passage the old rules apply.
+
+In eight replayed games that had ended on floors 1 or 2, two players went on to floors 15
+and 17. The others still died on floors 1 or 2. Those games were chosen because the change
+might help them, so they say nothing about the average.
+
+Two sets of 120 paired games do, given as mean deepest floor and paired difference with its
+standard error:
+
+| | Seeds 106001 to 106120 | Seeds 107001 to 107120 |
+| --- | --- | --- |
+| Before | 8.0 | 8.1 |
+| With open-ground circling | 8.4 | 8.3 |
+| Paired difference | +0.42 ± 0.24 | +0.24 ± 0.18 |
+| Games that changed | 26 | 32 |
+
+Over all 240 pairs the difference is +0.33 ± 0.15. The gain is small, a little over two
+standard errors, and positive in both sets. Games ending by floor 3 fell from 74 to 69, and
+games reaching floor 12 rose from 60 to 64. Amulets (4) and wins (3) were the same.
+
+Fifty-one of the 240 games with the change still ended beside foes that can all be circled.
+Replaying them with the planner's reasoning logged showed players who reached open ground and
+then left it. In one game the player led a troll about 20 squares down a passage and met an
+aquator; in another, a quagga landed a 14-point blow on the way. The planner looks only a
+few steps ahead, and a free step into a passage looked as good to it as a free step inside
+the room. In a simulated chase, 8 of 80 steps left the room.
+
+Steps outside the open ground now cost a tenth of a blow each. The player leaves it only to
+avoid being struck, and the simulated chase stays inside without a blow.
+
+A second idea was tried with it. In 17 of the 51 games open ground was known but not used,
+often because the way in would cost about one blow, just over the limit of 40% of current
+Health, while fighting on was expected to cost several times more. The candidate accepted a
+dearer way in when the fight would cost at least twice as much, and set off while one more
+hard blow could still be survived.
+
+Neither raised the average. Paired differences in mean deepest floor, with standard errors:
+
+| Against circling without either change | Seeds 108001 to 108120 | Seeds 109001 to 109120 | All 240 |
+| --- | --- | --- | --- |
+| Staying on open ground | +0.10 ± 0.15 | -0.17 ± 0.22 | -0.04 ± 0.13 |
+| Staying, dearer way in, earlier start | +0.14 ± 0.24 | -0.23 ± 0.27 | -0.04 ± 0.18 |
+
+Staying is kept as a correction that costs nothing measurable. The other two rules were
+dropped. In the first set, 96 of 105 longer circling stretches took no blow, and 11 were
+followed by death within 60 decisions. That leaves little for a better circle to save.
+
+### Running from a second monster, and running onto new ground
+
+Most deaths involve company. In 480 recorded games, fights with one foe within three squares
+ended in death 1.4% of the time, with two 11%, and with three or more 24%. Fights with two
+or more foes account for 252 of 463 deaths, and in 187 of those the second foe arrived later.
+
+Health when the second foe arrives matters most. At half Health or less 66% died; above
+that, 10%. Between 50% and 85% Health, players who mostly ran died in 25% of cases and those
+who mostly fought in 13%. The bot tends to run from the harder fights, so this does not
+show that fighting is safer.
+
+Runs at half Health or less onto unexplored ground ended in death within 30 decisions 48% of
+the time, against 29% on known ground. New ground is often the last option left, so this
+comparison is confounded too. Two variants of the flight planner tested it. One charged more
+for ending a run at unexplored ground the more Health the player had. The other let a player at
+half Health or less use it only when nothing else worked.
+
+| Paired difference in mean deepest floor | Seeds 108001 to 108120 | Seeds 109001 to 109120 | All 240 |
+| --- | --- | --- | --- |
+| Dearer unexplored ground | +0.33 ± 0.25 | +0.06 ± 0.29 | +0.20 ± 0.19 |
+| Unexplored ground last when hurt | -0.12 ± 0.05 | +0.30 ± 0.22 | +0.09 ± 0.11 |
+
+Neither gain held on both sets, so neither was adopted.
+
+Dearer unexplored ground was tried once more on new games, against the bot with the corrected
+fight price described below. On seeds 110001 to 110120 it lost 0.24 ± 0.33 floors, and games
+reaching floor 12 fell from 28 to 21. The rule was set beforehand to require a gain on two new
+sets, so the idea was dropped after the first.
+
+### Foes that kept striking after they fell
+
+The price of a fight was the number of attacks needed to kill every foe, multiplied by the
+harm of all of them together. That has the first foe strike until the last one falls. Two equal
+foes were overpriced by a third and three by half, which made running look better than it was.
+
+Each attack is now weighted by the harm of the foes still standing, with the nearest falling
+first. The price of a single fight is unchanged.
+
+| | Seeds 108001 to 108120 | Seeds 109001 to 109120 | All 240 |
+| --- | --- | --- | --- |
+| Paired difference in mean deepest floor | +0.12 ± 0.31 | +0.28 ± 0.31 | +0.20 ± 0.22 |
+| Games ending by floor 3 | 35 to 31 | 42 to 42 | 77 to 73 |
+| Games reaching floor 12 | 27 to 29 | 24 to 24 | 51 to 53 |
+| Wins | 1 to 0 | 0 to 2 | 1 to 2 |
+
+The difference is within its error, so this is kept as a correction and not as a proven gain.
+
+### Playing without the bow, or with the mace in hand
+
+Changing weapon beside a foe takes two actions, and it happened about four times a game. Fights
+with a rattlesnake in which the bot changed weapon in contact ended in death 22% of the time,
+against 11% where it was already striking. Shooting at the adjacent foe instead is no answer. On
+floors 1 to 7 an arrow hit 29% to 30% of the time and killed with 12% of shots, before the penalty
+for shooting in contact. A mace swing hit 48% and killed with 36%.
+
+Two variants avoided the change. One never shot, which also saved the 8% of game time on those
+floors spent collecting arrows. The other kept the mace in hand on every floor and drew the bow
+only for distant foes, repeating an earlier trial after many other fixes.
+
+| Paired difference in mean deepest floor | Seeds 110001 to 110120 | Seeds 111001 to 111120 | All 240 |
+| --- | --- | --- | --- |
+| No bow | -0.37 ± 0.68 | -0.52 ± 0.53 | -0.44 ± 0.43 |
+| Mace in hand | +0.57 ± 0.74 | -0.56 ± 0.58 | +0.01 ± 0.47 |
+
+Neither gained on both sets, so neither was adopted. This is the third time the mace in hand has
+shown no lasting difference.
+
+### Better armor left in the pack
+
+In 93 of 475 recorded deaths the player carried armor listed as better than the suit it wore,
+often chain or scale mail against the starting ring mail. Without a way to lift a curse, the bot
+tried unmeasured chain mail only from floor 6, and scale mail only when it wore nothing.
+
+One suit in five is generated cursed, losing one to three points of protection, and one in
+twelve gains some. Heavier armor has no other cost here. On average unmeasured chain mail
+therefore gives about 1.7 points more than plain ring mail. The risk is a cursed suit that
+cannot be taken off again without a scroll.
+
+The bot now tries any unmeasured suit that is listed as better than the one it wears, on any
+floor. Of 480 paired games, 252 never offered such a suit and kept their earlier result. Eight
+replays of such games checked this: seven matched decision for decision, and one parted at
+an even choice between two exploration squares.
+
+| Seeds | Paired difference in mean deepest floor | Games ending by floor 3 | Games reaching floor 12 |
+| --- | --- | --- | --- |
+| 108001 to 108120 | +0.40 ± 0.17 | 31 to 30 | 29 to 34 |
+| 109001 to 109120 | -0.33 ± 0.19 | 42 to 41 | 24 to 21 |
+| 110001 to 110120 | +0.11 ± 0.33 | 37 to 35 | 28 to 31 |
+| 111001 to 111120 | +0.86 ± 0.32 | 39 to 37 | 27 to 35 |
+| All 480 | +0.26 ± 0.13 | 149 to 143 | 108 to 121 |
+
+Amulets went from 6 to 4 and wins from 5 to 3, too few to compare. In the 72 games where the
+new rule first acted before floor 6 the difference was +2.14 ± 0.75 floors. In the 51 where it
+first acted later it was -0.37 ± 0.50. That split was made after seeing the results, so the rule
+does not depend on it.
+
+### Pricing an untried sword at its average
+
+The same caution applies to swords. Without a way to lift a curse, an untried sword is priced as
+if it had the worst curse, three points of damage, though one weapon in ten is cursed. The
+starting mace averages 6 points of damage with its bonus and a long sword 7.5, so the bot never
+tried a long sword over it. In 40 of 60 recorded games that offered one, the player died with it unused.
+
+A trial priced untried swords at their average, on top of the armor change above. Long swords in
+hand at the end rose from 19 to 43 games. Over the same 480 seeds the paired difference was
+-0.07 ± 0.09 floors, and no set of 120 gained. Games reaching floor 12 went from 121 to 116.
+The rule was left alone. The records do not show why the extra damage made no difference.
+
+### Pacing beside a monster that will not move
+
+In four of 480 recorded games the bot spent hundreds of decisions going back and forth on one
+floor. The worst was game 109007, with 2,294 changes of mind on floor 18. A xeroc that waits on
+its square stood on the way to the stairs. The bot saw it and turned back, lost sight of it, and
+set out for the stairs again.
+
+Two trials set the goal aside once the bot kept returning to the same square. Both also read a
+known magic mapping scroll before exploring from floor 15 down.
+
+| Rule | Paired difference over 480 games | Games reaching floor 12 |
+| --- | --- | --- |
+| Compare with the last 12 steps | +0.01 ± 0.10 | 121 to 113 |
+| Count visits since the map last grew | -0.05 ± 0.05 | 121 to 119 |
+
+The first missed a loop 13 squares long. The second replaced the walk to the stairs in 109007
+with a walk to a search site on the same side, and paced as often as before. The early reading
+rule acted once under the first trial. All of it was dropped.
+
+The pacing is a symptom. The bot already has a rule for closing with a monster that holds its
+square, and it declined this one because the fight would have cost more Health than it had.
+
+### Distant monsters that drop out of view
+
+The bot does not treat a monster more than three squares away as a fight while it can see it. Once that
+monster drops out of view, though, the bot counts it as a pursuer for a few steps and may run from it.
+This accounts for about 9,000 decisions in 362 of 480 recorded games. In game 108096 the bot switched
+between exploring and running 256 times near an ice monster.
+
+A trial applied the same three-square limit to monsters out of view:
+
+| Seeds | Paired difference over 120 games | Games reaching floor 12 |
+| --- | --- | --- |
+| 108001 to 108120 | +0.53 ± 0.47 | 34 to 36 |
+| 109001 to 109120 | +0.64 ± 0.48 | 21 to 26 |
+| 110001 to 110120 | -0.27 ± 0.53 | 31 to 24 |
+| 111001 to 111120 | -0.13 ± 0.53 | 35 to 28 |
+| All four | +0.19 ± 0.25 | 121 to 114 |
+
+The sets disagree and fewer games went deep, so the change was not adopted. It also ignored monsters that
+were coming closer when they dropped out of view.
+
+A narrower rule ignored only distant monsters that had stayed on one square for two of their own steps. It
+ended the switching between exploring and running, which fell from 559 changes to 25, but 500 of the 559 were
+in game 108096. Depth changed by -0.10 ± 0.13 over all 480 games, with no gain in any set, and games reaching
+floor 12 went from 121 to 120. Curing one game in 480 does not justify a rule that may cost a little, so it was
+dropped too.
+
+### Checking the pursuit rules against recorded steps
+
+The planner expects a lone rattlesnake or kestrel to land no blow on a player who walks straight on, and
+about one when the player turns a corner. In 480 recorded games with the foe already in contact:
+
+| Player's step | Rattlesnake, blows per step | Kestrel, blows per step |
+| --- | --- | --- |
+| Third straight step in a row | 0.005 (4,227 steps) | 0.003 (660 steps) |
+| Right-angle turn after two straight steps | 1.08 (60 steps) | too few |
+| Onto a diagonal after two straight steps | 0.92 (213 steps) | too few |
+
+Blows include misses. The rules hold, so these foes are still not worth circling on the first floors. A new
+character recovers one Health in about 21 steps, too slowly to pay for the corners.
+
+### Changing weapons beside a monster
+
+The player shoots a closing monster and then changes to its mace, which takes two actions. Beside the
+monster each action gives it a free blow; at two squares or more they cost almost nothing. The bot
+often stepped back or waited with the bow still in hand, and began the change once the monster had arrived.
+
+It now uses that time to ready the melee weapon. Over 480 paired games, on floors 1 to 5:
+
+| Weapon-change actions | Before | After |
+| --- | --- | --- |
+| Taken beside a monster | 3,957 | 2,475 |
+| Taken two or three squares away | 1,529 | 3,588 |
+| Health lost during those beside a monster | 2,699 | 1,656 |
+
+| Seeds | Paired difference in mean deepest floor | Games ending by floor 3 | Games reaching floor 12 |
+| --- | --- | --- | --- |
+| 108001 to 108120 | +1.66 ± 0.56 | 30 to 23 | 34 to 44 |
+| 109001 to 109120 | +1.26 ± 0.54 | 41 to 31 | 21 to 28 |
+| 110001 to 110120 | +0.54 ± 0.66 | 35 to 32 | 31 to 34 |
+| 111001 to 111120 | -0.45 ± 0.50 | 37 to 37 | 35 to 23 |
+| All 480 | +0.75 ± 0.29 | 143 to 123 | 121 to 129 |
+
+Wins went from 3 to 5 and amulets from 4 to 6, too few to compare. One set of four lost ground, and
+these seeds have judged several other ideas, so the true gain may be smaller than the average shown.
+
+### Monsters beside the player on a new floor
+
+In about a quarter of first arrivals on floors 2 to 11 (718 of 2,822), the first picture already showed a
+monster beside the player. Three explanations were checked:
+
+- **Followers:** mostly not. In 60 games where the bot waited two turns on the stairs before going down, the
+  share did not fall. A monster came up beside it in 9 of 705 waiting turns.
+- **Placement:** this is the intended cause of most of them. The `rogue` scenario sets
+  `avoid_protagonist_sight = false` for ordinary monsters, so some are placed in the arrival room.
+  `rogue-exploration` keeps them out of sight.
+- **A monster on the landing:** it shows before descending as a monster 18 squares away, straight down the stairs.
+  In 100 of 110 such descents it was beside the player on arrival. It holds the landing, so the player arrives next to
+  the stairs and cannot step straight back up. In 13 of 17 cases it was still there after two turns of waiting.
+
+Carrying the mace down every stair was not tried. The bot shot within three turns of 196 arrivals, and
+178 arrivals with the bow in hand had a monster beside them, so the saving looked no larger than the cost.
+
+The bot often went down onto such a monster with its bow in hand and changed weapons beside it. It now readies its
+melee weapon at the top, where nothing can strike it. Over the 480 games of seeds 108001 to 111120 the mean deepest
+floor changed by +0.06 (standard error 0.04), which is no proven gain. Health lost in the 60 turns after these
+descents did not change measurably either (7.2 against 7.1). It was kept as a harmless correction.
+
+### A step that is accepted and then fails
+
+In the trial above, one winning game became a run that spent 30,337 actions on one step. The bot already avoided a
+step that the server refuses outright. This step was accepted and then failed without any time passing, so the view
+never changed and the bot chose it again. The cause is a
+[server defect in trapdoors that share a landing](server-bugs.md#two-trapdoors-that-share-a-landing-cannot-both-open).
+The bot now treats both kinds of failure alike: it avoids the square for a while, and waits if it would repeat the
+step. The stuck game then wins. No other game of the 480 contains such a step.
+
+### Climbing away from a rattlesnake at the stairs
+
+Once bitten, the bot keeps away from every rattlesnake. If one stood beside it as it arrived on a floor,
+it climbed straight back up. The snake is faster, and it followed in all 32 climbs on record made
+at 70% Health or more. Seven of those ended in death soon after, against 6 of 61 where the bot stayed.
+
+A trial fought a lone faster foe on the up stairs at 75% Health or more. Over 480 games, 148 of them replayed
+and the rest unable to differ, the mean floor changed by +0.01 ± 0.04. Thirteen of these arrivals ended
+in death with either policy. The trial turned nine safe climbs by strong players into fights, but all seven
+climbs that ended in death were still made, because other rules sent those players up. The rule was not kept.
+
+Going down while wounded is not a cause either. Of 37 descents below 70% Health with nothing in sight,
+3 were followed by death on the new floor.
+
+### Paying more to win single fights on deep floors
+
+The chance of dying on a floor is about 11% down to floor 17, and mostly 20–33% from floor 18. The bot
+refuses a fight expected to cost more than half its Health, and there running looked worse than fighting. With
+at least 50 Health and one monster in contact, 11 of 53 players who left a medusa died soon after, against
+4 of 53 who fought. For vampires it was 5 of 40 against 0 of 29.
+
+A trial raised the limit to three quarters against a lone foe from floor 15 down. Over 480 games, 94 of them
+replayed and the rest too shallow to differ, the mean floor changed by −0.05 ± 0.05. It won 3 games against 4
+and took 7 Amulets against 5. Runs from a medusa or jabberwock ended in death about as often as before. The rule was not kept.
+As with [the climbs from rattlesnakes](#climbing-away-from-a-rattlesnake-at-the-stairs), the players who
+ran were mostly the ones for whom the fight already looked worse.
+
+### Testing unknown wands in easy fights
+
+The bot tests an unknown wand when a monster stands a few squares off in a clear line, or when it is nearly
+dead. Many wands were carried past dozens of healthy fights first. Of 59 tests made below half Health in 480
+games, 54 were followed by death within 60 actions.
+
+A trial also tested an unknown wand beside a lone monster, given at least three quarters Health and a fight
+expected to cost at most 30% of it. Over 480 games, 138 of them replayed because the rule could act there, the
+tests below half Health fell to 46. The mean floor changed by −0.01 ± 0.06, and both versions won 5 games. The rule was not
+kept. Knowing the wand sooner was not what those players lacked.
+
+### Taking armor off for aquators
+
+An aquator does no damage, but each hit takes a point of protection from metal armor for good. Aquators landed
+about 3,000 hits on worn armor in 480 games. A trial took metal armor off when aquators were the only monsters
+in view and at least two points could be lost, or read a protect-armor scroll. The suit went back on once the
+aquator was dead or 1,000 ticks had passed since the last sighting.
+
+The rule did its job: hits on worn armor fell to 1,247, and the suit went back on after 393 of 402 attempts.
+It did not take players deeper. Over 480 games, 196 of them replayed because an aquator appeared, the mean
+floor changed by +0.03 ± 0.09, with 4 wins before and 3 after. The four sets of seeds gave −0.16, +0.22,
++0.03 and +0.02. The rule was not kept.
+
+Nor were players better armored at the end. Of those that died on floor 8 or deeper, 67 of 216 carried a suit
+with a higher listed protection than the one they wore, and 75 of 218 did with the rule. Replaying
+those 67 games with each suit's protection in the report explained the count: in 55 of them every such spare
+had been measured and gave no more than the worn suit, and only 8 held one never tried on. The bot was
+right to leave most of them in the pack.
+
+### Wands written off after a monster resisted them
+
+Several wands never name themselves when zapped. The player still sees the zap reach its target, and whether
+the target was affected. The bot ignored such an unnamed effect, took the wand to be empty and never used it
+again. More than half of the unnamed effects seen in 480 games were resisted, so many of those wands may
+still have held charges.
+
+An unnamed effect now proves that the wand held a charge. If the target resisted, the bot may zap the same
+wand again, but only when a blow could be fatal and it has no untried wand.
+
+This corrects a mistake and is not a proven gain. Over 480 games, 96 of them replayed because an unnamed
+effect was seen, the mean floor changed by +0.01 ± 0.02. Play changed in 35 games: 7 went deeper, 3 less deep
+and 25 ended on the same floor. Of 51 repeated zaps, 3 affected the target, 7 were resisted and 41 showed no
+effect. By the time the rule acts, one more zap rarely saves the player.
+
+### Maces that were really xerocs
+
+A xeroc on floors 16 to 25 lies still, looks like an ordinary mace and strikes whoever touches it. The bot
+collects spare weapons, so it walked up to them. In 480 games it touched 81 disguised xerocs, 72 of them while
+fetching supplies, and picked up only 5 real maces on those floors.
+
+On those floors the bot now leaves anything called a mace where it lies and walks around the square unless
+there is no other way. It goes by the name the player sees. The observation gives the disguised item an unknown
+identity and a real mace a known one, and the bot does not use that difference.
+
+Two earlier versions fell short. The first compared the item's identity and changed almost nothing, because its
+test gave the disguise the identity of a real mace. The second only stopped collecting them, and the bot then
+walked into 32 of them while exploring.
+
+This corrects a mistake and is not a proven gain. Of 480 games, the 82 that reached floor 16 were replayed.
+Contacts fell from 81 to 8. The mean floor over all 480 changed by +0.04 ± 0.05: 13 games went deeper, 14 less
+deep and 55 ended on the same floor. Ten games instead of six took the Amulet, and four instead of five won.
+
+### Further copies of scrolls that never name themselves
+
+Reading enchant armor, protect armor, remove curse or scare monster never identifies it. The bot tested one copy of
+each unknown scroll at a safe stair and never calmly read another, so later enchant-armor scrolls stayed in the
+pack. Every harmful scroll does name itself, so a type that was read and is still unknown is safe. The bot now reads
+such copies whenever it is wearing armor and nothing is near.
+
+Over seeds 108001 to 108120, 109001 to 109120, 110001 to 110120 and 111001 to 111120 it made no difference to depth:
+the paired change was -0.02 ± 0.09 floors, with 121 games over by floor 3 in both arms. The bot read 163 spare copies in
+95 games. A monster was in view just after 4 of them, and none was followed by a death within 600 ticks. The
+rule stays because it corrects a real mistake at no measured cost, not because it helps the bot go deeper.
+
+### Reading the first copy of an unknown scroll sooner
+
+The bot reads a first copy only on a safe staircase, and only when it has something else to identify. Of 476 dead
+players, 133 had reached floor 4 or deeper with a scroll unread. A trial read them anywhere quiet from floor 3 down.
+Over 218 finished pairs on seeds 108001 to 108120 and 109001 to 109118 the mean floor went from 9.1 to 8.7, a change
+of -0.44 ± 0.34. The rule was dropped there and the trial was not finished. Early reading did no direct harm: no
+death followed one within 600 ticks. It added almost no readings, because most scrolls soon reach a staircase anyway.
+
+### Elemental wands that were never fired
+
+A fire, cold or lightning wand deals 6d6 damage, worth several blows. The bot fired one only at a distance, while
+healthy, and with four clear cells in view so that no reflection could reach it. Once a fight began the footwork
+planner chose blows without looking at the wand. In 480 games 20 players recognized such a wand, and 10 of them never
+knowingly fired it. One landed 251 blows beside a full wand of cold. In the four games replayed with extra logging
+all 122 costly exchanges were refused for lack of clearance, 106 of them only because a square was unlit.
+
+The clearance rule was stricter than the risk. By the [published ray rules](../reference/creature-rules.md) a ray
+ends at the first body it hurts, so it comes back only when the foe dodges it both ways. The bot now fires in place
+of a blow when the rest of the fight should cost at least a quarter of its Health. Above 25 Health it accepts a
+possible reflection. It also no longer shoots cold at ice monsters and yetis or fire at dragons, which are immune.
+
+Only those 20 games could change, and they were replayed. They fired 67 rays against 29 before, with one reflected
+hit on the player. Together they went 4 floors deeper, with one more victory. That is far too few games to call a
+gain. The rule stays because it uses something the bot was carrying to its grave.
+
+Trying an unidentified wand in the same costly fights, above 25 Health, did not help. Over 480 pairs on the same seeds
+the mean depth changed by -0.04 ± 0.08, with six victories either way, so that rule was not added.
+
+Of the wands dead players still carried, magic missile was the most common, in 37 games. The bot is right to leave it
+alone in a fight. Its bolt does only 1d4+1 damage, and foes resisted 62 of the 106 fired.
+
+### Reading teleportation instead of a losing blow
+
+The bot was meant to read a known teleportation scroll once two more exchanges of blows could kill it. Two rules that
+plan blows came first in its decision order, so in a fight the escape was rarely considered. A bot facing a troll went
+from 36 Health to 23 to 5, started to read, and died. Both rules now give way to the scroll at that point, unless the
+foe is nearly beaten.
+
+The 49 games that had read a known scroll to get away, or ended holding one, were replayed from the 480 on seeds
+108001 to 108120, 109001 to 109120, 110001 to 110120 and 111001 to 111120. Death within 1,000 ticks of an escape reading
+fell from 11 of 41 to 6 of 50. Depth over the 480 pairs did not change (-0.00 ± 0.03, seven victories against six). The
+scroll is too rare to matter more, and the change stays because it makes an existing rule work.
+
+### Running straight along unexplored ground
+
+A chased bot heads for the edge of known ground, often zigzagging diagonally. A diagonal step takes 142 ticks against
+100, which gives the pursuer a head start on its next blow, and some runs end against a wall. In three recorded games
+a medusa the bot had been outrunning then took 32 to 37 Health in one step. A trial followed the pursuer a little past
+each edge and charged a quarter of the cost of being turned back there, or all of it where the way was plainly shut.
+
+It was not kept. Over 480 pairs on the seeds above the mean depth changed by +0.07 ± 0.13, with six victories either
+way. It also missed its own aim. In steps taken beside a foe after at least three steps of running, the bot lost 0.081
+Health a step against 0.087, and losses of 40% of its Health or more numbered 14 against 12.
+
+### Steps away that give a free blow
+
+A retreating bot sometimes steps diagonally beside a lone foe and takes a full blow for it. Beside a rattlesnake 48% of
+those steps were hit, against 33% of attacks, and 53 of 84 at 8 Health or less ended in death within 2,000 ticks. A trial
+skipped a step that costs as much as standing still. Almost nothing changed over 439 pairs on the seeds above. Refusing
+the swap on the way to a staircase as well mostly led to the same step, because the planner finds it the least bad one.
+These steps come from being cornered at low Health. They do not cause it, so neither rule was kept.
+
+### Searches that lasted until the food ran out
+
+In 38 of the 480 games on seeds 108001 to 108120, 109001 to 109120, 110001 to 110120 and 111001 to 111120 the bot
+starved until it fainted, and 32 of those died soon after. Most had found too little food for the floors they explored.
+A few had spent up to 360,000 ticks on one floor, while a meal lasts about 130,000. Two faults caused the worst cases:
+
+- **A creature that never leaves.** A foe within seven squares made the bot drop its search site. Two hobgoblins
+  standing in a doorway turned back a bot at full Health for 160,000 ticks: too near to walk past and too far to
+  fight. A bot with at least 70% of its Health now walks on once a site has been given up twice for this reason.
+- **A dead end beside a room.** Two hidden doors can stand back to back, so finding the first shows only a
+  dead end. One bot searched there six times without luck, which ranked the place below ordinary walls. A
+  thorough search now keeps returning to a dead end that touches a room of at least 12 squares. Without the size limit
+  the rule also fired where corridors run together, and one replay wasted 21 searches there.
+
+All 480 games were compared with the policy before both changes. The mean deepest floor rose by 0.03 ± 0.04, which is
+no measurable gain, with eight victories against seven. Few games changed. The two that showed the faults went from
+floor 5 to 11 and from floor 3 to 10, and one that had found its door on an early lucky search went from
+floor 13 to 3. The changes stay because they correct mistakes and show no sign of harm.
+
+### Pacing in front of a monster that never moves
+
+In 19 of the same 480 games the bot lost more than 3,000 ticks repeating one decision on one square. The two worst
+cases were faults in the policy:
+
+- **A monster in the only corridor.** A bot at full Health turned away whenever it saw an ice monster on the way to
+  the stairs, forgot it once it was out of sight and came back. This took 160,000 ticks, more than a meal lasts. A
+  bot with at least 70% of its Health now walks up to a lone foe found on the same square 5,000 ticks later, if it
+  closes every known way on and the fight is affordable. The older rule applied only to foes it had come within two
+  squares of.
+- **Arrows beside a hidden guard.** Coming near a pile with no foe in view used to mean that its guard had left. A
+  snake hidden by darkness sent one bot back from the same arrows again and again for 85,000 ticks. A guard that has
+  interrupted the same trip three times now keeps the pile until it dies.
+
+The two floors then took 60,000 ticks instead of 271,000, and 73,000 instead of 197,000. Eight of the 480 games changed:
+four ended deeper, three ended higher and one on the same floor. The mean deepest floor changed by -0.03 ± 0.04, with
+seven victories against eight. That is no measurable gain or loss, and one long game that ended on floor 9 instead of
+24 accounts for most of it. Only the 308 games in which either rule seemed able to act were replayed, so a rare effect
+elsewhere could be missed. A first version gave up a pile after three interruptions by any foes. It changed four more
+games without stopping any further loop, so interruptions are counted for each foe.
+
+Most of the remaining repeated steps are a hurt bot pacing while it recovers Health, which costs no more than resting.
+
+### Potions and scrolls kept while losing a planned fight
+
+Each run already lists what the bot carried at its last decision. Of 474 deaths, 12 left a healing potion in the
+pack. In some of those the bot was at half Health or less and kept striking. Its fight plan weighs average damage
+and was followed before the check for a drink. A bot in such a fight already read a teleportation scroll once two
+more exchanges of blows could kill it. It now drinks a known healing potion at the same point.
+
+Both are skipped when one more blow should win. That exception had never applied. It allowed 1.5 swings including
+misses, while its estimate never fell below 1.54. It now counts only the blows that land.
+
+About a quarter of games ever hold one of these items by name, so a trial has to replay only those.
+
+Over the four seed sets from 108001 to 111120, 121 of 480 games could be affected and 13 changed. The mean deepest
+floor was 8.8 both ways (paired difference +0.01 ± 0.02), with 8 victories against 6. That shows no measurable gain in depth
+and no harm. The change was kept because it corrects a real mistake.
+
+### Waiting for a monster that has just appeared
+
+A monster first seen two squares away usually closes in and strikes a bot that goes on exploring. A trial had the
+bot wait one turn instead. Over seeds 108001 to 108120 and 109001 to 109120 the mean floor fell by 0.65 ± 0.22, so
+the rule was dropped and the other two sets were not played. In the 158 games that changed, waiting cost no more
+Health in the next 1,500 ticks. It led to more fights: 131 of the games had one soon after, against 104.
+
+### Changing weapons between blows
+
+A weapon change takes 100 ticks and the footwork planner treats it like a 72-tick blow. A third of the changes made
+just after stepping clear were still hit. Planning them at their true length would rarely help. After a step clear
+the next blow lands about 72 ticks later, so a full change almost never fits. The planner agreed at nearly every
+timing tried, and no change was made.
+
+### Paired games that were not paired
+
+A trial compared the policy before and after the pace and follower fixes above, on seeds 102001 to 102120.
+The mean deepest floor fell from 9.2 to 8.0 (a paired difference of -1.1, standard error 0.6), with 38 and 27
+games reaching floor 12 and one Amulet against none.
+
+The records were then searched for the first decision where each pair differed. In 73 of the 120 pairs it was
+an exploration step taken from the same state, which neither fix can alter. The server names cells at random
+for each game, and the bot settled ties between equally good routes by comparing names. After that step the two
+games were unrelated. Most of the noise in every earlier paired trial had this source, so pairing gave
+those trials little.
+
+The bot now asks for repeatable cell names, and the cohort runner fixes Python's hash seed. Eight seeds played
+twice gave the same game decision for decision, 28,516 decisions in all. The earlier trials are not
+invalid, but their standard errors of about half a floor are those of nearly independent games.
+
+With replayable games, the pace correction for Speed 5 monsters looked like a gain on one set of seeds and
+not on the next. Each row is 120 pairs, given as mean deepest floor and paired difference with its
+standard error:
+
+| Change | Seeds 103001 to 103120 | Seeds 104001 to 104120 |
+| --- | --- | --- |
+| Pace correction | 8.0 to 8.9, +0.9 ± 0.4 | 9.2 to 8.6, -0.6 ± 0.5 |
+| Follower changes, first and wider form | 8.9 to 8.4, -0.5 ± 0.4 | not run |
+| Follower changes, narrowed | not run | 8.6 to 8.9, +0.3 ± 0.3 |
+
+Over both sets the pace correction is worth +0.2 ± 0.3, so it has no measurable effect on depth. It stays
+because the old table was wrong. The narrowed follower changes show no sign of harm and stay for the same
+reason. A difference of two standard errors on one set of seeds did not survive a second set, so a gain
+needs a repeat on fresh seeds before it is reported.
+
+Games do not end at any one floor. Over 600 games from these trials, 6% to 13% of the players that reached
+each of floors 1 to 9 died there, then mostly 10% to 20% down to floor 20.
+
+### Fighting a faster foe instead of stepping away
+
+At 8 Health or less beside a lone rattlesnake, bots that stepped away survived 21% of the time and bots that struck
+back 53%. A trial made the bot fight whenever a lone faster foe would get a blow at every step it could take. The two
+groups were not in equal positions, and the gap did not carry over. Over 480 pairs on seeds 108001 to 108120, 109001 to
+109120, 110001 to 110120 and 111001 to 111120 the mean deepest floor changed by +0.05 ± 0.03, with seven victories either
+way, and one of the four seed sets came out slightly lower. The rule was not kept.
+
+A known wand of drain life looked unused as well: five players died with one in the pack. At most seven of the 480
+games ever held one by name, so no rule was tried.
+
+### Drinking when one more blow should win
+
+A drink is held back while the foe looks one blow from death, and in two of the 480 games the bot then missed several
+times and died with the potion in its pack. A trial drank anyway. Eight games changed, the mean deepest floor changed
+by -0.00 ± 0.02 and seven games were won either way, so the exception stays.
+
+### Moving to a corridor when a group closes in
+
+About a third of the 473 deaths in the current 480-game baseline came with two or more monsters in contact, so a trial
+let the bot walk to a corridor or doorway where fewer could reach it. The rule applied once in the first 11 games, so
+the trial was stopped and 32 games were logged to see why. The turns with two or more monsters in contact divided as
+follows:
+
+| Situation | Turns |
+| --- | --- |
+| No narrower square in range | 74 |
+| No fight plan could be made | 71 |
+| A narrower square that was not clearly cheaper | 99 |
+| A fight already judged cheap | 34 |
+| Already standing in a narrow square | 15 |
+| Worth moving | 8 |
+
+The rule was not kept. Many of the turns with no fight plan came from [flying monsters](#flying-monsters-that-stopped-fight-planning).
+
+### Flying monsters that stopped fight planning
+
+The footwork planner needs the floor square of every monster near the player. It looked only at floor level, so a bat,
+kestrel or griffin in the air had none, and one of them was enough to abandon the plan for the whole fight, including
+monsters on the ground. The older rules then often ran from monsters much faster than the player. Flyers were the last
+foe in 66 of the 473 baseline deaths.
+
+A flyer at most two levels up now counts as standing on the open floor beneath it, or on a square beside the player when it
+is directly overhead. A creature above a staircase is on another floor and is still left out. The same 480 seeds gave:
+
+| Measure | Before | After |
+| --- | --- | --- |
+| Mean deepest floor (paired difference -0.16 ± 0.28) | 8.7 | 8.5 |
+| Victories | 7 | 2 |
+| Deaths by floor 3 | 123 | 125 |
+| Games reaching floor 12 | 131 | 134 |
+| Deaths with a flyer as the last foe | 66 | 51 |
+| Kestrel encounters that ended in death | 56 of 2,788 | 47 of 2,766 |
+| Bat encounters that ended in death | 22 of 3,621 | 19 of 3,632 |
+| Griffin encounters that ended in death | 15 of 257 | 15 of 266 |
+
+There is no measurable effect on depth. The fall in victories is within chance for counts this small, but it is not
+evidence of a gain either. Nothing in the encounters with flyers got worse, so the change stays as a correction of a plain fault.
+
+### Finishing a fight with a phantom
+
+A phantom cannot be seen, so the bot strikes at the square it was felt in. It used to break off below 60% Health, however
+close the phantom was to dying. The phantom follows and keeps hitting, so breaking off gave away a nearly won fight.
+
+A phantom usually falls to four or five blows, and each strike costs the player about 3.5 Health on average. Below 60%
+Health the bot now keeps striking if it has already landed a blow and has 6 Health for each blow still expected. On the
+same 480 seeds, 70 games reached such a decision and were played again:
+
+| Measure | Before | After |
+| --- | --- | --- |
+| Mean deepest floor (paired difference +0.05 ± 0.04) | 8.5 | 8.6 |
+| Unseen monsters killed on floors 15–19 | 95 of 141 | 138 of 166 |
+| Player deaths soon after such a fight on floors 15–19 | 14 | 8 |
+
+Fourteen games changed: six went deeper, five less deep and three ended on the same floor. The effect on depth is too small
+to be sure of, but the fights themselves clearly go better.
+
+### Two games that split without a cause
+
+In two of those 14 games the first different decision was an exploration step that the change could not have affected.
+The [repeatable cell names](../reference/bot-client.md) that settle ties were counted over every picture the
+client received, including those it passed over while waiting for the player's turn. How many of those arrive depends on
+timing, so a cell glimpsed between two turns could shift every later name. Only pictures given to the policy count now.
+
+Each game was then played twice more with the corrected client. Both repeats matched in every action, tick and cell name
+for more than 10,000 decisions. The old client had also named cells differently in runs that happened to play out the same.
+
+### Reading a second magic map
+
+The bot could use only one magic mapping scroll per game. The chart from the first scroll stays in the player's list of
+known charts, and the bot took any such chart as a map of the floor it was on. So it never read another, and it could lay
+an old floor's hidden doors over a new one.
+
+A chart now counts only if it was drawn after the player arrived on the floor. The bot places it over the remembered map
+once a single position fits, then walks toward the stairs it shows. It reads a known map first on floors it does not mean to
+explore fully (15 and deeper), on the way back up, or when food runs short.
+
+| Measure, same 480 seeds | Before | After |
+| --- | --- | --- |
+| Known maps read | 3 | 33 |
+| Games ending with a known map unread | 29 | 4 |
+| Mean deepest floor (paired difference +0.04 ± 0.05) | 8.6 | 8.6 |
+| Victories | 4 | 4 |
+
+The bot left the floor alive after 32 of the 33 reads. The change altered 25 games: 11 went deeper, eight less deep
+and six ended on the same floor. That is too few to move the mean. It stays because it corrects a mistake at no
+measurable cost.
+
+The first comparison showed 99 changed games. Its baseline came from the old client, whose
+[shifting cell names](#two-games-that-split-without-a-cause) also change routes. Played again on the corrected client,
+74 of those 99 matched the new version exactly.

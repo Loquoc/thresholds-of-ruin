@@ -61,6 +61,26 @@ impl Game {
         })
     }
 
+    /// Whether this scenario loads the whole generated floor before a random
+    /// teleport draws its landing. Scenarios saved without the rule keep
+    /// replaying the teleports that found no landing.
+    pub(crate) fn random_teleport_loads_floor(&self) -> bool {
+        self.content
+            .rules()
+            .document()
+            .constants
+            .random_teleport_loads_floor
+    }
+
+    /// Every region of the generated floor `actor` stands on, or none elsewhere.
+    pub(crate) fn floor_regions(&self, actor: ActorId) -> impl Iterator<Item = RegionId> + '_ {
+        self.actors
+            .get(&actor)
+            .and_then(|actor| self.activation_scope_at(actor.location.region))
+            .into_iter()
+            .flat_map(|scope| scope.members.iter().copied())
+    }
+
     pub(crate) fn scroll_teleport_candidates(
         &self,
         actor: ActorId,

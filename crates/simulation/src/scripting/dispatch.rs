@@ -899,7 +899,7 @@ impl Game {
                 if !removable {
                     return Err("item cannot be removed");
                 }
-                self.items.remove(item);
+                self.retire_item(*item);
             }
             ScriptEffect::Teleport { actor, to } => {
                 let from = self

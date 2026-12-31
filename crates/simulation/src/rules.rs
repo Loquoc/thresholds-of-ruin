@@ -147,6 +147,14 @@ impl<'de> serde::Deserialize<'de> for RulesetDocument {
 pub struct Constants {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub polymorph_exact_roster: bool,
+    /// Load the whole generated floor for scrolls, wands and worn rings that
+    /// teleport at random. Without it they find no landing on a partly loaded floor.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub random_teleport_loads_floor: bool,
+    /// A creature that gravity rests on another creature slides to the nearest
+    /// free ground. Without it a living body holds others up like a floor.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub creatures_slide_off_creatures: bool,
     pub base_defense: i32,
     pub attribute_cap: u16,
     pub derived_attribute_cap: u16,

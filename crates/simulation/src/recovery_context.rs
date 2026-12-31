@@ -65,10 +65,10 @@ impl Game {
         if self.actor_frozen(actor) {
             return self.recovery_source_context(actor);
         }
-        let (scene, sight) = self.scene_snapshot_at_placement(actor, placement)?;
+        let (scene, _) = self.scene_snapshot_at_placement(actor, placement)?;
         Ok(RecoveryContext::Known {
             sensed_hostile: !self
-                .hostiles_in_projection(actor, &scene, &sight, Some(placement))
+                .hostiles_in_projection(actor, &scene, Some(placement))
                 .is_empty(),
         })
     }

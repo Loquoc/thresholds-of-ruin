@@ -784,6 +784,7 @@ stackable = true
 appearance_pool = "rogue.scrolls"
 readable = { control = { kind = "scare_visible", fear = { condition = "rogue.scared", duration = 1000 }, wake_conditions = ["rogue.sleep", "rogue.frozen"] }, discovery = "never" }
 drop_ward_ticks = 10000
+drop_ward_bars_melee = true
 ground_scare = { condition = "rogue.scared", duration = 1000 }
 
 # Supplemental live stock; no starting-kit entry. The paid effect remains empty.

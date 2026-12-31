@@ -329,6 +329,8 @@ pub struct Archetype {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drop_ward_ticks: Option<std::num::NonZeroU32>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub drop_ward_bars_melee: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub suspends_baseline_hunger: bool,
     pub device: Option<DeviceSpec>,
     pub held_light: Option<HeldLightSpec>,
@@ -369,6 +371,8 @@ impl<'de> serde::Deserialize<'de> for Archetype {
             ground_scare: Option<tor_simulation::control_scrolls::ScareSpec>,
             #[serde(default, skip_serializing_if = "Option::is_none")]
             drop_ward_ticks: Option<std::num::NonZeroU32>,
+            #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+            drop_ward_bars_melee: bool,
             #[serde(default, skip_serializing_if = "std::ops::Not::not")]
             suspends_baseline_hunger: bool,
             device: Option<DeviceSpec>,
@@ -414,6 +418,7 @@ impl<'de> serde::Deserialize<'de> for Archetype {
             readable: fields.readable,
             ground_scare: fields.ground_scare,
             drop_ward_ticks: fields.drop_ward_ticks,
+            drop_ward_bars_melee: fields.drop_ward_bars_melee,
             suspends_baseline_hunger: fields.suspends_baseline_hunger,
             device: fields.device,
             held_light: fields.held_light,
@@ -453,6 +458,7 @@ impl Clone for Archetype {
             readable: self.readable.clone(),
             ground_scare: self.ground_scare.clone(),
             drop_ward_ticks: self.drop_ward_ticks,
+            drop_ward_bars_melee: self.drop_ward_bars_melee,
             suspends_baseline_hunger: self.suspends_baseline_hunger,
             device: self.device.clone(),
             held_light: self.held_light,

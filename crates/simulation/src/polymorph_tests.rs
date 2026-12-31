@@ -275,6 +275,79 @@ fn body_candidate_preserves_continuing_fall_causal_episode() {
 }
 
 #[test]
+fn a_form_whose_skills_exceed_the_rank_cap_blocks_the_change() {
+    let (game, _, base, weak, _) = fixture();
+    // The subject was born with Deception 1. This form trains it to the cap.
+    let mut expert = (*weak).clone();
+    expert.id = BodyFormId::new("polymorph_expert").unwrap();
+    expert.advancement = (0..5)
+        .map(|_| PlannedAdvancement {
+            source: HdSource::Racial,
+            choices: HdChoices {
+                purchase_highwater: 0,
+                purchases: vec![crate::creatures::AdvancementPurchase {
+                    id: None,
+                    pool: crate::content_ids::PointPoolId::new("advancement").unwrap(),
+                    selection: crate::creatures::PurchaseSelection::SkillRank(Skill::Deception),
+                }],
+                attribute: None,
+            },
+        })
+        .collect();
+    let expert = Arc::new(expert);
+    let content = Content::with_body_packages(
+        &game.content,
+        [base.clone(), weak.clone(), expert.clone()]
+            .into_iter()
+            .map(|package| (package.id.clone(), package))
+            .collect(),
+    )
+    .unwrap();
+    let mut game = Game::two_room_in_stone(42, content.clone());
+    let actor = game
+        .spawn_actor(at(1), NonZeroU64::new(100).unwrap())
+        .unwrap();
+    game.set_body(actor, base.body.clone()).unwrap();
+    let build = CreatureBuild::new(
+        content,
+        base.species.clone(),
+        HdLedger::seeded(vec![HdSource::Racial; 2], 42).unwrap(),
+        ManaBinding::Intellect,
+        [Skill::Deception, Skill::Persuasion],
+    )
+    .unwrap()
+    .with_body_package(base, 42)
+    .unwrap();
+    game.configure_creature(
+        actor,
+        CreatureIdentity {
+            corpse_identity: "item.corpse.test.same-person".parse().unwrap(),
+            name: "same person".into(),
+            faction: "neutral".into(),
+        },
+        build,
+    )
+    .unwrap();
+    let before = game.clone();
+    assert_eq!(
+        game.polymorph_creature(actor, expert.clone()).unwrap(),
+        BodyTransitionResult::Blocked
+    );
+    assert_eq!(game, before);
+    // Verifying a failure recorded before this rule still fails.
+    game.replaying_intention_failure = true;
+    assert_eq!(
+        game.polymorph_creature(actor, expert),
+        Err(GameError::Build(BuildError::RankCap))
+    );
+    game.replaying_intention_failure = false;
+    assert_eq!(
+        game.polymorph_creature(actor, weak).unwrap(),
+        BodyTransitionResult::Changed
+    );
+}
+
+#[test]
 fn package_loss_blocks_transition_without_rolling_back_cancellation() {
     let (mut game, actor, base, _, strong) = fixture();
     game.polymorph_creature(actor, strong.clone()).unwrap();
