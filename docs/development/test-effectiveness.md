@@ -4438,3 +4438,34 @@ frame-rate measurements. The improvement retains the original silhouette,
 authored attack and later stance rather than holding the feet indefinitely.
 All 483 selected native checks, including the 13 focused entry tests, and
 the exact renderer build passed.
+
+### Grounded attack recovery returns ownership to ordinary travel
+
+The [posed-foot recovery witness](../../crates/client-3d/src/creatures/strike_entry_tests.rs)
+exercises walking, a physical attack, and resumed travel before or at
+expiry, including a change of travel direction. The initial regression
+found 13 excessive shifts across eight actual biped rigs. Preserve the
+last published ankle positions and start a complete swing from the actual
+free or trailing foot, rather than resuming the pre-attack gait clock.
+Ordinary travel owns support while the upper-body attack finishes; a
+stationary recovery retains the authored step. First touchdown, rapid
+turns, braking, cancellation and zero-time pose refresh have independent
+controls. The worst normalized overlap displacement fell from 0.340 to
+0.066 metres. Fast-turn speed and displacement-change bounds also compare
+against matched ordinary walking, rather than demanding an attack
+recovery be less mobile than the same unencumbered gait.
+
+Local inspection of 178 matched moving frame pairs and stationary/cancel
+controls found the Dark Elf turning expiry's planted foot shift fell
+from 227 mm to effectively zero. Sampled pre-overlap, stationary and
+cancel joint positions were unchanged. Pose CPU timings in five matched
+scenes varied in both directions, not a measured frame-rate gain. All
+484 selected native checks (including 11 focused recovery tests), strict
+Clippy, documentation, CI registry and the exact renderer passed.
+
+A separate layered Maiden skirt and apron comparison improved foot
+continuity but exposed an existing hip/knee fabric breakthrough, confirmed
+in ordinary turning without any attack on the original renderer. The
+walking handoff can change the timing of this exposure. This movement
+checkpoint is separable from garment fitting; it does not establish
+visual acceptance of that outfit, which needs a shared fitting review.

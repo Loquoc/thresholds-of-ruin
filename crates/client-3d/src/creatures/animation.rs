@@ -435,18 +435,17 @@ pub fn animate(
         anim.speed += (target_speed - anim.speed) * (1.0 - (-elapsed * 10.0).exp());
         let moving = travel_speed > 0.04;
         // Foot support, stride, facing and the visible pose must sample the same phase.
-        if let Some((m, t)) = anim.action {
+        let previous_action = anim.action;
+        if let Some((m, t)) = previous_action {
             let t = t + elapsed / m.duration();
             anim.action = (t < 1.0).then_some((m, t));
         }
-        // The attack has already landed. If the Hobgoblin moves during
-        // the final support fade, start world footing there and carry it
-        // forward instead of rebuilding it when the action clock expires.
-        let walking_out_of_strike = rig.style == Style::Hobgoblin
-            && (moving || anim.contacts.rig.is_some())
-            && anim.action.is_some_and(|(action, phase)| {
-                action == Move::Strike && phase >= ACTION_SUPPORT_OUT
-            });
+        // A recovering physical attack can return its grounded legs to live
+        // travel before the remaining upper-body cue expires.
+        let walking_out_of_strike = recovery_walk_support(&rig, &anim, moving);
+        let recovered = previous_action
+            .is_some_and(|(action, _)| action.uses_ground_contact_handoff())
+            && anim.action.is_none();
         if anim.airborne || anim.flight > 0. {
             anim.advance_flight(elapsed, delta.y, placed);
         }
@@ -476,6 +475,18 @@ pub fn animate(
             1.0
         };
         anim.walk += step * TAU * 0.9 * rig.stride / (rig.scale.max(0.2) * stride);
+        if supported
+            && moving
+            && !parked
+            && anim.contacts.rig.is_none()
+            && (walking_out_of_strike || recovered)
+            && strike_entry_support(&rig) == Some(StrikeEntrySupport::Biped)
+            && anim.hurt.is_none_or(|phase| phase < 0.0)
+            && anim.dodge.is_none_or(|phase| phase < 0.0)
+            && anim.fallen == 0.0
+        {
+            seed_recovery_walk(&rig, &mut anim, last, moved, &joints);
+        }
         let steer = match anim.action {
             None => true,
             Some((Move::Gesture | Move::Focus | Move::Projectile(_), _)) => {
@@ -892,8 +903,9 @@ pub(crate) fn refresh_pose(
         if anim.contacts.rig != rig.joint(J::Lift) {
             anim.contacts = WalkContacts::default();
         }
-        let supported =
-            anim.contacts.rig.is_some() && uses_walk_support(&rig, &anim) && anim.dead.is_none();
+        let supported = anim.contacts.rig.is_some()
+            && (uses_walk_support(&rig, &anim) || recovery_walk_support(&rig, &anim, false))
+            && anim.dead.is_none();
         // A zero-time refresh must not turn a live stride into a stop.
         let moving = supported && anim.contacts.settle.is_none();
         let frame = present_pose(
@@ -2097,6 +2109,58 @@ fn reachable_walk_contact(p: &Pose, rig: &Rig, leg: WalkLeg, mut target: Vec3) -
     target
 }
 
+/// On action recovery, the displayed foot locations are the initial world
+/// contacts. A procedural gait pose has no authority to replace them. The
+/// walk owns the legs immediately; the upper-body cue can finish independently.
+fn seed_recovery_walk(
+    rig: &Rig,
+    a: &mut Anim,
+    previous_root: Vec3,
+    moved: Vec3,
+    joints: &Query<&mut Transform, Without<Rig>>,
+) {
+    let Some(old) = transition::presented_biped_pose(rig, a.yaw, joints) else {
+        return;
+    };
+    let [Some(left), Some(right), ..] = walk_legs(rig, a) else {
+        return;
+    };
+    let facing = Quat::from_rotation_y(a.yaw);
+    let ankles = [left, right].map(|leg| posed_ankle(&old, rig, leg));
+    let height = [ankles[0].y - left.floor, ankles[1].y - right.floor];
+    // Resume on the foot that is already free, or bring the trailing foot
+    // forward if both are near the floor. Restart its *whole* swing rather
+    // than inheriting a nearly completed phase from the pre-attack gait.
+    let swing = if (height[0] - height[1]).abs() > 0.02 {
+        usize::from(height[1] > height[0])
+    } else {
+        usize::from((facing * (ankles[1] - ankles[0])).dot(moved) < 0.0)
+    };
+    let cadence = travel_gait(rig).cadence;
+    let phase = a.walk * cadence / TAU;
+    let start = [left, right][swing].stance - swing as f32 * 0.5;
+    a.walk = (start + (phase - start).round()) * TAU / cadence;
+    let legs = walk_legs(rig, a);
+    for (i, leg) in legs.into_iter().flatten().enumerate() {
+        let mut ankle = ankles[i];
+        // A swing starts at its actual height. A new ground contact lands
+        // at the authored floor rather than retaining an airborne anchor.
+        if i != swing {
+            ankle.y = leg.floor;
+        }
+        a.contacts.feet[i] = Some(WalkFoot {
+            world: previous_root + facing * ankle * rig.scale,
+            yaw: a.yaw,
+            phase: leg.phase,
+            lifted: leg.phase,
+            settle_order: 0,
+            settled: false,
+        });
+    }
+    a.contacts.rig = rig.joint(J::Lift);
+    a.contacts.blend = 1.0;
+}
+
 fn grounded_world_walk(p: &mut Pose, rig: &Rig, a: &mut Anim, dt: f32, moving: bool) {
     let mut legs = walk_legs(rig, a);
     if a.contacts.settle.is_none() {
@@ -2550,6 +2614,17 @@ fn mend_contacts(p: &mut Pose, rig: &Rig, t: f32, weight: f32) -> ([Vec3; 2], f3
 
 fn drain_reach(t: f32) -> f32 {
     envelope(t, 0.0, 0.3, 0.45, 0.6)
+}
+
+/// Relinquish a completed grounded biped attack's leg support only when
+/// travel resumes. Stationary recovery retains its authored foot pickup;
+/// a zero-time refresh must keep an already admitted walk's contacts.
+fn recovery_walk_support(rig: &Rig, a: &Anim, moving: bool) -> bool {
+    strike_entry_support(rig) == Some(StrikeEntrySupport::Biped)
+        && (moving || a.contacts.rig.is_some())
+        && a.action.is_some_and(|(action, phase)| {
+            action.uses_ground_contact_handoff() && phase >= ACTION_SUPPORT_OUT
+        })
 }
 
 fn uses_walk_support(rig: &Rig, a: &Anim) -> bool {
