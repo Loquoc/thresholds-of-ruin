@@ -4530,3 +4530,21 @@ games ever held one by name, so no rule was tried.
 A drink is held back while the foe looks one blow from death, and in two of the 480 games the bot then missed several
 times and died with the potion in its pack. A trial drank anyway. Eight games changed, the mean deepest floor changed
 by -0.00 ± 0.02 and seven games were won either way, so the exception stays.
+
+### Moving to a corridor when a group closes in
+
+About a third of the 473 deaths in the current 480-game baseline came with two or more monsters in contact, so a trial
+let the bot walk to a corridor or doorway where fewer could reach it. The rule applied once in the first 11 games, so
+the trial was stopped and 32 games were logged to see why. The turns with two or more monsters in contact divided as
+follows:
+
+| Situation | Turns |
+| --- | --- |
+| No narrower square in range | 74 |
+| No fight plan could be made | 71 |
+| A narrower square that was not clearly cheaper | 99 |
+| A fight already judged cheap | 34 |
+| Already standing in a narrow square | 15 |
+| Worth moving | 8 |
+
+The rule was not kept. The turns with no fight plan are a separate fault, still under study.
