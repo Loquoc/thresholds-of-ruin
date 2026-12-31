@@ -4373,3 +4373,27 @@ Bile Demon horn's helmet opening no longer unnecessarily exposes the
 upper side of the head, and brim trim retains more of its authored
 shape. Isolated construction measurements show a modest extra cost
 for tighter-fitting headwear; neither path adds per-frame work.
+
+### Physical missile release and source-picture ownership
+
+The [tutorial network witnesses](../../crates/client-3d/src/net/projectile_tests.rs)
+use the actual server and the window's ready boundary to exercise both
+cell and directional shots. A shot with no combat victim still carries
+its authoritative missile effect, so it owns a release cue without a
+matching ability event. The visual source is bound once to the effect's
+own disclosed picture, not reconstructed from a later frame. The folded
+picture regression caught a newer crossbow replacing the original bow
+in the first candidate. The [projection witness](../../crates/client-3d/model/tests/it/combat.rs)
+checks stable origin keys, missing and reappearing cells, and the original
+resolved grip identity; a surviving visible fragment cannot acquire a
+source from a different picture. No server or protocol change is needed.
+
+The [reaction witness](../../crates/client-3d/src/creatures/reaction_tests.rs)
+checks one cue for paired and unpaired releases, unchanged flight timing
+when equipment changes before playback, and input reservation through
+flight even without a target. The [attached-prop pose witness](../../crates/client-3d/src/creatures/rogue_tests.rs)
+checks six resolved bodies with either grip and both launcher models.
+Local matched front and angled captures retain secondary held weapons
+and the ordinary resting silhouette while adding readable release cues.
+No projectile, launcher, path connection, or direction is inferred from
+undisclosed geometry. The poses do not simulate a moving bowstring.

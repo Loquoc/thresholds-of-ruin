@@ -478,7 +478,7 @@ pub fn animate(
         anim.walk += step * TAU * 0.9 * rig.stride / (rig.scale.max(0.2) * stride);
         let steer = match anim.action {
             None => true,
-            Some((Move::Gesture | Move::Focus, _)) => {
+            Some((Move::Gesture | Move::Focus | Move::Projectile(_), _)) => {
                 rig.plan == Plan::Biped && !anim.action_has_target
             }
             _ => false,
@@ -2533,7 +2533,7 @@ fn uses_walk_support(rig: &Rig, a: &Anim) -> bool {
     match a.action {
         None => true,
         // These cues leave a moving character free to keep walking.
-        Some((Move::Gesture | Move::Focus, _)) => rig.plan == Plan::Biped,
+        Some((Move::Gesture | Move::Focus | Move::Projectile(_), _)) => rig.plan == Plan::Biped,
         // Keep the incoming foot anchors through the gather. Seed fresh
         // anchors on landing so they are ready before the knees straighten.
         Some((Move::Jump, t)) if rig.plan == Plan::Biped || four_foot_support(rig) => {
@@ -2646,7 +2646,7 @@ fn grounded_action(p: &mut Pose, rig: &Rig, a: &Anim, m: Move, t: f32) {
     if a.speed > 0.0 {
         grounded_walk(p, rig, a);
     }
-    if m == Move::Gaze && rig.style == Style::Medusa {
+    if matches!(m, Move::Projectile(_)) || (m == Move::Gaze && rig.style == Style::Medusa) {
         // Her gaze starts at the shoulders; nothing drives the pelvis.
         // Preserve the standing legs (or the last fading walk) instead of
         // solving her already planted ankles into a new knee bend.
@@ -3492,6 +3492,106 @@ fn invocation_pose(
     gesture
 }
 
+/// Readable upper-body release cue for the game's physical missiles. The
+/// launch frame is shared with the disclosed flight; neither a new projectile
+/// nor an undisclosed prop is created by the pose.
+fn projectile_pose(
+    p: &mut Pose,
+    rig: &Rig,
+    motion: ProjectileMotion,
+    t: f32,
+    hands: HandAvailability,
+    busy: f32,
+) {
+    let (gather, release) = attack_phases(Move::Projectile(motion), t, 0.28, 0.67);
+    let weight = gather + release;
+    let lead = match motion {
+        ProjectileMotion::Launch(side, _) => Some(side),
+        ProjectileMotion::Toss => hands.lead_grip(),
+        ProjectileMotion::Brace => None,
+    };
+    for side in GripSide::ALL {
+        if Some(side) != lead {
+            free_gesture_chain(p, hands, side, busy);
+        }
+    }
+    match motion {
+        ProjectileMotion::Launch(side, item) => {
+            // Keep the attached prop in the forward part of the silhouette.
+            // The actual arm lengths, not the model's nominal size, set reach.
+            let [arm, fore, hand] = side.arm_chain();
+            let shoulder = rig.rest[arm as usize];
+            let length = rig.rest[fore as usize].length() + rig.rest[hand as usize].length();
+            let sign = shoulder.x.signum();
+            let toward = if item == tor_client_3d_model::ItemModel::Crossbow {
+                0.60
+            } else {
+                0.80
+            };
+            let reach = length * (toward - 0.08 * gather);
+            let wrist = shoulder + Vec3::new(-sign * 0.16 * length, -0.16 * length, reach);
+            reach_hand(
+                p,
+                rig,
+                side,
+                wrist,
+                Vec3::new(sign, -0.6, 0.0),
+                Quat::IDENTITY,
+                weight,
+            );
+            // A second gesture is authorized only by a free physical grip.
+            let support = GripSide::ALL.into_iter().find(|s| *s != side);
+            if let Some(support) = support.filter(|s| hands.free_grip(*s)) {
+                let [arm, fore, hand] = support.arm_chain();
+                let shoulder = rig.rest[arm as usize];
+                let length = rig.rest[fore as usize].length() + rig.rest[hand as usize].length();
+                let sign = shoulder.x.signum();
+                let wrist = shoulder
+                    + Vec3::new(
+                        -sign * length * 0.38,
+                        -0.25 * length,
+                        length * (0.48 - 0.14 * release),
+                    );
+                reach_hand(
+                    p,
+                    rig,
+                    support,
+                    wrist,
+                    Vec3::new(sign, -0.5, 0.0),
+                    Quat::IDENTITY,
+                    weight,
+                );
+            }
+            p.r(J::Torso, bow(0.03 * gather - 0.06 * release));
+        }
+        ProjectileMotion::Toss => {
+            if let Some(side) = lead {
+                let [arm, fore, hand] = side.arm_chain();
+                let sign = rig.rest[arm as usize].x.signum();
+                for (joint, rotation) in [
+                    (
+                        arm,
+                        fwd(-0.6 * gather + 1.35 * release) * Quat::from_rotation_z(-0.25 * sign),
+                    ),
+                    (fore, fwd(1.0 * gather + 0.16 * release)),
+                    (hand, fwd(-0.18 * gather + 0.20 * release)),
+                ] {
+                    let target = &mut p.rot[joint as usize];
+                    *target = target.slerp(rotation, weight);
+                }
+                p.r(
+                    J::Torso,
+                    Quat::from_rotation_y(sign * (0.18 * gather - 0.10 * release)),
+                );
+            } else {
+                p.r(J::Torso, bow(0.10 * release));
+            }
+        }
+        ProjectileMotion::Brace => p.r(J::Torso, bow(-0.06 * gather + 0.09 * release)),
+    }
+    p.r(J::Head, bow(-0.04 * gather + 0.06 * release));
+}
+
 /// A shared upper-body cue can provide lower-body accents to a biped
 /// without assuming that every pair of hands stands on two feet.
 enum HandCueSupport {
@@ -3647,6 +3747,10 @@ fn hand_cue_pose(
                 Vec3::new(0.0, 0.05 * draw, 0.25 * reach - 0.1 * draw)
             };
             HandCueSupport::Lift(step)
+        }
+        Move::Projectile(motion) => {
+            projectile_pose(p, rig, motion, t, hands, carry_blend);
+            HandCueSupport::None
         }
         Move::Gaze => {
             let k = rogue::gaze_gesture(p, hands, t, carry_blend);
@@ -3945,7 +4049,8 @@ fn biped_pose(
         | Move::Gesture
         | Move::Filch
         | Move::Gaze
-        | Move::Drain => {
+        | Move::Drain
+        | Move::Projectile(_) => {
             hand_cue_pose(p, rig, m, t, hands, if zombie { 0.0 } else { busy }).apply_biped(p, rig);
         }
         Move::Guard(_) => {
@@ -4372,7 +4477,7 @@ fn quad_pose(
         let hit = m.impact();
         let gather = envelope(t, 0.0, hit * 0.55, hit - 0.1, hit);
         let strike = envelope(t, hit - 0.07, hit, hit + 0.06, 1.0);
-        if rig.has_hand_cues() && m.uses_free_grip_gesture() {
+        if rig.has_hand_cues() && m.uses_hand_cue() {
             p.r(J::Body, bow(-0.035 * action));
             p.r(J::Neck, bow(-0.14 * action));
             // The rider's existing right carry does not use the biped

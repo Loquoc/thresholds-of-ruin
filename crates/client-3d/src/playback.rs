@@ -13,7 +13,9 @@
 //!   the timeline and how late it discloses steps.
 //! - [`StepPaces`] estimates how fast other actors walk, since their step ends
 //!   are only known once their next activity is.
-use crate::{ActorBody, Game, Happening};
+#[cfg(test)]
+use crate::Happening;
+use crate::{presentation::Event as PresentationEvent, ActorBody, Game};
 use bevy::prelude::*;
 use std::collections::{HashMap, VecDeque};
 use tor_client_3d_model::{playback::TickClock, Activity, View};
@@ -632,7 +634,7 @@ pub(crate) struct Playback {
     generation: u64,
     /// Each timed span's start, and the walking pace it was given.
     spans: HashMap<usize, (f64, Option<u64>)>,
-    scheduled: Vec<(f64, Happening)>,
+    scheduled: Vec<(f64, PresentationEvent)>,
     /// When a disclosed flight reaches each struck actor, in presentation seconds.
     struck: HashMap<ActorTarget, f64>,
 }
@@ -697,6 +699,12 @@ impl Playback {
         self.scheduled.is_empty()
     }
 
+    /// Keep input behind an already-presented flight, even when it hits no
+    /// creature. Delay is presentation time, not a new simulation action.
+    pub fn reserve_flight(&mut self, delay: f64) {
+        self.clock.reserve(self.now + delay);
+    }
+
     /// A disclosed flight reaches `actor` this many seconds from now.
     pub fn strike_at(&mut self, actor: ActorTarget, delay: f64) {
         let at = self.now + delay;
@@ -743,7 +751,7 @@ impl Playback {
     pub fn time_view(
         &mut self,
         activity: &Activity,
-        events: Vec<Happening>,
+        events: Vec<PresentationEvent>,
         lead: f64,
     ) -> Vec<Timed> {
         let before = self.horizon();
@@ -801,7 +809,7 @@ impl Playback {
         (start, pace)
     }
 
-    fn schedule(&mut self, activity: &Activity, events: Vec<Happening>, lead: f64) {
+    fn schedule(&mut self, activity: &Activity, events: Vec<PresentationEvent>, lead: f64) {
         if events.is_empty() {
             return;
         }
@@ -816,7 +824,7 @@ impl Playback {
     }
 
     /// Happenings whose time has come, in the order they were scheduled.
-    pub fn release(&mut self) -> Vec<Happening> {
+    pub fn release(&mut self) -> Vec<PresentationEvent> {
         let now = self.now;
         let (due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.scheduled)
             .into_iter()
@@ -2075,7 +2083,7 @@ mod tests {
         };
         playback.time_spans(&activity(0, vec![(0, span(0, SpanEnd::Exact(400)))]));
         let died = Happening::Died(ActorTarget::from_digest([9; 32]));
-        playback.schedule(&activity(400, vec![]), vec![died], 0.2);
+        playback.schedule(&activity(400, vec![]), vec![died.into()], 0.2);
         // 400 covered ticks play for four standard steps after the lookahead; the blow
         // starts 0.2 s early so its impact lands on the tick.
         playback.now =

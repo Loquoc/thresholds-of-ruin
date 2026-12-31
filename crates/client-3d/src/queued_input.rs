@@ -196,7 +196,7 @@ mod tests {
         };
         // Something other than a quiet walk is still to be shown.
         let blow = crate::net::Happening::Died(ActorTarget::from_digest([9; 32]));
-        game.playback.time_view(&activity, vec![blow], 0.0);
+        game.playback.time_view(&activity, vec![blow.into()], 0.0);
         assert!(!game.playback.drained());
     }
 

@@ -262,6 +262,7 @@ fn reactions_are_aligned_with_the_release_and_confirmed_outcome() {
     v.activity.spans.push((2, action));
     v.events.push(Happening::Effect {
         caster,
+        source: None,
         ability: None,
         tick: 50,
         timing: EffectTiming::Instant,
@@ -685,6 +686,7 @@ fn lethal_flight_lands_before_the_old_body_dissolves() {
     let caster = Some(v.actors[0].id);
     v.events.push(Happening::Effect {
         caster,
+        source: None,
         ability: None,
         tick: 20,
         timing: EffectTiming::Instant,
