@@ -298,6 +298,12 @@ impl OuterwearAppearance {
     }
 }
 impl OuterwearRecipe {
+    /// A fitted robe's front cowl occupies the neck even if a hat displaces
+    /// its hood bib. The open wrap cut intentionally leaves that front clear.
+    pub fn front_cowl(self, woman: bool) -> bool {
+        self.cut == OuterwearCut::Robe && self.neck == OuterwearNeck::Cowl && !woman
+    }
+
     /// Base animated cloth properties. The renderer must also apply DrapeCut;
     /// this method deliberately returns no cape for non-cape pattern families.
     pub fn cloak(self) -> Option<Cloak> {

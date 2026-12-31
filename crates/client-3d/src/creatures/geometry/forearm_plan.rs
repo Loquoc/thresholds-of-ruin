@@ -3,7 +3,7 @@
 //! sleeves, scallops and translucent drapes retain all their existing pieces.
 use super::*;
 use crate::creatures::outfit::{
-    outerwear::OuterwearAppearance, ForearmBindingCut, ForearmBindings,
+    outerwear::OuterwearAppearance, ForearmBindings, LeatherBindingCut,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -66,6 +66,46 @@ pub(super) struct Plan {
     back_finish: Option<tor_protocol::livery::Livery>,
 }
 
+/// Material for a resolved arm region on a body whose anatomy is not the
+/// ordinary humanoid sculpt. Outer sleeves are separate fitted garments.
+#[derive(Clone, Copy)]
+pub(super) enum ArmMaterial {
+    Skin(Vec3),
+    Cloth(Vec3),
+    Metal(Vec3, Option<tor_protocol::livery::Metal>),
+}
+
+impl ArmMaterial {
+    pub(super) fn resolve(look: &Look, outfit: &Outfit, forearm: bool) -> Self {
+        if outfit.arms == Arms::Plate {
+            let finish = armor_parts::limb_finish(look).metal;
+            return Self::Metal(finish.map_or(STEEL, insignia::metal), finish);
+        }
+        let bare = if forearm {
+            outfit.arms.forearm_bare()
+        } else {
+            outfit.arms.bare()
+        };
+        if bare {
+            Self::Skin(look.skin)
+        } else {
+            Self::Cloth(if forearm {
+                outfit.forearm(look.skin)
+            } else {
+                outfit.sleeve(look.skin)
+            })
+        }
+    }
+
+    pub(super) fn surface(self, p: &mut Parts) -> (&mut Builder, Vec3) {
+        match self {
+            Self::Skin(color) => (&mut p.skin, color),
+            Self::Cloth(color) => (&mut p.matte, color),
+            Self::Metal(color, finish) => (insignia::plate(p, finish), color),
+        }
+    }
+}
+
 impl Plan {
     /// Both forearm occurrences use this recipe in their own existing frame.
     /// No body shape, mesh, ray query or mutable construction state is needed.
@@ -96,8 +136,7 @@ impl Plan {
             )
         } else if furry {
             Surface::NoOrganicBase
-        } else if outfit.arms.bare()
-            && !styled.is_some_and(|s| matches!(s.cut, SleeveCut::Gauntlet | SleeveCut::Draped))
+        } else if outfit.arms.forearm_bare()
         {
             let color = outfit.forearm(look.skin);
             if look.model == CreatureModel::Skeleton {
@@ -160,10 +199,23 @@ impl Plan {
                 },
             })
         };
+        // A foliage cuff has its own fitted wrist seat. Reuse the single
+        // bracelet construction instead of stacking a second coincident
+        // band; an independent bracelet returns when the cuff is covered.
+        let bracelet_color = match cuff {
+            Some(Cuff::FittedBindings(ForearmBindings::LeafFan { trim, .. })) => {
+                // Seat the fastening on the continuous wrist itself; the
+                // roots of the leaves tuck beneath this band. Sampling the
+                // raised leaf tips as sleeve support can reject the ring.
+                bracelet_support = BraceletSupport::Forearm;
+                Some(trim)
+            }
+            _ => outfit.trimmings.bracelets,
+        };
         Self {
             surface,
             cuff,
-            bracelet: outfit.trimmings.bracelets.map(|color| Bracelet {
+            bracelet: bracelet_color.map(|color| Bracelet {
                 color,
                 support: bracelet_support,
             }),
@@ -175,9 +227,15 @@ impl Plan {
         }
     }
 
-    /// Elbow wings and seeded fur give each forearm a different surface.
+    /// Elbow wings, foliage fans and seeded fur give each forearm a
+    /// different surface, so they must keep independent cache identities.
     pub(super) fn is_sided(self) -> bool {
-        matches!(self.surface, Surface::Metal(_)) || self.fur.is_some()
+        matches!(self.surface, Surface::Metal(_))
+            || self.fur.is_some()
+            || matches!(
+                self.cuff,
+                Some(Cuff::FittedBindings(ForearmBindings::LeafFan { .. }))
+            )
     }
 
     fn glove_under_cloth_bell(self) -> bool {
@@ -310,7 +368,32 @@ impl Plan {
                 color,
                 color * 0.86,
             ),
-            Some(Cuff::FittedBindings(bindings)) => fitted_bindings(p, body, bindings),
+            Some(Cuff::FittedBindings(bindings)) => match bindings {
+                ForearmBindings::Leather {
+                    cut: LeatherBindingCut::ThreeBands,
+                    leather,
+                    metal,
+                } => {
+                    fitted_leather_bands(p, body, leather, metal);
+                }
+                ForearmBindings::Leather {
+                    cut: LeatherBindingCut::StuddedBracer,
+                    leather,
+                    metal,
+                } => {
+                    fitted_studded_bracer(p, body, leather, metal);
+                }
+                ForearmBindings::Leather {
+                    cut: LeatherBindingCut::SpikedBracer,
+                    leather,
+                    metal,
+                } => {
+                    spiked_bracer(p, body.hand, b, leather, metal);
+                }
+                ForearmBindings::LeafFan { leaf, trim } => {
+                    foliage_parts::forearm_fan(p, side, b, length, leaf, trim);
+                }
+            },
             Some(Cuff::RetainedMetal(color)) => metal_forearm_cuff(&mut p.metal, b, length, color),
             Some(Cuff::FittedMetal { color, finish }) => {
                 if let Some(shell) = fitted_forearm_cuff(&p.matte, b, length, color) {
@@ -355,11 +438,7 @@ impl Plan {
 
 /// Fit all three independently to the same emitted forearm surface. No
 /// runtime contact work and no solid disk through the wrist.
-fn fitted_bindings(p: &mut Parts, body: HumanoidBody, binding: ForearmBindings) {
-    if binding.cut == ForearmBindingCut::StuddedBracer {
-        fitted_studded_bracer(p, body, binding);
-        return;
-    }
+fn fitted_leather_bands(p: &mut Parts, body: HumanoidBody, leather: Vec3, metal: Vec3) {
     let mut bands = Vec::with_capacity(3);
     for i in 0..3 {
         let center = -(0.169 + 0.036 * i as f32) * body.arm_length;
@@ -379,8 +458,8 @@ fn fitted_bindings(p: &mut Parts, body: HumanoidBody, binding: ForearmBindings) 
                     .outer_surface(origin, out)
                     .map(|point| (point - origin).length())
             },
-            binding.leather,
-            binding.leather * 0.85,
+            leather,
+            leather * 0.85,
             true,
         );
         if let Some(shell) = shell {
@@ -395,16 +474,72 @@ fn fitted_bindings(p: &mut Parts, body: HumanoidBody, binding: ForearmBindings) 
                 Vec3::splat(radius),
                 3,
                 0.,
-                binding.metal,
+                metal,
             );
         }
         p.matte.absorb_fitted(band, |at| at);
     }
 }
 
+/// A detached spiked bracer has its own outfit slot. The wrist-to-elbow
+/// frame is shared by nonvertical arms and ordinary humanoids; fit against
+/// the retained forearm rather than using a species-specific radius.
+pub(super) fn spiked_bracer(
+    p: &mut Parts,
+    wrist: Vec3,
+    build: f32,
+    leather: Vec3,
+    metal: Vec3,
+) {
+    let Some(axis) = (-wrist).try_normalize() else {
+        return;
+    };
+    let frame = Quat::from_rotation_arc(Vec3::Y, axis);
+    p.set_transform(Affine3A::from_rotation_translation(frame, wrist));
+    let length = wrist.length();
+    let profile = radial_parts::LimbShellProfile {
+        heights: Vec2::new(length * 0.08, length * 0.55),
+        clearance: 0.002 * build,
+        thickness: 0.006 * build,
+        rows: 4,
+        sides: 14,
+    };
+    let shell = profile.resolve(
+        &|height, angle| {
+            let out = Vec3::new(angle.sin(), 0., angle.cos());
+            radial_parts::outermost_layer_radius(
+                &[&p.skin, &p.matte, &p.metal, &p.satin],
+                Vec3::Y * height,
+                out,
+            )
+        },
+        leather,
+        metal * 0.76,
+        true,
+    );
+    if let Some(shell) = shell {
+        let origin = Vec3::Y * (length * 0.31);
+        for direction in [Vec3::X, Vec3::NEG_X, Vec3::Z] {
+            if let Some(at) = shell.outer_surface(origin, direction) {
+                p.gold.prism(
+                    at - direction * (0.004 * build),
+                    at + direction * (0.037 * build),
+                    0.017 * build,
+                    0.001 * build,
+                    6,
+                    metal,
+                    0.0,
+                );
+            }
+        }
+        p.matte.absorb_fitted(shell, |at| at);
+    }
+    p.set_transform(Affine3A::IDENTITY);
+}
+
 /// The continuous leather vambrace is its own support for the crossed
 /// bindings and end studs. Fit all layers in the same forearm frame.
-fn fitted_studded_bracer(p: &mut Parts, body: HumanoidBody, binding: ForearmBindings) {
+fn fitted_studded_bracer(p: &mut Parts, body: HumanoidBody, leather: Vec3, metal: Vec3) {
     let radius = |surface: &Builder, height, angle: f32| {
         let origin = Vec3::Y * height;
         let direction = Vec3::new(angle.sin(), 0., angle.cos());
@@ -423,8 +558,8 @@ fn fitted_studded_bracer(p: &mut Parts, body: HumanoidBody, binding: ForearmBind
     };
     let Some(mut bracer) = shell.resolve(
         &|height, angle| radius(&p.matte, height, angle),
-        binding.leather,
-        binding.leather * 0.85,
+        leather,
+        leather * 0.85,
         true,
     ) else {
         return;
@@ -446,8 +581,8 @@ fn fitted_studded_bracer(p: &mut Parts, body: HumanoidBody, binding: ForearmBind
         };
         let Some(band) = profile.resolve_sloped(
             &|height, angle| radius(&bracer, height, angle),
-            binding.leather * 1.56,
-            binding.leather * 1.32,
+            leather * 1.56,
+            leather * 1.32,
             true,
             slope * length,
         ) else {
@@ -465,7 +600,7 @@ fn fitted_studded_bracer(p: &mut Parts, body: HumanoidBody, binding: ForearmBind
                         Vec3::splat(stud),
                         2,
                         0.,
-                        binding.metal,
+                        metal,
                     );
                 }
             }

@@ -87,23 +87,37 @@ pub(super) fn cache_key(look: &Look) -> String {
 /// Temporary source is always recipe-local. The destination owns the outer
 /// head/drape transform, and no face, beard, accessory or earlier hair is moved.
 pub(super) fn emit(p: &mut Parts, look: &Look, emit: impl FnOnce(&mut Parts)) {
-    emit_with_refinement(p, look, false, emit);
+    emit_with_mode(p, look, FitMode::Direct, emit);
 }
 
 /// Sparse species tails need vertices through the narrow crown transition;
 /// fitting only their endpoints leaves long chords crossing the hat wall.
 pub(super) fn emit_refined(p: &mut Parts, look: &Look, emit: impl FnOnce(&mut Parts)) {
-    emit_with_refinement(p, look, true, emit);
+    emit_with_mode(p, look, FitMode::Refined, emit);
 }
 
-fn emit_with_refinement(p: &mut Parts, look: &Look, refine: bool, emit: impl FnOnce(&mut Parts)) {
+/// Covered caps are substantial continuous meshes with many shared corners.
+/// Reuse the nonlinear fit per position, leaving small independent locks on
+/// the direct path.
+pub(super) fn emit_cached(p: &mut Parts, look: &Look, emit: impl FnOnce(&mut Parts)) {
+    emit_with_mode(p, look, FitMode::SharedCorners, emit);
+}
+
+#[derive(Clone, Copy)]
+enum FitMode {
+    Direct,
+    Refined,
+    SharedCorners,
+}
+
+fn emit_with_mode(p: &mut Parts, look: &Look, mode: FitMode, emit: impl FnOnce(&mut Parts)) {
     if let Some(profile) = HairEnvelope::for_look(look) {
         let mut source = Parts::default();
         source.matte.res = p.matte.res;
         source.matte.sides_mul = p.matte.sides_mul;
         source.matte.smooth = p.matte.smooth;
         emit(&mut source);
-        if refine {
+        if matches!(mode, FitMode::Refined) {
             source.matte = source.matte.refine_for_fit(0.02, |tri| {
                 // No upper cutoff: both sides of a shared covered edge
                 // must use the same length target. Unselected edges lie
@@ -111,8 +125,12 @@ fn emit_with_refinement(p: &mut Parts, look: &Look, refine: bool, emit: impl FnO
                 tri.iter().any(|p| p.y > profile.transition())
             });
         }
-        p.matte
-            .absorb_fitted(source.matte, |point| profile.fit(point));
+        let fit = |point| profile.fit(point);
+        if matches!(mode, FitMode::SharedCorners) {
+            p.matte.absorb_fitted_cached(source.matte, fit);
+        } else {
+            p.matte.absorb_fitted(source.matte, fit);
+        }
     } else {
         emit(p);
     }

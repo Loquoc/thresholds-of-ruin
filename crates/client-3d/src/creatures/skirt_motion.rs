@@ -110,6 +110,7 @@ pub(super) struct PanelFit {
     pub belt: bool,
     pub swing_ease: FrontEase,
     pub shin_mesh_contact: bool,
+    pub thigh_mesh_contact: bool,
 }
 
 impl PanelFit {
@@ -119,6 +120,7 @@ impl PanelFit {
             belt,
             swing_ease,
             shin_mesh_contact: false,
+            thigh_mesh_contact: false,
         }
     }
 
@@ -128,6 +130,7 @@ impl PanelFit {
             belt,
             swing_ease: FrontEase::None,
             shin_mesh_contact: false,
+            thigh_mesh_contact: false,
         }
     }
 
@@ -138,13 +141,53 @@ impl PanelFit {
         }
     }
 
+    pub fn with_thigh_mesh_contact(self, enabled: bool) -> Self {
+        Self {
+            thigh_mesh_contact: enabled,
+            ..self
+        }
+    }
+
     pub fn belt_drape() -> Self {
         Self {
             motion: PanelMotion::FreeDrape,
             belt: true,
             swing_ease: FrontEase::None,
             shin_mesh_contact: false,
+            thigh_mesh_contact: false,
         }
+    }
+}
+
+/// Compact upper-thigh contact uses the same composed limb profiles as
+/// shin fit. Neutral proxy overlap is removed to preserve the authored fit.
+struct UpperThighContact {
+    profiles: std::sync::Arc<super::visual_contact::LimbProfiles>,
+    // One precomputed (weight, neutral envelope overlap) per distinct point.
+    samples: Vec<(f32, f32)>,
+}
+
+impl UpperThighContact {
+    fn weight(point: Vec3) -> f32 {
+        if point.z <= 0.0 {
+            return 0.0;
+        }
+        // The waist stays pinned, and ordinary thigh follow owns the hem.
+        animation::ease((0.015 - point.y) / 0.035) * animation::ease((point.y + 0.15) / 0.06)
+    }
+
+    fn correction(
+        &self,
+        i: usize,
+        point: Vec3,
+        forward: &super::visual_contact::ForwardProfile<'_>,
+    ) -> f32 {
+        let (weight, neutral) = self.samples[i];
+        if weight == 0.0 {
+            return 0.0;
+        }
+        let overlap = forward.exit(point);
+        weight * (overlap - neutral).max(0.0)
     }
 }
 
@@ -163,8 +206,10 @@ pub(super) struct Panel {
     belt: Option<BeltBounds>,
     thighs: [Option<LegBounds>; 2],
     front_swing: Option<Vec<f32>>,
+    wants_thigh_profiles: bool,
+    upper_thigh: Option<UpperThighContact>,
     wants_shin_profiles: bool,
-    shin_profiles: Option<std::sync::Arc<super::visual_contact::ShinProfiles>>,
+    shin_profiles: Option<std::sync::Arc<super::visual_contact::LimbProfiles>>,
 }
 impl Panel {
     pub fn new(entity: Entity, mesh: Handle<Mesh>, scale: Vec3, meshes: &Assets<Mesh>) -> Self {
@@ -213,6 +258,8 @@ impl Panel {
             belt: None,
             thighs,
             front_swing: None,
+            wants_thigh_profiles: false,
+            upper_thigh: None,
             wants_shin_profiles: false,
             shin_profiles: None,
         }
@@ -270,6 +317,41 @@ impl Panel {
         self
     }
 
+    pub fn with_thigh_profile_dependency(mut self, enabled: bool) -> Self {
+        self.wants_thigh_profiles = enabled;
+        self
+    }
+
+    pub fn wants_thigh_profiles(&self) -> bool {
+        self.wants_thigh_profiles
+    }
+
+    pub fn attach_thigh_profiles(
+        &mut self,
+        profiles: &std::sync::Arc<super::visual_contact::LimbProfiles>,
+        roots: [Vec3; 2],
+    ) {
+        if !self.wants_thigh_profiles() {
+            return;
+        }
+        let frames = roots.map(|root| Affine3A::from_translation(-root));
+        let forward = super::visual_contact::ForwardProfile::new(profiles, frames);
+        let samples = self
+            .rest
+            .iter()
+            .map(|&p| {
+                let p = p * self.scale;
+                let weight = UpperThighContact::weight(p);
+                let overlap = if weight > 0.0 { forward.exit(p) } else { 0.0 };
+                (weight, overlap)
+            })
+            .collect();
+        self.upper_thigh = Some(UpperThighContact {
+            profiles: profiles.clone(),
+            samples,
+        });
+    }
+
     pub fn wants_shin_profiles(&self) -> bool {
         self.wants_shin_profiles
     }
@@ -280,7 +362,7 @@ impl Panel {
 
     pub fn attach_shin_profiles(
         &mut self,
-        profiles: &std::sync::Arc<super::visual_contact::ShinProfiles>,
+        profiles: &std::sync::Arc<super::visual_contact::LimbProfiles>,
     ) {
         if self.wants_shin_profiles() {
             self.shin_profiles = Some(profiles.clone());
@@ -294,17 +376,19 @@ impl Panel {
             .is_some_and(|profiles| profiles.iter().all(|p| !p.is_empty()))
     }
 
-    /// A separate front overlay must see the retained skirt in its displayed
-    /// pose, not the cached authored cut. Only relief panels are active inner
-    /// supports for that overlay, and their private meshes remain CPU-readable.
-    pub(super) fn append_relief_contact(
+    /// A separate front overlay sees its retained skirts in their displayed
+    /// poses, independent of their motion profile. Do not use unrelated
+    /// accessories or the overlay itself as contact supports.
+    pub(super) fn append_retained_contact(
         &self,
+        layers: &[Entity],
+        overlay: Entity,
         frame: &impl Fn(Entity) -> Option<Affine3A>,
         to_overlay: Affine3A,
         meshes: &Assets<Mesh>,
         faces: &mut Vec<[Vec3; 3]>,
     ) {
-        if self.leg_relief().is_none() {
+        if self.entity == overlay || !layers.contains(&self.entity) {
             return;
         }
         if let (Some(at), Some(mesh)) = (frame(self.entity), meshes.get(&self.mesh)) {
@@ -396,6 +480,34 @@ impl Panel {
                     change = change.max(bounds.displacement(roots[i], old, legs[i]));
                 }
             }
+        }
+        if let Some(contact) = self.upper_thigh.as_ref().filter(|_| legs_changed) {
+            if change >= tolerance * matrix_bound(frame.matrix3) {
+                return false;
+            }
+            // Only the preselected upper-band points need a contact query.
+            // Their additional change can be bounded separately from the
+            // ordinary thigh deformation and the belt interpolation.
+            let old = [left, right];
+            let prior = super::visual_contact::ForwardProfile::new(
+                &contact.profiles,
+                old.map(|leg| leg.inverse()),
+            );
+            let forward = super::visual_contact::ForwardProfile::new(
+                &contact.profiles,
+                legs.map(|leg| leg.inverse()),
+            );
+            let mut extra = 0.0_f32;
+            for (i, (&point, &(weight, _))) in self.rest.iter().zip(&contact.samples).enumerate() {
+                if weight == 0.0 {
+                    continue;
+                }
+                let rest = point * self.scale;
+                let before = contact.correction(i, follow(rest, roots, old), &prior);
+                let after = contact.correction(i, follow(rest, roots, legs), &forward);
+                extra = extra.max((after - before).abs());
+            }
+            change += extra;
         }
         // Bound the free hem and attached seam separately. Only the seam
         // can see belt sway, and its lever arm is usually much shorter.
@@ -758,6 +870,15 @@ pub(super) fn place(
             .front_swing
             .as_ref()
             .filter(|_| left_swing != 0.0 || right_swing != 0.0);
+        let thigh_contact = panel.upper_thigh.as_ref().map(|contact| {
+            (
+                contact,
+                super::visual_contact::ForwardProfile::new(
+                    &contact.profiles,
+                    legs.map(|leg| leg.inverse()),
+                ),
+            )
+        });
         let points: Vec<_> = panel
             .rest
             .iter()
@@ -792,6 +913,9 @@ pub(super) fn place(
                         // vertically through it as the wearer crouches.
                         worn.z += excess * swing;
                     }
+                }
+                if let Some((contact, forward)) = &thigh_contact {
+                    worn.z += contact.correction(i, worn, forward);
                 }
                 if panel.belt.is_some() {
                     let attach = belt_attachment(p.y);
@@ -1534,9 +1658,38 @@ mod tests {
         let mut equipment = Equipment::default();
         equipment.select("apron").unwrap();
         let apron = look().composed(Wardrobe::Native, equipment).unwrap();
-        let (_, rig, _, _) = rogue_tests::spawn_one(&apron);
+        let (_, rig, _, meshes) = rogue_tests::spawn_one(&apron);
         assert!(!rig.aprons.is_empty());
-        assert!(rig.hip_garments.is_empty());
+        let overlay = rig.aprons[0].entity;
+        assert!(rig.hip_garments.iter().all(|p| p.entity != overlay));
+        let retained = rig
+            .hip_garments
+            .iter()
+            .find(|p| rig.skirt_layers.contains(&p.entity) && p.motion == PanelMotion::Thigh)
+            .expect("the apron must preserve the inner short tunic's own thigh motion");
+        let mut faces = Vec::new();
+        retained.append_retained_contact(
+            &rig.skirt_layers,
+            overlay,
+            &|_| Some(Affine3A::IDENTITY),
+            Affine3A::IDENTITY,
+            &meshes,
+            &mut faces,
+        );
+        let count = faces.len();
+        assert!(count > 100, "actual retained private mesh supplies contact");
+        // Missing ownership and a self-reference must not publish any faces.
+        for (layers, overlay) in [(&[][..], overlay), (&rig.skirt_layers[..], retained.entity)] {
+            retained.append_retained_contact(
+                layers,
+                overlay,
+                &|_| Some(Affine3A::IDENTITY),
+                Affine3A::IDENTITY,
+                &meshes,
+                &mut faces,
+            );
+        }
+        assert_eq!(faces.len(), count);
     }
 
     #[test]
@@ -1628,6 +1781,16 @@ mod tests {
     fn check_panels(distance: f32, viewport_height: Option<u32>, stagger: bool) {
         let (mut paced, actor, camera) = paced_actor(look(), distance, viewport_height, true);
         let (mut reference, other, _) = paced_actor(look(), distance, viewport_height, false);
+        assert!(
+            paced
+                .world()
+                .get::<Rig>(actor)
+                .unwrap()
+                .hip_garments
+                .iter()
+                .any(|panel| panel.upper_thigh.is_some()),
+            "exercise the composed short-tunic contact path in the budget oracle"
+        );
         // Evaluate every original vertex independently in the full-rate
         // reference, including both sides of painted and hard-normal seams.
         for panel in &mut reference
@@ -1638,8 +1801,16 @@ mod tests {
         {
             let dense = panel.rest_vertices().collect();
             panel.rest = dense;
-            if let (Some(corners), Some(weights)) = (panel.corners.take(), &mut panel.front_swing) {
-                *weights = corners.iter().map(|&i| weights[i as usize]).collect();
+            if let Some(corners) = panel.corners.take() {
+                if let Some(weights) = &mut panel.front_swing {
+                    *weights = corners.iter().map(|&i| weights[i as usize]).collect();
+                }
+                if let Some(contact) = &mut panel.upper_thigh {
+                    contact.samples = corners
+                        .iter()
+                        .map(|&i| contact.samples[i as usize])
+                        .collect();
+                }
             }
         }
         let points = |app: &App, actor| {

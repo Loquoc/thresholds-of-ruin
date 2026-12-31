@@ -91,6 +91,13 @@ impl Arms {
             _ => false,
         }
     }
+
+    /// Whether the lower arm is uncovered by the inner arm garment.
+    pub fn forearm_bare(self) -> bool {
+        self.bare()
+            && !matches!(self, Arms::Styled(sleeve)
+                if matches!(sleeve.cut, SleeveCut::Gauntlet | SleeveCut::Draped))
+    }
 }
 
 /// How a styled sleeve is cut.
@@ -161,6 +168,13 @@ pub(crate) struct Shoes {
     pub sandal: bool,
     /// How far up the shin its straps lace, 0 at the ankle to 1 the knee.
     pub straps: f32,
+}
+
+impl Shoes {
+    /// The attachment count travels with the shoe, independently of anatomy.
+    pub(crate) fn band_count(self) -> usize {
+        1 + (self.straps * 6.0).round() as usize
+    }
 }
 
 /// Material belongs to the footwear recipe, independently of the leg armor.
@@ -287,6 +301,36 @@ impl Headwear {
             Self::Helm => true,
             Self::Equipment(kind) => kind.covers_face(),
             _ => false,
+        }
+    }
+}
+
+/// Permanent cranial anatomy owns its volume before cloth or armour is fitted.
+/// A raised hood must yield; crown and lateral horn volumes require distinct
+/// rigid helmet fits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::creatures) enum CrownClearance {
+    Standard,
+    PermanentCrown,
+    LateralHorns,
+}
+
+impl CrownClearance {
+    pub(in crate::creatures) fn for_look(look: &Look) -> Self {
+        match look.model {
+            CreatureModel::HornedReaper | CreatureModel::BileDemon => Self::LateralHorns,
+            _ if look.style == Style::Medusa => Self::PermanentCrown,
+            _ => Self::Standard,
+        }
+    }
+
+    fn fit_hood(self, requested: outerwear::OuterwearHood) -> outerwear::OuterwearHood {
+        use outerwear::OuterwearHood;
+        match (self, requested) {
+            (Self::PermanentCrown | Self::LateralHorns, OuterwearHood::Raised) => {
+                OuterwearHood::Lowered
+            }
+            _ => requested,
         }
     }
 }
@@ -1062,6 +1106,11 @@ pub(crate) enum TorsoOrnament {
         leaves: Vec3,
         pin: Vec3,
     },
+    /// Sewn front scrolls and an optional separately layered court collar.
+    VineScrolls {
+        thread: Vec3,
+        court_collar: Option<Vec3>,
+    },
     NeckBandAndDisc {
         metal: Vec3,
     },
@@ -1121,17 +1170,24 @@ pub(crate) struct FittedRobe {
 
 /// The authored cut, fitted in the owning forearm frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum ForearmBindingCut {
+pub(crate) enum LeatherBindingCut {
     ThreeBands,
     StuddedBracer,
+    SpikedBracer,
 }
 
-/// Fitted leather bindings and their independent metal fasteners.
+/// Fitted forearm adornment, with independent pigment and fastening material.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct ForearmBindings {
-    pub cut: ForearmBindingCut,
-    pub leather: Vec3,
-    pub metal: Vec3,
+pub(crate) enum ForearmBindings {
+    Leather {
+        cut: LeatherBindingCut,
+        leather: Vec3,
+        metal: Vec3,
+    },
+    LeafFan {
+        leaf: Vec3,
+        trim: Vec3,
+    },
 }
 
 /// A rigid accessory carried at the rear-side belt mount, independent of

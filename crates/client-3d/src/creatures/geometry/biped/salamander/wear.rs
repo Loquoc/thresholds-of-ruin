@@ -126,11 +126,47 @@ fn above_tail(point: V) -> bool {
     p.y >= ceiling
 }
 
+/// Fit the transferred shoe's bands to the actual skin in the raised-tarsus
+/// frame, so a sandal retains its bindings without importing a human shin.
+fn shoe_bands(skin: &Builder, last: BootLast, shoes: Shoes, side: f32) -> Vec<Builder> {
+    let instep = tarsus_section(side, 1.).0;
+    let length = instep.length();
+    let frame = Quat::from_rotation_arc(V::Y, instep / length);
+    let low = length - boot_parts::shoe_upper_top(last) - 0.014;
+    let bands = shoes.band_count();
+    let high = (low - 0.05 * (bands - 1) as f32).max(0.04);
+    (0..bands)
+        .filter_map(|k| {
+            let profile = radial_parts::RoundedBandProfile {
+                height: low + (high - low) * k as f32 / (bands - 1).max(1) as f32,
+                half_height: 0.006,
+                clearance: 0.002,
+                radial_half: 0.006,
+                sides: 16,
+                sections: 4,
+            };
+            profile.resolve(
+                |height, angle, gap| {
+                    let center = tarsus_section(side, height / length).0;
+                    let outward = frame * V::new(angle.sin(), 0., angle.cos());
+                    let radius = (skin.outer_surface(center, outward)? - center).dot(outward);
+                    Some(center + outward * (radius / (PI / profile.sides as f32).cos() + gap))
+                },
+                shoes.color,
+            )
+        })
+        .collect()
+}
+
 pub(super) fn boot(p: &mut Parts, f: &Figure, side: f32) {
     let e = &f.look.equipment;
+    let appearance = e.footwear();
     let last = BootLast {
         build: 1.59,
-        heeled: e.footwear().is_some_and(|kind| kind.heeled()),
+        heeled: appearance.map_or_else(
+            || f.shoes.is_some_and(|s| s.heel) || f.boots.is_some_and(|b| b.heel),
+            |kind| kind.heeled(),
+        ),
     };
     let material = f.boots.map_or(BootMaterial::Soft, |boot| boot.material);
     let finish = f
@@ -138,30 +174,147 @@ pub(super) fn boot(p: &mut Parts, f: &Figure, side: f32) {
         .livery
         .and_then(|dye| dye.metal)
         .filter(|_| material == BootMaterial::Plate);
-    if let Some(kind) = e.footwear() {
+    let (color, coverage) = if let Some(kind) = appearance {
         let (color, trim) = kind.colors(e.finishes.feet);
         equipment_footwear::emit_foot(p, kind, last, color, trim);
+        (color, kind.coverage())
+    } else if let Some(shoes) = f.shoes {
+        let upper = if shoes.sandal { f.look.skin } else { shoes.color };
+        boot_parts::emit_shoe(p, last, upper, shoes.color);
+        (shoes.color, 0.)
     } else {
         boot_parts::emit_with_material(p, last, f.boot, material, finish);
-    }
-    // A long metatarsus occupies the gap from the hock to the shoe opening.
-    let instep = V::new(side * 0.026, -0.287 - BootLast::FLOOR, 0.117);
+        (f.boot, 1. - f.boot_shape.top / f.boot_shape.bottom)
+    };
+
+    // The last stays on the same sole plane for all these cuts. Its opening is
+    // reached by the actual raised tarsus, not an independent humanoid shin.
+    let instep = tarsus_section(side, 1.).0;
     fit(p, |v| v + instep);
-    tube(
-        boot_parts::material_surface(p, material, finish),
-        &[V::Y * 0.014, instep * 0.52, instep],
-        &[(0.075, 0.076), (0.068, 0.073), (0.079, 0.081)],
-        f.boot,
-    );
-    p.matte.torus(
-        V::ZERO,
-        instep.normalize(),
-        0.074,
-        0.01,
-        14,
-        5,
-        f.boot * 1.34,
-    );
+    let opening = 1. - coverage;
+    let sections = |start: f32, end: f32| {
+        let middle = if start < 0.5 && end > 0.5 {
+            0.5
+        } else {
+            (start + end) * 0.5
+        };
+        [start, middle, end].map(|t| tarsus_section(side, t))
+    };
+    if opening > 0. {
+        let skin = sections(0., (opening + 0.035).min(1.));
+        p.skin.blob(V::ZERO, V::splat(0.069), 8, 0., f.look.skin);
+        hide(
+            p,
+            &f.look,
+            skin.map(|(at, _)| at),
+            skin.map(|(_, r)| (r.x, r.y)),
+            -V::X * side,
+        );
+    }
+    if let Some(shoes) = f.shoes.filter(|_| appearance.is_none()) {
+        for band in shoe_bands(&p.skin, last, shoes, side) {
+            p.satin.absorb(band);
+        }
+    }
+    if coverage > 0. {
+        let shaft = sections(opening, 1.);
+        tube(
+            boot_parts::material_surface(p, material, finish),
+            &shaft.map(|(at, _)| at),
+            &shaft.map(|(_, r)| (r.x + 0.012, r.y + 0.012)),
+            color,
+        );
+        let (top, radius) = shaft[0];
+        p.matte.torus(
+            top,
+            (shaft[2].0 - top).normalize(),
+            radius.max_element() + 0.012,
+            0.006,
+            14,
+            5,
+            color * 1.34,
+        );
+    }
+}
+
+#[test]
+fn digitigrade_wardrobe_shoes_keep_their_fitted_bands() {
+    for side in [-1., 1.] {
+        for wardrobe in [Wardrobe::Goddess, Wardrobe::Juliet, Wardrobe::RoyalPrincess] {
+            let look = Look::preview_adjusted(CreatureModel::Salamander, 42, |v| {
+                v.woman = true;
+            })
+            .dressed(wardrobe);
+            let f = Figure::resolve(HumanoidBody::resolve(&look), &look);
+            let shoes = f.shoes.expect("resolved wardrobe shoes");
+            let last = BootLast {
+                build: 1.59,
+                heeled: shoes.heel,
+            };
+            let mut p = Parts::default();
+            boot(&mut p, &f, side);
+            let bands = shoe_bands(&p.skin, last, shoes, side);
+            assert_eq!(bands.len(), shoes.band_count(), "{wardrobe:?}/{side}");
+            let triangles = || bands.iter().flat_map(Builder::surface_triangles);
+            assert!(triangles().flatten().all(|v| v.is_finite()));
+            let mut unbound = Parts::default();
+            let upper = if shoes.sandal { f.look.skin } else { shoes.color };
+            boot_parts::emit_shoe(&mut unbound, last, upper, shoes.color);
+            assert_eq!(
+                p.satin.surface_triangles().count(),
+                unbound.satin.surface_triangles().count() + triangles().count(),
+                "fitted bands must be emitted onto the worn shoe: {wardrobe:?}/{side}"
+            );
+            let low_y = p
+                .matte
+                .surface_triangles()
+                .flatten()
+                .map(|v| v.y)
+                .fold(f32::INFINITY, f32::min);
+            assert!((low_y + 0.287).abs() < 0.002, "{wardrobe:?}: {low_y}");
+        }
+    }
+}
+
+#[test]
+fn digitigrade_footwear_retains_the_authored_coverage_and_floor() {
+    use equipment_footwear::FootwearAppearance;
+    for side in [-1., 1.] {
+        let axis = tarsus_section(side, 1.).0.normalize();
+        let mut low = None;
+        let mut tall = None;
+        for kind in FootwearAppearance::ALL {
+            let mut look = Look::of(CreatureModel::Salamander, 42);
+            look.equipment.select(kind.name()).unwrap();
+            let f = Figure::resolve(HumanoidBody::resolve(&look), &look);
+            let mut p = Parts::default();
+            boot(&mut p, &f, side);
+            let skin: Vec<_> = p.skin.surface_triangles().flatten().collect();
+            let worn: Vec<_> = p
+                .matte
+                .surface_triangles()
+                .chain(p.satin.surface_triangles())
+                .chain(p.metal.surface_triangles())
+                .flatten()
+                .collect();
+            assert!(!skin.is_empty() && !worn.is_empty(), "{kind:?}");
+            assert!(skin.iter().chain(&worn).all(|v| v.is_finite()), "{kind:?}");
+            let low_y = worn.iter().map(|v| v.y).fold(f32::INFINITY, f32::min);
+            assert!((low_y + 0.287).abs() < 0.002, "{kind:?}: {low_y}");
+            let top = worn
+                .iter()
+                .map(|v| v.dot(axis))
+                .fold(f32::INFINITY, f32::min);
+            let opening = tarsus_section(side, 1. - kind.coverage()).0.dot(axis);
+            assert!(top >= opening - 0.045, "{kind:?}: top {top}, opening {opening}");
+            if kind == FootwearAppearance::WalkingShoes {
+                low = Some(top);
+            } else if kind == FootwearAppearance::RidingBoots {
+                tall = Some(top);
+            }
+        }
+        assert!(low.unwrap() - tall.unwrap() > 0.12);
+    }
 }
 
 #[cfg(test)]

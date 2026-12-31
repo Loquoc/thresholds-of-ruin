@@ -106,6 +106,7 @@ pub(super) fn place(
     robe: Option<&super::robe::RobeRig>,
     support: &[visual_contact::PosedTriangles],
     inner: &[super::skirt_motion::Panel],
+    skirt_layers: &[Entity],
     frame: impl Fn(Entity) -> Option<Affine3A>,
     meshes: &mut Assets<Mesh>,
 ) {
@@ -126,7 +127,14 @@ pub(super) fn place(
         // The hip fit has already published its rendered points. Add the
         // inner garment contact before borrowing the independent apron mesh.
         for garment in inner {
-            garment.append_relief_contact(&frame, inverse, meshes, &mut posed);
+            garment.append_retained_contact(
+                skirt_layers,
+                panel.entity,
+                &frame,
+                inverse,
+                meshes,
+                &mut posed,
+            );
         }
         let Some(mut mesh) = meshes.get_mut(&panel.mesh) else {
             continue;
@@ -310,20 +318,25 @@ mod tests {
     fn apron_follows_actual_retained_skirt_faces_through_walk_and_strike() {
         use crate::creatures::skirt_contact_tests::{paired_walk_strike_poses, spawn_fixture};
         let mut failures = Vec::new();
-        for wardrobe in [
-            Wardrobe::Maiden,
-            Wardrobe::Sarong,
-            Wardrobe::Tavern,
-            Wardrobe::Juliet,
-            Wardrobe::Pirate,
-        ] {
+        let cases = [
+            (CreatureModel::Human, Wardrobe::Maiden, true),
+            (CreatureModel::Human, Wardrobe::Sarong, true),
+            (CreatureModel::Human, Wardrobe::Tavern, true),
+            (CreatureModel::Human, Wardrobe::Juliet, true),
+            (CreatureModel::Human, Wardrobe::Pirate, true),
+            (CreatureModel::Human, Wardrobe::Native, false),
+            (CreatureModel::Human, Wardrobe::Native, true),
+            (CreatureModel::Vampire, Wardrobe::Native, false),
+            (CreatureModel::Vampire, Wardrobe::Native, true),
+        ];
+        for (model, wardrobe, woman) in cases {
             let mut equipment = Equipment::default();
             equipment.select("apron").unwrap();
             let look = Look::with_choice(
-                CreatureModel::Human,
+                model,
                 42,
                 Some(Variant {
-                    woman: true,
+                    woman,
                     build: 2,
                     ..default()
                 }),
@@ -342,7 +355,13 @@ mod tests {
                 "apron over skirt",
                 |world, root, tick| {
                     let rig = world.get::<Rig>(root).unwrap();
-                    assert!(rig.hip_garments.iter().any(|p| p.leg_relief().is_some()));
+                    assert!(
+                        !rig.hip_garments.is_empty(),
+                        "actual inner cloth has a motion owner"
+                    );
+                    if wardrobe != Wardrobe::Native {
+                        assert!(rig.hip_garments.iter().any(|p| p.leg_relief().is_some()));
+                    }
                     let panel = rig.aprons[0].entity;
                     let inverse = world
                         .get::<GlobalTransform>(panel)
@@ -384,7 +403,7 @@ mod tests {
                 .iter()
                 .all(|(_, gap, rejected, _)| *gap <= -0.003 && *rejected == 0)
             {
-                failures.push(format!("{wardrobe:?}: {samples:?}"));
+                failures.push(format!("{model:?}/{wardrobe:?}/{woman}: {samples:?}"));
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -633,6 +652,7 @@ mod tests {
                         rig.robe.as_ref(),
                         supports,
                         &[],
+                        &[],
                         |_| Some(Affine3A::IDENTITY),
                         &mut meshes,
                     );
@@ -703,6 +723,7 @@ mod tests {
             None,
             std::slice::from_ref(&support),
             &[],
+            &[],
             |e| (e == entity).then_some(Affine3A::IDENTITY),
             &mut meshes,
         );
@@ -729,6 +750,7 @@ mod tests {
             None,
             std::slice::from_ref(&support),
             &[],
+            &[],
             |e| (e == entity).then_some(Affine3A::IDENTITY),
             &mut meshes,
         );
@@ -742,6 +764,7 @@ mod tests {
             None,
             std::slice::from_ref(&support),
             &[],
+            &[],
             |e| (e == entity).then_some(Affine3A::from_translation(Vec3::NEG_Z * 0.03)),
             &mut meshes,
         );
@@ -753,6 +776,7 @@ mod tests {
         super::place(
             &mut first.aprons,
             None,
+            &[],
             &[],
             &[],
             |e| (e == entity).then_some(Affine3A::IDENTITY),
@@ -823,6 +847,7 @@ mod tests {
             rig.robe.as_ref(),
             std::slice::from_ref(&support),
             &[],
+            &[],
             |e| (e == entity).then_some(frame),
             &mut meshes,
         );
@@ -866,6 +891,7 @@ mod tests {
         super::place(
             &mut rig.aprons,
             rig.robe.as_ref(),
+            &[],
             &[],
             &[],
             |e| (e == entity).then_some(frame),

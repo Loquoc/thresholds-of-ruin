@@ -96,59 +96,78 @@ pub(super) fn bile(kit: &mut Kit, lift: Entity, f: &Figure) {
     });
     expression::attach(kit, head, l, f.body.woman, f.outfit.head);
     dungeon_parts::horn_weights(kit, head, l);
+    let upper_material = forearm_plan::ArmMaterial::resolve(l, &f.outfit, false);
+    let lower_material = forearm_plan::ArmMaterial::resolve(l, &f.outfit, true);
+    let arm_covering = equipment_outerwear::ArmCovering::resolve(l, &f.outfit);
+    const HAND_BUILD: f32 = 2.22;
     for (s, arm, fore, hand) in [
         (1., J::ArmL, J::ForeL, J::HandL),
         (-1., J::ArmR, J::ForeR, J::HandR),
     ] {
         let v = |x, y, z| V::new(s * x, y, z);
+        let elbow = v(0.144, -0.243, 0.053);
         let upper = kit.joint(
             arm,
             torso,
             v(0.331 * breadth, 0.285, 0.023),
             if s > 0. { "deltoid-l" } else { "deltoid-r" },
             |p| {
-                p.skin.blob(
+                let (surface, color) = upper_material.surface(p);
+                surface.blob(
                     V::ZERO,
                     V::splat(crate::creatures::anatomy::BILE_SHOULDER_RADIUS),
                     9,
                     0.,
-                    skin,
+                    color,
                 );
-                p.skin.blob(
+                surface.blob(
                     v(0.096, -0.131, 0.024),
                     V::new(0.15, 0.198, 0.166),
                     9,
                     0.,
-                    skin,
+                    color,
                 );
+                if let Some(covering) = arm_covering {
+                    covering.emit_along(p, elbow, HAND_BUILD, true);
+                }
             },
         );
-        let lower = kit.joint(fore, upper, v(0.144, -0.243, 0.053), "elbow", |p| {
-            let wrist = V::new(0., -0.247, 0.133);
-            p.skin
-                .blob(wrist * 0.32, V::new(0.142, 0.187, 0.156), 9, 0., skin);
-            p.matte.prism(
-                wrist * 0.45,
-                wrist,
-                0.149,
-                0.116,
-                12,
-                f.look.cloth * 0.56,
-                0.,
+        let wrist = V::new(0., -0.247, 0.133);
+        let lower = kit.joint(fore, upper, elbow, "elbow", |p| {
+            let (surface, color) = lower_material.surface(p);
+            surface.blob(wrist * 0.32, V::new(0.142, 0.187, 0.156), 9, 0., color);
+            // The limb must reach its hand even when the decorative bracer
+            // is replaced. Fit every outer layer to this continuous surface.
+            tube(
+                surface,
+                &[wrist * 0.35, wrist * 0.70, wrist],
+                &[(0.132, 0.135), (0.123, 0.126), (0.106, 0.109)],
+                color,
             );
-            for (h, r) in [(0.46, 0.145), (0.96, 0.116)] {
-                p.gold
-                    .torus(wrist * h, wrist.normalize(), r, 0.015, 12, 5, GILT * 0.76);
-            }
-            for d in [V::X, -V::X, V::new(0., 0.47, 0.88)] {
-                let at = wrist * 0.69 + d * 0.124;
-                p.gold.prism(at, at + d * 0.083, 0.038, 0.001, 6, GILT, 0.);
+            if let Some(covering) = arm_covering {
+                covering.emit_along(p, wrist, HAND_BUILD, false);
+            } else if let Some(glove) = l.equipment.hands {
+                equipment_gloves::emit_cuff_along(
+                    p,
+                    (glove, l.equipment.finishes.hands),
+                    wrist,
+                    -wrist,
+                    HAND_BUILD,
+                    wrist.length() / 0.3,
+                );
+            } else if let Some(outfit::ForearmBindings::Leather {
+                cut: outfit::LeatherBindingCut::SpikedBracer,
+                leather,
+                metal,
+            }) = f.outfit.details.forearm_bindings
+            {
+                forearm_plan::spiked_bracer(p, wrist, HAND_BUILD, leather, metal);
             }
         });
         let grip = kit.joint(
             hand,
             lower,
-            V::new(0., -0.247, 0.133),
+            wrist,
             if s > 0. { "knuckles-l" } else { "knuckles-r" },
             |p| {
                 if let Some(glove) = l.equipment.hands {
@@ -157,7 +176,7 @@ pub(super) fn bile(kit: &mut Kit, lift: Entity, f: &Figure) {
                         (glove, l.equipment.finishes.hands),
                         V::new(0., 0.025, 0.037),
                         s,
-                        2.22,
+                        HAND_BUILD,
                         false,
                         true,
                     );

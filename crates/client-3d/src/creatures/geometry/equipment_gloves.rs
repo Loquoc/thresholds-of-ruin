@@ -283,6 +283,27 @@ pub(in crate::creatures) fn emit_cuff(
     );
 }
 
+/// Fit and emit the ordinary cuff in the wrist-local frame of an angled
+/// forearm. Builder queries already account for the recipe transform, so the
+/// existing retained mesh is the support without copying or deforming it.
+/// Call from the untransformed lower-arm attachment.
+pub(in crate::creatures) fn emit_cuff_along(
+    p: &mut Parts,
+    finish: impl Into<Finish>,
+    wrist: Vec3,
+    toward_elbow: Vec3,
+    build: f32,
+    length: f32,
+) {
+    let Some(axis) = toward_elbow.try_normalize() else {
+        return;
+    };
+    let frame = Quat::from_rotation_arc(Vec3::Y, axis);
+    p.set_transform(Affine3A::from_rotation_translation(frame, wrist));
+    emit_cuff(p, finish, Vec3::ZERO, build, length);
+    p.set_transform(Affine3A::IDENTITY);
+}
+
 fn emit_cuff_with_opening(
     p: &mut Parts,
     finish: impl Into<Finish>,
@@ -313,7 +334,7 @@ fn emit_cuff_with_opening(
                     let direction = Vec3::new(a.cos(), 0.0, a.sin());
                     let origin = wrist + Vec3::Y * (y * length);
                     radial_parts::outermost_layer_radius(
-                        &[&p.matte, &p.metal, &p.satin, &p.sheer, &p.ghost],
+                        &[&p.matte, &p.metal, &p.satin, &p.sheer, &p.ghost, &p.skin],
                         origin,
                         direction,
                     )
