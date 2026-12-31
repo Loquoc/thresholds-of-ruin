@@ -1410,23 +1410,7 @@ pub(super) fn emit_dyed_for_crown(
     finish: Option<tor_protocol::livery::Livery>,
     crown: CrownClearance,
 ) {
-    emit_fitted(p, kind, finish, crown, false, None);
-}
-
-pub(super) fn emit_dyed_for_lateral_horns(
-    p: &mut Parts,
-    kind: HeadwearKind,
-    finish: Option<tor_protocol::livery::Livery>,
-    apertures: &[Vec<(Vec3, f32)>; 2],
-) {
-    emit_fitted(
-        p,
-        kind,
-        finish,
-        CrownClearance::LateralHorns,
-        false,
-        Some(apertures),
-    );
+    emit_fitted(p, kind, finish, crown, false);
 }
 
 pub(super) fn emit_open_native_helm(p: &mut Parts, finish: tor_protocol::livery::Livery) {
@@ -1436,7 +1420,6 @@ pub(super) fn emit_open_native_helm(p: &mut Parts, finish: tor_protocol::livery:
         Some(finish),
         CrownClearance::PermanentCrown,
         true,
-        None,
     );
 }
 
@@ -1446,7 +1429,6 @@ fn emit_fitted(
     finish: Option<tor_protocol::livery::Livery>,
     crown: CrownClearance,
     opaque_slit: bool,
-    apertures: Option<&[Vec<(Vec3, f32)>; 2]>,
 ) {
     let mut authored = Parts::default();
     for (source, target) in [
@@ -1505,16 +1487,7 @@ fn emit_fitted(
             }
             clearance.point(fitted)
         };
-        if let Some(apertures) = apertures {
-            let mut fitted = Builder::default();
-            fitted.absorb_fitted(source, fit);
-            for aperture in apertures {
-                fitted = fitted.subtract_convex(aperture);
-            }
-            target.absorb_local(fitted);
-        } else {
-            target.absorb_fitted(source, fit);
-        }
+        target.absorb_fitted(source, fit);
     }
 }
 
@@ -1564,7 +1537,9 @@ fn lateral_horn_apertures_reserve_actual_anatomy_and_keep_headwear() {
                         ]
                     };
                     let prefix = builders(&face);
-                    emit_dyed_for_lateral_horns(&mut face, kind, None, &apertures);
+                    face.with_local_apertures(&apertures, |p| {
+                        emit_dyed_for_crown(p, kind, None, CrownClearance::LateralHorns);
+                    });
                     let gear = [
                         &face.matte,
                         &face.metal,

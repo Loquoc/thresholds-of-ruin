@@ -4335,7 +4335,7 @@ match the direct result within 20 micrometres. Local captures cover
 Salamander, Human and Bile Demon forearm coverings; no runtime contact
 query was added to these fitted material recipes.
 
-### Fitted issued headwear with lateral-horn apertures
+### Fitted headwear with lateral-horn apertures
 
 Issued hats and helmets previously removed permanent lateral horns
 rather than fitting around them. Headwear now reserves two convex
@@ -4347,5 +4347,19 @@ outside each reserved volume. The [clipping oracle](../../crates/client-3d/src/p
 independently verifies area, winding and interpolated corner
 attributes after subtracting an enclosed rectangle. This is a
 local, construction-time opening, with no per-frame collision or
-remeshing. Legacy native helmets and decorative wardrobe hats remain
-separate from this issued-headwear change.
+remeshing.
+
+Legacy helmets and wardrobe hats now use the same scoped opening,
+rather than removing permanent anatomy. The [attachment-scope
+witness](../../crates/client-3d/src/props.rs) verifies the original
+material prefixes and the local clipping area under a rotated,
+nonuniformly scaled transform. The [composed wardrobe
+witness](../../crates/client-3d/src/creatures/geometry/head.rs) preserves
+the actual lateral horn vertices for every eligible wardrobe and
+legacy helmet, across the resolved Horned Reaper and Bile Demon body
+presentations and builds. Bile Demons resolve a single authored body;
+the test does not pretend that an unsupported preview is another
+body. Local matched rest and strike views retain the permanent
+silhouette while keeping the recognizable hat, crown or helmet.
+The conservative openings leave room around curved horns without
+per-frame work.

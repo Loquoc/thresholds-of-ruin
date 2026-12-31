@@ -312,242 +312,261 @@ impl Recipe {
                 if let Some(recipe) = face_jewelry {
                     accessory_parts::face_jewelry(p, recipe);
                 }
-                match headwear {
-                    // Permanent crown anatomy owns its volume regardless
-                    // of whether the visible piece is issued or decorative.
-                    _ if crown_clearance == CrownClearance::PermanentCrown
-                        && equipment_headwear::emit_wardrobe_open_crown(p, headwear) => {}
-                    Headwear::Equipment(kind) => {
-                        if crown_clearance == CrownClearance::LateralHorns {
-                            let apertures = dungeon_parts::lateral_horn_apertures(l, p);
-                            equipment_headwear::emit_dyed_for_lateral_horns(
-                                p,
-                                kind,
-                                l.equipment.finishes.head,
-                                &apertures,
-                            );
-                        } else {
-                            equipment_headwear::emit_dyed_for_crown(
-                                p,
-                                kind,
-                                l.equipment.finishes.head,
-                                crown_clearance,
-                            );
-                        }
-                        // Covered scalp stays hidden; the selected hairstyle
-                        // emerges below the equipment's actual rear opening.
-                        equipment_hair(p, l, kind);
-                    }
-                    Headwear::Helm if crown_clearance == CrownClearance::PermanentCrown => {
-                        equipment_headwear::emit_open_native_helm(p, helm_dye(l));
-                    }
-                    Headwear::Helm => {
-                        let mut shell = p.metal.empty_like();
-                        native_helm_shell(&mut shell, STEEL);
-                        let clearance = headwear_parts::FaceClearance::resolve(p, &shell);
-                        if clearance.needed() {
-                            // Fit the entire helmet assembly together: the
-                            // shell, rim, visor, vents and plume share one map.
-                            let mut authored = Parts {
-                                matte: p.matte.empty_like(),
-                                metal: p.metal.empty_like(),
-                                steel: p.steel.empty_like(),
-                                gold: p.gold.empty_like(),
-                                ..default()
-                            };
-                            authored.set_transform(Affine3A::IDENTITY);
-                            native_helm(&mut authored, l, fem);
-                            for (target, source) in [
-                                (&mut p.matte, authored.matte),
-                                (&mut p.metal, authored.metal),
-                                (&mut p.steel, authored.steel),
-                                (&mut p.gold, authored.gold),
-                            ] {
-                                target.absorb_fitted(source, |at| clearance.point(at));
-                            }
-                        } else {
-                            native_helm(p, l, fem);
-                        }
-                        if closed_helm_plait(l) {
-                            braid(p, Vec3::new(0.0, 0.05, -0.12), hair_color(l));
-                        }
-                    }
-                    Headwear::HoodDown(hood) => {
-                        {
-                            use crate::sdf::{Sculpt, Shape::*};
-                            let mut cowl = Sculpt::default();
-                            cowl.add(
-                                Ellipsoid(Vec3::new(0.0, 0.0, -0.12), Vec3::new(0.12, 0.07, 0.06)),
-                                0.0,
-                            );
-                            for side in [-1.0f32, 1.0] {
-                                cowl.add(
-                                    Ellipsoid(
-                                        Vec3::new(side * 0.1, -0.02, -0.06),
-                                        Vec3::new(0.05, 0.05, 0.07),
-                                    ),
-                                    0.05,
+                let lateral_apertures = (crown_clearance == CrownClearance::LateralHorns
+                    && !matches!(headwear, Headwear::Bare | Headwear::HoodDown(_)))
+                .then(|| dungeon_parts::lateral_horn_apertures(l, p));
+                p.with_local_apertures(
+                    lateral_apertures.as_ref().map_or(&[], |a| a.as_slice()),
+                    |p| {
+                        match headwear {
+                            // Permanent crown anatomy owns its volume regardless
+                            // of whether the visible piece is issued or decorative.
+                            _ if crown_clearance == CrownClearance::PermanentCrown
+                                && equipment_headwear::emit_wardrobe_open_crown(p, headwear) => {}
+                            Headwear::Equipment(kind) => {
+                                equipment_headwear::emit_dyed_for_crown(
+                                    p,
+                                    kind,
+                                    l.equipment.finishes.head,
+                                    crown_clearance,
                                 );
+                                // Covered scalp stays hidden; the selected hairstyle
+                                // emerges below the equipment's actual rear opening.
+                                equipment_hair(p, l, kind);
                             }
-                            // The hollow of the hood, open toward the neck.
-                            cowl.carve(
-                                Ellipsoid(
-                                    Vec3::new(0.0, 0.03, -0.1),
-                                    Vec3::new(0.085, 0.045, 0.04),
-                                ),
-                                0.02,
-                            );
-                            cowl.mesh(
-                                &mut p.matte,
-                                Vec3::new(-0.2, -0.1, -0.22),
-                                Vec3::new(0.2, 0.1, 0.02),
-                                0.007,
-                                &|at, _| hood * 0.95 * crate::sdf::Sculpt::weave(at),
-                            );
-                        }
-                    }
-                    Headwear::Hood {
-                        color: hood,
-                        pointed,
-                    } => {
-                        // A deep hood: the shell rounds over the head, a thick
-                        // rolled rim frames the face, and the cloth drapes down
-                        // the back of the neck onto the shoulders.
-                        // One sculpted piece of cloth: a shell rounding over the
-                        // head, the face opening cut cleanly with only a soft
-                        // thickness at its edge, the cloth falling behind the
-                        // neck onto the shoulders.
-                        {
-                            use crate::sdf::{Sculpt, Shape::*};
-                            let mut h = Sculpt::default();
-                            h.add(
-                                Ellipsoid(
-                                    Vec3::new(0.0, 0.195, -0.035),
-                                    Vec3::new(0.138, 0.165, 0.145),
-                                ),
-                                0.0,
-                            )
-                            .add(
-                                Ellipsoid(Vec3::new(0.0, 0.07, -0.11), Vec3::new(0.12, 0.13, 0.07)),
-                                0.05,
-                            )
-                            .add(
-                                Ellipsoid(
-                                    Vec3::new(0.0, -0.03, -0.09),
-                                    Vec3::new(0.16, 0.05, 0.09),
-                                ),
-                                0.05,
-                            );
-                            // The face opening, tilted to follow the face.
-                            let opening =
-                                Ellipsoid(Vec3::new(0.0, 0.14, 0.13), Vec3::new(0.088, 0.13, 0.11));
-                            let binding = hood_binding
-                                .map(|trim| (h.clone(), (hood * 0.60).lerp(trim, 0.18)));
-                            h.carve(opening, 0.012)
-                                // The underside around the neck and the front of the shoulders.
-                                .carve(
-                                    Ellipsoid(
-                                        Vec3::new(0.0, -0.06, 0.1),
-                                        Vec3::new(0.2, 0.08, 0.14),
-                                    ),
-                                    0.02,
-                                );
-                            h.mesh(
-                                &mut p.matte,
-                                Vec3::new(-0.2, -0.1, -0.22),
-                                Vec3::new(0.2, 0.38, 0.14),
-                                0.0065,
-                                &|at, n| {
-                                    // The folded binding follows the junction of the face
-                                    // cut and the outer cloth. There's nothing to bind
-                                    // where the opening extends below the shell.
-                                    let cloth = if n.z > 0.6 { hood * 0.88 } else { hood };
-                                    let cloth = binding.as_ref().map_or(cloth, |(shell, edge)| {
-                                        let gap = opening
-                                            .distance(at)
-                                            .abs()
-                                            .max(shell.distance(at).abs());
-                                        cloth.lerp(*edge, ((0.015 - gap) / 0.008).clamp(0.0, 1.0))
-                                    });
-                                    cloth * Sculpt::weave(at)
-                                },
-                            );
-                        }
-                        if has_scalp_hair && (fem || style == Style::Wraith) {
-                            // Locks of hair escape the hood to frame the face.
-                            let c = hair_color(l);
-                            for side in [-1.0f32, 1.0] {
-                                if seat_hood_locks {
-                                    // Hide the cut end under the hood and bring the lock
-                                    // out through the face opening, below the eyebrow.
-                                    lock(
-                                        &mut p.matte,
-                                        &[
-                                            Vec3::new(side * 0.090, 0.225, 0.028),
-                                            Vec3::new(side * 0.075, 0.164, 0.076),
-                                            Vec3::new(side * 0.085, 0.116, 0.074),
-                                            Vec3::new(side * 0.082, 0.056, 0.061),
-                                        ],
-                                        0.020,
-                                        0.016,
-                                        c,
-                                    );
+                            Headwear::Helm if crown_clearance == CrownClearance::PermanentCrown => {
+                                equipment_headwear::emit_open_native_helm(p, helm_dye(l));
+                            }
+                            Headwear::Helm => {
+                                let mut shell = p.metal.empty_like();
+                                native_helm_shell(&mut shell, STEEL);
+                                let clearance = headwear_parts::FaceClearance::resolve(p, &shell);
+                                if clearance.needed() {
+                                    // Fit the entire helmet assembly together: the
+                                    // shell, rim, visor, vents and plume share one map.
+                                    let mut authored = Parts {
+                                        matte: p.matte.empty_like(),
+                                        metal: p.metal.empty_like(),
+                                        steel: p.steel.empty_like(),
+                                        gold: p.gold.empty_like(),
+                                        ..default()
+                                    };
+                                    authored.set_transform(Affine3A::IDENTITY);
+                                    native_helm(&mut authored, l, fem);
+                                    for (target, source) in [
+                                        (&mut p.matte, authored.matte),
+                                        (&mut p.metal, authored.metal),
+                                        (&mut p.steel, authored.steel),
+                                        (&mut p.gold, authored.gold),
+                                    ] {
+                                        target.absorb_fitted(source, |at| clearance.point(at));
+                                    }
                                 } else {
-                                    lock(
+                                    native_helm(p, l, fem);
+                                }
+                                if closed_helm_plait(l) {
+                                    braid(p, Vec3::new(0.0, 0.05, -0.12), hair_color(l));
+                                }
+                            }
+                            Headwear::HoodDown(hood) => {
+                                {
+                                    use crate::sdf::{Sculpt, Shape::*};
+                                    let mut cowl = Sculpt::default();
+                                    cowl.add(
+                                        Ellipsoid(
+                                            Vec3::new(0.0, 0.0, -0.12),
+                                            Vec3::new(0.12, 0.07, 0.06),
+                                        ),
+                                        0.0,
+                                    );
+                                    for side in [-1.0f32, 1.0] {
+                                        cowl.add(
+                                            Ellipsoid(
+                                                Vec3::new(side * 0.1, -0.02, -0.06),
+                                                Vec3::new(0.05, 0.05, 0.07),
+                                            ),
+                                            0.05,
+                                        );
+                                    }
+                                    // The hollow of the hood, open toward the neck.
+                                    cowl.carve(
+                                        Ellipsoid(
+                                            Vec3::new(0.0, 0.03, -0.1),
+                                            Vec3::new(0.085, 0.045, 0.04),
+                                        ),
+                                        0.02,
+                                    );
+                                    cowl.mesh(
                                         &mut p.matte,
-                                        &[
-                                            Vec3::new(side * 0.075, 0.2, 0.07),
-                                            Vec3::new(side * 0.088, 0.13, 0.07),
-                                            Vec3::new(side * 0.08, 0.05, 0.06),
-                                        ],
-                                        0.026,
-                                        0.016,
-                                        c,
+                                        Vec3::new(-0.2, -0.1, -0.22),
+                                        Vec3::new(0.2, 0.1, 0.02),
+                                        0.007,
+                                        &|at, _| hood * 0.95 * crate::sdf::Sculpt::weave(at),
                                     );
                                 }
                             }
+                            Headwear::Hood {
+                                color: hood,
+                                pointed,
+                            } => {
+                                // A deep hood: the shell rounds over the head, a thick
+                                // rolled rim frames the face, and the cloth drapes down
+                                // the back of the neck onto the shoulders.
+                                // One sculpted piece of cloth: a shell rounding over the
+                                // head, the face opening cut cleanly with only a soft
+                                // thickness at its edge, the cloth falling behind the
+                                // neck onto the shoulders.
+                                {
+                                    use crate::sdf::{Sculpt, Shape::*};
+                                    let mut h = Sculpt::default();
+                                    h.add(
+                                        Ellipsoid(
+                                            Vec3::new(0.0, 0.195, -0.035),
+                                            Vec3::new(0.138, 0.165, 0.145),
+                                        ),
+                                        0.0,
+                                    )
+                                    .add(
+                                        Ellipsoid(
+                                            Vec3::new(0.0, 0.07, -0.11),
+                                            Vec3::new(0.12, 0.13, 0.07),
+                                        ),
+                                        0.05,
+                                    )
+                                    .add(
+                                        Ellipsoid(
+                                            Vec3::new(0.0, -0.03, -0.09),
+                                            Vec3::new(0.16, 0.05, 0.09),
+                                        ),
+                                        0.05,
+                                    );
+                                    // The face opening, tilted to follow the face.
+                                    let opening = Ellipsoid(
+                                        Vec3::new(0.0, 0.14, 0.13),
+                                        Vec3::new(0.088, 0.13, 0.11),
+                                    );
+                                    let binding = hood_binding
+                                        .map(|trim| (h.clone(), (hood * 0.60).lerp(trim, 0.18)));
+                                    h.carve(opening, 0.012)
+                                        // The underside around the neck and the front of the shoulders.
+                                        .carve(
+                                            Ellipsoid(
+                                                Vec3::new(0.0, -0.06, 0.1),
+                                                Vec3::new(0.2, 0.08, 0.14),
+                                            ),
+                                            0.02,
+                                        );
+                                    h.mesh(
+                                        &mut p.matte,
+                                        Vec3::new(-0.2, -0.1, -0.22),
+                                        Vec3::new(0.2, 0.38, 0.14),
+                                        0.0065,
+                                        &|at, n| {
+                                            // The folded binding follows the junction of the face
+                                            // cut and the outer cloth. There's nothing to bind
+                                            // where the opening extends below the shell.
+                                            let cloth = if n.z > 0.6 { hood * 0.88 } else { hood };
+                                            let cloth =
+                                                binding.as_ref().map_or(cloth, |(shell, edge)| {
+                                                    let gap = opening
+                                                        .distance(at)
+                                                        .abs()
+                                                        .max(shell.distance(at).abs());
+                                                    cloth.lerp(
+                                                        *edge,
+                                                        ((0.015 - gap) / 0.008).clamp(0.0, 1.0),
+                                                    )
+                                                });
+                                            cloth * Sculpt::weave(at)
+                                        },
+                                    );
+                                }
+                                if has_scalp_hair && (fem || style == Style::Wraith) {
+                                    // Locks of hair escape the hood to frame the face.
+                                    let c = hair_color(l);
+                                    for side in [-1.0f32, 1.0] {
+                                        if seat_hood_locks {
+                                            // Hide the cut end under the hood and bring the lock
+                                            // out through the face opening, below the eyebrow.
+                                            lock(
+                                                &mut p.matte,
+                                                &[
+                                                    Vec3::new(side * 0.090, 0.225, 0.028),
+                                                    Vec3::new(side * 0.075, 0.164, 0.076),
+                                                    Vec3::new(side * 0.085, 0.116, 0.074),
+                                                    Vec3::new(side * 0.082, 0.056, 0.061),
+                                                ],
+                                                0.020,
+                                                0.016,
+                                                c,
+                                            );
+                                        } else {
+                                            lock(
+                                                &mut p.matte,
+                                                &[
+                                                    Vec3::new(side * 0.075, 0.2, 0.07),
+                                                    Vec3::new(side * 0.088, 0.13, 0.07),
+                                                    Vec3::new(side * 0.08, 0.05, 0.06),
+                                                ],
+                                                0.026,
+                                                0.016,
+                                                c,
+                                            );
+                                        }
+                                    }
+                                }
+                                // Some hoods end in a long soft point that flops back.
+                                if pointed {
+                                    tube(
+                                        &mut p.matte,
+                                        &[
+                                            Vec3::new(0.0, 0.3, -0.06),
+                                            Vec3::new(0.0, 0.37, -0.14),
+                                            Vec3::new(0.0, 0.33, -0.24),
+                                            Vec3::new(0.0, 0.22, -0.27),
+                                        ],
+                                        &[
+                                            (0.075, 0.06),
+                                            (0.05, 0.045),
+                                            (0.03, 0.028),
+                                            (0.004, 0.004),
+                                        ],
+                                        hood * 0.95,
+                                    );
+                                }
+                            }
+                            Headwear::WingedHelm { metal, feathers } => {
+                                headwear_parts::winged_helm(p, metal, feathers);
+                                // The crown is tucked under the cap; a braid emerges
+                                // below its rear rim, preserving the wearer's hair color.
+                                if closed_helm_plait(l) {
+                                    headwear_parts::winged_helm_braid(p, hair_color(l));
+                                }
+                            }
+                            Headwear::Crown { metal, gem } => headwear_parts::crown(p, metal, gem),
+                            Headwear::Bare => {}
+                            Headwear::FoldedCap(linen) => headwear_parts::folded_cap(p, linen),
+                            Headwear::Diadem { metal, trim, broad } => {
+                                headwear_parts::diadem(p, metal, trim, broad)
+                            }
+                            Headwear::Tricorn { color, trim } => {
+                                headwear_parts::tricorn(p, color, trim)
+                            }
+                            Headwear::WitchHat { color, band } => {
+                                headwear_parts::witch_hat(p, color, band)
+                            }
+                            Headwear::Wreath(color) => headwear_parts::wreath(p, color),
+                            Headwear::LeafCrown(color) => headwear_parts::leaf_crown(p, color),
+                            Headwear::FlowerSprig { leaf, trim } => {
+                                headwear_parts::flower_sprig(p, leaf, trim)
+                            }
+                            Headwear::Circlet { color, gem, broad } => {
+                                headwear_parts::circlet(p, color, gem, broad)
+                            }
+                            Headwear::Veiled { cap, veil } => headwear_parts::veiled(p, cap, veil),
                         }
-                        // Some hoods end in a long soft point that flops back.
-                        if pointed {
-                            tube(
-                                &mut p.matte,
-                                &[
-                                    Vec3::new(0.0, 0.3, -0.06),
-                                    Vec3::new(0.0, 0.37, -0.14),
-                                    Vec3::new(0.0, 0.33, -0.24),
-                                    Vec3::new(0.0, 0.22, -0.27),
-                                ],
-                                &[(0.075, 0.06), (0.05, 0.045), (0.03, 0.028), (0.004, 0.004)],
-                                hood * 0.95,
-                            );
-                        }
-                    }
-                    Headwear::WingedHelm { metal, feathers } => {
-                        headwear_parts::winged_helm(p, metal, feathers);
-                        // The crown is tucked under the cap; a braid emerges
-                        // below its rear rim, preserving the wearer's hair color.
-                        if closed_helm_plait(l) {
-                            headwear_parts::winged_helm_braid(p, hair_color(l));
-                        }
-                    }
-                    Headwear::Crown { metal, gem } => headwear_parts::crown(p, metal, gem),
-                    Headwear::Bare => {}
-                    Headwear::FoldedCap(linen) => headwear_parts::folded_cap(p, linen),
-                    Headwear::Diadem { metal, trim, broad } => {
-                        headwear_parts::diadem(p, metal, trim, broad)
-                    }
-                    Headwear::Tricorn { color, trim } => headwear_parts::tricorn(p, color, trim),
-                    Headwear::WitchHat { color, band } => headwear_parts::witch_hat(p, color, band),
-                    Headwear::Wreath(color) => headwear_parts::wreath(p, color),
-                    Headwear::LeafCrown(color) => headwear_parts::leaf_crown(p, color),
-                    Headwear::FlowerSprig { leaf, trim } => {
-                        headwear_parts::flower_sprig(p, leaf, trim)
-                    }
-                    Headwear::Circlet { color, gem, broad } => {
-                        headwear_parts::circlet(p, color, gem, broad)
-                    }
-                    Headwear::Veiled { cap, veil } => headwear_parts::veiled(p, cap, veil),
-                }
+                    },
+                );
                 let pinna_mounts =
                     (style == Style::Hobgoblin).then(|| hobgoblin_ears(p, l, headwear));
                 if let Some(recipe) = earrings {
@@ -1450,6 +1469,68 @@ mod earring_tests {
         let mut parts = Parts::default();
         Recipe::resolve(look).emit(&mut parts, look, HumanoidBody::resolve(look));
         mesh_index_count(parts)
+    }
+
+    #[test]
+    fn all_wardrobe_headwear_preserves_the_actual_lateral_horns() {
+        use std::collections::HashSet;
+        for model in [CreatureModel::HornedReaper, CreatureModel::BileDemon] {
+            for woman in [false, true] {
+                for build in 0..3 {
+                    let base = Look::preview_adjusted(model, 42, |v| {
+                        v.woman = woman;
+                        v.build = build;
+                    });
+                    // Some models (including Bile Demon) have one authored
+                    // body; preview resolution must not manufacture a second.
+                    if base.woman() != woman {
+                        continue;
+                    }
+                    let emit = |look: &Look, recipe: Recipe| {
+                        let mut p = Parts::creature(None);
+                        recipe.emit(&mut p, look, HumanoidBody::resolve(look));
+                        p
+                    };
+                    let mut bare = base.clone();
+                    let mut outfit = Outfit::worn(&bare);
+                    outfit.head = Headwear::Bare;
+                    bare.outfit = Some(outfit);
+                    let bare = emit(&bare, Recipe::resolve(&bare));
+                    let horns = |p: &Parts| {
+                        p.chitin
+                            .surface_triangles()
+                            .flatten()
+                            .filter(|v| v.x.abs() > 0.17)
+                            .map(|p| p.to_array().map(f32::to_bits))
+                            .collect::<HashSet<_>>()
+                    };
+                    let wanted = horns(&bare);
+                    assert!(!wanted.is_empty());
+                    let mut helm = base.clone();
+                    let mut outfit = Outfit::worn(&helm);
+                    outfit.head = Headwear::Helm;
+                    helm.outfit = Some(outfit);
+                    let worn: Vec<_> = std::iter::once(helm)
+                        .chain(
+                            Wardrobe::ALL
+                                .into_iter()
+                                .filter(|w| w.recipe_for(woman) == *w)
+                                .map(|w| base.clone().dressed(w)),
+                        )
+                        .collect();
+                    for look in worn {
+                        let recipe = Recipe::resolve(&look);
+                        let headwear = recipe.finish.headwear;
+                        let result = emit(&look, recipe);
+                        assert_eq!(
+                            horns(&result),
+                            wanted,
+                            "{model:?}/{woman}/{build}/{headwear:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

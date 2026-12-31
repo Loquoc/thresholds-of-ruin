@@ -1335,8 +1335,8 @@ pub(super) fn head(p: &mut Parts, l: &Look, wear: Headwear) -> bool {
         }
         match l.model {
             HornedReaper if uncovered => reaper_crown(p, l, s),
-            HornedReaper if matches!(wear, Headwear::Equipment(_)) => reaper_horn(p, l, s),
-            BileDemon if uncovered || matches!(wear, Headwear::Equipment(_)) => bile_horn(p, s),
+            HornedReaper => reaper_horn(p, l, s),
+            BileDemon => bile_horn(p, s),
             Skeleton => oval(
                 &mut p.matte,
                 v(0.051, 0.15, 0.106),
