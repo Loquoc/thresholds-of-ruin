@@ -102,6 +102,9 @@ RECOVERY_RUN_RESERVE = 250
 # A pursuer that drops back or out of sight for a moment does not end the run.
 RECOVERY_RUN_MEMORY_TICKS = 1_500
 MAX_UNSEEN_FLIGHTS = 4
+# A phantom usually falls to four or five blows. This is one and a half times the average Health lost for each.
+UNSEEN_BODY_BLOWS = 5
+UNSEEN_BODY_BLOW_COST = 6
 # Set a search site aside for a while after this many steps toward sites without a search, or once no route leads to it.
 MAX_SEARCH_APPROACH_STEPS = 120
 BARRED_SITE_TICKS = 20_000
@@ -249,6 +252,8 @@ class Adventurer:
     unsafe_stairs: dict[tuple[str, Direction], int] = field(default_factory=dict)
 
     last_unseen_attack: tuple[str, int] | None = None
+    # Blows landed on each body that was struck without being seen.
+    unseen_hits: Counter[str] = field(default_factory=Counter)
     walk_goal: str | None = None
     # Search sites that the player could not reach, and the steps taken toward sites since its last search.
     barred_search_sites: dict[str, int] = field(default_factory=dict)
@@ -523,6 +528,9 @@ class Adventurer:
         lasting_injury = losses is not None and previous is not None and losses.increased_since(previous)
         outgoing = report.outgoing
         self.polymorph.observe(outgoing)
+        for event in outgoing:
+            if event.target in self.unseen_hits and event.outcome is AbilityOutcome.APPLIED:
+                self.unseen_hits[event.target] += 1
         if self.confusion_read is not None:
             scroll, receipt = self.confusion_read
             interrupted = turn.outcome_of(receipt) in (ActivityPhase.FAILED, ActivityPhase.CANCELLED)
@@ -1478,11 +1486,17 @@ class Adventurer:
         Left alone it can stand in the only way out, or follow and strike for a whole floor.
         """
         health = turn.health
-        if turn.hostiles or health is None or 10 * health.current < 6 * health.maximum or self.carrying_objective(turn):
+        if turn.hostiles or health is None or self.carrying_objective(turn):
             return None
         body = next((c for c in turn.creatures if not c.name and c.hostile is None and turn.in_contact(c)), None)
         if body is None or (attack := turn.attack(body)) is None:
             return None
+        if 10 * health.current < 6 * health.maximum:
+            # It follows a player who runs, so finish a fight that is mostly won.
+            landed = self.unseen_hits[body.target]
+            if not landed or health.current < UNSEEN_BODY_BLOW_COST * max(1, UNSEEN_BODY_BLOWS - landed):
+                return None
+        self.unseen_hits.setdefault(body.target, 0)
         if self.under_unseen_attack(turn) and (action := reveal_unseen_attacker(turn)):
             return action, "reveal_attacker"
         return ready_weapon(turn, bow=False) or (attack, "strike_unseen")

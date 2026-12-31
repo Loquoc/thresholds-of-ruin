@@ -4572,3 +4572,28 @@ is directly overhead. A creature above a staircase is on another floor and is st
 
 There is no measurable effect on depth. The fall in victories is within chance for counts this small, but it is not
 evidence of a gain either. Nothing in the encounters with flyers got worse, so the change stays as a correction of a plain fault.
+
+### Finishing a fight with a phantom
+
+A phantom cannot be seen, so the bot strikes at the square it was felt in. It used to break off below 60% Health, however
+close the phantom was to dying. The phantom follows and keeps hitting, so breaking off gave away a nearly won fight.
+
+A phantom usually falls to four or five blows, and each strike costs the player about 3.5 Health on average. Below 60%
+Health the bot now keeps striking if it has already landed a blow and has 6 Health for each blow still expected. On the
+same 480 seeds, 70 games reached such a decision and were played again:
+
+| Measure | Before | After |
+| --- | --- | --- |
+| Mean deepest floor (paired difference +0.05 ± 0.04) | 8.5 | 8.6 |
+| Unseen monsters killed on floors 15–19 | 95 of 141 | 138 of 166 |
+| Player deaths soon after such a fight on floors 15–19 | 14 | 8 |
+
+Fourteen games changed: six went deeper, five less deep and three ended on the same floor. The effect on depth is too small
+to be sure of, but the fights themselves clearly go better.
+
+### Two games that split without a cause
+
+In two of those 14 games the first different decision was an exploration step that the change could not have affected.
+The [repeatable cell names](../reference/bot-client.md) that settle ties were counted over every picture the
+client received, including those it passed over while waiting for the player's turn. How many of those arrive depends on
+timing, so a cell glimpsed between two turns could shift every later name. Only pictures given to the policy count now.

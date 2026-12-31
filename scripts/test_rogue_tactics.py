@@ -11,7 +11,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 # The planner uses the pure Python client, which loads without the native extension.
 sys.path.insert(0, str(ROOT / "crates/client-bot/python"))
-from tor_client_bot import Direction, FloorMap, Move, Wait  # noqa: E402
+from tor_client_bot import CombatReport, Direction, FloorMap, Move, Wait  # noqa: E402
 from rogue_combat import MELEE_PROFILES, SPECIES_THREAT, OpponentHistory  # noqa: E402
 from rogue_gear import _NORMAL_RING_RANKS  # noqa: E402
 from rogue_layout import (COLUMNS, LONE_REMNANT_VALUE, ROWS, SLOT_HEIGHT, SLOT_WIDTH, corridor_bends,  # noqa: E402
@@ -877,6 +877,28 @@ class UnseenBodyTests(unittest.TestCase):
                               ("carrying the objective", {"inventory": [amulet]})):
             with self.subTest(case=case):
                 self.assertNotEqual(self.choose(**changes)[1], "strike_unseen")
+
+    def test_a_fight_with_an_unseen_body_is_finished_once_it_is_mostly_won(self):
+        # Below three fifths of 40 Health a new fight is refused, and an old one goes on while the rest is affordable.
+        for landed, health, strikes in ((0, 24, True), (0, 23, False), (1, 24, True), (1, 23, False), (3, 12, True),
+                                        (3, 11, False), (6, 6, True), (6, 5, False)):
+            with self.subTest(landed=landed, health=health):
+                player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=18)
+
+                def turn(tick, hp):
+                    body = {"id": "body", "name": "", "position": {"x": 1, "y": 0, "z": 0}}
+                    return player_turn([tile(x, 0) for x in range(-2, 4)], tick=tick, actors=[body],
+                                       abilities=[self.attack],
+                                       combat={"hp": hp, "max_hp": 40})
+
+                player.observe(turn(0, 40))
+                self.assertEqual(player.choose(turn(0, 40))[1], "strike_unseen")
+                blows = tuple({"type": "ability", "caster": "player", "target": "body", "outcome": outcome,
+                               "ability": {"id": "basic_melee"}, "strike": 0}
+                              for outcome in ["applied"] * landed + ["miss"] * 4)
+                later = turn(500, health)
+                player.observe(later, CombatReport("player", blows))
+                self.assertEqual(player.choose(later)[1] == "strike_unseen", strikes)
 
 
 class LayoutTests(unittest.TestCase):
