@@ -1369,6 +1369,27 @@ pub(super) fn head(p: &mut Parts, l: &Look, wear: Headwear) -> bool {
 }
 
 #[test]
+fn lowered_hood_preserves_actual_lateral_horn_meshes() {
+    for model in [HornedReaper, BileDemon] {
+        for woman in [false, true] {
+            let base = Look::preview_adjusted(model, 42, |v| v.woman = woman);
+            let mut uncovered = Parts::default();
+            head(&mut uncovered, &base, Headwear::Bare);
+            let mut equipment = Equipment::default();
+            equipment.select("hooded-cloak").unwrap();
+            let worn = base.clone().equipped(equipment);
+            let hood = Outfit::worn(&worn).head;
+            assert!(matches!(hood, Headwear::HoodDown(_)));
+            let mut covered = Parts::default();
+            head(&mut covered, &worn, hood);
+            uncovered.chitin.assert_same_recipe(&covered.chitin);
+            uncovered.skin.assert_same_recipe(&covered.skin);
+            assert!(covered.chitin.surface_triangles().flatten().any(|p| p.x.abs() > 0.25));
+        }
+    }
+}
+
+#[test]
 fn bile_demon_face_geometry_survives_open_headwear_and_yields_to_face_coverage() {
     use equipment_headwear::HeadwearKind;
 

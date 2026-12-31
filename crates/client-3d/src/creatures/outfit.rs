@@ -306,17 +306,20 @@ impl Headwear {
 }
 
 /// Permanent cranial anatomy owns its volume before cloth or armour is fitted.
-/// A raised hood must yield and rigid headgear uses its open-crown construction.
+/// A raised hood must yield; crown and lateral horn volumes require distinct
+/// rigid helmet fits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::creatures) enum CrownClearance {
     Standard,
     PermanentCrown,
+    LateralHorns,
 }
 
 impl CrownClearance {
-    pub(in crate::creatures) fn for_style(style: Style) -> Self {
-        match style {
-            Style::Medusa => Self::PermanentCrown,
+    pub(in crate::creatures) fn for_look(look: &Look) -> Self {
+        match look.model {
+            CreatureModel::HornedReaper | CreatureModel::BileDemon => Self::LateralHorns,
+            _ if look.style == Style::Medusa => Self::PermanentCrown,
             _ => Self::Standard,
         }
     }
@@ -324,7 +327,9 @@ impl CrownClearance {
     fn fit_hood(self, requested: outerwear::OuterwearHood) -> outerwear::OuterwearHood {
         use outerwear::OuterwearHood;
         match (self, requested) {
-            (Self::PermanentCrown, OuterwearHood::Raised) => OuterwearHood::Lowered,
+            (Self::PermanentCrown | Self::LateralHorns, OuterwearHood::Raised) => {
+                OuterwearHood::Lowered
+            }
             _ => requested,
         }
     }

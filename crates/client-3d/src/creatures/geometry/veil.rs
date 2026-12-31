@@ -24,7 +24,7 @@ pub(super) fn spawn(
 ) {
     let roots = attachment_roots(body.head, body.woman, crown);
     let release_after = match crown {
-        CrownClearance::Standard => 0.0,
+        CrownClearance::Standard | CrownClearance::LateralHorns => 0.0,
         CrownClearance::PermanentCrown => {
             // Lower the leading seam onto the fitted band, keeping the hem at
             // its authored height. The cloth must descend below the mobile
@@ -295,7 +295,7 @@ fn attachment_roots(head_origin: Vec3, woman: bool, crown: CrownClearance) -> Ve
             let u = column as f32 / COLS as f32 * 2.0 - 1.0;
             let angle = PI - u * PI * 0.42;
             let local = match crown {
-                CrownClearance::Standard => Vec3::new(
+                CrownClearance::Standard | CrownClearance::LateralHorns => Vec3::new(
                     angle.sin() * 0.145,
                     0.247 - 0.006 * angle.cos(),
                     -0.012 + angle.cos() * 0.155,

@@ -54,7 +54,7 @@ impl Recipe {
         Self {
             finish: Finish {
                 headwear: outfit.head,
-                crown_clearance: CrownClearance::for_style(look.style),
+                crown_clearance: CrownClearance::for_look(look),
                 neck_band: outfit.trimmings.neck,
                 earrings: outfit
                     .trimmings

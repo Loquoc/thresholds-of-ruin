@@ -606,7 +606,7 @@ pub(super) fn biped(kit: &mut Kit, lift: Entity, look: &Look) {
             torso,
             body,
             recipe,
-            super::super::outfit::CrownClearance::for_style(look.style),
+            super::super::outfit::CrownClearance::for_look(look),
         );
     }
     dungeon_parts::extras(kit, look, hips, torso);

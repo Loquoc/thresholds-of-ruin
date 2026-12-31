@@ -931,6 +931,25 @@ mod tests {
         assert_eq!(with_hat.trimmings.earrings, nymph_before.trimmings.earrings);
         assert_eq!(Outfit::worn(&nymph), nymph_before);
         assert_eq!(Outfit::worn(&medusa), medusa_before);
+        // Lateral horns cannot be compressed into a hood any more than a
+        // serpent crown can. The outerwear remains equipped and its collar
+        // retains its own mount. Independent headgear still owns its slot.
+        for model in [CreatureModel::HornedReaper, CreatureModel::BileDemon] {
+            for woman in [false, true] {
+                let look = study(model, Wardrobe::Native, woman);
+                let before = Outfit::worn(&look);
+                let below = Outfit::worn(&look.clone().equipped(cloak));
+                assert!(matches!(below.head, Headwear::HoodDown(_)), "{model:?}");
+                assert_eq!(below.head_mount, Some(HoodMount::Cape));
+                assert!(below.cloak.is_some());
+                assert_eq!(below.trimmings.horn_adornment, before.trimmings.horn_adornment);
+                assert_eq!(below.trimmings.earrings, before.trimmings.earrings);
+                let with_hat = Outfit::worn(&look.clone().equipped(gear(&["hooded-cloak", "fedora"])));
+                assert!(matches!(with_hat.head, Headwear::Equipment(HeadwearKind::Fedora)));
+                assert!(with_hat.cloak.is_some());
+                assert_eq!(Outfit::worn(&look), before);
+            }
+        }
     }
 
     #[test]

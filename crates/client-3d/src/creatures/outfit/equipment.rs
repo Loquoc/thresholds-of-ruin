@@ -199,7 +199,7 @@ impl Composition {
         }
         let mut outfit = look
             .equipment
-            .compose_with_clearance(outfit, CrownClearance::for_style(look.style));
+            .compose_with_clearance(outfit, CrownClearance::for_look(look));
         // A detached drape has its own fitted upper-arm seam band. Resolve
         // this after equipped replacements so an independent armlet returns
         // when the drape is removed, instead of drawing coincident rings.

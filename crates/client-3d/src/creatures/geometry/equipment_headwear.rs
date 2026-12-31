@@ -1446,7 +1446,11 @@ fn emit_fitted(
     }
     let dye = crate::props::Finish(finish.unwrap_or_default());
     match crown {
-        CrownClearance::Standard => emit_authored(&mut authored, kind, dye),
+        // A lateral horn needs a side opening, not the Medusa's open top.
+        // Keep existing rigid headwear until that separate fit is available.
+        CrownClearance::Standard | CrownClearance::LateralHorns => {
+            emit_authored(&mut authored, kind, dye)
+        }
         CrownClearance::PermanentCrown => open_crown(&mut authored, kind, dye, opaque_slit),
     }
     let clearance = if kind == HeadwearKind::Visored {
@@ -1472,13 +1476,13 @@ fn emit_fitted(
         target.absorb_fitted(source, |mut at| {
             // This reused cone was authored with a 255 mm brim and a
             // narrower mouth, unlike the 245 mm equipment dome recipes.
-            if crown == CrownClearance::Standard && kind == HeadwearKind::ConicalHat {
+            if crown != CrownClearance::PermanentCrown && kind == HeadwearKind::ConicalHat {
                 at.y -= 0.010;
                 at.x *= 1.06;
                 at.z = -0.012 + (at.z + 0.012) * 1.06;
             }
             let mut fitted = seated_point(at);
-            if crown == CrownClearance::Standard && kind == HeadwearKind::Fedora && at.y > BROW {
+            if crown != CrownClearance::PermanentCrown && kind == HeadwearKind::Fedora && at.y > BROW {
                 fitted.y = 0.216 + (at.y - BROW) * 1.20;
             }
             clearance.point(fitted)
