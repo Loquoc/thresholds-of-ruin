@@ -61,6 +61,10 @@ impl FootwearAppearance {
         recipe::resolve(self).heeled
     }
 
+    pub(super) fn coverage(self) -> f32 {
+        recipe::resolve(self).coverage
+    }
+
     pub fn color(self) -> Vec3 {
         recipe::resolve(self).color
     }
@@ -107,7 +111,7 @@ pub(super) fn fit_shape(
     build: f32,
 ) -> BootShape {
     let recipe = recipe::resolve(appearance);
-    let fraction = recipe.coverage;
+    let fraction = appearance.coverage();
     // The knee is the origin, even when the incoming native boot was ankle high.
     shape.top = shape.bottom * (1.0 - fraction);
     let original_top = shape.radius_top;

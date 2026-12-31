@@ -163,6 +163,13 @@ pub(crate) struct Shoes {
     pub straps: f32,
 }
 
+impl Shoes {
+    /// The attachment count travels with the shoe, independently of anatomy.
+    pub(crate) fn band_count(self) -> usize {
+        1 + (self.straps * 6.0).round() as usize
+    }
+}
+
 /// Material belongs to the footwear recipe, independently of the leg armor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum BootMaterial {

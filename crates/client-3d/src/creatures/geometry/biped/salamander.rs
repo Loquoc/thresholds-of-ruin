@@ -11,6 +11,26 @@ const TAIL_FRONT: f32 = 0.074;
 const TAIL_ROOT_RADII: (f32, f32) = (0.167, 0.183);
 const TAIL_RIDGE: f32 = 0.035;
 
+// The raised heel and ankle are shared by bare and equipped foot recipes.
+// Fractional coverage runs from the shoe opening toward the hock.
+const TARSUS: [(V, Vec2); 3] = [
+    (V::ZERO, Vec2::new(0.06, 0.063)),
+    (V::new(0.011, -0.112, 0.051), Vec2::new(0.051, 0.054)),
+    (V::new(0.026, -0.21, 0.123), Vec2::new(0.079, 0.062)),
+];
+
+fn tarsus_section(side: f32, t: f32) -> (V, Vec2) {
+    let (a, b, blend) = if t < 0.5 {
+        (TARSUS[0], TARSUS[1], t * 2.)
+    } else {
+        (TARSUS[1], TARSUS[2], t * 2. - 1.)
+    };
+    (
+        a.0.lerp(b.0, blend) * V::new(side, 1., 1.),
+        a.1.lerp(b.1, blend),
+    )
+}
+
 // Seat each overlapping shield in the finished skin of this joint. Sampling
 // only this surface keeps the ridge independent of armor and adjacent bones.
 fn ridge(p: &mut Parts, l: &Look, start: V, end: V, count: u32, outward: V, size: f32) {
@@ -401,14 +421,14 @@ pub(super) fn build(kit: &mut Kit, lift: Entity, f: &Figure) {
                 l,
                 [
                     V::ZERO,
-                    v(0.011, -0.112, 0.051),
-                    v(0.026, -0.21, 0.123),
+                    tarsus_section(s, 0.5).0,
+                    tarsus_section(s, 1.).0,
                     v(0.037, -0.223, 0.186),
                 ],
                 [
-                    (0.06, 0.063),
-                    (0.051, 0.054),
-                    (0.079, 0.062),
+                    (TARSUS[0].1.x, TARSUS[0].1.y),
+                    (TARSUS[1].1.x, TARSUS[1].1.y),
+                    (TARSUS[2].1.x, TARSUS[2].1.y),
                     (0.092, 0.053),
                 ],
                 -V::X * s,

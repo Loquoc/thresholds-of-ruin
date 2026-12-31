@@ -3176,7 +3176,7 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
                 // before emission, so bands cannot support themselves. The lowest
                 // station clears the shoe upper in its ankle frame. Keep the count,
                 // top extent and material, adapting spacing to the available calf.
-                let bands = 1 + (shoes.straps * 6.0).round() as usize;
+                let bands = shoes.band_count();
                 let low = body.ankle().y
                     + boot_parts::shoe_upper_top(BootLast {
                         build: b,
