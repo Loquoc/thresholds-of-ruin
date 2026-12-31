@@ -4497,3 +4497,43 @@ control frames were unchanged. Scene-specific CPU drape timings varied
 in both directions; no frame-rate claim is made. Some existing upper-hip
 breakthrough remains in the fitted split outfits and is a separate
 upper-band fitting problem.
+
+### Upper skirt contact preserves the fitted layers
+
+The [upper-band actual mesh witness](../../crates/client-3d/src/creatures/skirt_contact_tests.rs)
+checks composed thigh and garment triangles at a turn out of a physical
+attack. The first red case set measured isolated upper-hip breakthrough
+in all 14 combinations of seven dress/skirt recipes with and without
+an apron, with a maximum of 52.4 mm in Sylvan Duelist. The radial relief
+now follows the change in the emitted thigh profile, subtracting the
+neutral support rather than clamping every fabric layer to the same
+surface. This preserves authored folds, layer thickness and waist
+attachment. The actual posed thigh frames participate in the fit reuse
+key, even when the ordinary knee-pressure landmarks are unchanged.
+An independent fixture checks fresh versus paced publication, equal
+translation of adjacent layers, neutral pose and release of contact.
+
+Across 42 actual cases (three builds, seven recipes, plain and apron),
+41 have no measured upper-band breakthrough and one Vampire case
+has 2.13 mm; original-build coverage counts are unchanged. Local review
+of 196 matched frame pairs retained garment silhouettes, split edges,
+trim, lining and apron while eliminating the conspicuous isolated
+upper-hip holes. This does not qualify the already-rejected Sylvan
+apron waist contact, whose rejection count is unchanged.
+
+A direct implementation added substantially more CPU work. The shared
+projected profile now bounds finite cylinders using their projected axis
+segment and perpendicular disk, with conservative numerical padding;
+rays that might intersect still run the original exact narrow phase.
+The same primitive serves the earlier forward-contact path. Exact
+unculled oracles cover 395,280 varied radial rays, forward rays,
+nonuniformly scaled and rotated frames, and near-tangent/cap cases.
+The optimized renderer produced identical local capture fingerprints
+to the directly evaluated candidate in all 196 views. In matched
+scene-specific drape CPU measurements, ordinary garments add roughly
+0.06–0.13 ms per rig step, and the Pirate case adds roughly 0.40 ms
+relative to the previous garment fix (rather than the initial
+0.99 ms); the Sylvan measurement varied in the opposite direction.
+These are not frame-rate measurements.
+All 348 selected native checks, strict Clippy, documentation, CI
+registry and the exact renderer passed.

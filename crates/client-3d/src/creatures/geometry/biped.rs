@@ -2383,7 +2383,8 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
             }
             Some(
                 skirt_motion::PanelFit::relief(relief, follows_belt(index))
-                    .with_shin_mesh_contact(shin_mesh_contact),
+                    .with_shin_mesh_contact(shin_mesh_contact)
+                    .with_thigh_mesh_contact(true),
             )
         } else if thigh_following {
             Some(

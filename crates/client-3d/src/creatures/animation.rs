@@ -1077,6 +1077,10 @@ fn present_pose(
             .filter_map(skirt_motion::Panel::leg_relief)
             .map(|profile| profile.pose_weight(cloth_motion))
             .fold(0.0_f32, f32::max);
+        let radial_contact = rig
+            .hip_garments
+            .iter()
+            .any(skirt_motion::Panel::has_radial_thigh_contact);
         let shin_contact = rig
             .hip_garments
             .iter()
@@ -1107,6 +1111,7 @@ fn present_pose(
             let [left, right] = [0, 1].map(leg_points);
             let knee_y = roots[0].y + rig.rest[J::ShinL as usize].y;
             super::skirt_motion::ReliefLegs {
+                upper_strength: if radial_contact { pressure } else { 0.0 },
                 knee_y,
                 ankle_y: knee_y + rig.rest[J::FootL as usize].y,
                 knee: [left.0, right.0].map(|d| d * pressure),
