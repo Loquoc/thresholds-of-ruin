@@ -6282,6 +6282,79 @@ fn assert_native_claw_attachment(model: CreatureModel, joints: &[J]) {
     }
 }
 #[test]
+fn salamander_worn_gloves_keep_their_cuffs_on_the_actual_forearm() {
+    use super::geometry::equipment_gloves::GloveAppearance;
+    for woman in [false, true] {
+        for build in [0, 2] {
+            let native = Look::preview_adjusted(CreatureModel::Salamander, 42, |v| {
+                v.woman = woman;
+                v.build = build;
+            });
+            let (native_world, native_rig, _, native_meshes) = spawn_one(&native);
+            // A pure channel identifies both the outer cloth and darker
+            // lining without depending on sRGB conversion or baked shading.
+            let blue = tor_protocol::livery::Rgb::hex(0x0000dd);
+            let dye = tor_protocol::livery::Livery {
+                primary: Some(blue),
+                secondary: Some(blue),
+                leather: Some(blue),
+                ..default()
+            };
+
+            for kind in GloveAppearance::ALL {
+                let mut gear = outfit::Equipment::default();
+                gear.select_finished(kind.name(), Some(dye)).unwrap();
+                let look = native.clone().equipped(gear);
+                let (world, rig, _, meshes) = spawn_one(&look);
+                for (forearm, hand) in [(J::ForeL, J::HandL), (J::ForeR, J::HandR)] {
+                    let wrist = rig.rest[hand as usize];
+                    assert_eq!(wrist, native_rig.rest[hand as usize]);
+                    let axis = -wrist.normalize();
+                    let is_cuff =
+                        |pigment: Vec3| pigment.normalize_or_zero().distance(Vec3::Z) < 0.001;
+                    let baseline = joint_surface_samples_in(
+                        &native_world,
+                        &native_rig,
+                        &native_meshes,
+                        forearm,
+                        true,
+                    );
+                    assert!(!baseline.iter().any(|(_, pigment)| is_cuff(*pigment)));
+                    let samples = joint_surface_samples_in(&world, &rig, &meshes, forearm, true);
+                    let count = samples.len();
+                    assert!(count > baseline.len() + 1000, "missing cuff surface");
+                    let cuff: Vec<_> = samples
+                        .into_iter()
+                        .filter(|(_, pigment)| is_cuff(*pigment))
+                        .map(|(pos, _)| pos)
+                        .collect();
+                    assert!(
+                        cuff.len() > 300,
+                        "{kind:?}/{woman}/{build}/{forearm:?}: {} of {count} (native {})",
+                        cuff.len(),
+                        baseline.len()
+                    );
+                    // Rigid parts are artistically widened at attachment, while
+                    // the hand socket retains its authored position. Compare
+                    // the cuff's axial reach in the actual recipe frame.
+                    let proportion = super::anatomy::storybook_part(rig.plan, forearm);
+                    let (low, high) = cuff
+                        .iter()
+                        .map(|p| (*p / proportion - wrist).dot(axis))
+                        .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), y| {
+                            (lo.min(y), hi.max(y))
+                        });
+                    assert!(
+                        low > -0.005 && low < 0.04 && high > 0.045 && high < 0.15,
+                        "{kind:?}/{woman}/{build}/{forearm:?}: {low}..{high}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn low_shoes_do_not_create_boot_shafts_on_fitted_legs() {
     let shoe_color = Vec3::new(0.03, 0.08, 0.7);
     let tag = |color: Vec3| {

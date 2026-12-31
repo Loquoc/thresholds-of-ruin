@@ -10,6 +10,7 @@ const TAIL_MOUNT: V = V::new(0., 0., -0.178);
 const TAIL_FRONT: f32 = 0.074;
 const TAIL_ROOT_RADII: (f32, f32) = (0.167, 0.183);
 const TAIL_RIDGE: f32 = 0.035;
+const HAND_BUILD: f32 = 1.36;
 
 // The raised heel and ankle are shared by bare and equipped foot recipes.
 // Fractional coverage runs from the shoe opening toward the hock.
@@ -480,6 +481,16 @@ pub(super) fn build(kit: &mut Kit, lift: Entity, f: &Figure) {
                 [(0.052, 0.054), (0.063 * mass, 0.066), (0.042, 0.041)],
                 -V::X * s,
             );
+            if let Some(glove) = l.equipment.hands {
+                equipment_gloves::emit_cuff_along(
+                    p,
+                    (glove, l.equipment.finishes.hands),
+                    wrist,
+                    -wrist,
+                    HAND_BUILD,
+                    wrist.length() / 0.3,
+                );
+            }
         });
         let grip = kit.joint(hand, lower, wrist, &format!("claw{s}"), |p| {
             if let Some(glove) = l.equipment.hands {
@@ -488,7 +499,7 @@ pub(super) fn build(kit: &mut Kit, lift: Entity, f: &Figure) {
                     (glove, l.equipment.finishes.hands),
                     V::new(0., 0.029, 0.047),
                     s,
-                    1.36,
+                    HAND_BUILD,
                     true,
                     true,
                 );
