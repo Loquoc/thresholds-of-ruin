@@ -11,7 +11,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 # The planner uses the pure Python client, which loads without the native extension.
 sys.path.insert(0, str(ROOT / "crates/client-bot/python"))
-from tor_client_bot import CombatReport, Direction, FloorMap, Move, Wait  # noqa: E402
+from tor_client_bot import ChartKind, CombatReport, Direction, FloorMap, Move, Wait  # noqa: E402
 from rogue_combat import MELEE_PROFILES, SPECIES_THREAT, OpponentHistory  # noqa: E402
 from rogue_gear import _NORMAL_RING_RANKS  # noqa: E402
 from rogue_layout import (COLUMNS, LONE_REMNANT_VALUE, ROWS, SLOT_HEIGHT, SLOT_WIDTH, corridor_bends,  # noqa: E402
@@ -19,7 +19,7 @@ from rogue_layout import (COLUMNS, LONE_REMNANT_VALUE, ROWS, SLOT_HEIGHT, SLOT_W
 from rogue_o_matic import DEFAULT_OBJECTIVE_IDENTITY  # noqa: E402
 from rogue_player import HIT_CHANCE_DEEP, Adventurer  # noqa: E402
 from rogue_policy_fixture import cell, player_turn, tile  # noqa: E402
-from rogue_search import FIND_CHANCES, SearchCoverage, SearchHistory, visit_value  # noqa: E402
+from rogue_search import FIND_CHANCES, FloorPlan, SearchCoverage, SearchHistory, visit_value  # noqa: E402
 from rogue_tactics import ROOTED_TICKS, FoeClocks, FoeTiming, FootworkPlanner, Opponent, _Foe, timing_for_speed  # noqa: E402
 
 
@@ -901,7 +901,105 @@ class UnseenBodyTests(unittest.TestCase):
                 self.assertEqual(player.choose(later)[1] == "strike_unseen", strikes)
 
 
+def placed(turn):
+    memory = FloorMap()
+    memory.observe(turn)
+    plan = FloorPlan(turn.chart(ChartKind.MAPPING))
+    plan.place(turn.cell.key, memory)
+    return plan, memory
+
+
 class LayoutTests(unittest.TestCase):
+    # One room with a passage leaving it east and another south, for the magic mapping tests.
+    ROOM = [(x, y) for x in range(1, 6) for y in range(1, 4)]
+    EAST_DOOR, SOUTH_DOOR = (6, 2), (3, 4)
+    EAST_END, SOUTH_END = (16, 2), (3, 9)
+    PASSAGES = [*((x, 2) for x in range(7, 17)), *((3, y) for y in range(5, 10))]
+    SCROLL = {"id": "map", "name": "scroll of magic mapping", "identity": "item.scroll.magic-mapping",
+              "class": "scroll", "identified": True, "quantity": 1}
+
+    def chart_rows(self, stairs, *, secret=(), shift=(0, 0), passages=True):
+        """One room as the server charts it: wall faces, openings and passages, but no room floor."""
+        facts = [((x, y), {"kind": "wall_face", "normal": normal}) for x, y, normal in (
+            *((x, 0, [0, 1, 0]) for x in range(1, 6)), *((x, 4, [0, -1, 0]) for x in range(1, 6)),
+            *((0, y, [1, 0, 0]) for y in range(1, 4)), *((6, y, [-1, 0, 0]) for y in range(1, 4)))]
+        facts += [(at, {"kind": "doorway"}) for at in (self.EAST_DOOR, self.SOUTH_DOOR)]
+        facts += [(at, {"kind": "secret_door"}) for at in secret]
+        facts += [(at, {"kind": "passage"}) for at in self.PASSAGES if passages]
+        facts += [(at, {"kind": "stairs"}) for at in stairs]
+        return [{"component": 0, "position": [x + 40 + shift[0], y + 11 + shift[1], 0],
+                 "mark": {"kind": "mapping", "fact": fact}} for (x, y), fact in facts]
+
+    def charted_turn(self, rows=None, *, at=(3, 2), tick=1000, drawn=None, unseen=(), carried=False, up=None, reserve=1200,
+             kind="mapping", **extra):
+        walls = {(x, y) for x in range(7) for y in range(5)} - {*self.ROOM, self.EAST_DOOR, self.SOUTH_DOOR} | {*unseen}
+        cells = [cell(f"{x},{y}", x - at[0], y - at[1], wall=(x, y) in walls, up=(x, y) == up)
+                 for x in range(7) for y in range(5)]
+        inventory = [self.SCROLL] if carried else []
+        turn = player_turn(cells, tick=tick, inventory=inventory, combat={"hp": 20, "max_hp": 20},
+                           interactions={"inventory": [{"item": "map", "readable": True}]} if carried else None,
+                           stats={"nutrition": dict(NUTRITION, reserve=reserve)}, **extra)
+        chart = {"kind": kind, "supported": True, "chart": None, "acquired_at": None}
+        if rows is not None:
+            chart.update(chart="token", acquired_at=str(tick if drawn is None else drawn))
+            turn._chart_pages[kind] = {"mode": "historical", "acquired_at": chart["acquired_at"], "rows": rows,
+                                       "components": [{"component": 0, "alignment": "aligned"}]}
+        turn._view["charts"] = [chart]
+        return turn
+
+    def choose(self, *turns, depth=15):
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=depth)
+        for turn in turns:
+            player.observe(turn)
+        return player.choose(turns[-1])
+
+    def test_exploration_follows_the_chart_to_stairs_out_of_sight(self):
+        for stairs, direction in ((self.EAST_END, Direction.EAST), (self.SOUTH_END, Direction.SOUTH)):
+            with self.subTest(stairs=stairs):
+                self.assertEqual(self.choose(self.charted_turn(self.chart_rows([stairs]))), (Move(direction), "explore"))
+
+    def test_stairs_known_to_lead_the_wrong_way_are_not_sought(self):
+        # The player stands on the way up, which is charted as stairs too and is far closer than the way down.
+        for stairs, direction in ((self.EAST_END, Direction.EAST), (self.SOUTH_END, Direction.SOUTH)):
+            with self.subTest(stairs=stairs):
+                turn = self.charted_turn(self.chart_rows([(3, 2), stairs]), up=(3, 2))
+                self.assertEqual(self.choose(turn), (Move(direction), "explore"))
+
+    def test_the_chart_is_used_only_where_one_place_fits(self):
+        twins = self.chart_rows([self.EAST_END]) + self.chart_rows([], shift=(30, 0))
+        plan, _ = placed(self.charted_turn(twins))
+        self.assertFalse(plan.placed)
+        plan, memory = placed(self.charted_turn(self.chart_rows([self.EAST_END])))
+        self.assertTrue(plan.placed)
+        # Ten steps of passage and the door lie between the room's east side and the stairs.
+        self.assertEqual(plan.distances(["5,2", "6,2", "0,0"], memory, returning=False), {"5,2": 11, "6,2": 10})
+
+    def test_a_charted_hidden_door_is_marked_and_costs_searching(self):
+        hidden = self.EAST_DOOR
+        plan, memory = placed(self.charted_turn(self.chart_rows([self.EAST_END], secret=[hidden]), unseen=[hidden]))
+        self.assertEqual(plan.secret_doors(memory), {"6,2"})
+        self.assertEqual(plan.distances(["5,2"], memory, returning=False), {"5,2": 11 + plan.SECRET_DOOR_STEPS})
+
+    def test_a_map_is_read_first_where_only_the_way_down_matters(self):
+        for case, depth, changes, expected in (
+            ("deep floor", 15, {}, "map_floor"),
+            ("floor worth exploring", 14, {}, "explore"),
+            ("just enough food", 6, {"reserve": 700}, "explore"),
+            ("too little food", 6, {"reserve": 699}, "map_floor"),
+        ):
+            with self.subTest(case=case):
+                self.assertEqual(self.choose(self.charted_turn(carried=True, **changes), depth=depth)[1], expected)
+
+    def test_a_chart_of_an_earlier_floor_does_not_count_as_a_map_of_this_one(self):
+        rows = self.chart_rows([self.EAST_END])
+        self.assertEqual(self.choose(self.charted_turn(rows, drawn=999, carried=True))[1], "map_floor")
+        self.assertEqual(self.choose(self.charted_turn(rows, drawn=1000, carried=True))[1], "explore")
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=15)
+        player.observe(self.charted_turn(rows, drawn=999))
+        self.assertFalse(player.floor_plans)
+        self.assertFalse(player.drawn_here(self.charted_turn(rows, drawn=999, kind="food"), ChartKind.FOOD))
+        self.assertTrue(player.drawn_here(self.charted_turn(rows, drawn=1000, kind="food"), ChartKind.FOOD))
+
     def room(self, left, top, width, height, *, stairs=False):
         cells = [tile(x, y, wall=x in (left, left + width - 1) or y in (top, top + height - 1))
                  for x in range(left, left + width) for y in range(top, top + height)]

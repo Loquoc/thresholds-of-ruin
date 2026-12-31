@@ -4600,3 +4600,24 @@ timing, so a cell glimpsed between two turns could shift every later name. Only 
 
 Each game was then played twice more with the corrected client. Both repeats matched in every action, tick and cell name
 for more than 10,000 decisions. The old client had also named cells differently in runs that happened to play out the same.
+
+### Reading a second magic map
+
+The bot could use only one magic mapping scroll per game. The chart from the first scroll stays in the player's list of
+known charts, and the bot took any such chart as a map of the floor it was on. So it never read another, and it could lay
+an old floor's hidden doors over a new one.
+
+A chart now counts only if it was drawn after the player arrived on the floor. The bot places it over the remembered map
+once a single position fits, then walks toward the stairs it shows. It reads a known map first on floors it does not mean to
+explore fully (15 and deeper), on the way back up, or when food runs short.
+
+| Measure, same 480 seeds | Before | After |
+| --- | --- | --- |
+| Known maps read | 3 | 33 |
+| Games ending with a known map unread | 29 | 4 |
+| Mean deepest floor (paired difference -0.02 ± 0.08) | 8.6 | 8.6 |
+| Victories | 2 | 4 |
+
+The bot left the floor alive after 32 of the 33 reads. Too few games hold a spare map for this to move the mean, and
+two more victories could be chance. The change stays because it corrects a mistake at no measurable cost. The earlier
+games came from the old client, whose [shifting cell names](#two-games-that-split-without-a-cause) also changed some routes.

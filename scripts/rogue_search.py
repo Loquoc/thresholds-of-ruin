@@ -1,13 +1,18 @@
 """Map geometry and observations used when searching for concealed passages."""
 
-from collections import Counter
-from collections.abc import Collection, Iterator, Set
+from collections import Counter, defaultdict
+from collections.abc import Collection, Iterable, Iterator, Set
 from dataclasses import dataclass, field
+from heapq import heappop, heappush
+from itertools import product
+from math import inf
 from typing import NamedTuple, Self
 
 from rogue_activity import receipt_history_expired
 from rogue_layout import corridor_bends, doorway_weights, frontier_scores, mapped_rooms
-from tor_client_bot import ActivityPhase, Cell, FloorMap, RememberedCell, Result, Turn
+from tor_client_bot import (
+    ActivityPhase, Cell, Chart, ChartMark, Direction, FloorMap, RememberedCell, Result, Turn,
+)
 
 
 ORDINARY_WALL_SEARCHES = 3
@@ -124,56 +129,133 @@ def squares_across_stair_walls(memory: FloorMap, origin: str, stairs: set[str]) 
     return candidates
 
 
-class MappingChart:
-    """Match disclosed mapping-chart wall faces to current observations for secret-door hints."""
+@dataclass(frozen=True, slots=True)
+class _ChartPart:
+    """One connected piece of a chart at floor level."""
 
-    _CARDINALS = ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0))
+    floor: frozenset[tuple[int, int]]
+    doors: frozenset[tuple[int, int]]
+    secret: frozenset[tuple[int, int]]
+    stairs: frozenset[tuple[int, int]]
+    traps: frozenset[tuple[int, int]]
 
-    def __init__(self, chart) -> None:
-        aligned = {comp.number for comp in chart.components if comp.alignment == "aligned"}
-        self.faces: dict[int, dict[tuple[int, int, int], set[tuple[int, int, int]]]] = {}
-        self.secrets: dict[int, set[tuple[int, int, int]]] = {}
-        for mark in chart.marks:
-            if mark.component not in aligned or mark.position is None:
+
+class FloorPlan:
+    """A magic mapping chart, laid over the player's own memory of the floor once only one position fits.
+
+    The chart has its own frame. It marks room walls, doorways, passages, stairs and secret doors, but neither
+    room floors nor the sides of passages.
+    """
+
+    SECRET_DOOR_STEPS = 20
+    TRAP_STEPS = 15
+    MAX_ROOM_SPAN = 60
+
+    def __init__(self, chart: Chart) -> None:
+        aligned = {component.number for component in chart.components if component.alignment == "aligned"}
+        marks = [mark for mark in chart.marks if mark.component in aligned and mark.position is not None]
+        self.parts = [part for number in sorted(aligned)
+                      if (part := self._part([mark for mark in marks if mark.component == number]))]
+        self._placed: tuple[_ChartPart, str, tuple[int, int]] | None = None
+        self._tried: tuple[str, int] | None = None
+
+    @classmethod
+    def _part(cls, marks: list[ChartMark]) -> _ChartPart | None:
+        ground = min((mark.position[2] for mark in marks if mark.feature != "wall_face"), default=None)
+        if ground is None:
+            return None
+        found: dict[str, set[tuple[int, int]]] = defaultdict(set)
+        for mark in marks:
+            if mark.position[2] == ground:
+                found[mark.feature].add(mark.position[:2])
+        doors = found["doorway"] | found["secret_door"]
+        walls = found["wall_face"] - doors
+        floor = found["passage"] | found["stairs"] | found["trap_presence"] | doors
+        for mark in marks:
+            if mark.feature != "wall_face" or mark.position[2] != ground or not mark.normal or mark.normal[2]:
                 continue
-            if mark.feature == "wall_face" and mark.normal is not None and mark.normal[2] == 0:
-                self.faces.setdefault(mark.component, {}).setdefault(mark.normal, set()).add(mark.position)
-            elif mark.feature == "secret_door":
-                self.secrets.setdefault(mark.component, set()).add(mark.position)
+            x, y, _ = mark.position
+            dx, dy, _ = mark.normal
+            across = [(x + dx * step, y + dy * step) for step in range(1, cls.MAX_ROOM_SPAN)]
+            far = next((step for step, at in enumerate(across) if at in walls or at in doors), 0)
+            floor.update(across[:far])
+        return _ChartPart(frozenset(floor), frozenset(doors), frozenset(found["secret_door"]),
+                          frozenset(found["stairs"]), frozenset(found["trap_presence"]))
 
-    def search_walls(self, turn: Turn) -> set[str]:
-        visible = {cell.offset: cell for cell in turn.visible_cells if cell.offset[2] == 0}
-        floor = {at for at, cell in visible.items() if not cell.wall}
-        faces: dict[tuple[tuple[int, int, int], tuple[int, int, int]], str] = {}
-        for at, cell in visible.items():
-            x, y, z = at
-            if cell.wall:
-                for dx, dy, _ in self._CARDINALS:
-                    if (x + dx, y + dy, z) in floor:
-                        faces[at, (dx, dy, 0)] = cell.key
-        if len(set(faces.values())) < 3:
+    def place(self, here: str, memory: FloorMap) -> None:
+        """Find where the remembered cells lie on the chart. Several fitting places mean waiting for more cells."""
+        at = memory.coordinates(here)
+        if self._placed or at is None or self._tried == (here, len(memory.cells)):
+            return
+        self._tried = here, len(memory.cells)
+        seen = [(spot[1:], cell.wall) for key, cell in memory.cells.items()
+                if not cell.closed_door and (spot := memory.coordinates(key)) and spot[0] == at[0]]
+        # Floor rules out more places than wall does, because most of a chart is solid.
+        seen.sort(key=lambda row: row[1])
+        fits = []
+        for part in self.parts:
+            open_floor = part.floor - part.secret
+            for x, y in part.floor:
+                dx, dy = x - at[1], y - at[2]
+                if all((mx + dx, my + dy) not in open_floor if wall else (mx + dx, my + dy) in part.floor
+                       for (mx, my), wall in seen):
+                    fits.append((part, here, (x, y)))
+                    if len(fits) > 1:
+                        return
+        if fits:
+            self._placed = fits[0]
+
+    @property
+    def placed(self) -> bool:
+        """Whether the player's own position on the chart is known."""
+        return self._placed is not None
+
+    def _on_chart(self, key: str, memory: FloorMap) -> tuple[int, int] | None:
+        if self._placed is None:
+            return None
+        _, anchor, (x, y) = self._placed
+        origin, spot = memory.coordinates(anchor), memory.coordinates(key)
+        if origin is None or spot is None or origin[0] != spot[0]:
+            return None
+        return x + spot[1] - origin[1], y + spot[2] - origin[2]
+
+    def secret_doors(self, memory: FloorMap) -> set[str]:
+        """Remembered walls that the chart shows to be hidden doors."""
+        if self._placed is None or not self._placed[0].secret:
             return set()
+        return {key for key, cell in memory.cells.items()
+                if cell.wall and self._on_chart(key, memory) in self._placed[0].secret}
 
-        def rotate(at: tuple[int, int, int], turns: int) -> tuple[int, int, int]:
-            x, y, z = at
-            return ((x, y, z), (-y, x, z), (-x, -y, z), (y, -x, z))[turns]
+    def steps_to_stairs(self, memory: FloorMap, returning: bool) -> dict[tuple[int, int], int]:
+        """Walking distance to the charted stairs from every place on the chart, or nothing if they are not known.
 
-        matches: list[set[str]] = []
-        for turns in range(4):
-            rotated = [(rotate(at, turns), rotate(normal, turns), key)
-                       for (at, normal), key in faces.items()]
-            for component, chart_faces in self.faces.items():
-                anchor, normal, _ = min(rotated, key=lambda row: len(chart_faces.get(row[1], ())))
-                for origin in chart_faces.get(normal, ()):
-                    dx, dy, dz = (b - a for a, b in zip(anchor, origin))
-                    if all((x + dx, y + dy, z + dz) in chart_faces.get(facing, ())
-                           for (x, y, z), facing, _ in rotated):
-                        if matches:
-                            return set()
-                        secrets = self.secrets.get(component, set())
-                        matches.append({key for (x, y, z), _, key in rotated
-                                        if (x + dx, y + dy, z + dz) in secrets})
-        return matches[0] if matches else set()
+        The chart does not say which way stairs lead, so remembered stairs the other way are ruled out.
+        """
+        if self._placed is None:
+            return {}
+        part = self._placed[0]
+        known = {self._on_chart(key, memory) for key in memory.stairs(Direction.DOWN if returning else Direction.UP)}
+        goals = part.stairs - known
+        steps = dict.fromkeys(goals, 0)
+        queue = [(0, at) for at in goals]
+        while queue:
+            cost, (x, y) = heappop(queue)
+            if cost > steps[x, y]:
+                continue
+            for dx, dy in product((-1, 0, 1), repeat=2):
+                at = x + dx, y + dy
+                if at not in part.floor or (dx and dy and (at in part.doors or (x, y) in part.doors)):
+                    continue
+                total = cost + 1 + self.SECRET_DOOR_STEPS * (at in part.secret) + self.TRAP_STEPS * (at in part.traps)
+                if total < steps.get(at, inf):
+                    steps[at] = total
+                    heappush(queue, (total, at))
+        return steps
+
+    def distances(self, keys: Iterable[str], memory: FloorMap, returning: bool) -> dict[str, int]:
+        """Charted steps to the stairs from each of these cells that the chart shows a way from."""
+        steps = self.steps_to_stairs(memory, returning)
+        return {key: steps[at] for key in keys if (at := self._on_chart(key, memory)) in steps}
 
 
 def _is_corridor_side(site: RememberedCell, memory: FloorMap) -> bool:

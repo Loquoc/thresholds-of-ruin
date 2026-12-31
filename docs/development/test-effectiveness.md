@@ -4004,6 +4004,14 @@ A client defect [let the timing of polling change the names of cells](rogue-o-ma
 so one seed could be played two ways. The existing test gave every picture to the caller, so it never passed one over. Two
 games that split where the tested change had no effect exposed it. The new regression passes over pictures between decisions.
 
+A thirtieth [took an old floor's magic map for the current one](rogue-o-matic-findings.md#reading-a-second-magic-map).
+Each chart fixture held one chart, drawn on the floor in play. Counting unread maps at the end of recorded games exposed it.
+The new regressions carry an earlier floor's chart onto the next floor.
+
+A simulation test pinned a defect on purpose: it required [see invisible to need a lit square](server-bugs.md#see-invisible-never-revealed-a-phantom-in-rogue).
+Recorded games in which the potion never revealed a phantom exposed it. Fixing it left one stale fixture,
+`item_preparation_keeps_known_threat_reference_domains_separate`, which used blindness to make a revealed creature unnamed.
+
 While fixing the scare-monster ward, two existing simulation tests caught faults in the first drafts before any
 game was played. `a_pass_without_a_settled_record_reads_the_owner_index_and_every_owner` failed because the new
 check read the whole item table, and `warm_contact_endpoints_reuse_source_geometry_but_resolve_live_target`

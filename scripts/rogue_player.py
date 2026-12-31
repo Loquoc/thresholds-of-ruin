@@ -62,7 +62,7 @@ from rogue_retreat import (
     recovery_stair_step, route_around_danger, route_to_recovery_shelter, take_corridor,
 )
 from rogue_search import (
-    LIKELY_WALL_SEARCHES, MappingChart, ORDINARY_WALL_SEARCHES, SearchHistory, junction_wall,
+    FloorPlan, LIKELY_WALL_SEARCHES, ORDINARY_WALL_SEARCHES, SearchHistory, junction_wall,
 )
 from rogue_food import (
     MEAL_HUNGER, URGENT_HUNGER, FoodScoutHistory, MealHistory, choose_meal,
@@ -125,6 +125,8 @@ FOOTWORK_MEMORY_TICKS = 2_000
 FULLY_EXPLORED_FLOORS = range(1, 15)
 # Units of nutrition, eaten or carried, that must remain before exploring past a known stair.
 EXPLORATION_RESERVE = 700
+# How far from the stairs to count an unexplored square that a magic mapping chart shows no way from.
+OFF_CHART_STEPS = 200
 # Give up on the rest of a floor after this long without seeing a new square.
 FRUITLESS_EXPLORATION_TICKS = 12_000
 # Leave loot that keeps slipping out of view alone for this long.
@@ -320,8 +322,7 @@ class Adventurer:
     fall_sites: set[str] = field(default_factory=set)
     last_step_destination: str | None = None
     return_stair: tuple[int, str] | None = None
-    mapping_charts: dict[int, tuple[int, MappingChart]] = field(default_factory=dict)
-    mapping_checked: set[str] = field(default_factory=set)
+    floor_plans: dict[int, FloorPlan] = field(default_factory=dict)
     pending_melee_upgrade: bool = False
     recent_descent: tuple[int, str, int] | None = None
     stair_bounces: Counter[tuple[int, str]] = field(default_factory=Counter)
@@ -407,7 +408,7 @@ class Adventurer:
         self.dangers_since_growth.update(self.danger_until, self.hostile_cells_until)
         self.dangers_since_search.update(cell.key for foe in turn.hostiles if turn.distance_to(foe) < DISTANT_FOE
                                          for cell in turn.cells_of(foe))
-        self.observe_mapping_chart(turn)
+        self.observe_floor_plan(turn)
         if here and here.lit:
             self.attempted_room_light.discard(self.depth)
 
@@ -463,23 +464,51 @@ class Adventurer:
                 if key in visible:
                     del self.food_guards[key]
 
-    def observe_mapping_chart(self, turn: Turn) -> None:
-        """Align a disclosed mapping chart with visible walls to prioritize secret doors."""
-        here = turn.cell
-        if here is None or ChartKind.MAPPING not in turn.available_charts:
+    def drawn_here(self, turn: Turn, kind: ChartKind) -> bool:
+        """Whether the available chart shows this floor. A chart stays available after the player moves on."""
+        drawn, arrived = turn.chart_acquired_at(kind), self.travel_times.entered_at
+        return drawn is not None and arrived is not None and drawn >= arrived
+
+    def observe_floor_plan(self, turn: Turn) -> None:
+        """Lay a magic mapping chart over the remembered floor, and mark the hidden doors it shows."""
+        if turn.cell is None:
             return
-        if self.depth not in self.mapping_charts:
+        if self.depth not in self.floor_plans:
+            if not self.drawn_here(turn, ChartKind.MAPPING):
+                return
             try:
                 chart = turn.chart(ChartKind.MAPPING)
             except RuntimeError:
                 return
             if chart is None:
                 return
-            self.mapping_charts[self.depth] = chart.acquired_at, MappingChart(chart)
-        _, mapper = self.mapping_charts[self.depth]
-        if here.key not in self.mapping_checked:
-            self.mapping_checked.add(here.key)
-            self.search_history.charted_entrances.update(mapper.search_walls(turn))
+            self.floor_plans[self.depth] = FloorPlan(chart)
+        plan, memory = self.floor_plans[self.depth], self.maps[self.depth]
+        plan.place(turn.cell.key, memory)
+        self.search_history.charted_entrances.update(plan.secret_doors(memory))
+
+    def charted_distances(self, turn: Turn, memory: FloorMap, cells: Iterable[str]) -> dict[str, int]:
+        """Steps from these cells to stairs that a magic mapping chart shows and the player has yet to see."""
+        returning = self.carrying_objective(turn)
+        plan = self.floor_plans.get(self.depth)
+        if plan is None or memory.stairs(Direction.UP if returning else Direction.DOWN):
+            return {}
+        return plan.distances(cells, memory, returning=returning)
+
+    def map_scroll(self, turn: Turn) -> tuple[UseItem, str] | None:
+        """Read a known magic mapping scroll on a floor that has no chart yet."""
+        if self.depth in self.floor_plans or ChartKind.MAPPING not in turn.supported_charts:
+            return None
+        scroll = offered_item_use(turn, "item.scroll.magic-mapping", ItemUse.READ)
+        return (scroll, "map_floor") if scroll else None
+
+    def short_of_food(self, turn: Turn) -> bool:
+        """Too little left, eaten and carried, to spend on exploring past a known staircase."""
+        if turn.nutrition is None:
+            return False
+        packed = estimate_carried_food(edible_items(turn), self.meals.gains)
+        meals = 1000 if packed.has_unmeasured_meals else 0
+        return turn.nutrition.reserve + packed.known_reserve + meals < EXPLORATION_RESERVE
 
     def observe_level(self, turn: Turn) -> None:
         """A trapdoor or a restored session can bypass witnessed stair crossings."""
@@ -2336,7 +2365,7 @@ class Adventurer:
         if not self.food_scouts.can_explore(self.depth, turn):
             return None
         if ChartKind.FOOD in turn.supported_charts:
-            if ChartKind.FOOD in turn.available_charts:
+            if self.drawn_here(turn, ChartKind.FOOD):
                 try:
                     food_chart = turn.chart(ChartKind.FOOD)
                 except RuntimeError:
@@ -2362,9 +2391,8 @@ class Adventurer:
 
     def route_scroll(self, turn: Turn, memory: FloorMap, returning: bool) -> tuple[UseItem, str] | None:
         """When cut off from remembered upstairs, prefer mapping or a known teleport to a trial."""
-        if (ChartKind.MAPPING in turn.supported_charts and ChartKind.MAPPING not in turn.available_charts):
-            if mapping := offered_item_use(turn, "item.scroll.magic-mapping", ItemUse.READ):
-                return mapping, "map_floor"
+        if mapping := self.map_scroll(turn):
+            return mapping
         if returning and memory.stairs(Direction.UP):
             if teleport := offered_item_use(turn, "item.scroll.teleportation", ItemUse.READ):
                 return teleport, "find_return_route"
@@ -2455,7 +2483,9 @@ class Adventurer:
             costs = memory.travel_costs(turn, avoid=avoid)
             reachable = frontier & costs.keys()
             if len(reachable) > 1:
-                if memory.stairs(Direction.DOWN):
+                if charted := self.charted_distances(turn, memory, reachable):
+                    extra = {key: charted.get(key, OFF_CHART_STEPS) for key in reachable}
+                elif memory.stairs(Direction.DOWN):
                     extra = {key: -value for key, value in leftover_value(memory, reachable).items()}
                 else:
                     beyond = frontier_scores(memory, here[0], reachable)
@@ -2486,9 +2516,7 @@ class Adventurer:
         health = turn.health
         if health is None or 10 * health.current < 7 * health.maximum:
             return None
-        packed = estimate_carried_food(edible_items(turn), self.meals.gains)
-        meals = 1000 if packed.has_unmeasured_meals else 0
-        if turn.nutrition.reserve + packed.known_reserve + meals < EXPLORATION_RESERVE:
+        if self.short_of_food(turn):
             return None
         if turn.tick - self.map_grew_at[1] > FRUITLESS_EXPLORATION_TICKS:
             return None
@@ -2552,16 +2580,22 @@ class Adventurer:
         if light := self.light_dark_room(turn):
             return light
         exit_direction = Direction.UP if returning else Direction.DOWN
+        # Where only the way on matters, a map is worth most before the walking starts.
+        if (not turn.hostiles and not memory.stairs(exit_direction)
+                and (returning or self.depth not in FULLY_EXPLORED_FLOORS or self.short_of_food(turn))
+                and (mapping := self.map_scroll(turn))):
+            return mapping
         wall = junction_wall(turn)
-        if (wall and self.search_history.direct_wall_searches[wall.key] < ORDINARY_WALL_SEARCHES
+        plan = self.floor_plans.get(self.depth)
+        # A chart that has been placed shows every hidden door, so no other wall is worth trying.
+        if (wall and not (plan and plan.placed and wall.key not in self.search_history.charted_entrances)
+                and self.search_history.direct_wall_searches[wall.key] < ORDINARY_WALL_SEARCHES
                 and not memory.stairs(exit_direction) and (ability := self.ready_search(turn))):
             return ability, "search"
         if action := self.explore_frontier(turn, memory):
             return action, MemoryReason.EXPLORE
-        if (not memory.stairs(exit_direction) and ChartKind.MAPPING in turn.supported_charts
-                and ChartKind.MAPPING not in turn.available_charts):
-            if mapping := offered_item_use(turn, "item.scroll.magic-mapping", ItemUse.READ):
-                return mapping, "map_floor"
+        if not memory.stairs(exit_direction) and (mapping := self.map_scroll(turn)):
+            return mapping
         here = memory.coordinates(turn.cell.key) if turn.cell else None
         # A teleport can leave the player sealed off from stairs already seen, which is no better than not knowing them.
         cut_off = turn.cell is None or memory.distance(turn.cell.key, memory.stairs(exit_direction)) is None
