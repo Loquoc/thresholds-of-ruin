@@ -4524,3 +4524,9 @@ way, and one of the four seed sets came out slightly lower. The rule was not kep
 
 A known wand of drain life looked unused as well: five players died with one in the pack. At most seven of the 480
 games ever held one by name, so no rule was tried.
+
+### Drinking when one more blow should win
+
+A drink is held back while the foe looks one blow from death, and in two of the 480 games the bot then missed several
+times and died with the potion in its pack. A trial drank anyway. Eight games changed, the mean deepest floor changed
+by -0.00 ± 0.02 and seven games were won either way, so the exception stays.
