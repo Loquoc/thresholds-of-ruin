@@ -1410,7 +1410,23 @@ pub(super) fn emit_dyed_for_crown(
     finish: Option<tor_protocol::livery::Livery>,
     crown: CrownClearance,
 ) {
-    emit_fitted(p, kind, finish, crown, false);
+    emit_fitted(p, kind, finish, crown, false, None);
+}
+
+pub(super) fn emit_dyed_for_lateral_horns(
+    p: &mut Parts,
+    kind: HeadwearKind,
+    finish: Option<tor_protocol::livery::Livery>,
+    apertures: &[Vec<(Vec3, f32)>; 2],
+) {
+    emit_fitted(
+        p,
+        kind,
+        finish,
+        CrownClearance::LateralHorns,
+        false,
+        Some(apertures),
+    );
 }
 
 pub(super) fn emit_open_native_helm(p: &mut Parts, finish: tor_protocol::livery::Livery) {
@@ -1420,6 +1436,7 @@ pub(super) fn emit_open_native_helm(p: &mut Parts, finish: tor_protocol::livery:
         Some(finish),
         CrownClearance::PermanentCrown,
         true,
+        None,
     );
 }
 
@@ -1429,6 +1446,7 @@ fn emit_fitted(
     finish: Option<tor_protocol::livery::Livery>,
     crown: CrownClearance,
     opaque_slit: bool,
+    apertures: Option<&[Vec<(Vec3, f32)>; 2]>,
 ) {
     let mut authored = Parts::default();
     for (source, target) in [
@@ -1446,8 +1464,8 @@ fn emit_fitted(
     }
     let dye = crate::props::Finish(finish.unwrap_or_default());
     match crown {
-        // A lateral horn needs a side opening, not the Medusa's open top.
-        // Keep existing rigid headwear until that separate fit is available.
+        // Lateral horns keep the authored crown, with local side openings
+        // cut after the normal face and brow fit.
         CrownClearance::Standard | CrownClearance::LateralHorns => {
             emit_authored(&mut authored, kind, dye)
         }
@@ -1473,7 +1491,7 @@ fn emit_fitted(
         (&mut p.sheer, authored.sheer),
         (&mut p.glow, authored.glow),
     ] {
-        target.absorb_fitted(source, |mut at| {
+        let fit = |mut at: Vec3| {
             // This reused cone was authored with a 255 mm brim and a
             // narrower mouth, unlike the 245 mm equipment dome recipes.
             if crown != CrownClearance::PermanentCrown && kind == HeadwearKind::ConicalHat {
@@ -1486,7 +1504,114 @@ fn emit_fitted(
                 fitted.y = 0.216 + (at.y - BROW) * 1.20;
             }
             clearance.point(fitted)
-        });
+        };
+        if let Some(apertures) = apertures {
+            let mut fitted = Builder::default();
+            fitted.absorb_fitted(source, fit);
+            for aperture in apertures {
+                fitted = fitted.subtract_convex(aperture);
+            }
+            target.absorb_local(fitted);
+        } else {
+            target.absorb_fitted(source, fit);
+        }
+    }
+}
+
+#[test]
+fn lateral_horn_apertures_reserve_actual_anatomy_and_keep_headwear() {
+    for model in [CreatureModel::HornedReaper, CreatureModel::BileDemon] {
+        for woman in [false, true] {
+            for build in 0..3 {
+                let look = Look::preview_adjusted(model, 42, |v| {
+                    v.woman = woman;
+                    v.build = build;
+                });
+                let detail = Parts::creature(None);
+                let apertures = dungeon_parts::lateral_horn_apertures(&look, &detail);
+                let area = |tri: [Vec3; 3]| (tri[1] - tri[0]).cross(tri[2] - tri[0]).length() * 0.5;
+                for kind in HeadwearKind::ALL {
+                    let mut face = Parts::creature(None);
+                    let wear = Headwear::Equipment(kind);
+                    if !dungeon_parts::head(&mut face, &look, wear) {
+                        human_face(&mut face, &look, true);
+                    }
+                    for (side, aperture) in [-1.0, 1.0].into_iter().zip(&apertures) {
+                        let horn: Vec<_> = face
+                            .chitin
+                            .surface_triangles()
+                            .flatten()
+                            .filter(|p| side * p.x > 0.17)
+                            .collect();
+                        assert!(
+                            horn.iter().any(|p| side * p.x > 0.3),
+                            "{model:?}/{woman}/{kind:?}: lateral horn missing"
+                        );
+                        assert!(
+                            horn.iter()
+                                .all(|p| aperture.iter().all(|(n, d)| n.dot(*p) <= *d + 1e-5))
+                        );
+                    }
+                    let builders = |p: &Parts| {
+                        [
+                            p.matte.surface_triangles().count(),
+                            p.metal.surface_triangles().count(),
+                            p.satin.surface_triangles().count(),
+                            p.glass.surface_triangles().count(),
+                            p.ghost.surface_triangles().count(),
+                            p.sheer.surface_triangles().count(),
+                            p.glow.surface_triangles().count(),
+                        ]
+                    };
+                    let prefix = builders(&face);
+                    emit_dyed_for_lateral_horns(&mut face, kind, None, &apertures);
+                    let gear = [
+                        &face.matte,
+                        &face.metal,
+                        &face.satin,
+                        &face.glass,
+                        &face.ghost,
+                        &face.sheer,
+                        &face.glow,
+                    ];
+                    let mut surface_area = 0.0;
+                    for (builder, skip) in gear.into_iter().zip(prefix) {
+                        for tri in builder.surface_triangles().skip(skip) {
+                            surface_area += area(tri);
+                            for aperture in &apertures {
+                                // Every retained triangle is wholly outside at
+                                // least one plane of each reserved horn volume.
+                                assert!(
+                                    aperture
+                                        .iter()
+                                        .any(|(n, d)| tri.iter().all(|p| n.dot(*p) >= *d - 1e-5)),
+                                    "{model:?}/{woman}/{kind:?}: aperture contact"
+                                );
+                            }
+                        }
+                    }
+                    let mut baseline = Parts::creature(None);
+                    emit(&mut baseline, kind);
+                    let baseline_area: f32 = [
+                        &baseline.matte,
+                        &baseline.metal,
+                        &baseline.satin,
+                        &baseline.glass,
+                        &baseline.ghost,
+                        &baseline.sheer,
+                        &baseline.glow,
+                    ]
+                    .into_iter()
+                    .flat_map(Builder::surface_triangles)
+                    .map(area)
+                    .sum();
+                    assert!(
+                        surface_area > 0.50 * baseline_area,
+                        "{model:?}/{woman}/{kind:?}: retained {surface_area}/{baseline_area}"
+                    );
+                }
+            }
+        }
     }
 }
 

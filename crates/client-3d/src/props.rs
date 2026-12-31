@@ -2780,6 +2780,106 @@ impl Builder {
         result
     }
 
+    /// Cut an aperture defined by the intersection of convex half spaces.
+    /// Planes are in the builder's stored coordinates, with the interior
+    /// satisfying normal.dot(point) <= offset. Clipping is exact on each
+    /// plane and interpolates every corner attribute; no voxel remeshing or
+    /// arbitrary whole-triangle deletion is needed at the opening.
+    pub(crate) fn subtract_convex(mut self, planes: &[(Vec3, f32)]) -> Self {
+        #[derive(Clone, Copy)]
+        struct Vertex {
+            at: Vec3,
+            normal: Vec3,
+            color: Vec4,
+            shade: f32,
+        }
+        impl Vertex {
+            fn interpolate(self, other: Self, t: f32) -> Self {
+                Self {
+                    at: self.at.lerp(other.at, t),
+                    normal: self.normal.lerp(other.normal, t).normalize_or(self.normal),
+                    color: self.color.lerp(other.color, t),
+                    shade: self.shade + (other.shade - self.shade) * t,
+                }
+            }
+        }
+        let mut result = self.empty_like();
+        let mut emit = |polygon: &[Vertex], clipped: bool| {
+            for pair in polygon.get(1..).unwrap_or_default().windows(2) {
+                if clipped
+                    && (pair[0].at - polygon[0].at)
+                        .cross(pair[1].at - polygon[0].at)
+                        .length_squared()
+                        <= 1e-24
+                {
+                    continue;
+                }
+                for v in [polygon[0], pair[0], pair[1]] {
+                    result.positions.push(v.at.to_array());
+                    result.normals.push(v.normal.to_array());
+                    result.colors.push(v.color.to_array());
+                    result.shades.push(v.shade);
+                }
+            }
+        };
+        for offset in (0..self.positions.len()).step_by(3) {
+            let vertices: [Vertex; 3] = std::array::from_fn(|i| Vertex {
+                at: Vec3::from_array(self.positions[offset + i]),
+                normal: Vec3::from_array(self.normals[offset + i]),
+                color: Vec4::from_array(self.colors[offset + i]),
+                shade: self.shades[offset + i],
+            });
+            // Most triangles lie entirely outside at least one plane. Keep
+            // their exact corner order and attributes without allocating.
+            if planes
+                .iter()
+                .any(|(n, d)| vertices.iter().all(|v| n.dot(v.at) >= *d))
+            {
+                emit(&vertices, false);
+                continue;
+            }
+            let mut inside = vertices.to_vec();
+            for &(n, d) in planes {
+                if inside.len() < 3 {
+                    break;
+                }
+                let mut next = Vec::with_capacity(inside.len() + 1);
+                let mut outside = Vec::with_capacity(inside.len() + 1);
+                for (&a, &b) in inside.iter().zip(inside.iter().cycle().skip(1)) {
+                    let da = n.dot(a.at) - d;
+                    let db = n.dot(b.at) - d;
+                    if da <= 0.0 {
+                        next.push(a);
+                    } else {
+                        outside.push(a);
+                    }
+                    if (da < 0.0 && db > 0.0) || (da > 0.0 && db < 0.0) {
+                        let cut = a.interpolate(b, da / (da - db));
+                        next.push(cut);
+                        outside.push(cut);
+                    } else if da == 0.0 {
+                        outside.push(a);
+                    }
+                }
+                emit(&outside, true);
+                inside = next;
+            }
+        }
+        // Retain the builder's settings and invalidate any derived mesh state.
+        self.positions = result.positions;
+        self.normals = result.normals;
+        self.colors = result.colors;
+        self.shades = result.shades;
+        self.contacts.clear();
+        self.settled = false;
+        self
+    }
+
+    /// Append already fitted, local-space triangles through this attachment frame.
+    pub(crate) fn absorb_local(&mut self, other: Builder) {
+        self.absorb_fit_samples(other, |at| (at, Mat3::IDENTITY));
+    }
+
     /// Append recipe-local triangles through a smooth fitting map, preserving
     /// authored smooth normals and this builder's enclosing attachment frame.
     pub(crate) fn absorb_fitted(&mut self, other: Builder, fit: impl Fn(Vec3) -> Vec3) {
@@ -3657,6 +3757,49 @@ mod scoped_opacity_tests {
 #[cfg(test)]
 pub(crate) mod fitted_builder_contract_tests {
     use super::*;
+
+    #[test]
+    fn convex_aperture_preserves_area_orientation_and_corner_attributes() {
+        // The triangle has area eight; the wholly enclosed unit rectangle
+        // removes one. Affine corner attributes must survive every cut.
+        let source = Builder {
+            positions: vec![[0., 0., 0.], [4., 0., 0.], [0., 4., 0.]],
+            normals: vec![Vec3::Z.to_array(); 3],
+            colors: vec![
+                [0., 0., 0.3, 0.25],
+                [1., 0., 0.3, 0.75],
+                [0., 1., 0.3, 0.25],
+            ],
+            shades: vec![0.2, 0.6, 1.0],
+            ..Default::default()
+        };
+        let planes = [
+            (Vec3::NEG_X, -1.),
+            (Vec3::X, 2.),
+            (Vec3::NEG_Y, -0.5),
+            (Vec3::Y, 1.5),
+        ];
+        let cut = source.subtract_convex(&planes);
+        let mut area = 0.;
+        for tri in cut.surface_triangles() {
+            let cross = (tri[1] - tri[0]).cross(tri[2] - tri[0]);
+            assert!(cross.z > 0.);
+            area += cross.z * 0.5;
+            assert!(
+                planes
+                    .iter()
+                    .any(|(n, d)| tri.iter().all(|p| n.dot(*p) >= *d - 1e-6))
+            );
+        }
+        assert!((area - 7.0).abs() < 1e-5);
+        for i in 0..cut.positions.len() {
+            let [x, y, _] = cut.positions[i];
+            let expected = Vec4::new(x / 4., y / 4., 0.3, 0.25 + x / 8.);
+            assert!(Vec4::from_array(cut.colors[i]).abs_diff_eq(expected, 1e-6));
+            assert!((cut.shades[i] - (0.2 + x / 10. + y / 5.)).abs() < 1e-6);
+            assert_eq!(cut.normals[i], Vec3::Z.to_array());
+        }
+    }
 
     #[test]
     fn fit_refinement_preserves_source_surface_and_vertex_attributes() {

@@ -318,12 +318,22 @@ impl Recipe {
                     _ if crown_clearance == CrownClearance::PermanentCrown
                         && equipment_headwear::emit_wardrobe_open_crown(p, headwear) => {}
                     Headwear::Equipment(kind) => {
-                        equipment_headwear::emit_dyed_for_crown(
-                            p,
-                            kind,
-                            l.equipment.finishes.head,
-                            crown_clearance,
-                        );
+                        if crown_clearance == CrownClearance::LateralHorns {
+                            let apertures = dungeon_parts::lateral_horn_apertures(l, p);
+                            equipment_headwear::emit_dyed_for_lateral_horns(
+                                p,
+                                kind,
+                                l.equipment.finishes.head,
+                                &apertures,
+                            );
+                        } else {
+                            equipment_headwear::emit_dyed_for_crown(
+                                p,
+                                kind,
+                                l.equipment.finishes.head,
+                                crown_clearance,
+                            );
+                        }
                         // Covered scalp stays hidden; the selected hairstyle
                         // emerges below the equipment's actual rear opening.
                         equipment_hair(p, l, kind);
