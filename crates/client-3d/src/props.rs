@@ -2545,6 +2545,33 @@ impl Default for Builder {
     }
 }
 
+/// Forward ray intersection with a triangle represented by its first
+/// vertex and two edges. Prepared contact meshes and direct queries use
+/// the same shared-edge tolerance.
+#[inline]
+pub(crate) fn triangle_ray_distance(
+    start: Vec3,
+    ray: Vec3,
+    root: Vec3,
+    edge1: Vec3,
+    edge2: Vec3,
+) -> Option<f32> {
+    let cross = ray.cross(edge2);
+    let determinant = edge1.dot(cross);
+    if determinant.abs() < 1e-10 {
+        return None;
+    }
+    let offset = start - root;
+    let u = offset.dot(cross) / determinant;
+    let q = offset.cross(edge1);
+    let v = ray.dot(q) / determinant;
+    if u < -1e-5 || v < -1e-5 || u + v > 1.00001 {
+        return None;
+    }
+    let distance = edge2.dot(q) / determinant;
+    (distance >= 0.0).then_some(distance)
+}
+
 impl Builder {
     /// Exact construction witness for behavior-preserving recipe migrations.
     #[cfg(test)]
@@ -2617,20 +2644,7 @@ impl Builder {
             let a = Vec3::from_array(triangle[0]);
             let edge1 = Vec3::from_array(triangle[1]) - a;
             let edge2 = Vec3::from_array(triangle[2]) - a;
-            let cross = ray.cross(edge2);
-            let determinant = edge1.dot(cross);
-            if determinant.abs() < 1e-10 {
-                continue;
-            }
-            let offset = start - a;
-            let u = offset.dot(cross) / determinant;
-            let q = offset.cross(edge1);
-            let v = ray.dot(q) / determinant;
-            if u < -1e-5 || v < -1e-5 || u + v > 1.00001 {
-                continue;
-            }
-            let distance = edge2.dot(q) / determinant;
-            if distance >= 0.0 {
+            if let Some(distance) = triangle_ray_distance(start, ray, a, edge1, edge2) {
                 farthest = Some(farthest.map_or(distance, |old| {
                     if outer {
                         old.max(distance)

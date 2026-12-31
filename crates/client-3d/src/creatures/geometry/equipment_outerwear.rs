@@ -713,6 +713,9 @@ fn emit_arm_wraps(
     const SIDES: usize = 48;
     let first = if upper { 0.07 } else { 0.01 };
     let pitch = (length - first) / bands as f32;
+    let support = fitting::RadialSurface::new(
+        arm_support(p).into_iter().flat_map(Builder::surface_triangles),
+    );
     let layers: Vec<[[Vec3; SIDES + 1]; 2]> = (0..bands)
         .map(|band| {
             std::array::from_fn(|edge| {
@@ -723,12 +726,9 @@ fn emit_arm_wraps(
                     let origin = Vec3::Y * y;
                     let out = Vec3::new(a.sin(), 0.0, a.cos());
                     let mut radius = 0.04 * build;
-                    for builder in arm_support(p) {
-                        for dy in [-0.008, 0.0, 0.008] {
-                            let at = origin + Vec3::Y * dy;
-                            if let Some(hit) = builder.outer_surface(at, out) {
-                                radius = radius.max((hit - at).dot(out));
-                            }
+                    for dy in [-0.008, 0.0, 0.008] {
+                        if let Some(hit) = support.radius(y + dy, out) {
+                            radius = radius.max(hit);
                         }
                     }
                     origin + out * (radius + 0.009)
@@ -1792,6 +1792,45 @@ mod tests {
             p.matte.bounds().0.y <= -0.309,
             "upper sleeve crosses the .30 elbow joint"
         );
+    }
+
+    #[test]
+    fn prepared_radial_support_matches_direct_rays_on_layered_limbs() {
+        for limb in [Vec3::NEG_Y, Vec3::new(0.22, -0.87, 0.41).normalize()] {
+            let mut p = Parts::default();
+            p.skin.blob(Vec3::ZERO, Vec3::splat(0.065), 12, 0.0, Vec3::ONE);
+            let wrist = limb * 0.26;
+            p.skin.tube(
+                &[Vec3::ZERO, wrist * 0.43, wrist],
+                &[Vec2::splat(0.065), Vec2::new(0.07, 0.055), Vec2::splat(0.04)],
+                20,
+                &|_, _, _| Vec3::ONE,
+            );
+            p.metal.prism(limb * 0.04, limb * 0.23, 0.085, 0.057, 12, STEEL, 0.0);
+            p.set_transform(Affine3A::from_quat(Quat::from_rotation_arc(Vec3::NEG_Y, limb)));
+            let support = fitting::RadialSurface::new(
+                arm_support(&p).into_iter().flat_map(Builder::surface_triangles),
+            );
+            for row in 0..=60 {
+                let y = 0.04 - row as f32 * 0.005;
+                for col in 0..48 {
+                    let a = col as f32 / 48.0 * TAU;
+                    let out = Vec3::new(a.sin(), 0.0, a.cos());
+                    let origin = Vec3::Y * y;
+                    let reference = arm_support(&p)
+                        .into_iter()
+                        .filter_map(|builder| builder.outer_surface(origin, out))
+                        .map(|hit| (hit - origin).dot(out))
+                        .reduce(f32::max);
+                    let candidate = support.radius(y, out);
+                    match (reference, candidate) {
+                        (Some(a), Some(b)) => assert!((a - b).abs() < 0.00002),
+                        (None, None) => {},
+                        pair => panic!("radial query differs at {y} {out:?}: {pair:?}"),
+                    }
+                }
+            }
+        }
     }
 
     #[test]
