@@ -3,7 +3,7 @@
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "crates/client-bot/python"))
 from tor_client_bot import Direction, FloorMap, ItemUse, Move, OpenDoor, Outcome, Turn, UseItem
@@ -671,6 +671,28 @@ class BotApiTests(unittest.TestCase):
         self.assertEqual(len(set({**first, **second}.values())), 4)
         # Without the option the server's own keys stand.
         self.assertEqual(play(str, repeatable=False), [{0: "0", 1: "1", 2: "2"}, {1: "1", 2: "2", 3: "3"}])
+
+    def test_repeatable_cells_do_not_depend_on_pictures_passed_over_while_waiting(self):
+        from tor_client_bot import Session
+
+        def play(*pictures):
+            """Keys of the squares in each decision, where a picture is whether the player may act and what they see."""
+            transport = Mock()
+            transport.observe.side_effect = [
+                Mock(**{"data.return_value": {"readiness": {"admission": can_act}, "state": {"observation": {
+                    "ready": can_act, "tick": str(tick), "visible_cells": [
+                        {"key": f"s{square}", "position": {"x": square, "y": 0, "z": 0}} for square in squares]}}}})
+                for tick, (can_act, squares) in enumerate(pictures)]
+            game = Session(transport, repeatable_cells=True)
+            with patch("tor_client_bot.game.time.sleep"):
+                return [{cell.offset[0]: cell.key for cell in game.wait_for_decision().visible_cells}
+                        for _ in range(sum(can_act for can_act, _ in pictures))]
+
+        start, arrival = (True, (0, 1)), (True, (2, 3, 4))
+        expected = play(start, arrival)
+        self.assertEqual(len({key for keys in expected for key in keys.values()}), 5)
+        self.assertEqual(play(start, (False, (4,)), arrival), expected)
+        self.assertEqual(play(start, (False, (9,)), (False, (3, 4)), arrival), expected)
 
     def test_readiness_timeout_retains_the_last_observed_turn(self):
         from tor_client_bot import ReadinessTimeout, Session

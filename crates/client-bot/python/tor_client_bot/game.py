@@ -1170,7 +1170,8 @@ class CellNames:
 
     The server's keys are stable within a game but random between games, so a policy that settles a tie by key
     would play one seed differently every time. These names depend only on the order in which cells were first
-    seen. They are digests, so their own order favours neither age nor compass direction. They start again with
+    seen in the pictures given to the caller. Pictures passed over while waiting for a decision do not count, because
+    how many there are depends on timing. They are digests, so their own order favours neither age nor compass direction. They start again with
     each connection: a map remembered through one connection must not be used with another.
     """
 
@@ -1212,11 +1213,18 @@ class Session:
         return cls(_native.Session.connect(address, token, actor), repeatable_cells=repeatable_cells)
 
     def observe(self) -> Turn:
+        return self._named(self._look())
+
+    def _look(self) -> Turn:
+        """The current picture under the server's own cell keys."""
         snapshot = self._connection.observe(diagnostics=False)
-        picture = snapshot.data()
-        if self._cell_names is not None:
-            picture = self._cell_names.apply(picture)
-        return Turn(picture, connection=self._connection, snapshot=snapshot)
+        return Turn(snapshot.data(), connection=self._connection, snapshot=snapshot)
+
+    def _named(self, turn: Turn) -> Turn:
+        """The turn as the caller receives it, with repeatable cell names if they were asked for."""
+        if self._cell_names is None:
+            return turn
+        return Turn(self._cell_names.apply(turn._picture), connection=self._connection, snapshot=turn._snapshot)
 
     def command_receipt(self, request_id: str) -> Result | None:
         """Look up an exact command receipt without retrying the command.
@@ -1234,16 +1242,16 @@ class Session:
         last_tick = None
         poll_delay = 0.002
         while True:
-            turn = self.observe()
+            turn = self._look()
             if turn.terminal or turn.can_act or turn.can_resume or turn.needs_identification:
-                return turn
+                return self._named(turn)
             now = time.monotonic()
             if turn.tick != last_tick:
                 last_tick = turn.tick
                 deadline = now + timeout
                 poll_delay = 0.002
             if now >= deadline:
-                raise ReadinessTimeout(turn)
+                raise ReadinessTimeout(self._named(turn))
             time.sleep(poll_delay)
             poll_delay = min(0.05, poll_delay * 2)
 

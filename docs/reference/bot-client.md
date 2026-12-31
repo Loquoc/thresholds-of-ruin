@@ -146,7 +146,7 @@ closes admission before the next picture necessarily replaces the prompt.
   The keys come from the latest sighting of each cell and persist when it leaves view.
   The server chooses keys at random for each game. To replay a seed exactly, connect with
   `Session.connect(..., repeatable_cells=True)`, which names cells by the order in which they were
-  first seen, and fix `PYTHONHASHSEED` for the policy process. Those names start again with each
+  first seen in a turn given to the policy, and fix `PYTHONHASHSEED` for the policy process. Those names start again with each
   connection, so don't carry a `FloorMap` from one connection to another.
   Pass `prefer_safe=False` to prioritize the shortest known route.
   Pass `avoid={cell.key}` to exclude a cell from every candidate route.
