@@ -1317,7 +1317,8 @@ class BotApiTests(unittest.TestCase):
         snap.data.return_value = {
             "state": {
                 "observation": {
-                    "charts": [{"kind": "mapping", "chart": "token"}, {"kind": "monsters", "chart": None}]
+                    "charts": [{"kind": "mapping", "chart": "token", "acquired_at": "120"},
+                               {"kind": "monsters", "chart": None, "acquired_at": None}]
                 }
             },
             "readiness": {},
@@ -1336,6 +1337,9 @@ class BotApiTests(unittest.TestCase):
         }
         turn = attached(session, snap)
         self.assertEqual(turn.available_charts, (ChartKind.MAPPING,))
+        self.assertEqual([turn.chart_acquired_at(kind) for kind in (ChartKind.MAPPING, ChartKind.MONSTERS, ChartKind.FOOD)],
+                         [120, None, None])
+        session.chart.assert_not_called()
         chart = turn.chart(ChartKind.MAPPING)
         (mark,) = chart.marks
         self.assertEqual(

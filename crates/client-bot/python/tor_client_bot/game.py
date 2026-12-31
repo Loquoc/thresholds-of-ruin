@@ -810,6 +810,11 @@ class Turn:
             ChartKind(row["kind"]) for row in self._view.get("charts", ()) if row["chart"] is not None
         )
 
+    def chart_acquired_at(self, kind: ChartKind) -> int | None:
+        """When the available chart was drawn. It stays available on later floors, so compare this with the arrival."""
+        return next((int(row["acquired_at"]) for row in self._view.get("charts", ())
+                     if row["kind"] == kind.value and row["chart"] is not None and row.get("acquired_at") is not None), None)
+
     @property
     def supported_charts(self) -> tuple[ChartKind, ...]:
         """Chart kinds supported on the current region, whether or not yet acquired."""
