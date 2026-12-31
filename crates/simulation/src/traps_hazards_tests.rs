@@ -1543,6 +1543,86 @@ fn occupied_trapdoor_landing_opens_but_uses_collision_not_an_alternate_destinati
 }
 
 #[test]
+fn two_trapdoors_naming_one_landing_both_drop_the_player() {
+    let (mut game, actor) = fixture(vec![]);
+    let landing = Location {
+        region: RegionId(2),
+        position: Position { x: 3, y: 1, z: 1 },
+    };
+    game.add_chamber(Region {
+        id: landing.region,
+        name: "below".into(),
+        bounds: Extent::new(6, 4, 2).unwrap(),
+    })
+    .unwrap();
+    game.register_named_anchors(
+        landing.region,
+        BTreeMap::from([("landing".into(), landing.position)]),
+    )
+    .unwrap();
+    for region in [RegionId(1), RegionId(2)] {
+        game.set_gravity(region, [0, 0, -1]).unwrap();
+    }
+    let lid = |open| TrapKind::TrapDoor {
+        destination: tor_world::NamedAnchor {
+            region: landing.region,
+            name: "landing".into(),
+        },
+        open,
+    };
+    for (id, x) in [(1, 2), (2, 4)] {
+        let trap = Trap {
+            id,
+            dc: 99,
+            avoidance_dc: None,
+            kind: lid(false),
+        };
+        game.place_trap(at(x), trap).unwrap();
+    }
+    let mut landings = vec![];
+    for x in [2, 4] {
+        if x == 4 {
+            // The step used to fail here, so a recorded failure replays as one.
+            let mut replay = game.clone();
+            replay.replaying_intention_failure = true;
+            assert_eq!(
+                replay.apply_trap_contact(actor, at(x), lid(false)),
+                Err(GameError::InvalidLocation)
+            );
+        }
+        let until = game.tick + 200;
+        game.teleport(actor, at(x)).unwrap();
+        advance_with_paid_waits(&mut game, until);
+        assert_eq!(game.world.trap(at(x)).unwrap().kind, lid(true));
+        assert_eq!(
+            trapdoor_facts(&mut game, actor),
+            [
+                Perceived::TrapdoorOpened {
+                    seen: true,
+                    distorted: false
+                },
+                Perceived::FellThroughTrapdoor {
+                    seen: true,
+                    distorted: false
+                }
+            ]
+        );
+        landings.push(game.actors[&actor].location);
+    }
+    let foot = |x, y| Location {
+        position: Position { x, y, z: 0 },
+        ..landing
+    };
+    assert_eq!(landings, [foot(3, 1), foot(3, 0)]);
+    let mut shared = crate::checkpoint::SharedState::default();
+    let saved = game.checkpoint(&mut shared);
+    assert_eq!(
+        Game::restore_checkpoint(saved, &shared, game.content().clone()).unwrap(),
+        game
+    );
+}
+
+#[test]
 fn restored_spatial_restraint_rejects_forged_noncontact_anchor() {
     let (mut game, actor) = fixture(vec![]);
     place(

@@ -166,6 +166,10 @@ def preferred_pickup(turn: Turn, ground_items: tuple[GroundItem, ...], *, object
                                          carried.wants_first_melee_weapon(item)))
 
 
+# Arrows stay with a guard that has interrupted their recovery this often, until it dies.
+MAX_ARROW_INTERRUPTIONS = 3
+
+
 @dataclass
 class ArrowRecovery:
     """Remember which arrow pile a hostile interrupted on an admitted trip."""
@@ -173,6 +177,7 @@ class ArrowRecovery:
     proposed: str | None = None
     pursuing: str | None = None
     guards: dict[str, set[str]] = field(default_factory=dict)
+    interruptions: Counter[tuple[str, str]] = field(default_factory=Counter)
 
     def admitted(self, reason: str | None) -> None:
         self.pursuing = self.proposed if reason in {"recover_arrows", "seek_item"} else None
@@ -181,6 +186,7 @@ class ArrowRecovery:
     def observe(self, turn: Turn, combat: CombatReport) -> None:
         if self.pursuing is not None and turn.hostiles:
             self.guards[self.pursuing] = {foe.target for foe in turn.hostiles}
+            self.interruptions.update((self.pursuing, foe.target) for foe in turn.hostiles)
             self.pursuing = None
         if not self.guards:
             return
@@ -192,7 +198,10 @@ class ArrowRecovery:
                     del self.guards[key]
         if not turn.hostiles:
             for ground in turn.ground_items:
-                if ground.cell and ground.item.identity == "item.weapon.arrow" and max(map(abs, ground.offset)) <= 3:
+                # A guard hidden by darkness is still there if it has interrupted this trip before.
+                if (ground.cell and ground.item.identity == "item.weapon.arrow" and max(map(abs, ground.offset)) <= 3
+                        and all(self.interruptions[ground.cell.key, guard] < MAX_ARROW_INTERRUPTIONS
+                                for guard in self.guards.get(ground.cell.key, ()))):
                     self.guards.pop(ground.cell.key, None)
 
     def approach(self, turn: Turn, memory: FloorMap, arrows: set[str], avoid: Set[str],

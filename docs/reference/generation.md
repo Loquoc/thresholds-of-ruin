@@ -387,7 +387,9 @@ A floor rolls traps with probability `min(depth, chance_denominator) / chance_de
 On success, add a uniform integer from zero through
 `max(1, floor(depth / count_divisor)) - 1` to the lower count bound, then cap
 the result at the upper bound. Optional `landing_slots` controls how many
-trapdoor destination anchors each region reserves and reuses. `chance_per_mille` is 0–1,000, secret `maximum` and
+trapdoor destination anchors each region reserves and reuses. When trapdoors
+share an anchor, the first to open takes it and later ones open over the nearest
+free square of the same room. `chance_per_mille` is 0–1,000, secret `maximum` and
 trap count bounds are 0–64, and discovery DCs are 0–100. Rust amount is 1–100;
 sleep duration is 1–1,000,000 actor-active ticks. Referenced slots and conditions
 must exist in the pinned rules; sleeping-gas conditions must be timed,

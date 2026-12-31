@@ -129,8 +129,9 @@ after the last unit and through save/replay. See [item knowledge](../reference/i
 
 Poison potions identify when drunk. Poison immunity blocks their exposure;
 otherwise failed Athletics resistance permits 1–3 restorable Strength loss.
-See-invisible potions cure blindness and reveal invisible creatures through normal
-illuminated sight for 808–892 actor turns. A second dose extends the remaining
+See-invisible potions cure blindness. For 808–892 actor turns they reveal invisible
+creatures wherever an ordinary creature would be noticed, including beside the player
+in a dark room. A second dose extends the remaining
 duration. Effective use does not identify this potion. Both can occur in the
 existing one-unit random potion stock. Sustain-strength rings prevent new
 restorable Strength loss. The Hallucination potion identifies on use, lasts
@@ -519,8 +520,10 @@ The eight families use ordinary shared mechanics:
 - **Teleport traps** use the same-floor relocation rules below.
 - **Trapdoors** open permanently only after the destination floor is ready.
   Actors and loose items then pass through a real aperture under gravity, not
-  teleportation. An occupied landing uses normal collision, never an alternate
-  destination. An already-open hole cannot be defeated with an avoidance check:
+  teleportation. If a creature is on the landing square, you slide off it to the
+  nearest free floor, as after any fall onto a creature. If two trapdoors share a
+  landing, the second to open drops you beside the first one's hole.
+  An already-open hole cannot be defeated with an avoidance check:
   it requires an actual crossing or hovering capability. The opening and an
   actual fall are reported separately in turn messages and History. A bystander
   who sees only the lid open is not told that someone fell or where they went.
@@ -529,6 +532,12 @@ The eight families use ordinary shared mechanics:
 Flight and levitation avoid ordinary ground contact, not collisions imposed by
 physics. Placement, discovery and avoidance DCs, resistance DCs and effect
 strengths/durations are provisional authored choices, not a balance target.
+
+Nobody can stand on another creature. Whoever ends up on top, by falling, stepping off
+a ledge or losing levitation, takes any fall damage and then slides to the nearest free
+floor. The creature underneath stays where it is. With no free floor nearby you stay on
+top until there is room, and can still fight. Games saved before this rule keep their
+old behavior.
 
 
 ## Teleportation and levitation
@@ -674,11 +683,12 @@ successful natural, melee or projectile hit; a miss does not waste the charge,
 and repeated reads do not accumulate charges. Confused foes use the same movement
 rules as a confused PC, not random targeting or changed allegiance.
 
-Stand on a dropped **Scare monster** scroll to make approaching hostile AI
-creatures flee briefly, without a resistance roll. Mind-affecting immunity still
-applies, and cornered creatures can defend themselves. Standing in range does not
-keep refreshing the fear. The scroll's recorded location is the threat; its
-occupant is not continuously tracked.
+A dropped **Scare monster** scroll bars its square for 10,000 simulation ticks
+(100 ordinary turns). Creatures outside your faction cannot step onto it, and
+cannot strike you in melee while you stand on it. You can still strike them.
+Arrows, breath and gazes still reach you. Dropped in a corridor or doorway, it
+also holds pursuers back after you step past it. Games started before this rule
+was added keep the old one, where blows still landed. A scroll that you find already lying on the floor bars nothing until you pick it up and drop it.
 
 Reading **Scare monster** affects monsters on visible squares; an ordinary read
 makes susceptible monsters flee if they fail the Lore contest, while a cursed

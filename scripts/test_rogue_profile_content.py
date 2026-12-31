@@ -50,6 +50,7 @@ class RogueProfileContent(unittest.TestCase):
         self.assertNotIn("living_cap", load(PACKAGE / "scenario.toml")["floor_activation"]["wandering"])
         items = load(PACKAGE / "catalog/items.toml")["items"]
         self.assertEqual(items["rogue.scare_monster"]["drop_ward_ticks"], 10000)
+        self.assertIs(items["rogue.scare_monster"]["drop_ward_bars_melee"], True)
 
     def test_haste_wand_is_not_an_ai_hostile_device_in_either_rogue_package(self):
         definitions = []
@@ -219,6 +220,7 @@ class RogueProfileContent(unittest.TestCase):
         items = load(PACKAGE / "catalog/items.toml")
         self.assertTrue(items["items"]["rogue.amulet_of_yendor"].pop("suspends_baseline_hunger"))
         self.assertEqual(items["items"]["rogue.scare_monster"].pop("drop_ward_ticks"), 10000)
+        self.assertTrue(items["items"]["rogue.scare_monster"].pop("drop_ward_bars_melee"))
         self.assertEqual(items["item_recipes"].pop("rogue.starting_shortbow"), {
             "definition": "rogue.shortbow",
             "equipment_generation": {"kind": "authored", "hit_enchantment": 1, "damage_enchantment": 0}})
@@ -262,7 +264,8 @@ class RogueProfileContent(unittest.TestCase):
         self.assertEqual(sorted(set(tuned) - set(starter)), [
             ("abilities", "filch_charm", "strikes"), ("abilities", "filch_charm", "timing"),
             ("abilities", "filch_gold", "strikes"), ("abilities", "filch_gold", "timing"),
-            ("constants", "polymorph_exact_roster"), ("growth", "minimum_reward"),
+            ("constants", "creatures_slide_off_creatures"), ("constants", "polymorph_exact_roster"),
+            ("constants", "random_teleport_loads_floor"), ("growth", "minimum_reward"),
             ("growth", "threshold_base"), ("growth", "threshold_per_tier"), ("health_recovery",),
             ("talents", "rogue.tough_hide")])
 

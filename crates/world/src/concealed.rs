@@ -318,11 +318,14 @@ impl World {
             TrapKind::TrapDoor {
                 destination,
                 open: true,
-            } => self.named_anchor(destination).is_some_and(|to| {
-                self.physical_vertical.contains(&(at, Direction::Down))
-                    && self
-                        .passage(at, Direction::Down)
-                        .is_some_and(|p| p.to == to)
+            } => self.named_anchor(destination).is_some_and(|named| {
+                let Some(to) = self.passage(at, Direction::Down).map(|p| p.to) else {
+                    return false;
+                };
+                // A lid whose named landing was taken opened beside it.
+                to.region == named.region
+                    && to.position.z == named.position.z
+                    && self.physical_vertical.contains(&(at, Direction::Down))
                     && self.crossing_rotation(at, Direction::Down) == 0
                     && self.region(to.region).is_none_or(|_| {
                         self.physical_vertical.contains(&(to, Direction::Up))
@@ -341,8 +344,92 @@ impl World {
             _ => self.trap_supported(at),
         }
     }
+    fn exit_taken(&self, at: Location, direction: Direction) -> bool {
+        self.passage(at, direction).is_some() || self.named_stairs.contains_key(&(at, direction))
+    }
+    /// The supported floor below a ceiling cell. A landing column must have real
+    /// floor support and enough room for the normal upright body; a lid may not
+    /// open into a one-cell ceiling pocket.
+    fn landing_foot(&self, ceiling: Location) -> Result<Location, WorldError> {
+        if !self.walkable(ceiling) {
+            return Err(WorldError::InvalidEndpoint);
+        }
+        let height = self
+            .region(ceiling.region)
+            .ok_or(WorldError::InvalidEndpoint)?
+            .bounds
+            .dimensions()
+            .2;
+        let mut foot = ceiling;
+        for clearance in 1..=height {
+            let Some((below, rotation)) = self.physics_neighbor(foot, Direction::Down) else {
+                break;
+            };
+            if below.region != ceiling.region || rotation != 0 {
+                break;
+            }
+            if self.is_wall(below) {
+                return (clearance >= 2)
+                    .then_some(foot)
+                    .ok_or(WorldError::InvalidEndpoint);
+            }
+            if !self.walkable(below) {
+                break;
+            }
+            foot = below;
+        }
+        Err(WorldError::InvalidEndpoint)
+    }
+    /// Whether another opening already joins the landing that the closed
+    /// trapdoor at `at` names, so that it must land beside it.
+    pub fn trapdoor_landing_taken(&self, at: Location) -> bool {
+        matches!(
+            self.trap(at).map(|trap| &trap.kind),
+            Some(TrapKind::TrapDoor { destination, open: false })
+                if self
+                    .named_anchor(destination)
+                    .is_some_and(|to| self.exit_taken(to, Direction::Up))
+        )
+    }
+    /// The nearest free landing around a taken one, by steps across the same
+    /// room's ceiling. Doorways, stairs and traps are left alone. The order of
+    /// the search is fixed, so replaying an opening finds the same square.
+    fn landing_beside(&self, taken: Location) -> Option<Location> {
+        let mut seen = std::collections::BTreeSet::from([taken]);
+        let mut queue = std::collections::VecDeque::from([taken]);
+        while let Some(from) = queue.pop_front() {
+            for direction in [
+                Direction::North,
+                Direction::East,
+                Direction::South,
+                Direction::West,
+            ] {
+                let Some(position) = direction.offset(from.position) else {
+                    continue;
+                };
+                let to = Location { position, ..from };
+                if !seen.insert(to) || self.door_entry(to).is_some() {
+                    continue;
+                }
+                let Ok(foot) = self.landing_foot(to) else {
+                    continue;
+                };
+                if !self.exit_taken(to, Direction::Up)
+                    && !self.exit_taken(foot, Direction::Up)
+                    && !self.exit_taken(foot, Direction::Down)
+                    && self.trap(foot).is_none()
+                {
+                    return Some(to);
+                }
+                queue.push_back(to);
+            }
+        }
+        None
+    }
     /// Permanently replace a supported lid with a reciprocal physical aperture.
     /// Both regions and the declared ceiling landing must already be resident.
+    /// A ceiling cell carries one aperture, so a lid whose declared landing is
+    /// taken opens over the nearest free one instead.
     /// Whole-body collision/occupancy remains the physics owner's responsibility.
     pub fn open_trapdoor(&mut self, at: Location) -> Result<bool, WorldError> {
         let trap = self.trap(at).ok_or(WorldError::InvalidEndpoint)?;
@@ -352,43 +439,19 @@ impl World {
         if *open {
             return Ok(false);
         }
-        let to = self
+        let named = self
             .named_anchor(destination)
             .ok_or(WorldError::InvalidEndpoint)?;
-        if at.region == to.region || !self.trap_supported(at) || !self.walkable(to) {
+        if at.region == named.region || !self.trap_supported(at) {
             return Err(WorldError::InvalidEndpoint);
         }
-        // A landing column must have real floor support and enough room for the
-        // normal upright body; a lid may not open into a one-cell ceiling pocket.
-        let height = self
-            .region(to.region)
-            .ok_or(WorldError::InvalidEndpoint)?
-            .bounds
-            .dimensions()
-            .2;
-        let mut cursor = to;
-        let mut clearance = 1;
-        let mut supported = false;
-        for _ in 0..height {
-            let Some((below, rotation)) = self.physics_neighbor(cursor, Direction::Down) else {
-                break;
-            };
-            if below.region != to.region || rotation != 0 {
-                break;
-            }
-            if self.is_wall(below) {
-                supported = true;
-                break;
-            }
-            if !self.walkable(below) {
-                return Err(WorldError::InvalidEndpoint);
-            }
-            cursor = below;
-            clearance += 1;
-        }
-        if !supported || clearance < 2 {
-            return Err(WorldError::InvalidEndpoint);
-        }
+        self.landing_foot(named)?;
+        let to = if self.exit_taken(named, Direction::Up) {
+            self.landing_beside(named)
+                .ok_or(WorldError::DuplicateExit)?
+        } else {
+            named
+        };
         let mut candidate = self.clone();
         candidate.connect_portal_area(
             Passage {
@@ -786,6 +849,95 @@ mod tests {
         assert_eq!(world, original);
         assert!(world.checkpoint_valid(&|id| id < 1));
         assert!(world.historical_checkpoint_valid());
+    }
+    /// A second lid naming the landing that `trapdoor_fixture` uses.
+    fn second_lid(world: &mut World, first: Location) -> Location {
+        let trap = Trap {
+            id: 2,
+            ..world.trap(first).unwrap().clone()
+        };
+        let at = Location {
+            position: Position {
+                x: first.position.x + 1,
+                ..first.position
+            },
+            ..first
+        };
+        world.place_trap(at, trap).unwrap();
+        at
+    }
+    #[test]
+    fn a_second_trapdoor_lands_beside_a_landing_that_is_taken() {
+        let (mut world, first, to) = trapdoor_fixture();
+        let second = second_lid(&mut world, first);
+        assert!(!world.trapdoor_landing_taken(second));
+        assert!(world.open_trapdoor(first).unwrap());
+        assert!(world.trapdoor_landing_taken(second));
+        assert!(world.open_trapdoor(second).unwrap());
+        // North of the named landing is the first free square.
+        let beside = Location {
+            position: Position { x: 3, y: 1, z: 1 },
+            ..to
+        };
+        for (lid, landing) in [(first, to), (second, beside)] {
+            assert_eq!(
+                world.physics_neighbor(lid, Direction::Down),
+                Some((landing, 0))
+            );
+            assert_eq!(
+                world.physics_neighbor(landing, Direction::Up),
+                Some((lid, 0))
+            );
+        }
+        assert!(world.checkpoint_valid(&|id| id < 1));
+        assert!(world.historical_checkpoint_valid());
+        let original = world.clone();
+        let source = world.detach_region(first.region).unwrap();
+        let target = world.detach_region(to.region).unwrap();
+        assert!(source.valid() && target.valid());
+        world.attach_region(target).unwrap();
+        world.attach_region(source).unwrap();
+        assert_eq!(world, original);
+    }
+    #[test]
+    fn an_alternative_landing_stays_in_the_room_and_off_traps() {
+        let (mut world, first, to) = trapdoor_fixture();
+        let second = second_lid(&mut world, first);
+        world.open_trapdoor(first).unwrap();
+        // Wall off every way round the landing but the west, which holds a trap.
+        for (x, y) in [(3, 1), (3, 3), (4, 2)] {
+            for z in 0..2 {
+                let position = Position { x, y, z };
+                world.set_wall(Location { position, ..to }, true).unwrap();
+            }
+        }
+        let foot = Location {
+            position: Position { x: 2, y: 2, z: 0 },
+            ..to
+        };
+        let teleport = Trap {
+            id: 3,
+            dc: 12,
+            avoidance_dc: None,
+            kind: TrapKind::Teleport {},
+        };
+        world.place_trap(foot, teleport).unwrap();
+        assert!(world.open_trapdoor(second).unwrap());
+        let landing = world.physics_neighbor(second, Direction::Down).unwrap().0;
+        assert_eq!(landing.position, Position { x: 2, y: 1, z: 1 });
+    }
+    #[test]
+    fn a_trapdoor_stays_shut_when_no_landing_is_left() {
+        let (mut world, first, to) = trapdoor_fixture();
+        let second = second_lid(&mut world, first);
+        world.open_trapdoor(first).unwrap();
+        for (x, y) in [(3, 1), (3, 3), (4, 2), (2, 2)] {
+            let position = Position { x, y, z: 1 };
+            world.set_wall(Location { position, ..to }, true).unwrap();
+        }
+        let before = world.clone();
+        assert_eq!(world.open_trapdoor(second), Err(WorldError::DuplicateExit));
+        assert_eq!(world, before);
     }
     #[test]
     fn trapdoor_does_not_mutate_until_exact_resident_clear_ceiling_is_ready() {

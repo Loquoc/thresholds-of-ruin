@@ -149,48 +149,62 @@ pub(super) fn required_shifts(
     if xy.is_empty() || support.is_empty() {
         return vec![0.0; xy.len()];
     }
-    // Only support cells inside the outer projection can contribute.
-    let low = base
-        .iter()
-        .fold(Vec2::splat(f32::INFINITY), |a, p| a.min(p.truncate()));
-    let high = base
-        .iter()
-        .fold(Vec2::splat(f32::NEG_INFINITY), |a, p| a.max(p.truncate()));
-    let low = (low / CELL).floor().as_ivec2();
-    let high = (high / CELL).floor().as_ivec2();
+    // A support that cannot reach the whole garment's conservative bounds
+    // cannot reach any constituent cloth face either. Reject it before
+    // indexing, and enumerate only the cells shared with the outer grid.
+    let outer = FaceBounds {
+        low: base
+            .iter()
+            .copied()
+            .fold(Vec3::splat(f32::INFINITY), Vec3::min),
+        high: base
+            .iter()
+            .copied()
+            .fold(Vec3::splat(f32::NEG_INFINITY), Vec3::max),
+    };
+    let low = (outer.low.truncate() / CELL).floor().as_ivec2();
+    let high = (outer.high.truncate() / CELL).floor().as_ivec2();
     let support_bounds: Vec<_> = support.iter().copied().map(FaceBounds::new).collect();
     let mut bins: BTreeMap<(i32, i32), Vec<usize>> = BTreeMap::new();
     for (i, bounds) in support_bounds.iter().copied().enumerate() {
-        for cell in bounds
-            .cells()
-            .filter(|&(x, y)| x >= low.x && x <= high.x && y >= low.y && y <= high.y)
-        {
-            bins.entry(cell).or_default().push(i);
+        if !outer.may_contact(bounds, gap) {
+            continue;
+        }
+        let lo = (bounds.low.truncate() / CELL).floor().as_ivec2().max(low);
+        let hi = (bounds.high.truncate() / CELL).floor().as_ivec2().min(high);
+        for x in lo.x..=hi.x {
+            for y in lo.y..=hi.y {
+                bins.entry((x, y)).or_default().push(i);
+            }
         }
     }
     let mut required = vec![0.0f32; xy.len()];
-    let mut candidates = Vec::new();
-    for face in faces {
+    // A support can occupy several cells shared by one cloth face. Use
+    // the current face index as a visit stamp: no candidate sorting or
+    // duplicate intersection, and no clearing a support-sized buffer per
+    // cloth face. The positive maximum is independent of visit order.
+    let mut visited = vec![usize::MAX; support.len()];
+    for (face_index, face) in faces.iter().enumerate() {
         let tri = face.map(|i| base[i]);
         let Some(plane) = ContactPlane::new(tri) else {
             continue;
         };
         let bounds = FaceBounds::new(tri);
-        candidates.clear();
-        for cell in bounds.cells() {
-            if let Some(v) = bins.get(&cell) {
-                candidates.extend(v.iter().copied());
-            }
-        }
-        candidates.sort_unstable();
-        candidates.dedup();
         let mut shift = 0.0f32;
-        for &index in &candidates {
-            if !bounds.may_contact(support_bounds[index], gap) {
-                continue;
-            }
-            for p in intersection(support[index], tri) {
-                shift = shift.max(p.z + gap - plane.depth(p.truncate()));
+        for cell in bounds.cells() {
+            if let Some(indices) = bins.get(&cell) {
+                for &index in indices {
+                    if visited[index] == face_index {
+                        continue;
+                    }
+                    visited[index] = face_index;
+                    if !bounds.may_contact(support_bounds[index], gap) {
+                        continue;
+                    }
+                    for p in intersection(support[index], tri) {
+                        shift = shift.max(p.z + gap - plane.depth(p.truncate()));
+                    }
+                }
             }
         }
         if shift > 0.0 {
@@ -200,4 +214,141 @@ pub(super) fn required_shifts(
         }
     }
     required
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Exhaustive narrow-phase reference; deliberately no grid, cell clipping,
+    // bounds rejection, or candidate deduplication. The test exercises only
+    // the search/selection optimization, not a second geometry implementation.
+    fn exhaustive(
+        base: &[Vec3],
+        faces: &[[usize; 3]],
+        support: &[[Vec3; 3]],
+        count: usize,
+        group: &[usize],
+        gap: f32,
+    ) -> Vec<f32> {
+        let mut required = vec![0.0f32; count];
+        for face in faces {
+            let tri = face.map(|index| base[index]);
+            let Some(plane) = ContactPlane::new(tri) else {
+                continue;
+            };
+            let mut shift = 0.0f32;
+            for &other in support {
+                for p in intersection(other, tri) {
+                    shift = shift.max(p.z + gap - plane.depth(p.truncate()));
+                }
+            }
+            if shift > 0.0 {
+                for &index in face {
+                    required[group[index]] = required[group[index]].max(shift);
+                }
+            }
+        }
+        required
+    }
+
+    #[test]
+    fn projected_candidates_match_exhaustive_faces_and_shared_nodes() {
+        // Deterministic non-axis-aligned faces, both windings, crossing cell
+        // boundaries on both sides of zero. Include a face spanning several
+        // cells, fully behind/front/disjoint supports, shared groups, and
+        // degenerate projections in addition to the randomized cloud.
+        let mut state = 19u32;
+        let mut next = || {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            (state >> 8) as f32 / ((1u32 << 24) as f32)
+        };
+        let mut positive_cases = 0;
+        let mut clear_cases = 0;
+        for case in 0..80 {
+            let mut base = Vec::new();
+            let mut faces = Vec::new();
+            let mut xy = Vec::new();
+            let mut group = Vec::new();
+            for i in 0..15 {
+                let x = (next() - 0.5) * 0.30;
+                let y = (next() - 0.5) * 0.42;
+                let z = next() * 0.08;
+                let width = if i % 4 == 0 {
+                    0.08
+                } else {
+                    0.015 + next() * 0.03
+                };
+                let height = 0.017 + next() * 0.07;
+                let mut tri = [
+                    Vec3::new(x, y, z),
+                    Vec3::new(x + width, y - 0.014, z + 0.013),
+                    Vec3::new(x - 0.009, y + height, z - 0.009),
+                ];
+                if i % 3 == 0 {
+                    tri.swap(1, 2);
+                }
+                if i == 14 {
+                    tri[2] = tri[1];
+                }
+                let start = base.len();
+                faces.push([start, start + 1, start + 2]);
+                // Share output group coordinates across two separate surface
+                // faces (like an apron front/back seam). Geometry can differ.
+                for (j, v) in tri.into_iter().enumerate() {
+                    let slot = if i >= 10 {
+                        (i - 10) * 3 + j
+                    } else {
+                        xy.push(v.truncate());
+                        xy.len() - 1
+                    };
+                    group.push(slot);
+                    base.push(v);
+                }
+            }
+            let mut support = Vec::new();
+            let z_offset = if case % 4 == 0 { -0.17 } else { 0.0 };
+            for i in 0..35 {
+                let x = (next() - 0.5) * 0.40;
+                let y = (next() - 0.5) * 0.50;
+                let z = next() * 0.15 + z_offset - 0.04;
+                let width = if i % 7 == 0 {
+                    0.16
+                } else {
+                    0.01 + next() * 0.055
+                };
+                let mut tri = [
+                    Vec3::new(x, y, z),
+                    Vec3::new(x + width, y - 0.006, z - 0.025),
+                    Vec3::new(x - 0.013, y + 0.06, z + 0.037),
+                ];
+                if i % 2 == 0 {
+                    tri.swap(1, 2);
+                }
+                support.push(tri);
+            }
+            // A broad face partly outside the entire apron projection; the
+            // intersection can contribute even when no support vertex is
+            // contained in any cloth triangle.
+            support.push([
+                Vec3::new(-0.4, -0.04, z_offset + 0.07),
+                Vec3::new(0.4, -0.04, z_offset + 0.08),
+                Vec3::new(0.0, 0.22, z_offset + 0.12),
+            ]);
+            let gap = 0.004;
+            let expected = exhaustive(&base, &faces, &support, xy.len(), &group, gap);
+            let actual = required_shifts(&base, &faces, &support, &xy, &group, gap);
+            assert_eq!(
+                actual.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+                expected.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+                "case {case}"
+            );
+            positive_cases += usize::from(expected.iter().any(|&d| d > 0.0));
+            clear_cases += usize::from(expected.iter().all(|&d| d == 0.0));
+        }
+        assert!(
+            positive_cases > 40 && clear_cases >= 15,
+            "positive={positive_cases}, clear={clear_cases}"
+        );
+    }
 }

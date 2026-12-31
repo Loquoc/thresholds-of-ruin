@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -511,6 +511,18 @@ def choose_melee_attack(turn: Turn, targets: Iterable[Creature], *, make_space: 
         if attack:
             return attack
     return None
+
+
+def clear_shots(turn: Turn, max_distance: int) -> Iterator[Shot]:
+    """Shots at hostiles, aimed so that nothing in view stops them on the way."""
+    aims = {foe.target: aim for foe in turn.hostiles if (aim := turn.clear_aim(foe, max_distance))}
+    if not aims:
+        return
+    for shot in turn.ranged_attacks(max_distance=max_distance, hostile_only=True):
+        if turn.flight_reaches(shot.offset, shot.target):
+            yield shot
+        elif (aim := aims.get(shot.target.target)) and (shot.range is None or shot.range.reaches(aim)):
+            yield replace(shot, offset=aim)
 
 
 def choose_projectile(shots: Iterable[Shot]) -> Shot | None:

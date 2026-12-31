@@ -1345,19 +1345,15 @@ impl Game {
         actor: ActorId,
         scene: &[tor_world::SightCell],
     ) -> BTreeSet<ActorId> {
-        let Ok((_, sight)) = self.scene_snapshot(actor) else {
-            return BTreeSet::new();
-        };
-        self.hostiles_in_projection(actor, scene, &sight, None)
+        self.hostiles_in_projection(actor, scene, None)
     }
     pub(crate) fn hostiles_in_projection(
         &self,
         actor: ActorId,
         scene: &[tor_world::SightCell],
-        sight: &[tor_world::SightCell],
         placement: Option<crate::abilities::Placement>,
     ) -> BTreeSet<ActorId> {
-        self.perception_projection_at(actor, scene, sight, placement)
+        self.perception_projection_at(actor, scene, placement)
             .unwrap_or_default()
             .into_iter()
             .filter(|(id, row)| {
@@ -1373,10 +1369,10 @@ impl Game {
         &self,
         actor: ActorId,
     ) -> BTreeSet<crate::perception::PerceivedThreat> {
-        let Ok((scene, sight)) = self.scene_snapshot(actor) else {
+        let Ok((scene, _)) = self.scene_snapshot(actor) else {
             return BTreeSet::new();
         };
-        self.perception_projection(actor, &scene, &sight)
+        self.perception_projection(actor, &scene)
             .unwrap_or_default()
             .into_iter()
             .filter(|(id, row)| {

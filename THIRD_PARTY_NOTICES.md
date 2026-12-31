@@ -19,7 +19,7 @@ NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE US
 THIS SOFTWARE.
 ```
 
-## Zstandard 1.6.0 via zstd-sys 2.2.0 (BSD-3-Clause)
+## Zstandard 1.6.0 via zstd-sys 2.2.0 and 2.2.1 (BSD-3-Clause)
 
 Keep this notice with distributions that include this dependency. The
 BSD-2-Clause legacy-format decoders that zstd-sys also ships are not built.

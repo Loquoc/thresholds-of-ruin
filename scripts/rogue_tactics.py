@@ -26,6 +26,8 @@ DEFAULT_REST_TICKS = 900
 SLICE_TICKS = 50
 SLICE_WIDTH = 24
 PLANNING_TICKS = 1800
+# A block five squares across is the smallest in which a follower never gets a blow in.
+CIRCLING_RADIUS = 2
 
 
 class FoeTiming(NamedTuple):
@@ -41,7 +43,7 @@ STEADY_ATTACK, QUICK_ATTACK = (43, 29), (15, 58)
 
 def timing_for_speed(speed: int, *, quick: bool = False) -> FoeTiming:
     """Published walking pace and natural attack timing at the species' own Speed."""
-    feet = {0: 20.0, 1: 22.5, 2: 25.0, 3: 27.5, 4: 30.0}.get(speed, 30.0)
+    feet = {0: 20.0, 1: 22.5, 2: 25.0, 3: 27.5, 4: 30.0, 5: 35.0}.get(speed, 40.0)
     return FoeTiming(ceil(2500 / feet), *(QUICK_ATTACK if quick else STEADY_ATTACK))
 
 
@@ -69,6 +71,10 @@ class FoeClocks:
     ties: dict[str, tuple[int, int]] = field(default_factory=dict)
     # The square each foe occupies, when it was first seen there, and whether the player has come close since.
     posts: dict[str, tuple[str, int, bool]] = field(default_factory=dict)
+    # Foes last seen on another level, such as a pursuer at the far end of the stairs just taken.
+    off_level: set[str] = field(default_factory=set)
+    # Foes that have come by the stairs since the player reached this floor.
+    followers: set[str] = field(default_factory=set)
 
     def attack_admitted(self, tick: int, attack_ticks: int, timing_of: Callable[[Creature], FoeTiming]) -> None:
         """Note which foes are due to strike at the very end of the player's attack."""
@@ -91,15 +97,22 @@ class FoeClocks:
             self.ties[target] = landed + (target in strikers), seen + 1
         self.due_with_attack = set()
         current: dict[str, _Sighting] = {}
+        was_off_level, self.off_level = self.off_level, set()
         for foe in turn.hostiles:
             square = ground_square(turn, foe)
             if square is None:
+                # A foe on a dark square of this floor has no mapped square either.
+                if all(z for _, _, z in foe.cells):
+                    self.off_level.add(foe.target)
                 continue
+            if foe.target in was_off_level:
+                self.followers.add(foe.target)
             timing = timing_of(foe)
             before = self.sightings.get(foe.target)
             ready = before.ready_at if before else since
             if before is None or before.cell != square:
-                ready = max(ready, since + (timing.step if before else 0))
+                # A foe that came by the stairs spent a step on them, so it has not been winding up meanwhile.
+                ready = max(ready, since + (timing.step if before or foe.target in was_off_level else 0))
             if foe.target in strikers:
                 ready = max(ready, since + timing.recovery)
             contact = None
@@ -131,11 +144,17 @@ class FoeClocks:
         _, first_seen, approached = self.posts.get(foe.target, (None, tick, False))
         return approached and tick - first_seen >= ROOTED_TICKS
 
+    def has_stayed(self, foe: Creature, tick: int) -> bool:
+        """True once a foe has been found on the same square again after a long time, however far off it was seen."""
+        _, first_seen, _ = self.posts.get(foe.target, (None, tick, False))
+        return tick - first_seen >= STAYED_TICKS
+
     def left_floor(self) -> None:
         """Forget positions on the floor just left. A pursuer that follows is seen again on arrival."""
         self.sightings.clear()
         self.posts.clear()
         self.due_with_attack.clear()
+        self.followers.clear()
 
     def unseen_pursuers(self, tick: int) -> list[_Sighting]:
         """Foes that were near moments ago and are now hidden by darkness."""
@@ -151,12 +170,29 @@ class FoeClocks:
 
 def ground_square(turn: Turn, foe: Creature) -> str | None:
     """The foe's mapped square, or None for a body this planner cannot follow."""
-    squares = {cell.key for cell in turn.cells_of(foe) if cell.offset[2] == 0}
+    squares = {cell.key for cell in turn.cells_of(foe) if cell.offset[2] == 0} or square_below(turn, foe)
     return squares.pop() if len(squares) == 1 else None
 
 
+def square_below(turn: Turn, foe: Creature) -> set[str]:
+    """The floor square under a flyer that is low enough to come down and strike."""
+    squares = set()
+    for x, y, z in foe.cells:
+        if not 0 < z <= FLYING_REACH:
+            continue
+        column = [turn.cell_at((x, y, level)) for level in range(z + 1)]
+        # A foe on the stairs overhead is on another floor.
+        if all(cell is not None and not cell.wall for cell in column) and not column[0].stairs_up:
+            squares.add(column[0].key)
+    return squares
+
+
+# Bats and birds hover this many levels above the floor at most when they mean to strike.
+FLYING_REACH = 2
 # A waking or wandering foe leaves its square well within this time.
 ROOTED_TICKS = 1500
+# A foe found on one square again after this long is not coming, even if the player never went near it.
+STAYED_TICKS = 5_000
 
 
 class Opponent(NamedTuple):
@@ -220,6 +256,27 @@ class FootworkPlanner:
             ))
             self._exits[square] = known
         return known
+
+    def circles_freely(self, opponents: tuple[Opponent, ...]) -> bool:
+        """Can a player turn corners ahead of these foes without giving any of them time to strike?"""
+        turning = round(self.step_ticks * DIAGONAL_SCALE)
+        return all(foe.timing.step >= self.step_ticks and foe.timing.step + foe.timing.wind_up > turning
+                   for foe in opponents)
+
+    def open_ground(self) -> set[str]:
+        """Squares at the middle of a clear block wide enough to circle in."""
+        place = self.memory.coordinates
+        clear = {place(key) for key, cell in self.memory.cells.items()
+                 if not cell.wall and not cell.closed_door and key not in self.avoid}
+        around = range(-CIRCLING_RADIUS, CIRCLING_RADIUS + 1)
+        return {key for key in self.memory.cells if (at := place(key)) in clear and at is not None
+                and all((at[0], at[1] + x, at[2] + y) in clear for x in around for y in around)}
+
+    def block_around(self, ground: set[str]) -> set[str]:
+        """Every square of the clear blocks whose middles these are."""
+        middles, around = {self.memory.coordinates(key) for key in ground}, range(-CIRCLING_RADIUS, CIRCLING_RADIUS + 1)
+        return {key for key in self.memory.cells if (at := self.memory.coordinates(key)) is not None
+                and any((at[0], at[1] + x, at[2] + y) in middles for x in around for y in around)}
 
     def touching(self, a: str, b: str) -> bool:
         return any(key == b for key, _ in self.exits(a))
@@ -311,8 +368,12 @@ class FootworkPlanner:
 
     def plan(self, player: str, foes: tuple[tuple[str, int], ...], opponents: tuple[Opponent, ...],
              *, attack_value: float, caution: float = 1.0, horizon: int = PLANNING_TICKS,
-             attack_first: bool = False) -> Footwork:
-        """Search forward to the horizon and return the first action of the best plan found."""
+             attack_first: bool = False, within: Set[str] | None = None) -> Footwork:
+        """Search forward to the horizon and return the first action of the best plan found.
+
+        Squares outside `within` cost a tenth of a blow each, so that a plan leaves it only to avoid being struck.
+        """
+        straying = 0.1 * sum(opponent.harm for opponent in opponents)
         if self._opponents != opponents:
             self._opponents, self._resolved = opponents, {}
         slices: list[dict] = [{} for _ in range(horizon // SLICE_TICKS + 1)]
@@ -329,7 +390,8 @@ class FootworkPlanner:
                         continue
                     total = elapsed + option.ticks
                     worth = (value - option.harm * caution - option.ticks * self.tick_cost
-                             + (attack_value if option.move is None else 0))
+                             + (attack_value if option.move is None else 0)
+                             - (straying if within is not None and option.at not in within else 0))
                     begun = first or option
                     record = worth, attacks + (option.move is None), harm + option.harm, begun, total
                     if total >= horizon or index + 1 == len(slices):

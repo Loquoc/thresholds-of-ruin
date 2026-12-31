@@ -933,7 +933,7 @@ fn giant_beard_ferrules_follow_face_not_crown_coverage() {
 
 // Cut both the ivory and the fine annular growth lines on a common sweep.
 // The roots continue into a second, red crest across the brows.
-fn reaper_crown(p: &mut Parts, l: &Look, side: f32) {
+fn reaper_horn(p: &mut Parts, l: &Look, side: f32) {
     let v = |x, y, z| V::new(x * side, y, z);
     let fem = l.v.woman;
     let skin = l.skin;
@@ -980,6 +980,13 @@ fn reaper_crown(p: &mut Parts, l: &Look, side: f32) {
             skin * (0.86 + 0.15 * i as f32),
         );
     }
+}
+fn reaper_crown(p: &mut Parts, l: &Look, side: f32) {
+    reaper_horn(p, l, side);
+    let v = |x, y, z| V::new(x * side, y, z);
+    let fem = l.v.woman;
+    let skin = l.skin;
+    let root = v(0.124, 0.209, 0.014);
     let brow = if fem { 0.026 } else { 0.043 };
     let path = [
         v(0., 0.192, 0.118),
@@ -1075,6 +1082,62 @@ fn dungeon_horn_tapers_and_diadem_clears_the_eyes() {
             .flatten()
             .all(|q| q.y >= 0.161));
     }
+}
+
+fn bile_horn(p: &mut Parts, side: f32) {
+    let v = |x, y, z| V::new(x * side, y, z);
+    sweep(
+        &mut p.chitin,
+        [
+            v(0.083, 0.197, 0.),
+            v(0.193, 0.219, 0.),
+            v(0.305, 0.248, 0.),
+            v(0.329, 0.344, 0.056),
+        ],
+        [0.067, 0.052, 0.037, 0.003],
+        BONE,
+    );
+}
+
+/// Fit the paired apertures to the same actual horn and root surfaces that
+/// the head emits, not the wearer's nominal species or guessed dimensions.
+pub(super) fn lateral_horn_apertures(l: &Look, head: &Parts) -> [Vec<(V, f32)>; 2] {
+    [-1.0, 1.0].map(|side| {
+        let mut support = Parts {
+            chitin: head.chitin.empty_like(),
+            skin: head.skin.empty_like(),
+            ..default()
+        };
+        support.set_transform(Affine3A::IDENTITY);
+        match l.model {
+            HornedReaper => reaper_horn(&mut support, l, side),
+            BileDemon => bile_horn(&mut support, side),
+            _ => return Vec::new(),
+        }
+        let points: Vec<_> = support
+            .chitin
+            .surface_triangles()
+            .chain(support.skin.surface_triangles())
+            .flatten()
+            .collect();
+        let mut planes = Vec::with_capacity(26);
+        for x in -1..=1 {
+            for y in -1..=1 {
+                for z in -1..=1 {
+                    let Some(normal) = V::new(x as f32, y as f32, z as f32).try_normalize() else {
+                        continue;
+                    };
+                    let offset = points
+                        .iter()
+                        .map(|p| normal.dot(*p))
+                        .fold(f32::NEG_INFINITY, f32::max)
+                        + 0.006;
+                    planes.push((normal, offset));
+                }
+            }
+        }
+        planes
+    })
 }
 
 /// Species facial geometry is separate from crown and ear coverage. An
@@ -1272,19 +1335,8 @@ pub(super) fn head(p: &mut Parts, l: &Look, wear: Headwear) -> bool {
         }
         match l.model {
             HornedReaper if uncovered => reaper_crown(p, l, s),
-            BileDemon if uncovered => {
-                sweep(
-                    &mut p.chitin,
-                    [
-                        v(0.083, 0.197, 0.),
-                        v(0.193, 0.219, 0.),
-                        v(0.305, 0.248, 0.),
-                        v(0.329, 0.344, 0.056),
-                    ],
-                    [0.067, 0.052, 0.037, 0.003],
-                    BONE,
-                );
-            }
+            HornedReaper if matches!(wear, Headwear::Equipment(_)) => reaper_horn(p, l, s),
+            BileDemon if uncovered || matches!(wear, Headwear::Equipment(_)) => bile_horn(p, s),
             Skeleton => oval(
                 &mut p.matte,
                 v(0.051, 0.15, 0.106),
@@ -1366,6 +1418,27 @@ pub(super) fn head(p: &mut Parts, l: &Look, wear: Headwear) -> bool {
         }
     }
     custom
+}
+
+#[test]
+fn lowered_hood_preserves_actual_lateral_horn_meshes() {
+    for model in [HornedReaper, BileDemon] {
+        for woman in [false, true] {
+            let base = Look::preview_adjusted(model, 42, |v| v.woman = woman);
+            let mut uncovered = Parts::default();
+            head(&mut uncovered, &base, Headwear::Bare);
+            let mut equipment = Equipment::default();
+            equipment.select("hooded-cloak").unwrap();
+            let worn = base.clone().equipped(equipment);
+            let hood = Outfit::worn(&worn).head;
+            assert!(matches!(hood, Headwear::HoodDown(_)));
+            let mut covered = Parts::default();
+            head(&mut covered, &worn, hood);
+            uncovered.chitin.assert_same_recipe(&covered.chitin);
+            uncovered.skin.assert_same_recipe(&covered.skin);
+            assert!(covered.chitin.surface_triangles().flatten().any(|p| p.x.abs() > 0.25));
+        }
+    }
 }
 
 #[test]

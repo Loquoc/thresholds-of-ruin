@@ -697,7 +697,7 @@ picture or sound instead; the shared English is in
 | `creature` | `name`, `reaction` | A creature in sight `appeared`, `stopped`, was `confused` or `fled` |
 | `recognized` | `name` | The observer learned a kind of item by its use |
 | `identified` | `before`, `item`, `unprotected` | The observer identified an item |
-| `nothing_happened`, `strength_returned`, `sight_returned`, `woke_up`, `room_lit`, `figure_changed`, `resisted`, `weakened`, `someone_fell` | none | As named |
+| `nothing_happened`, `strength_returned`, `sight_returned`, `woke_up`, `slid_off_creature`, `room_lit`, `figure_changed`, `resisted`, `weakened`, `someone_fell` | none | As named |
 | `bitten` | `by` | Teeth; `by` is null when the observer could not tell whose |
 | `armor_corroded` | `name` | Worn armor corroded; `name` is null when its wearer could not see it |
 | `step_blocked` | `by` | A `wall` or `closed_door` stopped a step |

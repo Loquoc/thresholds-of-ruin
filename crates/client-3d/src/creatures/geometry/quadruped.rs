@@ -705,6 +705,7 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
             .id();
         kit.commands.entity(hand).add_child(spear);
         kit.rig.joints[J::CentaurSpear as usize] = Some(spear);
+        kit.rig.authored_grips[GripSide::Right.index()] = true;
         kit.attach(
             spear,
             Transform::from_rotation(Quat::from_rotation_x(FRAC_PI_2)),

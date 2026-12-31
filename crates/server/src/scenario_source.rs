@@ -62,6 +62,8 @@ struct ItemDefinition {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     drop_ward_ticks: Option<std::num::NonZeroU32>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    drop_ward_bars_melee: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     suspends_baseline_hunger: bool,
     device: Option<DeviceSpec>,
     held_light: Option<HeldLightSpec>,
@@ -239,6 +241,7 @@ fn normalize_catalog_views(
                     readable: item.readable,
                     ground_scare: item.ground_scare,
                     drop_ward_ticks: item.drop_ward_ticks,
+                    drop_ward_bars_melee: item.drop_ward_bars_melee,
                     suspends_baseline_hunger: item.suspends_baseline_hunger,
                     device: item.device,
                     held_light: item.held_light,

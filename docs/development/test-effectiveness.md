@@ -3820,6 +3820,44 @@ which it now fights; the test keeps that expectation for an injured bot, and a
 new one covers the healthy case. The other checks the food budget at a stair and
 now starts after the rest of the floor has stopped attracting the player.
 
+## Bot search order and healing on the run
+
+Development games, not tests, exposed three policy defects: a last-resort search
+that never searched, a player sealed off from known stairs that stopped searching
+thoroughly, and a layout sample that ruled out one side of a room. Each now has a
+unit regression that failed before its fix. None counts as natural detection.
+
+One unit test and four live process tests were stale. They set only the older
+search counters, or expected the player to walk to a wall before its first search
+in a lit room. The process tests failed only when the full live class ran, after
+the unit suites had passed.
+
+`test_bot_launches_from_the_outer_half_of_a_shortbows_short_range` failed once on
+a busy machine. The bot's shot was correct. The test asked only once whether the
+enemy was ready to act, and if it was not, nobody advanced the clock. The test
+now keeps asking. This is a harness race, not a production defect.
+
+A new regression for the persistent search first passed with that search disabled,
+because later stages reached the same answer. It now checks that the search runs
+before them, and fails without it.
+
+Two more search defects came from a stalled game and a generated floor: hidden
+doors at corridor bends and beside a staircase were never offered as places to
+search. Each has a unit regression that failed first. Neither was found by a test.
+One live test of the older sweep then went stale. It relied on the staircase being
+excluded to keep the newer ranking out of the way, and now turns that ranking off.
+
+A game that starved on floor 2 exposed a loop between two unexplored edges. Its
+unit regression failed first. No test had found it.
+
+Two more games paced for hundreds of thousands of ticks, one between exploring
+and searching and one between search sites. These are two separate defects. Their
+three regressions failed first, and again only whole games had shown them.
+
+Running `test_rogue_o_matic.py` directly executes no tests, because the file has
+no entry point, and the command still succeeds. Earlier passes reported that way
+during this work were empty. Run it through `unittest` and check the test count.
+
 ## Species rebuilt from Hit Dice
 
 Rebuilding the Rogue species gave their attacks the adventurer's 72-tick tempo.
@@ -3840,6 +3878,12 @@ The encounter study had its own blind spot. Per-blow ratios were in band while
 foes swung as rarely as a tenth as often as Rogue's, so fights were far too easy.
 It now also judges attack tempo and win rate.
 
+Merging this change into the bot branch left four policy tests stale. They relied on
+a black unicorn that could not strike a walking player, a cheap troll, and a weak
+unknown species. They now use species that still have those properties. The same run
+caught one real merge defect: the branch still called a function that `main` no
+longer imported there. Git had merged both sides without a conflict.
+
 ## Attack bonus in damage
 
 No test had asked whether an attack's attribute and skill rank reach its damage.
@@ -3855,6 +3899,187 @@ The seeds were chosen again for the unchanged assertions. Two expected values no
 come from the attacker's own hit check, so they no longer depend on a creature's
 rolled attributes. One seed could no longer show an absorbed bite whose venom still
 lands, so that assertion moved to a sample with a deliberately weakened bite.
+
+## An impact that outlived its item
+
+One production defect stopped a development campaign:
+[an arrow merged with a pile that had just landed](server-bugs.md#an-arrow-landing-on-a-fresh-pile-froze-the-clock).
+It does not count as natural detection. Existing tests already merged a landed
+arrow and restored the result, but their older pile never had an impact on record.
+The regression adds one and fails at the validity check that rejected the region.
+
+## Work that fails during someone else's turn
+
+Two production defects stopped four development campaigns:
+[armor corroded while a scroll was read, and a form past the skill cap](server-bugs.md#work-that-could-not-finish-froze-the-clock).
+Neither counts as natural detection. An existing test covered a changed armor
+condition, but only as a refusal by the validator. No test finished the reading
+during another actor's turn, where that refusal stops the clock.
+
+The regressions failed with the errors the campaigns recorded. A first version of
+the general rule copied the game whenever work came due. Existing tests
+caught that before it was committed: they require a direct action to roll back
+completely, and a release to make no extra copy. The rule now applies only when an
+admitted turn has already been refused.
+
+## Shots that could not reach their target
+
+One bot policy defect surfaced while reviewing recorded Rogue-O-Matic games that
+ended in hunger: [the bot shot at foes it could see but not hit](rogue-o-matic-findings.md#shooting-at-a-foe-behind-a-corner).
+It does not count as natural detection. Policy fixtures offered a shot without
+asking whether it could arrive, and two were stale: they put a foe where no floor
+was known. They now include the floor. New process tests compare the predicted
+path with what the real server's arrow does.
+
+## A body measured without its feet
+
+Reviewing a recorded Rogue-O-Matic game that starved at full Health exposed one
+client library defect and one [open server defect](server-bugs.md#a-fall-onto-a-low-creature-leaves-the-player-stuck-in-the-shaft).
+Neither counts as natural detection. Existing falling tests always landed on a bare
+floor, and three places in the library already worked around the missing square
+instead of correcting it. The regression reproduces the fall on the real server and
+failed because the bot tried to walk away.
+
+## Goals that undo each other
+
+Recorded Rogue-O-Matic games exposed three bot policy defects in which
+[two goals took turns moving the player](rogue-o-matic-findings.md#pacing-between-two-squares).
+None counts as natural detection. Policy tests checked single decisions, and each
+decision was reasonable alone. Two of the new regressions play a short sequence and
+follow where the player ends up. The third counts broken-off trips across turns.
+
+A later set of recordings exposed a fourth, in which
+[weapon swaps for the bow turned back halfway](rogue-o-matic-findings.md#bow-draws-that-turned-back-halfway).
+An existing test covered the memory of a stowed weapon, but set that memory by hand, so
+nothing checked when it should be set. The new regression makes the swap itself.
+
+The next recordings exposed a fifth policy defect, in which a player
+[starved beside an unread teleportation scroll](rogue-o-matic-findings.md#starving-in-a-sealed-area-with-a-way-out).
+The existing test of that rule covered only a well-fed player. The new one adds hunger.
+Run reports could not show such cases by themselves: the list of what a player still
+carried was always empty after a death, because it was read once the player was dead.
+It now keeps the last inventory seen alive.
+
+That list then exposed a sixth and a seventh policy defect, both
+[escapes that came too late](rogue-o-matic-findings.md#escapes-that-came-too-late). No
+policy test covered a dropped scare-monster scroll, and the policy followed a rule from
+the original game that the server had replaced. The late teleport had a test, but only at
+the point where one blow could kill.
+
+Timing measured in the same recordings exposed an eighth, in which
+[fast monsters were thought slower than they are](rogue-o-matic-findings.md#fast-monsters-thought-slower-than-they-are).
+Tests checked each species' Speed and attack timing against the catalog, but its walking
+pace only at Speeds 0 to 3. The new regressions check the pace of every species, and when a
+rattlesnake's first blow lands.
+
+A ninth had the player
+[turn on a follower at the foot of the stairs](rogue-o-matic-findings.md#turning-to-fight-a-follower-at-the-foot-of-the-stairs).
+Policy tests placed fights on open, fully seen floors, where the rule behaved. The new
+regression repeats the decision with one and two squares seen around the player.
+
+A tenth sent a fleeing player onto
+[a diagonal that a foe could strike at, when a free step was open](rogue-o-matic-findings.md#walks-that-were-working-until-the-last-step).
+Tests of the last-resort step ranked squares by contact and distance, and none checked it
+against the planner's timing. The new regression does, for three species.
+
+An eleventh let a player who was safely circling open ground
+[walk back out of it into a passage](rogue-o-matic-findings.md#open-ground-where-a-pursuer-never-lands-a-blow).
+Tests checked one step from a square where staying happened to be best, and a long chase in a
+closed room with no way out. The new regressions add positions beside the passage and an
+80-step chase in a room that has one.
+
+A twelfth had [every foe strike until the last one fell](rogue-o-matic-findings.md#foes-that-kept-striking-after-they-fell)
+when pricing a fight. Tests checked the attacks needed against one foe at a time, and none
+priced a group. The new regression adds up each foe's blows until its own fall, for groups of
+two and three.
+
+A thirteenth left [better armor in the pack](rogue-o-matic-findings.md#better-armor-left-in-the-pack).
+A test did cover it, but it asserted the overcautious rule: that scale mail is not worth trying
+over ring mail. Its expected value was a stale oracle, corrected here from the published curse odds.
+
+A fourteenth had the player
+[wait for a closing monster with the bow still in hand](rogue-o-matic-findings.md#changing-weapons-beside-a-monster),
+then change weapons under its blows. Tests checked the choice of weapon once a foe was in
+contact, and none checked what the turns before contact were spent on. The new regression
+covers a foe two and three squares away, with the bow in hand and with empty hands.
+
+A fifteenth had the player
+[go down onto a visible monster with the bow in hand](rogue-o-matic-findings.md#monsters-beside-the-player-on-a-new-floor).
+Tests of descending used an empty landing. The new regression puts a monster on it.
+
+A sixteenth [repeated one failing step until the action budget ran out](rogue-o-matic-findings.md#a-step-that-is-accepted-and-then-fails).
+Tests covered a step refused before admission, and none covered one that was admitted and then failed. A paired
+trial exposed it, not a test. The new regression checks both a failure in no time and one that took time.
+
+A seventeenth [wrote off unidentified wands that a monster had resisted](rogue-o-matic-findings.md#wands-written-off-after-a-monster-resisted-them).
+Tests covered wands that named themselves and wands that did nothing, and none covered an effect shown without
+a name. The new regression checks a resisted effect, and that the wand is tried again only in desperation.
+
+An eighteenth [walked up to xerocs disguised as maces](rogue-o-matic-findings.md#maces-that-were-really-xerocs).
+No test covered a disguised item. The first regression passed while the fix did nothing, because its fixture gave
+the disguise a known identity that the server never sends. A paired trial exposed that, and also that the bot
+then walked into the maces while exploring. The regressions now use the item as the server shows it, and cover
+both collecting and exploring.
+
+A nineteenth [kept later copies of scrolls that never name themselves](rogue-o-matic-findings.md#further-copies-of-scrolls-that-never-name-themselves).
+Tests covered the first reading of an unknown scroll, and none covered a second copy of a type already read.
+A review of what dead bots carried exposed it. The new regression offers a further copy and expects it to be read.
+
+A twentieth [traded blows beside a charged elemental wand](rogue-o-matic-findings.md#elemental-wands-that-were-never-fired).
+Tests covered firing at a distant monster, and none asked what a fight in contact did with the wand. A review of what
+dead bots carried exposed it. A first version of the fix passed its test and almost never fired in real games, because the
+fixture had more clear squares than a dark corridor shows. The regressions now also cover a near wall, too little
+Health for the risk, and immune species.
+
+A twenty-first [kept trading blows that two exchanges could lose](rogue-o-matic-findings.md#reading-teleportation-instead-of-a-losing-blow)
+with a teleportation scroll in the pack. The rule existed, but its test covered only a player whose other rules had
+nothing to offer. A review of what happened before each late reading exposed it. The new regression has each of the two
+earlier rules plan a blow and expects the scroll, with boundary, unreadable and nearly beaten cases.
+
+A twenty-second and a twenty-third [kept the bot searching one floor until it starved](rogue-o-matic-findings.md#searches-that-lasted-until-the-food-ran-out).
+Tests covered a nearby foe interrupting a search once, and a thorough search returning to the likeliest wall. None met
+the same foe repeatedly or a run of bad luck beside a room. A review of games that ended in fainting exposed both. The new
+regressions cover those cases, a bot at low Health that must still turn back, and joined corridors that only look like a room.
+
+A twenty-fourth and a twenty-fifth [kept the bot pacing in front of a monster that never moved](rogue-o-matic-findings.md#pacing-in-front-of-a-monster-that-never-moves).
+Tests covered a standing foe within two squares and a pile whose guard had left. None had a foe that blocked the only way
+from farther off, or a guard that darkness hid. A count of ticks spent repeating one decision on one square exposed both. The
+new regressions cover those cases, a foe seen again too soon, a way around it, a fight that would cost too much, and
+different foes met on the way to one pile.
+
+A twenty-sixth and a twenty-seventh [kept healing potions and wasted escape scrolls in planned fights](rogue-o-matic-findings.md#potions-and-scrolls-kept-while-losing-a-planned-fight).
+Tests covered drinking outside a planned fight, and replaced the check for a nearly beaten foe with a fixed answer, so none
+noticed that it was always false. A count of the healing potions left at death exposed the first, and the new test for it
+exposed the second. The new regressions use the real check for both items.
+
+A twenty-eighth [stopped fight planning whenever a flying monster was near](rogue-o-matic-findings.md#flying-monsters-that-stopped-fight-planning).
+Every footwork fixture put its foes on the floor. Logging why no plan could be made exposed it. The new regression covers a
+flyer beside the player, one directly overhead, one on another floor and one above a staircase.
+
+A twenty-ninth [broke off fights with phantoms that were nearly won](rogue-o-matic-findings.md#finishing-a-fight-with-a-phantom).
+The fixtures checked only that a wounded player stopped striking. Following every such fight to its end exposed it. The new
+regression covers Health and blows landed on both sides of the limit.
+
+A client defect [let the timing of polling change the names of cells](rogue-o-matic-findings.md#two-games-that-split-without-a-cause),
+so one seed could be played two ways. The existing test gave every picture to the caller, so it never passed one over. Two
+games that split where the tested change had no effect exposed it. The new regression passes over pictures between decisions.
+
+A thirtieth [took an old floor's magic map for the current one](rogue-o-matic-findings.md#reading-a-second-magic-map).
+Each chart fixture held one chart, drawn on the floor in play. Counting unread maps at the end of recorded games exposed it.
+The new regressions carry an earlier floor's chart onto the next floor.
+
+A simulation test pinned a defect on purpose: it required [see invisible to need a lit square](server-bugs.md#see-invisible-never-revealed-a-phantom-in-rogue).
+Recorded games in which the potion never revealed a phantom exposed it. Fixing it left one stale fixture,
+`item_preparation_keeps_known_threat_reference_domains_separate`, which used blindness to make a revealed creature unnamed.
+
+While fixing the scare-monster ward, two existing simulation tests caught faults in the first drafts before any
+game was played. `a_pass_without_a_settled_record_reads_the_owner_index_and_every_owner` failed because the new
+check read the whole item table, and `warm_contact_endpoints_reuse_source_geometry_but_resolve_live_target`
+failed because it worked out the target's body twice. Both drafts gave the right gameplay answer.
+
+A production defect [made teleport items do nothing on a partly loaded floor](server-bugs.md#a-teleport-scroll-wand-or-ring-did-nothing-when-part-of-the-floor-was-not-loaded).
+Tests of teleport scrolls, wands and rings used floors that were loaded whole. A search for emergency scrolls that had not moved
+the bot exposed it. The new regressions leave the far end of the floor unloaded, for all three items.
 
 ## 3D client render passes and painted rock
 
@@ -4081,3 +4306,271 @@ spending a turn. Reopen the client and check the time and inventory after
 continuing. Save modification times alone identified the wrong game in
 this case. A rendering test checks that changing the selected adventure's
 name or seed also changes the Continue button.
+
+## Fitted Fairy forearm foliage and worn-layer ownership
+
+Local paired 3D views revealed that the native leaf cuffs were separate
+unscaled joint children rather than composed forearm pieces. In a solid
+equipped robe, their leaves visibly broke through the sleeve. The shared
+forearm plan now owns the fitted cuff and its wrist fastening. The
+[mesh witness](../../crates/client-3d/src/creatures/geometry/foliage_parts.rs)
+checks all six body variants on Fairy and Human recipients, both sides,
+actual retained arm contact, the complete band and clearance from the
+hand pivot. The
+[slot witnesses](../../crates/client-3d/src/creatures/outfit/slots.rs)
+check removal by shirts, gloves, sleeves and bracers, retention under an
+ordinary breastplate or cape, restoration and independent livery.
+
+Three distinct test issues arose during this change: one existing pigment
+test still referenced the former leather-only structure; the new wrist
+witness looked at the palm pivot instead of the authored bracelet seat
+(two failed executions); and an existing source-boundary check assumed
+the independent bracelet was the only possible band owner. These were
+fixture/oracle issues, not three production defects. The corrected tests
+retain the independent pigment checks, the full actual bracelet witness
+and the single resolved forearm emitter's layer-order checks. The paired
+local robe, glove, cloak, plate and sword-grip views independently check
+that apparel replacement does not erase a native cuff when it should
+remain visible or let hidden leaves protrude.
+
+## Sewn Fairy torso details retain their garment's layer
+
+Local 3D inspection showed native gold vine scrolls drawn over an equipped
+robe and apron, and the native court collar protruding through the robe's
+cowl. Both are layer-ownership defects, not failures of the ribbon fitter.
+The [emitted-mesh regressions](../../crates/client-3d/src/creatures/geometry/biped/fairy.rs)
+first failed on the unchanged renderer: all mid-torso scroll vertices
+(766–776 per wearer) moved when either the robe or apron was equipped,
+across six body variants. The first male robe fixture retained all
+266 sampled upper collar-rim vertices when none should remain. The open
+cloak did not move the embroidery.
+
+The transferred torso-ornament recipe now emits the scrolls against the
+inner garment before unrelated outer pieces, and resolves the separate
+collar against the neck layer. The same cowl predicate determines robe
+emission and collar coverage when a hat displaces the hood. The original
+native attachment check now reads the actual retained gold mesh instead
+of reconstructing ornament positions from the completed matte surface,
+which would repeat the original wrong-layer fit. Both Fairy and Human
+recipients retain the collar under an open cloak or apron and yield it
+to the robe; the shared Vampire collar tests include the hat combination.
+The costume-transfer, slot replacement and independent dye checks
+cover the recipe rather than the wearer's species.
+The actual collar-root witness also checks all three builds on both
+species against the recipient's retained torso support, independent of
+the upper-rim ownership check.
+
+## Front apron retains the underlying short skirt's motion
+
+A hard dark oval on the exposed side of a Vampire's Argent tunic
+persisted in the same ambient-only capture, ruling out a directional
+shadow. The [actual-mesh regression](../../crates/client-3d/src/creatures/skirt_contact_tests.rs)
+on unchanged production measured 87–93 mm of thigh protrusion through
+the retained short Vampire skirt with an apron and 106–113 mm through
+the Human tunic. Both native controls had zero measured penetration at
+all three builds. The original oracle also required every sampled
+Human motion ray to hit cloth; that was incorrect for its short exposed
+hem, which has fewer legitimately covered rays than the closed Vampire
+skirt. The revised oracle preserves the full closed-panel check and
+requires actual positive leg/cloth samples on both sides.
+
+The front-only apron used to opt the surrounding skirt out of normal
+thigh motion. The inner skirt now retains its motion owner; the apron
+uses its independent contact solver against actual published private
+inner mesh faces selected by skirt-layer identity, not species or
+motion profile. The [ownership test](../../crates/client-3d/src/creatures/skirt_motion.rs)
+checks that the overlay is not a thigh-driven mesh and that missing
+or self-referential layer identity supplies no support. The
+[apron contact witness](../../crates/client-3d/src/creatures/apron.rs)
+now also measures the native Human and Vampire in both sexes through
+rest, walk and strike, checking the outer panel against retained
+cloth rather than only the leg anatomy. The same upper-leg sample
+counts and poses are preserved with and without the apron.
+
+## Conservative projected cloth-contact indexing
+
+The same projected contact calculation serves dynamic aprons and
+fitted garment ribbons. Real apron requests collected from four
+native Human and Vampire wearers at four motion ticks contained
+1,710–1,810 cloth faces and 36,080–44,380 support faces per request.
+The [candidate-selection oracle](../../crates/client-3d/src/creatures/projected_contact.rs)
+compares the indexed result with exhaustive narrow-phase evaluation:
+80 deterministic cases mix positive and empty contacts, negative
+coordinates, shared output nodes, duplicate cell membership, both
+windings, degenerate faces and supports crossing the projection
+boundary.
+
+Whole-garment rejection uses the existing conservative face bound;
+cell ranges intersect before indexing, and a per-face visit stamp
+prevents processing a support twice. Neither change modifies exact
+triangle clipping, depth interpolation or the outward-only maximum.
+All sixteen recorded workload results matched the old indexed
+algorithm bit for bit. This is a contact-kernel correctness comparison,
+not a requirement for camera-dependent pixel equality or a frame-rate
+benchmark.
+
+## Upper-thigh clearance of short trousered tunics
+
+Ambient-only captures of each male Vampire build reproduced an
+upper-thigh crescent even without the front apron. The
+[actual-triangle walk regression](../../crates/client-3d/src/creatures/skirt_contact_tests.rs)
+samples the band above the earlier apron witness, in the same 20 Hz
+motion as the capture. Unchanged production protruded 16–20 mm on
+Vampires and 46–66 mm on Humans; rest poses were clear. The first
+candidate used the existing angular swing-ease profile but failed
+retained-skirt/apron, armored layering and idle-publication contracts,
+despite removing the measured penetrations. It was rejected.
+
+The ordinary single short tunic instead uses the compact profile of
+its composed thigh mesh, shared with the existing limb contact
+infrastructure. The correction is limited to the upper front and
+relative to the neutral envelope, leaving the pinned waist, free
+hem, equipment and explicit relief recipes in their existing owners.
+The same actual-triangle oracle exercises all three builds of both
+models plus an equipped Vampire and the worst Human build; it also
+checks the retained panel against the actual apron back face and
+requires no rejected outer solves. The
+[paced/full motion oracle](../../crates/client-3d/src/creatures/skirt_motion.rs)
+checks that the compact profile is active and bounded reuse compares
+against the last published mesh.
+Repeated forward rays reuse the posed limb bounds and one transformed
+ray direction per limb; the [independent forward-query
+oracle](../../crates/client-3d/src/creatures/visual_contact.rs)
+compares 24,600 rays across six paired leg bends with the uncropped
+cylinder calculation, including positive and empty contact. This
+preserves the same correction and narrow-phase arithmetic.
+A separate local experiment used 32 actual native Human and Vampire
+motion requests (14,864 upper-cloth queries, including 2,544 positive
+contacts) and compared every result bit for bit with the uncropped
+calculation. It measured the contact kernel, not renderer FPS.
+
+## Invocation, observation and drain gestures use the occupied grip state
+
+Local motion captures exposed a held weapon obscuring the face during
+nonoffensive gestures. The animation and effect source now share the
+resolved grip choice. The [effect pose witnesses](../../crates/client-3d/src/creatures/effects.rs)
+exercise free, occupied and delayed equipment-swap cases, including the
+effect origin at launch. The [actual attached-prop witnesses](../../crates/client-3d/src/creatures/rogue_tests.rs)
+cover biped focus and hand cues, quadruped rider cues and drain actions;
+they check actual head clearance, native and disclosed held grips, and
+ordinary weapon strike controls. A Centaur's offensive spear is not
+reassigned to a nonoffensive pose, and a missing shield mount supplies
+no usable grip.
+
+The drain witness covered 324 poses across models, body variants and
+loadouts and 432 attached-prop samples, including recovery; it found
+no head crossings in the accepted result. Separate rest and ordinary
+strike captures guard the existing character motion.
+
+## Shared four-foot support and fall contact
+
+The jump preview formerly left supported quadrupeds near the floor
+while lowering the torso. The shared [animation witnesses](../../crates/client-3d/src/creatures/animation.rs)
+check actual four-foot support sockets, planted endpoints, apex tuck,
+walk/landing continuity and dense rotation samples across nine rigs.
+The accepted motion is a visual review animation, not a new gameplay
+jump ability.
+
+The [corpse witnesses](../../crates/client-3d/src/creatures/rogue_tests.rs)
+measure actual geometry rather than a nominal root height. Reaching
+Zombie arms now release during collapse; ordinary Human, Vampire and
+Wraith controls preserve their settled carriage. Rigid arthropods had
+unsettled ground contact; the shared support solve was exercised in
+144 fall/revival cases. A Drider's articulated rear platform formerly
+buried more than a metre of its body below the floor. The radial
+support solver now settles actual core and limb geometry together;
+36 fall/revival cases check floor clearance and continuity. Local
+matched renders verify the fall, settled corpse and unchanged living
+motion. A more complex proposed support cache did not demonstrate a
+clear construction-time benefit and was not adopted.
+
+## Permanent cranial anatomy owns its space beneath clothing
+
+Solid issued helmets and transferred decorative crowns formerly
+intersected Medusa's living serpents. The [headgear tests](../../crates/client-3d/src/creatures/geometry/rogue.rs)
+check the actual crown against 144 issued and 120 wardrobe poses.
+A separate [skinned veil witness](../../crates/client-3d/src/creatures/geometry/veil.rs)
+exposed the bridal veil's gold trim intersecting the crown, even after
+the circlet had been fitted. The accepted attachment keeps the trim
+below the actual serpent crown throughout rest, gaze, movement and
+collapse; it clears all 18 tested poses. Ordinary headgear and veil
+controls retain their geometry.
+
+A raised cloak hood also incorrectly removed permanent lateral horns
+on Horned Reapers and Bile Demons. The shared crown-clearance decision
+lowers incompatible hoods without removing the native horns or their
+permitted adornments. The [actual horn witness](../../crates/client-3d/src/creatures/geometry/dungeon_parts.rs)
+checks the resulting anatomy rather than assuming that a head-slot
+replacement may remove permanent anatomy. Explicit head-slot owners
+retain precedence.
+
+## Wing gap follows the actual dorsal mount
+
+The [wing and cape mesh witnesses](../../crates/client-3d/src/creatures/rogue_tests.rs)
+exposed outerwear crossing wing surfaces beyond their attachment
+region. The common dorsal profile uses the actual bilateral mount
+spacing and height, preserving the spine band and a gradually flared
+lower cape. The asymmetric cape test then reproduced a distal contact
+in the tattered Dark Angel cut even when the symmetrical fit passed.
+Row-width scaling fits the existing authored sweep without replacing
+its folds or torn edge with a symmetric panel. The accepted cases
+clear distal wing contact while retaining the near attachment region.
+Tests exercise actual cloak meshes and styled back panels, with native
+and ordinary armor controls; matched local captures check the
+silhouette rather than imposing a pixel-based gate.
+
+## Resolved limbs and regalia own their equipment materials
+
+Salamander walking shoes formerly covered the hock like tall boots.
+The [digitigrade footwear checks](../../crates/client-3d/src/creatures/geometry/biped/salamander/wear.rs)
+exercise the actual authored coverage, both feet, planted soles and
+the Goddess, Juliet and Royal Princess wardrobe recipes; bare and
+re-equipped variants retain their appropriate metallic straps. The
+same model's gloves and the Bile Demon's decorative forearm bracers
+exposed a separate angled-arm ownership problem. The [composed arm
+witnesses](../../crates/client-3d/src/creatures/rogue_tests.rs) now check
+the actual forearm frame, independent glove, robe and wrapping layers,
+skin/cloth/metal finish and restoration.
+
+The [regalia cache regression](../../crates/client-3d/src/creatures/geometry/biped.rs)
+reproduced an order-dependent footwear defect: plate-first construction
+could leave the native model with bare-looking feet, while native-first
+construction preserved its native footwear. Native shoe identity and finish are independent of body
+armor; hidden decorative greaves yield to the robe or plate. The
+warm replacement, reverse-load, restoration and dye paths distinguish
+actual recipe keys rather than relying on one cold-render order.
+
+## Shared fitted mesh and limb contact construction
+
+The [fitted-corner oracle](../../crates/client-3d/src/props.rs) compares
+actual corner positions, normals, pigment and shading with the old
+append path, including a nonlinear map and different normals on
+coincident vertices. Only mapped positions and normal transforms are
+reused for covered hair; neither material attributes nor corner
+normals are shared. Local construction measurements are not a frame
+rate claim.
+
+An initial ray-based robe sleeve fit was unnecessarily expensive and
+could miss narrow support features between rays. The [sleeve and
+winding witnesses](../../crates/client-3d/src/creatures/geometry/equipment_outerwear.rs)
+check clipped triangle strip extrema and dense actual surface support.
+Prepared winding rays use a shared exact intersection calculation
+with conservative axial candidates. All 5,856 tested prepared rays
+match the direct result within 20 micrometres. Local captures cover
+Salamander, Human and Bile Demon forearm coverings; no runtime contact
+query was added to these fitted material recipes.
+
+### Fitted issued headwear with lateral-horn apertures
+
+Issued hats and helmets previously removed permanent lateral horns
+rather than fitting around them. Headwear now reserves two convex
+envelopes derived from the actual horn and root geometry at the
+wearer's mesh detail. The [issued headwear witness](../../crates/client-3d/src/creatures/geometry/equipment_headwear.rs)
+checks 132 sex, build, species and gear combinations, retaining actual
+horn samples and confirming each remaining headgear triangle is
+outside each reserved volume. The [clipping oracle](../../crates/client-3d/src/props.rs)
+independently verifies area, winding and interpolated corner
+attributes after subtracting an enclosed rectangle. This is a
+local, construction-time opening, with no per-frame collision or
+remeshing. Legacy native helmets and decorative wardrobe hats remain
+separate from this issued-headwear change.

@@ -275,6 +275,7 @@ impl Game {
             body_return_finalization,
             host_region_continuation,
             replaying_intention_failure,
+            abandoning_work_during,
             planes,
             script,
             hook_mask,
@@ -388,7 +389,8 @@ impl Game {
                 || *trap_resolution != base.trap_resolution
                 || *body_return_finalization != base.body_return_finalization
                 || *host_region_continuation != base.host_region_continuation
-                || *replaying_intention_failure != base.replaying_intention_failure,
+                || *replaying_intention_failure != base.replaying_intention_failure
+                || *abandoning_work_during != base.abandoning_work_during,
         );
         record.world(WorldState::Planes, *planes != base.planes);
         record.world(

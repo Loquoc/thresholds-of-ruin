@@ -418,6 +418,9 @@ impl Game {
             .filter(|(_, actor)| active.contains(&actor.location.region))
         {
             loaded.extend(self.pending_body_return_regions(id));
+            if wears_floor_wide_relocation(actor) {
+                loaded.extend(self.floor_regions(id));
+            }
             // Supplemental scope members remain load-only. Never add them to
             // live_regions, whose active owner would activate their residents.
             if self.monster_detection_active(id) {
@@ -761,14 +764,16 @@ impl<'de> Deserialize<'de> for PlannedTheft {
 
 /// Whether `actor`'s own state can make [`Game::relocation_loaded_closure`]
 /// add a region: a pending polymorph return, a timed monster-detection
-/// condition (its expiry is checked live), or an active preparation whose plan
-/// may require regions. Every other actor adds nothing, whatever the rest of
+/// condition (its expiry is checked live), a worn item that teleports its
+/// wearer across the floor, or an active preparation whose plan may require
+/// regions. Every other actor adds nothing, whatever the rest of
 /// the game holds.
 pub(crate) fn relocation_footprint_possible(actor: &crate::Actor) -> bool {
     let Some(creature) = actor.combat.as_ref().map(|combat| combat.creature()) else {
         return false;
     };
     creature.polymorph_return_pending()
+        || wears_floor_wide_relocation(actor)
         || creature.conditions().instances().any(|instance| {
             instance.phase == crate::conditions::ConditionPhase::Active
                 && instance.remaining.is_some()
@@ -780,6 +785,17 @@ pub(crate) fn relocation_footprint_possible(actor: &crate::Actor) -> bool {
         })
         || actor.pending.as_ref().is_some_and(|preparation| {
             preparation.active && plan_may_require_regions(&preparation.plan)
+        })
+}
+
+/// Whether `actor` wears an item that can teleport it at any time in a
+/// scenario whose random teleports load the floor. The trial is not announced,
+/// so the floor stays loaded while the item is worn.
+fn wears_floor_wide_relocation(actor: &crate::Actor) -> bool {
+    actor.periodic_relocations.worn()
+        && actor.combat.as_ref().is_some_and(|combat| {
+            let rules = combat.creature().build().ruleset().document();
+            rules.constants.random_teleport_loads_floor
         })
 }
 

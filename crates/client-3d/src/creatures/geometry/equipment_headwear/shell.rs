@@ -8,11 +8,23 @@ pub(super) fn ring_point(angle: f32, y: f32, radius: f32) -> Vec3 {
 }
 
 pub(super) fn rim(b: &mut Builder, y: f32, radius: f32, width: f32, color: Vec3) {
+    rim_sections::<64, 12>(b, y, radius, width, color);
+}
+
+pub(super) fn compact_rim(b: &mut Builder, y: f32, radius: f32, width: f32, color: Vec3) {
+    rim_sections::<24, 6>(b, y, radius, width, color);
+}
+
+fn rim_sections<const AROUND: usize, const SIDES: usize>(
+    b: &mut Builder,
+    y: f32,
+    radius: f32,
+    width: f32,
+    color: Vec3,
+) {
     // This is a closed ellipse, not an open tube with two coincident caps.
     // Periodic frames share the exact seam positions and normals, avoiding the
     // visible front notch caused by mismatched endpoint tangents and cap disks.
-    const AROUND: usize = 64;
-    const SIDES: usize = 12;
     let vertex = |i: usize, j: usize| {
         let a = (i % AROUND) as f32 * TAU / AROUND as f32;
         let cross = (j % SIDES) as f32 * TAU / SIDES as f32;
@@ -61,6 +73,16 @@ pub(super) struct CrownRecipe<'a> {
 }
 impl CrownRecipe<'_> {
     pub(super) fn emit(self, b: &mut Builder) {
+        self.emit_with_top(b, true);
+    }
+
+    /// Open the top of the lined shell, finishing the cut with an annular
+    /// edge instead of closing it across the wearer's permanent anatomy.
+    pub(super) fn emit_open_top(self, b: &mut Builder) {
+        self.emit_with_top(b, false);
+    }
+
+    fn emit_with_top(self, b: &mut Builder, cap_top: bool) {
         let Self {
             profile,
             facets,
@@ -125,18 +147,64 @@ impl CrownRecipe<'_> {
             );
             let row = profile.len() - 1;
             let center = Vec3::new(0.0, profile[row].0, -0.012);
-            b.tri_out(
-                [point(row, col, false), point(row, col + 1, false), center],
-                center - Vec3::Y,
-                color,
-            );
-            if !crystal {
+            if cap_top {
                 b.tri_out(
-                    [point(row, col, true), center, point(row, col + 1, true)],
-                    center + Vec3::Y,
-                    color * 0.68,
+                    [point(row, col, false), point(row, col + 1, false), center],
+                    center - Vec3::Y,
+                    color,
+                );
+                if !crystal {
+                    b.tri_out(
+                        [point(row, col, true), center, point(row, col + 1, true)],
+                        center + Vec3::Y,
+                        color * 0.68,
+                    );
+                }
+            } else if !crystal {
+                b.quad_out(
+                    [
+                        point(row, col, false),
+                        point(row, col + 1, false),
+                        point(row, col + 1, true),
+                        point(row, col, true),
+                    ],
+                    center - Vec3::Y,
+                    color,
                 );
             }
         }
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_top_is_a_lined_annulus_not_an_unfinished_cut() {
+        let mut b = Builder::default();
+        let recipe = CrownRecipe {
+            profile: &[(0.18, 0.142), (0.205, 0.142)],
+            facets: 24,
+            color: Vec3::ONE,
+            faceted: false,
+            dented: false,
+        };
+        recipe.emit_open_top(&mut b);
+        let mut edges = std::collections::BTreeMap::new();
+        for tri in b.surface_triangles() {
+            // The lined wall and both annular edges must remain outside the
+            // opening, while every oriented mesh edge closes its surface.
+            assert!(tri.iter().all(|p| Vec3::new(p.x, 0.0, p.z + 0.012).length() > 0.13));
+            let keys = tri.map(|p| p.to_array().map(|x| (x * 1_000_000.0).round() as i32));
+            for (a, b) in [(keys[0], keys[1]), (keys[1], keys[2]), (keys[2], keys[0])] {
+                let (key, direction) = if a < b { ((a, b), 1) } else { ((b, a), -1) };
+                let value = edges.entry(key).or_insert((0, 0));
+                value.0 += 1;
+                value.1 += direction;
+            }
+        }
+        assert!(edges.values().all(|&(count, direction)| count == 2 && direction == 0));
     }
 }

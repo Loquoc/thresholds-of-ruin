@@ -1,13 +1,18 @@
 """Map geometry and observations used when searching for concealed passages."""
 
-from collections import Counter
-from collections.abc import Iterator, Set
+from collections import Counter, defaultdict
+from collections.abc import Collection, Iterable, Iterator, Set
 from dataclasses import dataclass, field
+from heapq import heappop, heappush
+from itertools import product
+from math import inf
 from typing import NamedTuple, Self
 
 from rogue_activity import receipt_history_expired
-from rogue_layout import frontier_scores
-from tor_client_bot import ActivityPhase, Cell, FloorMap, RememberedCell, Result, Turn
+from rogue_layout import corridor_bends, doorway_weights, frontier_scores, mapped_rooms
+from tor_client_bot import (
+    ActivityPhase, Cell, Chart, ChartMark, Direction, FloorMap, RememberedCell, Result, Turn,
+)
 
 
 ORDINARY_WALL_SEARCHES = 3
@@ -15,8 +20,39 @@ DEAD_END_SEARCHES = 6
 # Secret entrances open into rooms, so a corridor's side walls are worth searching only as a last resort.
 CORRIDOR_SIDE_SEARCHES = 9
 LIKELY_WALL_SEARCHES = 6
+# Chance that one search reveals a hidden door of the scenario's difficulty: beside the player, two or three
+# squares off, and farther away in the same light. In the dark only adjoining walls are felt, at the middle rate.
+FIND_CHANCES = (0.617, 0.375, 0.175)
+# A corridor that ends has to lead somewhere, so its walls together weigh as much as a room side facing a gap.
+DEAD_END_WEIGHT = 1.0
+# The generator never ends a corridor right outside a room, so there a run of failures is bad luck, not evidence.
+STUB_WEIGHT = 100.0
+# Squares in the smallest generated room. Corridors that run together can form a smaller block.
+SMALLEST_ROOM = 12
+# Below this chance per search the floor plan has no more to say, and the general sweeps take over.
+LEAST_PROMISING_SEARCH = 0.01
+# A thorough search also allows every other wall this chance of hiding a door, so bad luck beside the right wall
+# sends the player back to it in time. It ends only when nothing within reach is worth another look.
+STRAY_DOOR_WEIGHT = 0.005
+LEAST_THOROUGH_SEARCH = 1e-6
+# Searches in a row that a visit to one site may be worth when it is planned.
+LONGEST_VISIT = 3
 # Site distances are compared in bands of this many steps, so a better site in the same band wins.
 ROOM_BEARING_STEPS = 6
+
+
+def find_chance(distance: int) -> float:
+    return FIND_CHANCES[0 if distance <= 1 else 1 if distance <= 3 else 2]
+
+
+def visit_value(chance: float, odds: float, steps: int) -> float:
+    """The best chance per action of finding a door by walking to a site and searching there one or more times.
+
+    The site covers walls that hide a door with these total odds, and its first search has the given chance.
+    Counting several searches keeps a long walk from looking worse than it is, and so avoids pacing between sites.
+    """
+    missed = 1 - chance / odds
+    return max(odds * (1 - missed ** searches) / (steps + searches) for searches in range(1, LONGEST_VISIT + 1))
 
 
 class SearchCoverage(NamedTuple):
@@ -24,16 +60,24 @@ class SearchCoverage(NamedTuple):
 
     nearby: frozenset[str]
     direct: frozenset[str]
+    # The chance that this search reveals a door hidden in each wall.
+    chances: tuple[tuple[str, float], ...] = ()
 
     @classmethod
     def from_turn(cls, turn: Turn) -> Self:
-        nearby, direct = set(), set()
+        nearby, direct, chances = set(), set(), {}
         by_offset = {cell.offset: cell for cell in turn.visible_cells if cell.offset[2] == 0}
         for (x, y, _), cell in by_offset.items():
             dist = max(abs(x), abs(y))
-            if not cell.wall or dist > 3:
+            if not cell.wall:
                 continue
             manhattan = abs(x) + abs(y)
+            if cell.lit:
+                chances[cell.key] = find_chance(dist)
+            elif manhattan == 1:
+                chances[cell.key] = FIND_CHANCES[1]
+            if dist > 3:
+                continue
             # Visual search in light covers distance <= 3; tactile search in darkness only reaches
             # cardinally adjacent walls or diagonal inside corners whose two cardinal neighbors are open.
             if cell.lit or manhattan == 1:
@@ -45,7 +89,7 @@ class SearchCoverage(NamedTuple):
                     nearby.add(cell.key)
             if manhattan == 1:
                 direct.add(cell.key)
-        return cls(frozenset(nearby), frozenset(direct))
+        return cls(frozenset(nearby), frozenset(direct), tuple(chances.items()))
 
 
 def junction_wall(turn: Turn) -> Cell | None:
@@ -85,56 +129,133 @@ def squares_across_stair_walls(memory: FloorMap, origin: str, stairs: set[str]) 
     return candidates
 
 
-class MappingChart:
-    """Match disclosed mapping-chart wall faces to current observations for secret-door hints."""
+@dataclass(frozen=True, slots=True)
+class _ChartPart:
+    """One connected piece of a chart at floor level."""
 
-    _CARDINALS = ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0))
+    floor: frozenset[tuple[int, int]]
+    doors: frozenset[tuple[int, int]]
+    secret: frozenset[tuple[int, int]]
+    stairs: frozenset[tuple[int, int]]
+    traps: frozenset[tuple[int, int]]
 
-    def __init__(self, chart) -> None:
-        aligned = {comp.number for comp in chart.components if comp.alignment == "aligned"}
-        self.faces: dict[int, dict[tuple[int, int, int], set[tuple[int, int, int]]]] = {}
-        self.secrets: dict[int, set[tuple[int, int, int]]] = {}
-        for mark in chart.marks:
-            if mark.component not in aligned or mark.position is None:
+
+class FloorPlan:
+    """A magic mapping chart, laid over the player's own memory of the floor once only one position fits.
+
+    The chart has its own frame. It marks room walls, doorways, passages, stairs and secret doors, but neither
+    room floors nor the sides of passages.
+    """
+
+    SECRET_DOOR_STEPS = 20
+    TRAP_STEPS = 15
+    MAX_ROOM_SPAN = 60
+
+    def __init__(self, chart: Chart) -> None:
+        aligned = {component.number for component in chart.components if component.alignment == "aligned"}
+        marks = [mark for mark in chart.marks if mark.component in aligned and mark.position is not None]
+        self.parts = [part for number in sorted(aligned)
+                      if (part := self._part([mark for mark in marks if mark.component == number]))]
+        self._placed: tuple[_ChartPart, str, tuple[int, int]] | None = None
+        self._tried: tuple[str, int] | None = None
+
+    @classmethod
+    def _part(cls, marks: list[ChartMark]) -> _ChartPart | None:
+        ground = min((mark.position[2] for mark in marks if mark.feature != "wall_face"), default=None)
+        if ground is None:
+            return None
+        found: dict[str, set[tuple[int, int]]] = defaultdict(set)
+        for mark in marks:
+            if mark.position[2] == ground:
+                found[mark.feature].add(mark.position[:2])
+        doors = found["doorway"] | found["secret_door"]
+        walls = found["wall_face"] - doors
+        floor = found["passage"] | found["stairs"] | found["trap_presence"] | doors
+        for mark in marks:
+            if mark.feature != "wall_face" or mark.position[2] != ground or not mark.normal or mark.normal[2]:
                 continue
-            if mark.feature == "wall_face" and mark.normal is not None and mark.normal[2] == 0:
-                self.faces.setdefault(mark.component, {}).setdefault(mark.normal, set()).add(mark.position)
-            elif mark.feature == "secret_door":
-                self.secrets.setdefault(mark.component, set()).add(mark.position)
+            x, y, _ = mark.position
+            dx, dy, _ = mark.normal
+            across = [(x + dx * step, y + dy * step) for step in range(1, cls.MAX_ROOM_SPAN)]
+            far = next((step for step, at in enumerate(across) if at in walls or at in doors), 0)
+            floor.update(across[:far])
+        return _ChartPart(frozenset(floor), frozenset(doors), frozenset(found["secret_door"]),
+                          frozenset(found["stairs"]), frozenset(found["trap_presence"]))
 
-    def search_walls(self, turn: Turn) -> set[str]:
-        visible = {cell.offset: cell for cell in turn.visible_cells if cell.offset[2] == 0}
-        floor = {at for at, cell in visible.items() if not cell.wall}
-        faces: dict[tuple[tuple[int, int, int], tuple[int, int, int]], str] = {}
-        for at, cell in visible.items():
-            x, y, z = at
-            if cell.wall:
-                for dx, dy, _ in self._CARDINALS:
-                    if (x + dx, y + dy, z) in floor:
-                        faces[at, (dx, dy, 0)] = cell.key
-        if len(set(faces.values())) < 3:
+    def place(self, here: str, memory: FloorMap) -> None:
+        """Find where the remembered cells lie on the chart. Several fitting places mean waiting for more cells."""
+        at = memory.coordinates(here)
+        if self._placed or at is None or self._tried == (here, len(memory.cells)):
+            return
+        self._tried = here, len(memory.cells)
+        seen = [(spot[1:], cell.wall) for key, cell in memory.cells.items()
+                if not cell.closed_door and (spot := memory.coordinates(key)) and spot[0] == at[0]]
+        # Floor rules out more places than wall does, because most of a chart is solid.
+        seen.sort(key=lambda row: row[1])
+        fits = []
+        for part in self.parts:
+            open_floor = part.floor - part.secret
+            for x, y in part.floor:
+                dx, dy = x - at[1], y - at[2]
+                if all((mx + dx, my + dy) not in open_floor if wall else (mx + dx, my + dy) in part.floor
+                       for (mx, my), wall in seen):
+                    fits.append((part, here, (x, y)))
+                    if len(fits) > 1:
+                        return
+        if fits:
+            self._placed = fits[0]
+
+    @property
+    def placed(self) -> bool:
+        """Whether the player's own position on the chart is known."""
+        return self._placed is not None
+
+    def _on_chart(self, key: str, memory: FloorMap) -> tuple[int, int] | None:
+        if self._placed is None:
+            return None
+        _, anchor, (x, y) = self._placed
+        origin, spot = memory.coordinates(anchor), memory.coordinates(key)
+        if origin is None or spot is None or origin[0] != spot[0]:
+            return None
+        return x + spot[1] - origin[1], y + spot[2] - origin[2]
+
+    def secret_doors(self, memory: FloorMap) -> set[str]:
+        """Remembered walls that the chart shows to be hidden doors."""
+        if self._placed is None or not self._placed[0].secret:
             return set()
+        return {key for key, cell in memory.cells.items()
+                if cell.wall and self._on_chart(key, memory) in self._placed[0].secret}
 
-        def rotate(at: tuple[int, int, int], turns: int) -> tuple[int, int, int]:
-            x, y, z = at
-            return ((x, y, z), (-y, x, z), (-x, -y, z), (y, -x, z))[turns]
+    def steps_to_stairs(self, memory: FloorMap, returning: bool) -> dict[tuple[int, int], int]:
+        """Walking distance to the charted stairs from every place on the chart, or nothing if they are not known.
 
-        matches: list[set[str]] = []
-        for turns in range(4):
-            rotated = [(rotate(at, turns), rotate(normal, turns), key)
-                       for (at, normal), key in faces.items()]
-            for component, chart_faces in self.faces.items():
-                anchor, normal, _ = min(rotated, key=lambda row: len(chart_faces.get(row[1], ())))
-                for origin in chart_faces.get(normal, ()):
-                    dx, dy, dz = (b - a for a, b in zip(anchor, origin))
-                    if all((x + dx, y + dy, z + dz) in chart_faces.get(facing, ())
-                           for (x, y, z), facing, _ in rotated):
-                        if matches:
-                            return set()
-                        secrets = self.secrets.get(component, set())
-                        matches.append({key for (x, y, z), _, key in rotated
-                                        if (x + dx, y + dy, z + dz) in secrets})
-        return matches[0] if matches else set()
+        The chart does not say which way stairs lead, so remembered stairs the other way are ruled out.
+        """
+        if self._placed is None:
+            return {}
+        part = self._placed[0]
+        known = {self._on_chart(key, memory) for key in memory.stairs(Direction.DOWN if returning else Direction.UP)}
+        goals = part.stairs - known
+        steps = dict.fromkeys(goals, 0)
+        queue = [(0, at) for at in goals]
+        while queue:
+            cost, (x, y) = heappop(queue)
+            if cost > steps[x, y]:
+                continue
+            for dx, dy in product((-1, 0, 1), repeat=2):
+                at = x + dx, y + dy
+                if at not in part.floor or (dx and dy and (at in part.doors or (x, y) in part.doors)):
+                    continue
+                total = cost + 1 + self.SECRET_DOOR_STEPS * (at in part.secret) + self.TRAP_STEPS * (at in part.traps)
+                if total < steps.get(at, inf):
+                    steps[at] = total
+                    heappush(queue, (total, at))
+        return steps
+
+    def distances(self, keys: Iterable[str], memory: FloorMap, returning: bool) -> dict[str, int]:
+        """Charted steps to the stairs from each of these cells that the chart shows a way from."""
+        steps = self.steps_to_stairs(memory, returning)
+        return {key: steps[at] for key in keys if (at := self._on_chart(key, memory)) in steps}
 
 
 def _is_corridor_side(site: RememberedCell, memory: FloorMap) -> bool:
@@ -186,10 +307,17 @@ class SearchHistory:
     wall_searches: Counter[str] = field(default_factory=Counter)
     direct_wall_searches: Counter[str] = field(default_factory=Counter)
     charted_entrances: set[str] = field(default_factory=set)
+    # For each searched wall, the chance that every search so far would have missed a door hidden in it.
+    missed: dict[str, float] = field(default_factory=dict)
+    # What a completed search from each square really covered, which can be less than its room suggests.
+    covered_from: dict[str, tuple[tuple[str, float], ...]] = field(default_factory=dict)
 
     def _record_completion(self, origin: str, coverage: SearchCoverage, *, at_dead_end: bool) -> None:
         self.wall_searches.update(coverage.nearby)
         self.direct_wall_searches.update(coverage.direct)
+        self.covered_from[origin] = coverage.chances
+        for wall, chance in coverage.chances:
+            self.missed[wall] = self.missed.get(wall, 1.0) * (1 - chance)
         if at_dead_end:
             self.completed_end_searches[origin] += 1
 
@@ -268,6 +396,84 @@ class SearchHistory:
         if not sites:
             return set()
         return {cell.key for cell, _ in memory.reachable(origin) if cell.key in sites}
+
+    def promising_site(self, turn: Turn, memory: FloorMap, *, avoid: Set[str] = frozenset(),
+                       barred: Set[str] = frozenset(), thorough: bool = False) -> str | None:
+        """The square that offers the best chance of finding a hidden door for the time spent reaching it.
+
+        One search covers every lit wall in view, so a few searches from the middle of a room come before
+        working along its walls, and each failure lowers the odds of the walls it covered. A thorough search
+        considers every wall within reach, for a floor whose likely places have all failed.
+        """
+        here = memory.coordinates(turn.cell.key) if turn.cell else None
+        if here is None:
+            return None
+        distances = {cell.key: (cell, distance) for cell, distance in
+                     memory.reachable(turn.cell.key, avoid=set(avoid) | memory.known_traps)}
+        weights = doorway_weights(memory, here[0], {cell.key for cell, _ in memory.reachable(turn.cell.key)})
+        rooms = list(mapped_rooms(memory, here[0]))
+        room_squares = set().union(*(room.squares for room in rooms if len(room.squares) >= SMALLEST_ROOM))
+        ends = {}
+        for key, (cell, _) in distances.items():
+            if is_searchable_dead_end(cell, memory):
+                walls = [wall.key for wall in memory.adjacent(key) if wall.wall]
+                ends[key] = walls
+                stub = thorough and any(cell.key in room_squares for cell in memory.adjacent(key))
+                for wall in walls:
+                    weights[wall] = max(weights.get(wall, 0.0), (STUB_WEIGHT if stub else DEAD_END_WEIGHT) / len(walls))
+        beside_walls = {}
+        for key, (walls, chance) in corridor_bends(memory, here[0]).items():
+            if key in distances:
+                beside_walls[key] = walls
+                for wall in walls:
+                    weights[wall] = max(weights.get(wall, 0.0), chance)
+        if thorough:
+            for key in distances:
+                walls = [wall.key for wall in memory.adjacent(key) if wall.wall]
+                if walls and key not in ends:
+                    beside_walls[key] = walls
+                    for wall in walls:
+                        weights[wall] = max(weights.get(wall, 0.0), STRAY_DOOR_WEIGHT)
+        least_chance = LEAST_THOROUGH_SEARCH if thorough else LEAST_PROMISING_SEARCH
+        odds = {wall: weight * self.missed.get(wall, 1.0) for wall, weight in weights.items()}
+        best: tuple[float, float, str] | None = None
+
+        def offer(key: str, covered: Collection[tuple[str, float]]) -> None:
+            nonlocal best
+            if key in barred:
+                return
+            covered = self.covered_from.get(key, covered)
+            chance = sum(odds.get(wall, 0.0) * rate for wall, rate in covered)
+            if chance < least_chance:
+                return
+            candidate = visit_value(chance, sum(odds.get(wall, 0.0) for wall, _ in covered), distances[key][1]), chance, key
+            if best is None or candidate > best:
+                best = candidate
+
+        for key, walls in ends.items():
+            rate = find_chance(1) if distances[key][0].lit else FIND_CHANCES[1]
+            offer(key, [(wall, rate) for wall in walls])
+        for key, walls in beside_walls.items():
+            offer(key, [(wall, FIND_CHANCES[1]) for wall in walls])
+        for room in rooms:
+            faces = {}
+            for key in room.squares:
+                for cell in memory.adjacent(key):
+                    if cell.wall and odds.get(cell.key) and (at := memory.coordinates(cell.key)) is not None:
+                        faces[cell.key] = at[1:]
+            if not faces:
+                continue
+            for key in room.squares & distances.keys():
+                site = distances[key][0]
+                if key in ends:
+                    continue
+                if site.lit:
+                    _, x, y = memory.coordinates(key)
+                    offer(key, [(wall, find_chance(max(abs(x - left), abs(y - top))))
+                                for wall, (left, top) in faces.items()])
+                else:
+                    offer(key, [(cell.key, FIND_CHANCES[1]) for cell in memory.adjacent(key) if cell.key in faces])
+        return best[2] if best else None
 
     def ranked_search_sites(self, turn: Turn, memory: FloorMap, *, returning: bool,
                            allow_unseen: bool, wall_limit: int,

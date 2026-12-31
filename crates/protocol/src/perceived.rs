@@ -62,6 +62,8 @@ pub enum Perceived {
     StrengthReturned {},
     SightReturned {},
     WokeUp {},
+    /// The observer slid off the creature it landed on.
+    SlidOffCreature {},
     RoomLit {},
     /// A figure changed shape in plain sight.
     FigureChanged {},

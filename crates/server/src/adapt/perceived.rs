@@ -65,6 +65,7 @@ pub(crate) fn perceived(value: &sp::Perceived, read_items: bool) -> Option<p::Pe
         sp::Perceived::StrengthReturned => p::Perceived::StrengthReturned {},
         sp::Perceived::SightReturned => p::Perceived::SightReturned {},
         sp::Perceived::WokeUp => p::Perceived::WokeUp {},
+        sp::Perceived::SlidOffCreature => p::Perceived::SlidOffCreature {},
         sp::Perceived::RoomLit => p::Perceived::RoomLit {},
         sp::Perceived::FigureChanged => p::Perceived::FigureChanged {},
         sp::Perceived::Bitten { by } => p::Perceived::Bitten { by: by.clone() },

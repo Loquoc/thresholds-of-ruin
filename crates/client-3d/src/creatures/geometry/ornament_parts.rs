@@ -17,6 +17,10 @@ impl CollarCut {
         if outfit
             .neck_drape
             .is_some_and(|drape| drape.hood_mount.is_some())
+            || look
+                .equipment
+                .outerwear()
+                .is_some_and(|kind| kind.recipe().front_cowl(look.woman()))
         {
             Self::Covered
         } else if hair::nape_hair(look) {
@@ -133,6 +137,65 @@ fn cross_straps(p: &mut Parts, body: HumanoidBody, shape: &Sculpt, hide: Vec3, m
                 5,
                 metal,
             );
+        }
+    }
+}
+
+/// Sewn surface details belong to the inner top. Run this phase after
+/// the top's seams are emitted, before adding armor, cowls, bibs or wraps.
+/// The actual inner tessellation can clear a binding without lifting the
+/// embroidery onto any unrelated garment later placed in the same builder.
+pub(super) fn emit_inner(
+    p: &mut Parts,
+    ornament: TorsoOrnament,
+    body: HumanoidBody,
+    support: &Sculpt,
+) {
+    let TorsoOrnament::VineScrolls { thread, .. } = ornament else {
+        return;
+    };
+    let emitted: Vec<_> = p.matte.surface_triangles().collect();
+    for side in [-1., 1.] {
+        let path: Vec<_> = (0..=20)
+            .map(|i| {
+                let t = i as f32 / 20.;
+                (
+                    Vec2::new(
+                        side * body.build * (0.024 + 0.098 * t + 0.018 * (TAU * t).sin()),
+                        0.036 + t * 0.269,
+                    ),
+                    0.006,
+                )
+            })
+            .collect();
+        let mut ribbon = FittedStrap::fit(
+            support,
+            &path,
+            true,
+            0.006,
+            StrapEdgePolicy::EndUnsupportedRows,
+        );
+        ribbon.clear_front_surface(&emitted, fitting::RIBBON_LAYER_EASE);
+        ribbon.emit(&mut p.gold, thread, true);
+    }
+}
+
+fn court_collar(p: &mut Parts, color: Vec3, trim: Vec3) {
+    for side in [-1., 1.] {
+        let at = |i: usize, t: f32| {
+            let a = 0.49 + i as f32 * 0.223;
+            Vec3::new(
+                side * a.sin() * (0.1 + 0.062 * t),
+                0.47 + t * (0.105 + 0.039 * a.sin()),
+                a.cos() * (0.082 + 0.037 * t),
+            )
+        };
+        for i in 0..12 {
+            let q = [at(i, 0.), at(i, 1.), at(i + 1, 1.), at(i + 1, 0.)];
+            p.matte.quad_out(q, Vec3::Y * 0.51, color * 0.62);
+            p.matte.quad_out(q, Vec3::Y * 0.71, color * 0.77);
+            p.gold
+                .prism(at(i, 1.), at(i + 1, 1.), 0.006, 0.006, 5, trim, 0.);
         }
     }
 }
@@ -438,6 +501,16 @@ pub(super) fn emit(
                     0.0,
                     pin,
                 );
+            }
+        }
+        TorsoOrnament::VineScrolls {
+            thread,
+            court_collar: collar,
+        } => {
+            // The scrolls were sewn before the over-layers. The collar is
+            // a separate neck-layer ornament that yields to a hood's cowl.
+            if let Some(color) = collar.filter(|_| collar_cut != CollarCut::Covered) {
+                court_collar(p, color, thread);
             }
         }
         TorsoOrnament::NeckBandAndDisc { metal } => {

@@ -315,12 +315,11 @@ fn bracelet_production_caller_retains_forearm_layer_boundary() {
     }
     assert_eq!(lower.matches("build_forearm").count(), 3);
     let source = include_str!("forearm_plan.rs");
-    assert_eq!(
-        source
-            .matches("bracelet: outfit.trimmings.bracelets")
-            .count(),
-        1
-    );
+    // One resolved band owner. A worn cuff may own the fastening;
+    // otherwise retain the outfit's independent bracelet.
+    assert_eq!(source.matches("let bracelet_color = match cuff").count(), 1);
+    assert!(source.contains("_ => outfit.trimmings.bracelets"));
+    assert_eq!(source.matches("bracelet: bracelet_color.map").count(), 1);
     let emit = &source[source.find("pub fn emit(").expect("recipe emitter")..];
     let forearm = emit.rfind("organic_forearm(").expect("base first");
     let cuff = emit.rfind("biped_cuff(").expect("native cuff next");

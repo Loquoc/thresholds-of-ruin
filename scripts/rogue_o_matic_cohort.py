@@ -485,7 +485,9 @@ def play_on_server(server, token, actor, budget, timeout, trace, retrieval_depth
                  "--actor", str(actor), "--budget", str(budget), "--retrieval-depth", str(retrieval_depth),
                  "--objective-identity", objective_identity, *(["--record-decisions"] if record_decisions else [])],
                 cwd=ROOT, stdout=log, stderr=errors, timeout=timeout,
-                env={**os.environ, "PYTHONPATH": os.pathsep.join(policy_imports), "TOR_SERVER_TOKEN": token},
+                env={**os.environ, "PYTHONPATH": os.pathsep.join(policy_imports), "TOR_SERVER_TOKEN": token,
+                     # A policy may walk a set of cells. One order for every game lets a seed be replayed.
+                     "PYTHONHASHSEED": "0"},
             )
         report, progress = trace_report(trace)
         if report is None or result.returncode != player_exit_code(report["terminal"]):

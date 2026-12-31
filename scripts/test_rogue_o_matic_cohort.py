@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import rogue_runner as runner
-from tor_client_bot import Direction, Move, Outcome, Result, Wait
+from tor_client_bot import ActivityPhase, Direction, Move, Outcome, Result, Wait
 
 from rogue_o_matic_cohort import summarize
 
@@ -50,6 +50,28 @@ class CohortSummaryTests(unittest.TestCase):
             with patch.dict(os.environ, {"PYTHONPATH": str(source.parent), "PYTHONSAFEPATH": "1"}):
                 result = play_on_server(server, "test", 1, 1, 15, root / "turns.jsonl", 26, "amulet", entry, False)
             self.assertEqual(result["terminal"], "action_budget")
+
+    def test_each_game_uses_one_hash_seed_so_that_a_seed_can_be_replayed(self):
+        import json
+        import os
+        from pathlib import Path
+        import tempfile
+        from unittest.mock import Mock, patch
+        from rogue_o_matic_cohort import play_on_server
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            client = root / "client.py"
+            client.write_text("import json\nprint(json.dumps({'terminal': 'action_budget', 'order': hash('cell')}))\n"
+                              "raise SystemExit(1)\n")
+            server = Mock()
+            server.until.return_value = '{"address":"localhost:1"}'
+            orders = set()
+            for inherited in ("1", "2"):
+                with patch.dict(os.environ, {"PYTHONHASHSEED": inherited}):
+                    play_on_server(server, "test", 1, 1, 15, root / "turns.jsonl", 26, "amulet", client, False)
+                orders.add(json.loads((root / "turns.jsonl").read_text())["order"])
+            self.assertEqual(len(orders), 1)
 
     def test_unknown_request_outcome_survives_a_legacy_client_report(self):
         import tempfile
@@ -1038,6 +1060,46 @@ assert get_type_hints(play)["player"] is Adventurer
         self.assertEqual([row["reason"] for row in records],
                          ["explore", "explore", "wait_after_refusal", "explore", "explore"])
         self.assertEqual(report["terminal"], "action_budget")
+
+    def play_steps(self, phases, *, elapsed=0, actions=(Move(Direction.EAST),)):
+        """Admit every action, then report each phase in turn with `elapsed` ticks spent on it."""
+        bot = Mock(depth=3)
+        bot.carrying_objective.return_value = bot.ready_to_train.return_value = False
+        bot.travel_times.ascent = {}
+        choices = iter(actions * len(phases))
+        bot.choose.side_effect = lambda turn: (next(choices), "seek_stairs")
+        turns = []
+
+        def decisions():
+            previous = None
+            for index, phase in enumerate([None, *phases]):
+                turn = Mock(terminal=False, tick=100 + index * elapsed, devices=(), inventory=(), ground_items=(),
+                            equipment=())
+                turn.outcome_of.return_value = phase
+                turn.submit.return_value = Result(Outcome.CONFIRMED, f"step {index}", None)
+                turns.append(turn)
+                yield SimpleNamespace(turn=turn, previous=previous, stalled=False, combat=None)
+                previous = turn.submit.return_value
+
+        with patch.multiple(runner, trace_decision=Mock(return_value={}), trace_health=Mock(return_value={}),
+                            trace_position=Mock(return_value={}), trace_previous_intention=Mock(return_value={}),
+                            trace_first_sightings=Mock(return_value={})):
+            runner.play(None, bot, len(phases), lambda row: None, decisions=decisions())
+        return bot, [turn.submit.call_args.args[0] for turn in turns[:-1]]
+
+    def test_an_admitted_step_that_fails_in_no_time_is_not_repeated_forever(self):
+        failed, resolved = ActivityPhase.FAILED, ActivityPhase.RESOLVED
+        east = Move(Direction.EAST)
+        bot, submitted = self.play_steps([failed, resolved, failed, failed])
+        # The policy always wants the same step. A wait lets time pass between two attempts at it.
+        self.assertEqual(submitted, [east, Wait(), east, Wait()])
+        self.assertEqual([call.args[1] for call in bot.step_refused.call_args_list], [east, east])
+
+        for phases, elapsed in (([resolved] * 3, 100), ([failed] * 3, 100)):
+            with self.subTest(phases=phases, elapsed=elapsed):
+                bot, submitted = self.play_steps(phases, elapsed=elapsed)
+                self.assertEqual(submitted, [east] * 3)
+                bot.step_refused.assert_not_called()
 
     def test_repeated_refusals_stop_at_bounded_limit(self):
         _, events, turns, bot, _ = self.run_policy([refusal()] * 6, 20)

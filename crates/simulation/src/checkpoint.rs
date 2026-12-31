@@ -1526,6 +1526,7 @@ impl Game {
             body_return_finalization: Default::default(),
             host_region_continuation: false,
             replaying_intention_failure: false,
+            abandoning_work_during: None,
             hook_mask: script.as_ref().map_or(0, |state| state.mask()),
             script,
             planes,

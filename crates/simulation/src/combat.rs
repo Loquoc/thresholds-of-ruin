@@ -1153,7 +1153,7 @@ impl Game {
         if self.across_planes(actor, target) {
             // Contact across planes runs from the counterpart placement, which
             // depends on the target; local awareness there discloses touch.
-            return if self.melee_reachable_in_scene(actor, target, &[]) {
+            return if self.attack_available_in_scene(actor, target, &[]) {
                 AttackReach::Reachable
             } else {
                 AttackReach::Unavailable
@@ -1168,6 +1168,9 @@ impl Game {
         };
         let endpoints = snapshot.contact_locations(self, actor);
         if body.iter().any(|(at, _)| endpoints.contains(at)) {
+            if self.ward_bars_melee_at(actor, body.iter().map(|(at, _)| *at)) {
+                return AttackReach::Unavailable;
+            }
             AttackReach::Reachable
         } else {
             AttackReach::NoDisclosedEndpoint
@@ -1179,7 +1182,7 @@ impl Game {
         target: ActorId,
         scene: &[tor_world::SightCell],
     ) -> bool {
-        self.melee_reachable_in_scene(actor, target, scene)
+        self.melee_reachable_in_scene(actor, target, scene) && !self.ward_bars_melee(actor, target)
     }
 
     pub(crate) fn melee_neighbor(

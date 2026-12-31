@@ -92,11 +92,20 @@ impl Game {
         if !self.body_fits(outcome.id, actor.location, actor.orientation, &package.body) {
             return Ok(BodyTransitionResult::Blocked);
         }
-        let replacement = combat
+        let replacement = match combat
             .creature()
             .build()
             .validated_body_replacement(package.clone())
-            .map_err(GameError::Build)?;
+        {
+            Ok(replacement) => replacement,
+            // Both definitions are sound, but the creature's own skills and the
+            // form's together pass the cap. That is a form that does not fit.
+            // Verifying a recorded failure keeps the rule it was recorded under.
+            Err(BuildError::RankCap) if !self.replaying_intention_failure => {
+                return Ok(BodyTransitionResult::Blocked);
+            }
+            Err(error) => return Err(GameError::Build(error)),
+        };
         let selection = replacement.selection();
         let anatomy = selection.anatomy.clone();
         let mut equipment = BTreeMap::new();
@@ -635,6 +644,13 @@ impl Game {
         effects: &[crate::abilities::PlannedEffect],
     ) -> Result<std::collections::BTreeSet<tor_world::RegionId>, GameError> {
         let mut regions = std::collections::BTreeSet::new();
+        if self.random_teleport_loads_floor()
+            && effects
+                .iter()
+                .any(|effect| matches!(effect, crate::abilities::PlannedEffect::TeleportRandom))
+        {
+            regions.extend(self.floor_regions(target));
+        }
         if !effects.iter().any(|effect| {
             matches!(
                 effect,

@@ -59,6 +59,7 @@ pub fn text(perceived: &Perceived) -> String {
         Perceived::StrengthReturned {} => "You feel your strength return.",
         Perceived::SightReturned {} => "Your sight returns.",
         Perceived::WokeUp {} => "You wake up.",
+        Perceived::SlidOffCreature {} => "You slide off the creature beneath you.",
         Perceived::RoomLit {} => "The room lights up.",
         Perceived::FigureChanged {} => "You see a figure change shape.",
         Perceived::Bitten { by: Some(biter) } => return format!("The {} bites you.", name(biter)),

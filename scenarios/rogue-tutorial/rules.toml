@@ -483,3 +483,17 @@ value = 6
 op = "add"
 path = ["constants", "polymorph_exact_roster"]
 value = true
+
+# A teleportation scroll, wand or ring draws from the whole floor, so load all
+# of it first. Otherwise a large floor offers no landing and nothing happens.
+[[overrides]]
+op = "add"
+path = ["constants", "random_teleport_loads_floor"]
+value = true
+
+# Rogue rooms are two squares high, so nobody can stand on a creature there.
+# Whoever falls onto one slides to the nearest free floor.
+[[overrides]]
+op = "add"
+path = ["constants", "creatures_slide_off_creatures"]
+value = true

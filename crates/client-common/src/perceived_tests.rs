@@ -135,6 +135,10 @@ fn each_perception_keeps_its_own_words() {
         (P::StrengthReturned {}, "You feel your strength return."),
         (P::SightReturned {}, "Your sight returns."),
         (P::WokeUp {}, "You wake up."),
+        (
+            P::SlidOffCreature {},
+            "You slide off the creature beneath you.",
+        ),
         (P::RoomLit {}, "The room lights up."),
         (P::FigureChanged {}, "You see a figure change shape."),
         (

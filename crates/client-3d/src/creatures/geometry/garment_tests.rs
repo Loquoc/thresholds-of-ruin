@@ -2352,6 +2352,15 @@ fn high_collar_keeps_raised_shape_only_where_nape_and_hood_allow() {
         gear.select("helm").unwrap();
         let helm = look.clone().equipped(gear);
         assert_eq!(upper(&helm), Some(height), "helm is not a hood bib");
+        if !woman {
+            let mut gear = Equipment::default();
+            gear.select("robe").unwrap();
+            gear.select("fedora").unwrap();
+            assert!(
+                upper(&look.clone().equipped(gear)).is_none(),
+                "the front cowl still owns the neck when the hat displaces the hood"
+            );
+        }
     }
 }
 

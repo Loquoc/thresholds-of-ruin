@@ -5,7 +5,8 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 from functools import cached_property
-from itertools import product
+from hashlib import sha256
+from itertools import permutations, product
 import json
 import logging
 import time
@@ -336,12 +337,25 @@ class Turn:
 
     @cached_property
     def body(self) -> tuple[tuple[int, int, int], ...]:
-        """Occupied cells of the observer that appear in this picture."""
-        return tuple(
+        """Occupied cells of the observer that appear in this picture, always with the origin it stands on.
+
+        The picture can omit the origin, as when the observer hangs in a trapdoor's shaft above another floor.
+        """
+        cells = tuple(
             (row["position"]["x"], row["position"]["y"], row["position"]["z"])
             for row in self._view["visible_actors"]
             if row["id"] == self.self_target
         )
+        return cells if not cells or (0, 0, 0) in cells else ((0, 0, 0), *cells)
+
+    @cached_property
+    def held_up_by(self) -> Creature | None:
+        """A low creature directly underfoot, which stopped the observer's fall before it reached the floor.
+
+        A taller creature stops the fall higher up, where the observer can still walk away.
+        """
+        return next((creature for creature in self.creatures
+                     if (0, 0, -1) in creature.cells and (0, 0, -2) not in creature.cells), None)
 
     def distance_to(self, creature: Creature, *, from_offset: tuple[int, int, int] = (0, 0, 0)) -> int:
         """Minimum Chebyshev distance between visible bodies after translating the observer."""
@@ -452,9 +466,7 @@ class Turn:
         dx, dy = HORIZONTAL[direction]
         ox, oy, oz = origin
 
-        footprint = self.body
-        if (0, 0, 0) not in footprint:
-            footprint = ((0, 0, 0), *footprint)
+        footprint = self.body or ((0, 0, 0),)
 
         def translated_cells(x: int, y: int) -> Iterator[Cell | None]:
             for bx, by, bz in footprint:
@@ -599,8 +611,7 @@ class Turn:
         if reflected_range is not None:
             if not self.body:
                 return False
-            # The launch origin may be below the visible body. Include its anchor and all observed body columns.
-            body = {(bx, by) for bx, by, _ in self.body} | {(0, 0)}
+            body = {(bx, by) for bx, by, _ in self.body}
         for step in range(1, (reflected_range or distance) + 1):
             step_x, step_y = step * dx, step * dy
             if not open_terrain(step_x, step_y) or (step < distance and (step_x, step_y, 0) in self._occupied):
@@ -799,6 +810,11 @@ class Turn:
             ChartKind(row["kind"]) for row in self._view.get("charts", ()) if row["chart"] is not None
         )
 
+    def chart_acquired_at(self, kind: ChartKind) -> int | None:
+        """When the available chart was drawn. It stays available on later floors, so compare this with the arrival."""
+        return next((int(row["acquired_at"]) for row in self._view.get("charts", ())
+                     if row["kind"] == kind.value and row["chart"] is not None and row.get("acquired_at") is not None), None)
+
     @property
     def supported_charts(self) -> tuple[ChartKind, ...]:
         """Chart kinds supported on the current region, whether or not yet acquired."""
@@ -884,6 +900,79 @@ class Turn:
                     option.equipped_throw,
                     option.range,
                 )
+
+    def flight(self, offset: tuple[int, int, int], length: int | None = None) -> Iterator[tuple[int, int, int]]:
+        """Cells a projectile aimed at this offset passes through, up to the first obstacle in view.
+
+        This follows the server's line of flight, one step along the longest axis at
+        a time, for `length` steps or as far as the aimed cell. A wall or closed door
+        ends it. A slanting step needs one open way around its corner. Cells out of
+        view count as open. Creatures are left to the caller.
+        """
+        aim = max(map(abs, offset))
+        if not aim:
+            raise ValueError("A projectile needs somewhere to go")
+
+        def solid(at: tuple[int, int, int]) -> bool:
+            cell = self.cell_at(at)
+            return cell is not None and (cell.wall or (cell.door is not None and not cell.door.open))
+
+        def passes(at: tuple[int, int, int], step: list[int]) -> bool:
+            for axes in permutations([axis for axis in range(3) if step[axis]]):
+                corner = list(at)
+                for axis in axes:
+                    corner[axis] += step[axis]
+                    if solid(tuple(corner)):
+                        break
+                else:
+                    return True
+            return False
+
+        at, phase = (0, 0, 0), [aim // 2] * 3
+        for _ in range(length or aim):
+            step = [0, 0, 0]
+            for axis, distance in enumerate(offset):
+                phase[axis] += abs(distance)
+                if phase[axis] >= aim:
+                    phase[axis] -= aim
+                    step[axis] = 1 if distance > 0 else -1
+            if not passes(at, step):
+                return
+            at = at[0] + step[0], at[1] + step[1], at[2] + step[2]
+            yield at
+
+    def flight_reaches(self, offset: tuple[int, int, int], creature: Creature) -> bool:
+        """Would a projectile aimed at this offset meet this creature before anything else in view?"""
+        length = max(max(map(abs, at)) for at in creature.cells)
+        for at in self.flight(offset, length):
+            if at in creature.cells:
+                return True
+            if at in self._occupied and at not in self.body:
+                return False
+        return False
+
+    def clear_aim(self, creature: Creature, max_distance: int) -> tuple[int, int, int] | None:
+        """A cell to aim at so that a projectile meets this creature, or None if nothing in view allows it.
+
+        This prefers the creature's own cells. When a corner stops those lines, a cell
+        beside or beyond the creature can give a slightly different line that passes.
+        """
+        own = self._aim_offsets(creature, max_distance)
+        for offset in own:
+            if self.flight_reaches(offset, creature):
+                return offset
+        if not own:
+            return None
+        nearest = max(map(abs, own[0]))
+        for offset in sorted(self._local_map, key=lambda at: (max(map(abs, at)), at)):
+            length = max(map(abs, offset))
+            if not nearest <= length <= max_distance:
+                continue
+            # The line has to pass the creature's distance within one cell of it.
+            if all(abs(aim * nearest - at * length) <= length for aim, at in zip(offset, own[0])) and (
+                    self.flight_reaches(offset, creature)):
+                return offset
+        return None
 
     def projectiles(self) -> Iterator[ProjectileOption]:
         """Query compatible projectile choices even when there are no visible targets."""
@@ -1081,11 +1170,40 @@ class ReadinessTimeout(TimeoutError):
         super().__init__(message)
 
 
+class CellNames:
+    """Give each cell the same name whenever the same game is played the same way.
+
+    The server's keys are stable within a game but random between games, so a policy that settles a tie by key
+    would play one seed differently every time. These names depend only on the order in which cells were first
+    seen in the pictures given to the caller. Pictures passed over while waiting for a decision do not count, because
+    how many there are depends on timing. They are digests, so their own order favours neither age nor compass direction. They start again with
+    each connection: a map remembered through one connection must not be used with another.
+    """
+
+    def __init__(self) -> None:
+        self._names: dict[str, str] = {}
+
+    def apply(self, picture: dict) -> dict:
+        """The same picture with its cells renamed and listed by position."""
+        observation = picture["state"]["observation"]
+        if not observation.get("visible_cells"):
+            return picture
+        rows = sorted(observation["visible_cells"], key=lambda row: tuple(row["position"][axis] for axis in "zyx"))
+        cells = [{**row, "key": self._name(row["key"])} for row in rows]
+        return {**picture, "state": {**picture["state"], "observation": {**observation, "visible_cells": cells}}}
+
+    def _name(self, key: str) -> str:
+        if (name := self._names.get(key)) is None:
+            name = self._names[key] = sha256(str(len(self._names)).encode()).hexdigest()[:32]
+        return name
+
+
 class Session:
     """An ordinary player connection to a running game."""
 
-    def __init__(self, connection: _native.Session):
+    def __init__(self, connection: _native.Session, *, repeatable_cells: bool = False):
         self._connection = connection
+        self._cell_names = CellNames() if repeatable_cells else None
 
     @cached_property
     def training(self) -> Training:
@@ -1093,14 +1211,25 @@ class Session:
         return Training(self._connection)
 
     @classmethod
-    def connect(cls, address: str, token: str, actor: int) -> Session:
+    def connect(cls, address: str, token: str, actor: int, *, repeatable_cells: bool = False) -> Session:
+        """Attach to a player. Repeatable cells carry the same keys each time one game is played the same way."""
         from . import _native
 
-        return cls(_native.Session.connect(address, token, actor))
+        return cls(_native.Session.connect(address, token, actor), repeatable_cells=repeatable_cells)
 
     def observe(self) -> Turn:
+        return self._named(self._look())
+
+    def _look(self) -> Turn:
+        """The current picture under the server's own cell keys."""
         snapshot = self._connection.observe(diagnostics=False)
         return Turn(snapshot.data(), connection=self._connection, snapshot=snapshot)
+
+    def _named(self, turn: Turn) -> Turn:
+        """The turn as the caller receives it, with repeatable cell names if they were asked for."""
+        if self._cell_names is None:
+            return turn
+        return Turn(self._cell_names.apply(turn._picture), connection=self._connection, snapshot=turn._snapshot)
 
     def command_receipt(self, request_id: str) -> Result | None:
         """Look up an exact command receipt without retrying the command.
@@ -1118,16 +1247,16 @@ class Session:
         last_tick = None
         poll_delay = 0.002
         while True:
-            turn = self.observe()
+            turn = self._look()
             if turn.terminal or turn.can_act or turn.can_resume or turn.needs_identification:
-                return turn
+                return self._named(turn)
             now = time.monotonic()
             if turn.tick != last_tick:
                 last_tick = turn.tick
                 deadline = now + timeout
                 poll_delay = 0.002
             if now >= deadline:
-                raise ReadinessTimeout(turn)
+                raise ReadinessTimeout(self._named(turn))
             time.sleep(poll_delay)
             poll_delay = min(0.05, poll_delay * 2)
 

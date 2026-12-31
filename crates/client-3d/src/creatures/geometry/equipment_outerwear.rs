@@ -1,6 +1,6 @@
 //! Fitted pieces which are not shoulder capes: strips, apron and closures.
 use super::*;
-use crate::creatures::outfit::outerwear::{OuterwearAppearance, OuterwearCut, OuterwearNeck};
+use crate::creatures::outfit::outerwear::{OuterwearAppearance, OuterwearCut};
 
 /// Shared torso-local winding recipe. Attachment consumers select a winding,
 /// never reconstruct its slope, station or support clearance independently.
@@ -290,7 +290,7 @@ pub(super) fn emit_torso_fitted_dyed(
     }
     // The open wrap has its own bound lapels. Crossing the opening
     // with the gathered front would cover both the V and its facing.
-    if r.neck == OuterwearNeck::Cowl && !body.woman {
+    if r.front_cowl(body.woman) {
         for layer in 0..3 {
             let path: Vec<_> = (0..17)
                 .map(|i| {
@@ -513,36 +513,120 @@ pub(super) fn emit_robe_sleeve_dyed(
     if appearance != OuterwearAppearance::Robe || length <= 0.0 {
         return;
     }
-    const ROWS: usize = 32;
-    const SIDES: usize = 64;
     let r = appearance.recipe_dyed(finish);
+    fitted_robe_sleeve(p, length, build, upper, r.cloth, r.trim);
+}
+
+/// The resolved sleeve cut travels with the outerwear. Both ordinary
+/// and angled limbs use the same fitted sleeve or winding construction.
+#[derive(Clone, Copy)]
+pub(super) enum ArmCovering {
+    Robe(outfit::FittedRobe),
+    Wraps(Option<tor_protocol::livery::Livery>),
+}
+
+impl ArmCovering {
+    pub(super) fn resolve(look: &Look, outfit: &Outfit) -> Option<Self> {
+        if look.equipment.outerwear() == Some(OuterwearAppearance::MummyWrapping) {
+            Some(Self::Wraps(look.equipment.finishes.back))
+        } else {
+            outfit.robe.map(Self::Robe)
+        }
+    }
+
+    /// Fit in the actual joint-to-joint frame, retaining underlying anatomy
+    /// and independent armor or cloth.
+    pub(super) fn emit_along(self, p: &mut Parts, limb: Vec3, build: f32, upper: bool) {
+        let Some(axis) = limb.try_normalize() else {
+            return;
+        };
+        let frame = Quat::from_rotation_arc(Vec3::NEG_Y, axis);
+        p.set_transform(Affine3A::from_quat(frame));
+        match self {
+            Self::Robe(robe) => {
+                fitted_robe_sleeve(p, limb.length(), build, upper, robe.color, robe.trim);
+            }
+            Self::Wraps(finish) => emit_arm_wraps(p, limb.length(), build, upper, finish),
+        }
+        p.set_transform(Affine3A::IDENTITY);
+    }
+}
+
+/// Substrates that can remain beneath a fitted sleeve or winding.
+fn arm_support(p: &Parts) -> [&Builder; 9] {
+    [
+        &p.skin, &p.matte, &p.satin, &p.metal, &p.steel, &p.gold,
+        &p.glow, &p.ghost, &p.sheer,
+    ]
+}
+
+/// Conservative radial envelope of retained triangles over each axial strip.
+/// A clipped triangle's maximum radius occurs at a vertex or where an edge
+/// crosses either strip boundary. Both bounding cloth rings reserve that
+/// radius, so even an unsampled or narrow protrusion is covered.
+fn sleeve_support<const ROWS: usize>(
+    triangles: impl Iterator<Item = [Vec3; 3]>,
+    top: f32,
+    bottom: f32,
+) -> [f32; ROWS] {
+    let mut support = [0.0f32; ROWS];
+    let step = (top - bottom) / ROWS as f32;
+    let row_of = |y: f32| (((top - y) / step).floor() as usize).min(ROWS - 1);
+    for triangle in triangles {
+        let low = triangle.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
+        let high = triangle.iter().map(|p| p.y).fold(f32::NEG_INFINITY, f32::max);
+        if high < bottom || low > top {
+            continue;
+        }
+        let first = row_of(high);
+        let last = row_of(low);
+        for (row, radius) in support.iter_mut().enumerate().take(last + 1).skip(first) {
+            let hi = top - row as f32 * step;
+            let lo = hi - step;
+            let mut radius_squared = 0.0f32;
+            let mut include = |point: Vec3| {
+                radius_squared = radius_squared.max(point.x * point.x + point.z * point.z);
+            };
+            for (a, b) in triangle.into_iter().zip(triangle.into_iter().cycle().skip(1)) {
+                if (lo..=hi).contains(&a.y) {
+                    include(a);
+                }
+                for y in [lo, hi] {
+                    if (a.y < y && b.y > y) || (a.y > y && b.y < y) {
+                        include(a.lerp(b, (y - a.y) / (b.y - a.y)));
+                    }
+                }
+            }
+            *radius = radius.max(radius_squared.sqrt());
+        }
+    }
+    support
+}
+
+fn fitted_robe_sleeve(
+    p: &mut Parts,
+    length: f32,
+    build: f32,
+    upper: bool,
+    cloth: Vec3,
+    trim: Vec3,
+) {
+    const ROWS: usize = 32;
+    const SIDES: usize = 32;
     // Cover the positive-y shoulder dome, not just the arm below its joint.
     // Forearm cloth overlaps above the elbow so bending cannot open a seam.
     let top = if upper { 0.10 * build } else { 0.035 * build };
     let height = |t: f32| top - (length + top) * t;
-    let mut support = [0.0f32; ROWS + 1];
-    for (row, radius) in support.iter_mut().enumerate() {
-        // Inset only the ray sampling at the open joint boundaries, where a
-        // ray exactly along an end cap can be parallel to every triangle.
-        let t = (row as f32 / ROWS as f32).clamp(0.002, 0.998);
-        let origin = Vec3::Y * height(t);
-        for col in 0..SIDES {
-            let a = col as f32 / SIDES as f32 * TAU;
-            let direction = Vec3::new(a.sin(), 0.0, a.cos());
-            for builder in [&p.matte, &p.satin, &p.metal, &p.glow, &p.ghost, &p.sheer] {
-                if let Some(hit) = builder.outer_surface(origin, direction) {
-                    *radius = radius.max((hit - origin).length());
-                }
-            }
-        }
-    }
+    let support = sleeve_support::<ROWS>(
+        arm_support(p).into_iter().flat_map(Builder::surface_triangles),
+        top,
+        -length,
+    );
     let rings: Vec<_> = (0..=ROWS)
         .map(|row| {
             let t = row as f32 / ROWS as f32;
-            let neighbor = support[row.saturating_sub(1)..=(row + 1).min(ROWS)]
-                .iter()
-                .copied()
-                .fold(0.0f32, f32::max);
+            let neighbor = support[row.saturating_sub(1).min(ROWS - 1)]
+                .max(support[row.min(ROWS - 1)]);
             let y = height(t);
             let loose = if upper && y > 0.0 {
                 0.085 * build * (1.0 - (y / top).powi(2)).max(0.0).sqrt()
@@ -571,9 +655,9 @@ pub(super) fn emit_robe_sleeve_dyed(
             ];
             let inside = Vec3::Y * height((row as f32 + 0.5) / ROWS as f32);
             let color = if !upper && row >= ROWS - 2 {
-                r.trim * 0.78
+                trim * 0.78
             } else {
-                r.cloth
+                cloth
             };
             p.matte.quad_out(q, inside, color);
             // The entire sleeve is lined and open-ended, not a solid cone
@@ -582,7 +666,7 @@ pub(super) fn emit_robe_sleeve_dyed(
             p.matte.quad_out(
                 inner,
                 inside + Vec3::new(q[0].x, 0.0, q[0].z) * 3.0,
-                r.cloth * 0.70,
+                cloth * 0.70,
             );
         }
     }
@@ -592,7 +676,7 @@ pub(super) fn emit_robe_sleeve_dyed(
             p.matte.tri_out(
                 [center, rings[0][col], rings[0][(col + 1) % SIDES]],
                 center - Vec3::Y,
-                r.cloth,
+                cloth,
             );
         }
     }
@@ -606,9 +690,9 @@ pub(super) fn emit_robe_sleeve_dyed(
                 [a, b, inward(b), inward(a)],
                 Vec3::Y * if row == 0 { -length } else { 0.0 },
                 if upper || row == 0 {
-                    r.cloth
+                    cloth
                 } else {
-                    r.trim * 0.78
+                    trim * 0.78
                 },
             );
         }
@@ -629,6 +713,9 @@ fn emit_arm_wraps(
     const SIDES: usize = 48;
     let first = if upper { 0.07 } else { 0.01 };
     let pitch = (length - first) / bands as f32;
+    let support = fitting::RadialSurface::new(
+        arm_support(p).into_iter().flat_map(Builder::surface_triangles),
+    );
     let layers: Vec<[[Vec3; SIDES + 1]; 2]> = (0..bands)
         .map(|band| {
             std::array::from_fn(|edge| {
@@ -639,12 +726,9 @@ fn emit_arm_wraps(
                     let origin = Vec3::Y * y;
                     let out = Vec3::new(a.sin(), 0.0, a.cos());
                     let mut radius = 0.04 * build;
-                    for builder in [&p.matte, &p.satin, &p.metal, &p.glow, &p.ghost, &p.sheer] {
-                        for dy in [-0.008, 0.0, 0.008] {
-                            let at = origin + Vec3::Y * dy;
-                            if let Some(hit) = builder.outer_surface(at, out) {
-                                radius = radius.max((hit - at).dot(out));
-                            }
+                    for dy in [-0.008, 0.0, 0.008] {
+                        if let Some(hit) = support.radius(y + dy, out) {
+                            radius = radius.max(hit);
                         }
                     }
                     origin + out * (radius + 0.009)
@@ -1654,6 +1738,39 @@ mod tests {
         ))
     }
     #[test]
+    fn sleeve_support_reserves_unsampled_protrusions_and_clipped_edges() {
+        let triangles = [
+            [
+                Vec3::new(0.09, 0.35, 0.03),
+                Vec3::new(0.07, 0.30, 0.02),
+                Vec3::new(0.08, 0.32, 0.04)
+            ],
+            [
+                Vec3::new(0.20, 1.20, 0.0),
+                Vec3::new(0.0, -0.20, 0.0),
+                Vec3::new(0.0, -0.20, 0.02)
+            ],
+        ];
+        let support = sleeve_support::<4>(triangles.into_iter(), 1.0, 0.0);
+        // Dense barycentric witnesses, including geometry outside the sleeve,
+        // must fit the correct axial strip, without reserving its entire mesh.
+        for triangle in triangles {
+            for u in 0..=100 {
+                for v in 0..=100 - u {
+                    let u = u as f32 / 100.0;
+                    let v = v as f32 / 100.0;
+                    let point = triangle[0] * (1.0 - u - v) + triangle[1] * u + triangle[2] * v;
+                    if (0.0..=1.0).contains(&point.y) {
+                        let row = (((1.0 - point.y) * 4.0).floor() as usize).min(3);
+                        assert!(point.x.hypot(point.z) <= support[row] + 1e-6);
+                    }
+                }
+            }
+        }
+        assert!(support[0] < 0.18 && support[3] < 0.08);
+    }
+
+    #[test]
     fn robe_upper_sleeve_covers_positive_shoulder_dome_and_overlaps_elbow() {
         let mut p = Parts::default();
         p.metal.blob(
@@ -1675,6 +1792,45 @@ mod tests {
             p.matte.bounds().0.y <= -0.309,
             "upper sleeve crosses the .30 elbow joint"
         );
+    }
+
+    #[test]
+    fn prepared_radial_support_matches_direct_rays_on_layered_limbs() {
+        for limb in [Vec3::NEG_Y, Vec3::new(0.22, -0.87, 0.41).normalize()] {
+            let mut p = Parts::default();
+            p.skin.blob(Vec3::ZERO, Vec3::splat(0.065), 12, 0.0, Vec3::ONE);
+            let wrist = limb * 0.26;
+            p.skin.tube(
+                &[Vec3::ZERO, wrist * 0.43, wrist],
+                &[Vec2::splat(0.065), Vec2::new(0.07, 0.055), Vec2::splat(0.04)],
+                20,
+                &|_, _, _| Vec3::ONE,
+            );
+            p.metal.prism(limb * 0.04, limb * 0.23, 0.085, 0.057, 12, STEEL, 0.0);
+            p.set_transform(Affine3A::from_quat(Quat::from_rotation_arc(Vec3::NEG_Y, limb)));
+            let support = fitting::RadialSurface::new(
+                arm_support(&p).into_iter().flat_map(Builder::surface_triangles),
+            );
+            for row in 0..=60 {
+                let y = 0.04 - row as f32 * 0.005;
+                for col in 0..48 {
+                    let a = col as f32 / 48.0 * TAU;
+                    let out = Vec3::new(a.sin(), 0.0, a.cos());
+                    let origin = Vec3::Y * y;
+                    let reference = arm_support(&p)
+                        .into_iter()
+                        .filter_map(|builder| builder.outer_surface(origin, out))
+                        .map(|hit| (hit - origin).dot(out))
+                        .reduce(f32::max);
+                    let candidate = support.radius(y, out);
+                    match (reference, candidate) {
+                        (Some(a), Some(b)) => assert!((a - b).abs() < 0.00002),
+                        (None, None) => {},
+                        pair => panic!("radial query differs at {y} {out:?}: {pair:?}"),
+                    }
+                }
+            }
+        }
     }
 
     #[test]

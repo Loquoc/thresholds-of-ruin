@@ -1496,7 +1496,7 @@ impl Game {
                 .creature(target)
                 .is_some_and(|creature| !creature.health().dead())
     }
-    pub(super) fn target_in_reach_snapshot(
+    pub(crate) fn target_in_reach_snapshot(
         &self,
         actor: ActorId,
         target: ActorId,

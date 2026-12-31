@@ -627,28 +627,11 @@ pub(crate) struct PerceivedActor {
 struct DisclosureInputs<'a> {
     observer: ActorId,
     scene: &'a [SightCell],
-    eyes: Eyes<'a>,
     capabilities: &'a PerceptionCapabilities,
     placement: Option<crate::abilities::Placement>,
     contact: &'a OnceCell<BTreeSet<Location>>,
 }
 pub(crate) type PerceptionProjection = BTreeMap<ActorId, PerceivedActor>;
-
-/// Eye-sight membership: an index a projection shares, or the cells
-/// themselves for a single subject, whose few body cells a scan answers.
-#[derive(Clone, Copy)]
-enum Eyes<'a> {
-    Indexed(&'a BTreeSet<Location>),
-    Cells(&'a [SightCell]),
-}
-impl Eyes<'_> {
-    fn contains(self, at: &Location) -> bool {
-        match self {
-            Self::Indexed(locations) => locations.contains(at),
-            Self::Cells(cells) => cells.iter().any(|cell| cell.location == *at),
-        }
-    }
-}
 
 /// Exact physical-location index for one immutable projection input.
 /// Scene occurrences and illuminated eye cells remain separate inputs.
@@ -684,9 +667,9 @@ impl Game {
         if quantity.is_some_and(|quantity| quantity != 1) {
             return Err(GameError::InvalidQuantity);
         }
-        let (scene, sight) = self.scene_snapshot(observer)?;
+        let (scene, _) = self.scene_snapshot(observer)?;
         let disclosed = self
-            .perception_projection(observer, &scene, &sight)?
+            .perception_projection(observer, &scene)?
             .get(&subject)
             .is_some_and(|row| row.disclosure == ActorDisclosure::ApparentObject);
         if !disclosed || !self.melee_reachable_in_scene(observer, subject, &scene) {
@@ -790,8 +773,8 @@ impl Game {
         &self,
         observer: ActorId,
     ) -> Result<PerceptionProjection, GameError> {
-        let (scene, sight) = self.scene_snapshot(observer)?;
-        self.perception_projection(observer, &scene, &sight)
+        let (scene, _) = self.scene_snapshot(observer)?;
+        self.perception_projection(observer, &scene)
     }
 
     /// A bounded single-subject query. It shares the projection classifier and
@@ -802,19 +785,13 @@ impl Game {
         subject: ActorId,
     ) -> Result<ActorDisclosure, GameError> {
         let snapshot = self.scene_snapshot_shared(observer)?;
-        self.actor_disclosure_in_scene(
-            observer,
-            subject,
-            snapshot.disclosed_cells(),
-            snapshot.eye_cells(),
-        )
+        self.actor_disclosure_in_scene(observer, subject, snapshot.disclosed_cells())
     }
     pub(crate) fn actor_disclosure_in_scene(
         &self,
         observer: ActorId,
         subject: ActorId,
         scene: &[SightCell],
-        sight: &[SightCell],
     ) -> Result<ActorDisclosure, GameError> {
         let owner = self.actors.get(&observer).ok_or(GameError::UnknownActor)?;
         let Some(target) = self.actors.get(&subject) else {
@@ -843,7 +820,6 @@ impl Game {
         let inputs = DisclosureInputs {
             observer,
             scene,
-            eyes: Eyes::Cells(sight),
             capabilities,
             placement: None,
             contact: &contact,
@@ -859,18 +835,26 @@ impl Game {
     ) -> ActorDisclosure {
         let DisclosureInputs {
             observer,
-            eyes,
+            scene,
             capabilities,
             ..
         } = *inputs;
         crate::diagnostics::actor_disclosure();
         let state = &self.actors[&subject];
-        let eye_visible = capabilities.sight && body.iter().any(|(at, _)| eyes.contains(at));
+        // Any sense will do: light, local awareness, or feeling about in the dark.
+        // An abstract stair discloses its landing but perceives nothing there.
+        let physically_perceived = || {
+            scene
+                .iter()
+                .any(|cell| cell.physical && body.iter().any(|(at, _)| *at == cell.location))
+        };
         if subject == observer {
             ActorDisclosure::Creature
         } else if !state.alive() {
             ActorDisclosure::Hidden
-        } else if state.perception().invisible && !(capabilities.see_invisible && eye_visible) {
+        } else if state.perception().invisible
+            && !(capabilities.see_invisible && physically_perceived())
+        {
             if state.combat.as_ref().is_some_and(|combat| combat.hp() > 0)
                 && body
                     .iter()
@@ -897,34 +881,29 @@ impl Game {
         &self,
         observer: ActorId,
         scene: &[SightCell],
-        sight: &[SightCell],
     ) -> Result<PerceptionProjection, GameError> {
-        self.perception_projection_at(observer, scene, sight, None)
+        self.perception_projection_at(observer, scene, None)
     }
     pub(crate) fn perception_projection_at(
         &self,
         observer: ActorId,
         scene: &[SightCell],
-        sight: &[SightCell],
         placement: Option<crate::abilities::Placement>,
     ) -> Result<PerceptionProjection, GameError> {
         let cells = projection_locations(scene);
-        let eyes = projection_locations(sight);
-        self.perception_projection_in_cells(observer, scene, &cells, &eyes, placement)
+        self.perception_projection_in_cells(observer, scene, &cells, placement)
     }
 
-    /// Reuse indexes derived from these exact scene and eye-sight inputs. The
-    /// ordinary observation already needs both sets for its own disclosure.
-    /// Keep them distinct: a projected stair landing is not an eye witness.
+    /// Reuse the index derived from this exact scene input, which the ordinary
+    /// observation already needs for its own disclosure.
     pub(crate) fn perception_projection_in_cells(
         &self,
         observer: ActorId,
         scene: &[SightCell],
         cells: &BTreeSet<Location>,
-        eyes: &BTreeSet<Location>,
         placement: Option<crate::abilities::Placement>,
     ) -> Result<PerceptionProjection, GameError> {
-        self.perception_projection_reusing(observer, scene, cells, eyes, placement, None)
+        self.perception_projection_reusing(observer, scene, cells, placement, None)
     }
 
     /// As [`Self::perception_projection_in_cells`], reusing an earlier
@@ -938,7 +917,6 @@ impl Game {
         observer: ActorId,
         scene: &[SightCell],
         cells: &BTreeSet<Location>,
-        eyes: &BTreeSet<Location>,
         placement: Option<crate::abilities::Placement>,
         earlier: Option<(&PerceptionProjection, &BTreeMap<ActorId, u64>)>,
     ) -> Result<PerceptionProjection, GameError> {
@@ -965,7 +943,6 @@ impl Game {
                 let inputs = DisclosureInputs {
                     observer,
                     scene,
-                    eyes: Eyes::Indexed(eyes),
                     capabilities,
                     placement,
                     contact: &contact,

@@ -319,6 +319,43 @@ impl Game {
         }
         Ok(plan)
     }
+    /// The preparation chose which items to alter. Their condition is live: a
+    /// foe can corrode or take one while the scroll is read. An item no longer
+    /// where it was chosen drops out, and nothing replaces it. Verifying a
+    /// recorded failure keeps the rule it was recorded under.
+    pub(crate) fn refresh_equipment_alterations(
+        &self,
+        actor: ActorId,
+        effects: &mut [crate::abilities::ResolvedEffect],
+    ) -> Result<(), GameError> {
+        if self.replaying_intention_failure {
+            return Ok(());
+        }
+        for effect in effects {
+            let crate::abilities::ResolvedEffect::AlterEquipment { alteration } = effect else {
+                continue;
+            };
+            let owner = self.actors.get(&actor).ok_or(GameError::UnknownActor)?;
+            let carried = |id: &ItemId| {
+                self.items
+                    .get(id)
+                    .filter(|item| item.location == ItemLocation::Carried(actor))
+            };
+            alteration.plan.targets.retain_mut(|target| {
+                let item = carried(&target.item)
+                    .filter(|_| owner.equipment.get(&target.socket) == Some(&target.item));
+                item.inspect(|item| target.condition = item.condition)
+                    .is_some()
+            });
+            alteration.plan.carried_targets.retain_mut(|target| {
+                carried(&target.item)
+                    .inspect(|item| target.condition = item.condition)
+                    .is_some()
+            });
+            alteration.hit &= !alteration.plan.targets.is_empty();
+        }
+        Ok(())
+    }
     /// Validate all original witnesses before any effect mutates candidate state.
     pub(crate) fn validate_equipment_alterations(
         &self,

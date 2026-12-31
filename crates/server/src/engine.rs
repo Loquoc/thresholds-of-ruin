@@ -7174,6 +7174,10 @@ fn intention_refusal(
             ErrorCode::InvalidAction,
             "You need solid ground underfoot to take a step.",
         ),
+        tor_simulation::GameError::HeldUpByCreature => Failure::new(
+            ErrorCode::InvalidAction,
+            "A creature beneath you is holding you up, and there is no free ground to slide to.",
+        ),
         tor_simulation::GameError::StairsWhileLevitating => Failure::new(
             ErrorCode::InvalidAction,
             "You are levitating above the stairs. Wait until you reach the ground.",

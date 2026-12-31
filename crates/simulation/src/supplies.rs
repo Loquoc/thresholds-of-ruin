@@ -750,7 +750,7 @@ impl Game {
                 })
                 .ok_or(GameError::ItemUnavailable)??;
             if depleted {
-                self.items.remove(&reference.item);
+                self.retire_item(reference.item);
             }
             if let Some((quantity, food)) = diagnostic {
                 let mut flow = crate::survival_diagnostics::SurvivalFlows {

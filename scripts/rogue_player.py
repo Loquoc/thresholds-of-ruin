@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, deque
-from collections.abc import Iterable, Set
+from collections.abc import Iterable, Sequence, Set
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import NamedTuple
@@ -45,10 +45,11 @@ from tor_client_bot import (
 
 from rogue_combat import choose_healing_potion as choose_healing_potion
 from rogue_combat import (
-    below_half_health, choose_melee_attack, choose_projectile, ranked_melee_targets, includes_self_damage, recovery_deficit,
+    below_half_health, choose_melee_attack, choose_projectile, clear_shots, ranked_melee_targets,
+    includes_self_damage, recovery_deficit,
     MeleeExposure, OpponentHistory, PolymorphHistory, witnessed_unseen_attack,
 )
-from rogue_layout import frontier_scores, hidden_doorway_walls
+from rogue_layout import frontier_scores, hidden_doorway_walls, leftover_value
 from rogue_loot import (
     ArrowRecovery, LootGoals, guarded_supply_cells, loot_goals, preferred_pickup,
     remembered_item_destinations, route_to_loot, usable_melee_weapon,
@@ -61,42 +62,83 @@ from rogue_retreat import (
     recovery_stair_step, route_around_danger, route_to_recovery_shelter, take_corridor,
 )
 from rogue_search import (
-    LIKELY_WALL_SEARCHES, MappingChart, ORDINARY_WALL_SEARCHES, SearchHistory, junction_wall,
+    FloorPlan, LIKELY_WALL_SEARCHES, ORDINARY_WALL_SEARCHES, SearchHistory, junction_wall,
 )
 from rogue_food import (
     MEAL_HUNGER, URGENT_HUNGER, FoodScoutHistory, MealHistory, choose_meal,
     edible_items, estimate_carried_food, FloorTravelTimes,
 )
-from rogue_tactics import FoeClocks, Footwork, FootworkPlanner, Opponent, direction_to, ground_square
+from rogue_tactics import (
+    CIRCLING_RADIUS, FoeClocks, Footwork, FootworkPlanner, Opponent, direction_to, ground_square,
+)
 from rogue_gear import (
-    can_wield_shortbow, choose_armor, choose_growth_or_identification, choose_ring, improve_worn_gear,
+    can_wield_shortbow, choose_armor, choose_growth_or_identification, choose_ring, improve_worn_gear, melee_score,
     identification_target, needs_identification, offered_item_use, primary_weapon_slot, ready_weapon,
     ready_weapon_for_range, reveal_unseen_attacker,
 )
 
 
 RECENT_DANGER_TICKS = 1200
+# A warning lasts twice as long each time the same square earns it again, up to this many doublings.
+MAX_WARNING_DOUBLINGS = 5
 ELEMENTAL_WANDS = {"item.wand.wand-fire", "item.wand.wand-cold", "item.wand.wand-lightning"}
 ELEMENTAL_RAY_RANGE = 6
+# Creatures of the cold and fire subtypes take nothing from their own element.
+ELEMENT_IMMUNE_SPECIES = {"item.wand.wand-cold": {"ice monster", "yeti"}, "item.wand.wand-fire": {"dragon"}}
+# Share of current Health a fight has to cost before it is worth a charge.
+RAY_FIGHT_SHARE = 0.25
+# Health above which a reflected ray, 6d6 damage, is very unlikely to kill.
+RAY_REFLECTION_HEALTH = 25
 FRONTIER_DISTANCE_WEIGHT = 1.0
 # An unseen attacker keeps hunting for this long, and lands most of its blows on a player who stands still.
 UNSEEN_HUNT_TICKS = 2_500
 # Consecutive steps clear of a foe before the player must take the attack on offer.
 MAX_STEPS_BETWEEN_ATTACKS = 4
 MAX_OUTRUN_STEPS = 40
+# Typical share of the player's blows that land above floor 8, and from there down.
+HIT_CHANCE_SHALLOW, HIT_CHANCE_DEEP = 0.5, 0.65
+# Walking costs food, so a player short of it fights on or looks for an exit instead of circling to recover.
+RECOVERY_RUN_RESERVE = 250
+# A pursuer that drops back or out of sight for a moment does not end the run.
+RECOVERY_RUN_MEMORY_TICKS = 1_500
 MAX_UNSEEN_FLIGHTS = 4
+# A phantom usually falls to four or five blows. This is one and a half times the average Health lost for each.
+UNSEEN_BODY_BLOWS = 5
+UNSEEN_BODY_BLOW_COST = 6
+# Set a search site aside for a while after this many steps toward sites without a search, or once no route leads to it.
+MAX_SEARCH_APPROACH_STEPS = 120
+BARRED_SITE_TICKS = 20_000
+# A foe at least this far away does not interrupt the walk to a search site.
+DISTANT_FOE = 8
+# A creature that has turned a healthy player back from one search site this often is not going to leave.
+MAX_SEARCH_RETREATS = 2
+# Exploring past a known danger from one square this often without finding new ground means something keeps turning it back.
+MAX_REPEATED_CROSSINGS = 5
+# The share of Health worth spending on a foe that never follows. Breaking off from it costs only a few steps.
+ROOTED_FIGHT_SHARE = 0.75
+# Against a foe that cannot be shaken off, fight on while the expected cost of winning stays below this many times Health.
+# Damage varies enough that a player often survives a fight that costs all its Health on average.
+LAST_STAND_SHARE = 1.5
 REFUSED_STEP_TICKS = 300
 FOOTWORK_MEMORY_TICKS = 2_000
 # Footwork makes the monsters on these floors cheap to fight, and each level gained helps against later ones.
 FULLY_EXPLORED_FLOORS = range(1, 15)
 # Units of nutrition, eaten or carried, that must remain before exploring past a known stair.
 EXPLORATION_RESERVE = 700
+# How far from the stairs to count an unexplored square that a magic mapping chart shows no way from.
+OFF_CHART_STEPS = 200
 # Give up on the rest of a floor after this long without seeing a new square.
 FRUITLESS_EXPLORATION_TICKS = 12_000
-# Leave supplies that keep slipping out of view alone for this long.
+# Leave loot that keeps slipping out of view alone for this long.
 SUPPLY_PAUSE_TICKS = 5_000
 # Entering a square this often within the last dozen steps means the player is pacing, not escaping.
 PACING_VISITS = 3
+# Once foes have broken off this many trips for food on a floor, leave it until the player is hungry.
+MAX_BROKEN_FOOD_TRIPS = 4
+# How long a dropped scare-monster scroll keeps foes off its square and their blows off whoever stands there.
+SCARE_WARD_TICKS = 10_000
+SCARE_SCROLL = "item.scroll.scare-monster"
+XEROC_FLOORS = range(16, 26)
 UNSTEADY_CONDITIONS = ("rogue.levitation", "rogue.blindness", "rogue.confused", "rogue.potion_confusion")
 
 
@@ -136,7 +178,10 @@ CONTROL_DEVICES = (
 
 
 class Engagement(NamedTuple):
-    """Nearby foes in the planner's terms and the swings still needed to beat them all."""
+    """Nearby foes in the planner's terms and the price of beating them all.
+
+    ``attacks_needed`` counts the player's attacks, weighted by the share of the foes' harm still standing for each.
+    """
 
     planner: FootworkPlanner
     squares: tuple[tuple[str, int], ...]
@@ -209,7 +254,14 @@ class Adventurer:
     unsafe_stairs: dict[tuple[str, Direction], int] = field(default_factory=dict)
 
     last_unseen_attack: tuple[str, int] | None = None
+    # Blows landed on each body that was struck without being seen.
+    unseen_hits: Counter[str] = field(default_factory=Counter)
     walk_goal: str | None = None
+    # Search sites that the player could not reach, and the steps taken toward sites since its last search.
+    barred_search_sites: dict[str, int] = field(default_factory=dict)
+    steps_since_search: int = 0
+    # How often a creature has turned the player back from each search site.
+    search_retreats: Counter[str] = field(default_factory=Counter)
     previous_health: int | None = None
     opponents: OpponentHistory = field(default_factory=OpponentHistory)
     defer_potion_sampling: bool = field(default=False, kw_only=True)
@@ -218,6 +270,8 @@ class Adventurer:
     wand_trials: WandTrials = field(default_factory=WandTrials)
     supplies_guarded_until: dict[str, int] = field(default_factory=dict)
     food_guards: dict[str, set[str]] = field(default_factory=dict)
+    fetching_food: bool = False
+    broken_food_trips: Counter[int] = field(default_factory=Counter)
     attempted_cancellation: set[str] = field(default_factory=set)
     attempted_slow: set[str] = field(default_factory=set)
     polymorph: PolymorphHistory = field(default_factory=PolymorphHistory)
@@ -230,6 +284,9 @@ class Adventurer:
     paces: dict[str, int] = field(default_factory=dict)
     steps_since_attack: int = 0
     outrun_steps: int = 0
+    recovering_on_the_run: bool = False
+    circling_ground_sought: bool = False
+    last_recovery_run: int | None = None
     unseen_flights: int = 0
     last_footwork: int = 0
     # Size of the current floor's map and the tick at which it last grew.
@@ -241,6 +298,18 @@ class Adventurer:
     previous_losses: RestorableLosses | None = None
     danger_until: dict[str, int] = field(default_factory=dict)
     hostile_cells_until: dict[str, int] = field(default_factory=dict)
+    # Dangerous squares met since the map last grew. Exploring must not turn back to them before it finds new ground.
+    dangers_since_growth: set[str] = field(default_factory=set)
+    # Squares where a foe has been seen close by since the last search. Walks to search sites avoid them.
+    dangers_since_search: set[str] = field(default_factory=set)
+    # The site being walked to. Distant foes and small changes in the odds do not replace it.
+    search_goal: str | None = None
+    # How often exploration has set out across a danger from each square since the map last grew.
+    crossings_since_growth: Counter[str] = field(default_factory=Counter)
+    crossing_barred_until: int = 0
+    # How many separate times each square has earned a warning.
+    warnings_earned: Counter[str] = field(default_factory=Counter)
+    last_hostile_tick: int | None = None
     recovering_from_pursuit: bool = False
     recovery_landing: str | None = None
     retreat_pursuit_until: int = 0
@@ -253,12 +322,19 @@ class Adventurer:
     fall_sites: set[str] = field(default_factory=set)
     last_step_destination: str | None = None
     return_stair: tuple[int, str] | None = None
-    mapping_charts: dict[int, tuple[int, MappingChart]] = field(default_factory=dict)
-    mapping_checked: set[str] = field(default_factory=set)
+    floor_plans: dict[int, FloorPlan] = field(default_factory=dict)
     pending_melee_upgrade: bool = False
     recent_descent: tuple[int, str, int] | None = None
     stair_bounces: Counter[tuple[int, str]] = field(default_factory=Counter)
-    scare_wards: dict[int, set[str]] = field(default_factory=dict)
+    # Dropped scare-monster scrolls on each floor, with the tick each one fell.
+    scare_wards: dict[int, dict[str, int]] = field(default_factory=dict)
+
+    @property
+    def hazard_sites(self) -> Set[str]:
+        """Squares to walk around: hidden holes already fallen through, and maces that are probably xerocs."""
+        if self.depth not in XEROC_FLOORS or self.depth not in self.maps:
+            return self.fall_sites
+        return self.fall_sites | self.maps[self.depth].cells_with_item(lambda item: item.name == "mace")
 
     @property
     def pending_stair(self) -> PendingStair | None:
@@ -301,7 +377,7 @@ class Adventurer:
         self.potion_trials.observe(turn)
         self.scroll_trials.observe(turn)
         self.expire_danger_warnings(turn.tick)
-        self.supplies_guarded_until.update(dict.fromkeys(guarded_supply_cells(turn), turn.tick + RECENT_DANGER_TICKS))
+        self.warn_of(self.supplies_guarded_until, guarded_supply_cells(turn), turn.tick)
         if self.travel_times.entered_at is None:
             self.travel_times.entered_at = turn.tick
         self.meals.observe(turn)
@@ -322,8 +398,17 @@ class Adventurer:
         self.maps[self.depth].observe(turn)
         size = self.depth, len(self.maps[self.depth].cells)
         if size[0] != self.map_grew_at[0][0] or size > self.map_grew_at[0]:
+            if size[0] != self.map_grew_at[0][0]:
+                self.dangers_since_search.clear()
             self.map_grew_at = size, turn.tick
-        self.observe_mapping_chart(turn)
+            self.search_goal = None
+            self.dangers_since_growth.clear()
+            self.crossings_since_growth.clear()
+            self.crossing_barred_until = 0
+        self.dangers_since_growth.update(self.danger_until, self.hostile_cells_until)
+        self.dangers_since_search.update(cell.key for foe in turn.hostiles if turn.distance_to(foe) < DISTANT_FOE
+                                         for cell in turn.cells_of(foe))
+        self.observe_floor_plan(turn)
         if here and here.lit:
             self.attempted_room_light.discard(self.depth)
 
@@ -352,6 +437,9 @@ class Adventurer:
     def observe_food_guards(self, turn: Turn, combat: CombatReport) -> None:
         """Remember which living hostiles guard a food pile until killed or seen clear."""
         if turn.hostiles:
+            if self.fetching_food:
+                self.broken_food_trips[self.depth] += 1
+            self.fetching_food = False
             for ground in turn.ground_items:
                 if ground.cell is None or ground.item.category != "food":
                     continue
@@ -376,23 +464,51 @@ class Adventurer:
                 if key in visible:
                     del self.food_guards[key]
 
-    def observe_mapping_chart(self, turn: Turn) -> None:
-        """Align a disclosed mapping chart with visible walls to prioritize secret doors."""
-        here = turn.cell
-        if here is None or ChartKind.MAPPING not in turn.available_charts:
+    def drawn_here(self, turn: Turn, kind: ChartKind) -> bool:
+        """Whether the available chart shows this floor. A chart stays available after the player moves on."""
+        drawn, arrived = turn.chart_acquired_at(kind), self.travel_times.entered_at
+        return drawn is not None and arrived is not None and drawn >= arrived
+
+    def observe_floor_plan(self, turn: Turn) -> None:
+        """Lay a magic mapping chart over the remembered floor, and mark the hidden doors it shows."""
+        if turn.cell is None:
             return
-        if self.depth not in self.mapping_charts:
+        if self.depth not in self.floor_plans:
+            if not self.drawn_here(turn, ChartKind.MAPPING):
+                return
             try:
                 chart = turn.chart(ChartKind.MAPPING)
             except RuntimeError:
                 return
             if chart is None:
                 return
-            self.mapping_charts[self.depth] = chart.acquired_at, MappingChart(chart)
-        _, mapper = self.mapping_charts[self.depth]
-        if here.key not in self.mapping_checked:
-            self.mapping_checked.add(here.key)
-            self.search_history.charted_entrances.update(mapper.search_walls(turn))
+            self.floor_plans[self.depth] = FloorPlan(chart)
+        plan, memory = self.floor_plans[self.depth], self.maps[self.depth]
+        plan.place(turn.cell.key, memory)
+        self.search_history.charted_entrances.update(plan.secret_doors(memory))
+
+    def charted_distances(self, turn: Turn, memory: FloorMap, cells: Iterable[str]) -> dict[str, int]:
+        """Steps from these cells to stairs that a magic mapping chart shows and the player has yet to see."""
+        returning = self.carrying_objective(turn)
+        plan = self.floor_plans.get(self.depth)
+        if plan is None or memory.stairs(Direction.UP if returning else Direction.DOWN):
+            return {}
+        return plan.distances(cells, memory, returning=returning)
+
+    def map_scroll(self, turn: Turn) -> tuple[UseItem, str] | None:
+        """Read a known magic mapping scroll on a floor that has no chart yet."""
+        if self.depth in self.floor_plans or ChartKind.MAPPING not in turn.supported_charts:
+            return None
+        scroll = offered_item_use(turn, "item.scroll.magic-mapping", ItemUse.READ)
+        return (scroll, "map_floor") if scroll else None
+
+    def short_of_food(self, turn: Turn) -> bool:
+        """Too little left, eaten and carried, to spend on exploring past a known staircase."""
+        if turn.nutrition is None:
+            return False
+        packed = estimate_carried_food(edible_items(turn), self.meals.gains)
+        meals = 1000 if packed.has_unmeasured_meals else 0
+        return turn.nutrition.reserve + packed.known_reserve + meals < EXPLORATION_RESERVE
 
     def observe_level(self, turn: Turn) -> None:
         """A trapdoor or a restored session can bypass witnessed stair crossings."""
@@ -407,6 +523,17 @@ class Adventurer:
             self.recovering_from_pursuit = False
             self.recovery_landing = None
             self.retreat_pursuit_until = 0
+
+    def saw_hostile_recently(self, tick: int) -> bool:
+        return self.last_hostile_tick is not None and tick < self.last_hostile_tick + RECENT_DANGER_TICKS
+
+    def warn_of(self, warnings: dict[str, int], squares: Iterable[str], tick: int) -> None:
+        """Warn of squares for longer each time, so that a foe that never moves cannot draw the player back forever."""
+        for key in squares:
+            if key not in warnings:
+                self.warnings_earned[key] += 1
+            doublings = min(self.warnings_earned[key] - 1, MAX_WARNING_DOUBLINGS)
+            warnings[key] = tick + RECENT_DANGER_TICKS * 2 ** doublings
 
     def expire_danger_warnings(self, tick: int) -> None:
         for warnings in (self.danger_until, self.hostile_cells_until, self.supplies_guarded_until, self.unsafe_stairs):
@@ -430,6 +557,9 @@ class Adventurer:
         lasting_injury = losses is not None and previous is not None and losses.increased_since(previous)
         outgoing = report.outgoing
         self.polymorph.observe(outgoing)
+        for event in outgoing:
+            if event.target in self.unseen_hits and event.outcome is AbilityOutcome.APPLIED:
+                self.unseen_hits[event.target] += 1
         if self.confusion_read is not None:
             scroll, receipt = self.confusion_read
             interrupted = turn.outcome_of(receipt) in (ActivityPhase.FAILED, ActivityPhase.CANCELLED)
@@ -451,10 +581,9 @@ class Adventurer:
             if turn.hostiles or unseen_attack or (injury_from_incoming and incoming):
                 self.danger_until[here.key] = turn.tick + RECENT_DANGER_TICKS
         if turn.hostiles:
-            deadline = turn.tick + RECENT_DANGER_TICKS
-            for foe in turn.hostiles:
-                for cell in turn.cells_of(foe):
-                    self.hostile_cells_until[cell.key] = deadline
+            self.last_hostile_tick = turn.tick
+            self.warn_of(self.hostile_cells_until,
+                         {cell.key for foe in turn.hostiles for cell in turn.cells_of(foe)}, turn.tick)
         if not turn.hostiles:
             self.scroll_trials.tried_in_encounter = False
             if self.last_unseen_attack is None or turn.tick >= self.last_unseen_attack[1] + 400:
@@ -476,6 +605,7 @@ class Adventurer:
         self.walk_goal = None
         self.steps_since_attack = 0
         self.outrun_steps = 0
+        self.recovering_on_the_run, self.last_recovery_run = False, None
         self.unseen_flights = 0
         self.recent_steps.clear()
         # Climbing straight back is sound after an ordinary descent, but not back to the foes just escaped.
@@ -519,6 +649,7 @@ class Adventurer:
                  *, reason: str | None = None) -> None:
         """Record the policy decision and the admitted action, which can both change memory."""
         self.arrow_recovery.admitted(reason)
+        self.fetching_food = reason == "forage"
         if reason in (MemoryReason.STEP_CLEAR, MemoryReason.AWAIT_APPROACH):
             self.steps_since_attack += 1
             self.last_footwork = turn.tick
@@ -553,7 +684,9 @@ class Adventurer:
         if reason == "change_weapon":
             slot = primary_weapon_slot(turn)
             if slot is not None and slot.occupant is not None and slot.occupant.identity != "item.weapon.shortbow":
-                self.pending_melee_upgrade = True
+                # A weapon stowed to free the hand for the bow leaves no better one waiting. Drawing it again when
+                # the foe slips out of view would start the swap over at the next glimpse.
+                self.pending_melee_upgrade = ready_weapon(turn, bow=False) is not None
         elif reason in {"equip_melee", "equip_bow"}:
             self.pending_melee_upgrade = False
 
@@ -566,7 +699,7 @@ class Adventurer:
             case Pickup() if action.item.category == "food":
                 self.food_scouts.before_food_pickup(self.depth, turn)
             case Drop() if reason == MemoryReason.WARD_SCARE_MONSTER and turn.cell:
-                self.scare_wards.setdefault(self.depth, set()).add(turn.cell.key)
+                self.scare_wards.setdefault(self.depth, {})[turn.cell.key] = turn.tick
             case Zap():
                 self.remember_zap(turn, action, receipt, reason)
             case Move():
@@ -575,6 +708,8 @@ class Adventurer:
                 self.remember_item_use(turn, action, receipt, reason)
             case UseAbility() if action.ability.identity == "rogue.search" and turn.cell:
                 self.search_history.admit(turn, turn.cell, receipt, self.maps.get(self.depth))
+                self.dangers_since_search.clear()
+                self.search_goal = None
             case Shot():
                 self.last_shot_tick = turn.tick
 
@@ -684,20 +819,39 @@ class Adventurer:
         return Wait(), "wait_for_restraint"
 
     def on_scare_ward(self, turn: Turn) -> bool:
-        """Whether the player is standing on a dropped scare-monster ward."""
-        return turn.cell is not None and turn.cell.key in self.scare_wards.get(self.depth, ())
+        """Whether the player stands on a scare-monster scroll they dropped that still works."""
+        if turn.cell is None:
+            return False
+        dropped = self.scare_wards.get(self.depth, {}).get(turn.cell.key)
+        return (dropped is not None and turn.tick - dropped < SCARE_WARD_TICKS
+                and not turn.has_condition("rogue.levitation")
+                and any(ground.item.identity == SCARE_SCROLL and ground.cell is not None
+                        and ground.cell.key == turn.cell.key for ground in turn.ground_items))
 
-    def drop_scare_monster(self, turn: Turn) -> tuple[Drop, str] | None:
-        """Drop one scare-monster scroll underfoot as an unconditional fear ward (reading a cursed copy reverses it)."""
-        if turn.cell is None or turn.has_condition("rogue.levitation") or self.on_scare_ward(turn):
+    def shelter_on_ward(self, turn: Turn) -> tuple[Action, str] | None:
+        """Drop a scare-monster scroll underfoot in a dangerous fight, then fight and rest on it.
+
+        No melee attack reaches the player there. A dragon's breath still does.
+        """
+        if turn.cell is None or not turn.hostiles or any(foe.name.casefold() == "dragon" for foe in turn.hostiles):
             return None
-        scroll = next(
-            (item for item in turn.inventory if item.identity == "item.scroll.scare-monster"),
-            None,
-        )
-        if scroll is None:
+        if self.on_scare_ward(turn):
+            if any(map(turn.in_contact, turn.hostiles)):
+                if weapon := ready_weapon(turn, bow=False):
+                    return weapon
+                if attack := self.melee_attack(turn, make_space=False):
+                    return attack, "melee"
+            hurt = turn.health is not None and turn.health.current < turn.health.maximum
+            return (Wait(), "hold_ward") if hurt else None
+        close = [foe for foe in turn.hostiles if turn.distance_to(foe) <= 2]
+        scroll = next((item for item in turn.inventory if item.identity == SCARE_SCROLL), None)
+        if scroll is None or turn.health is None or turn.has_condition("rogue.levitation"):
             return None
-        return Drop(scroll, quantity=1), MemoryReason.WARD_SCARE_MONSTER
+        pressed = below_half_health(turn.health) or self.opponents.melee_exposure(turn).threatens(
+            turn.health, rounds=2)
+        dangerous = any(self.opponents.is_heavy_threat(foe)
+                        or 2 * self.opponents.damage_estimate(foe) >= turn.health.current for foe in close)
+        return (Drop(scroll, quantity=1), MemoryReason.WARD_SCARE_MONSTER) if pressed and dangerous else None
 
     def under_unseen_attack(self, turn: Turn) -> bool:
         if turn.hostiles or self.last_unseen_attack is None:
@@ -712,35 +866,26 @@ class Adventurer:
             return UseItem(potion, ItemUse.DRINK), "heal"
 
         if exposure.threatens(health, rounds=1):
-            if ward := self.drop_scare_monster(turn):
-                return ward
-            protected_by_ward = self.on_scare_ward(turn) and not any(
-                foe.name.casefold() == "dragon" for foe in turn.hostiles
-            )
-            if not protected_by_ward:
-                if teleport := offered_item_use(turn, "item.scroll.teleportation", ItemUse.READ):
-                    return teleport, "escape_pursuit"
-                if any(turn.distance_to(foe) <= 2 for foe in turn.hostiles):
-                    if hold := offered_item_use(turn, "item.scroll.hold-monster", ItemUse.READ):
-                        return hold, "hold_threat"
+            if teleport := offered_item_use(turn, "item.scroll.teleportation", ItemUse.READ):
+                return teleport, "escape_pursuit"
+            if any(turn.distance_to(foe) <= 2 for foe in turn.hostiles):
+                if hold := offered_item_use(turn, "item.scroll.hold-monster", ItemUse.READ):
+                    return hold, "hold_threat"
         elif self.under_unseen_attack(turn) and health is not None and (
             below_half_health(health) or health.current <= 20
         ):
             if potion := choose_healing_potion(turn, two_hit_threat=health.current <= 24):
                 return UseItem(potion, ItemUse.DRINK), "heal"
             if self.restrained(turn) or health.current <= 16:
-                if ward := self.drop_scare_monster(turn):
-                    return ward
-                if not self.on_scare_ward(turn):
-                    if teleport := offered_item_use(turn, "item.scroll.teleportation", ItemUse.READ):
-                        return teleport, "escape_pursuit"
-                    if hold := offered_item_use(turn, "item.scroll.hold-monster", ItemUse.READ):
-                        return hold, "hold_threat"
-                    if self.restrained(turn) and health.current <= 20:
-                        if not self.scroll_trials.tried_in_encounter and (trial := self.scroll_trial(turn)):
-                            return trial
-                        if trial := self.sample_unknown_potion(turn):
-                            return trial
+                if teleport := offered_item_use(turn, "item.scroll.teleportation", ItemUse.READ):
+                    return teleport, "escape_pursuit"
+                if hold := offered_item_use(turn, "item.scroll.hold-monster", ItemUse.READ):
+                    return hold, "hold_threat"
+                if self.restrained(turn) and health.current <= 20:
+                    if not self.scroll_trials.tried_in_encounter and (trial := self.scroll_trial(turn)):
+                        return trial
+                    if trial := self.sample_unknown_potion(turn):
+                        return trial
         elif turn.hostiles and turn.hunger in URGENT_HUNGER:
             if meal := choose_meal(turn, self.meals.gains):
                 return UseItem(meal, ItemUse.EAT), "eat"
@@ -763,7 +908,7 @@ class Adventurer:
         all_exits = exits | onward
         if not all_exits:
             return None
-        avoid = self.hostile_cells_until.keys() | self.fall_sites
+        avoid = self.hostile_cells_until.keys() | self.hazard_sites
         step = stair_retreat_step(turn, self.maps[self.depth], all_exits, self.last_retreat_origin, avoid=avoid)
         if step is None:
             return None
@@ -783,13 +928,17 @@ class Adventurer:
         located += [(seen.foe, seen.cell) for seen in self.foe_clocks.unseen_pursuers(turn.tick)]
         if not located:
             return None
-        hit_chance = 0.5 if self.depth < 8 else 0.65
+        hit_chance = HIT_CHANCE_SHALLOW if self.depth < 8 else HIT_CHANCE_DEEP
         squares, opponents = [], []
-        attacks_needed = 0.0
+        attacks = []
         for foe, square in located[:4]:
-            if square is None or square == turn.cell.key:
+            if square == turn.cell.key:
+                # A flyer straight overhead strikes from there, as it would from any square beside the player.
+                taken = {key for _, key in located} | {key for key, _ in squares}
+                square = min((key for key in memory.passages(turn.cell.key) if key not in taken), default=None)
+            if square is None:
                 return None
-            attacks_needed += self.opponents.attacks_to_kill(foe, hit_chance, depth=self.depth)
+            attacks.append(self.opponents.attacks_to_kill(foe, hit_chance, depth=self.depth))
             squares.append((square, self.foe_clocks.ready_in(foe, turn.tick)))
             opponents.append(Opponent(
                 self.opponents.species_timing(foe),
@@ -797,11 +946,23 @@ class Adventurer:
                 mobile=not self.foe_clocks.is_rooted(foe, turn.tick),
                 tie_risk=self.foe_clocks.tie_risk(foe),
             ))
+        # Foes fall nearest first and each stops striking then, so later attacks meet only part of the harm.
+        harms = [opponent.harm for opponent in opponents]
+        attacks_needed = sum(count * sum(harms[index:]) for index, count in enumerate(attacks)) / (sum(harms) or 1)
         pacing = {key for key, visits in Counter(self.recent_steps).items() if visits >= PACING_VISITS}
         planner = FootworkPlanner(memory, step_ticks=self.step_ticks, attack_ticks=self.attack_ticks,
                                   rest_ticks=turn.recovery.period_ticks if turn.recovery else 900,
-                                  avoid=self.fall_sites | pacing)
+                                  avoid=self.hazard_sites | pacing)
         return Engagement(planner, tuple(squares), tuple(opponents), attacks_needed)
+
+    def is_pinned(self, turn: Turn) -> bool:
+        """Do foes on two sides leave neither a way past them nor a fight that Health can pay for?"""
+        if sum(map(turn.in_contact, turn.hostiles)) < 2 or (fight := self.engagement(turn)) is None:
+            return False
+        if self.plan_footwork(turn) is not None or self.outrun(turn) is not None:
+            return False
+        plan = fight.planner.cheapest_exchange(turn.cell.key, fight.squares, fight.opponents)
+        return plan is not None and fight.attacks_needed * plan.harm / plan.attacks >= turn.health.current
 
     def plan_footwork(self, turn: Turn) -> Footwork | None:
         """Plan an exchange of blows and steps when the predicted cost of winning is affordable."""
@@ -822,7 +983,7 @@ class Adventurer:
         if plan is None:
             return None
         rate = plan.harm / plan.attacks
-        share = 0.25 if self.carrying_objective(turn) else 0.5
+        share = 0.25 if self.carrying_objective(turn) else ROOTED_FIGHT_SHARE if rooted else 0.5
         # Footwork can break off at any step, so a slow enough loss of Health is also acceptable.
         sustainable = 20 * rate <= health and not self.carrying_objective(turn)
         # Running on from full Health gains nothing once it has failed to shake the foe.
@@ -833,6 +994,35 @@ class Adventurer:
         if plan.harm_first > 0 and 3 * plan.harm_first >= health:
             return None
         return plan
+
+    def stand_against_faster_foe(self, turn: Turn) -> tuple[Action, str] | None:
+        """Trade blows with a foe that strikes a walking player anyway, unless a way out is close or winning is hopeless."""
+        fight = self.engagement(turn)
+        if (fight is None or self.carrying_objective(turn) or turn.health is None
+                or not any(map(turn.in_contact, turn.hostiles))):
+            return None
+        here, harm = turn.cell.key, sum(opponent.harm for opponent in fight.opponents)
+        if fight.attacks_needed * harm > LAST_STAND_SHARE * turn.health.current:
+            return None
+        if fight.planner.plan(here, fight.squares, fight.opponents, attack_value=0).harm < harm:
+            return None
+        # That plan treats the edge of the map as a wall, which on arrival is a few squares away. A follower no
+        # faster than the player can be led on past it.
+        if (any(foe.target in self.foe_clocks.followers for foe in turn.hostiles)
+                and all(opponent.timing.step >= self.step_ticks for opponent in fight.opponents)):
+            edge = dict.fromkeys(self.maps[self.depth].frontier - {here}, 0.0)
+            run = fight.planner.run_for(here, fight.squares, fight.opponents, edge) if edge else None
+            if run and run[1] < harm:
+                return None
+        if self.can_use_stairs(turn) and self.depth < self.retrieval_depth:
+            exits = dict.fromkeys(self.maps[self.depth].stairs(Direction.DOWN), 0.0)
+            if exits and (run := fight.planner.run_for(here, fight.squares, fight.opponents, exits)):
+                if run[1] <= 0.25 * turn.health.current:
+                    return None
+        if weapon := ready_weapon(turn, bow=False):
+            return weapon
+        attack = self.melee_attack(turn, make_space=False)
+        return (attack, "melee") if attack else None
 
     def on_escape_stairs(self, turn: Turn) -> bool:
         """Leaving by the stairs underfoot costs no more than a drink and ends the exchange."""
@@ -862,7 +1052,8 @@ class Adventurer:
         here, memory = turn.cell.key, self.maps[self.depth]
         returning = self.carrying_objective(turn)
         goals: dict[str, float] = {}
-        if not returning:
+        # Unexplored ground can end in a trap or another monster, so a hurt player circles known ground instead.
+        if not returning and not self.recovering_on_the_run:
             goals.update(dict.fromkeys(memory.frontier, 4.0))
         if self.can_use_stairs(turn):
             if self.depth > 1 or returning:
@@ -876,7 +1067,7 @@ class Adventurer:
                     if returning or self.last_outrun_stair != (self.depth, here):
                         return Move(Direction.UP), MemoryReason.RETREAT_UPSTAIRS
                     del goals[here]
-        budget = float("inf") if desperate else 0.4 * turn.health.current
+        budget = float("inf") if desperate else (0.1 if self.recovering_on_the_run else 0.4) * turn.health.current
         if goals and (run := fight.planner.run_for(here, fight.squares, fight.opponents, goals)):
             route, harm = run
             if harm <= budget and len(route) > 1 and (direction := direction_to(turn, route[1])):
@@ -887,8 +1078,65 @@ class Adventurer:
                 return Move(direction), MemoryReason.OUTRUN
         return None
 
+    def recover_on_the_run(self, turn: Turn) -> tuple[Action, str] | None:
+        """Keep ahead of a foe that cannot strike a walking player until Health has largely come back."""
+        health, nutrition, fight = turn.health, turn.nutrition, self.engagement(turn)
+        self.recovering_on_the_run = self.circling_ground_sought = False
+        running = (self.last_recovery_run is not None
+                   and turn.tick - self.last_recovery_run <= RECOVERY_RUN_MEMORY_TICKS)
+        if (fight is None or nutrition is None or self.carrying_objective(turn)
+                or not any(opponent.mobile for opponent in fight.opponents)):
+            return None
+        packed = estimate_carried_food(edible_items(turn), self.meals.gains)
+        if nutrition.reserve + packed.known_reserve < RECOVERY_RUN_RESERVE:
+            return None
+        if running:
+            if 10 * health.current >= 9 * health.maximum:
+                self.last_recovery_run = None
+                return None
+        else:
+            worst = sum(self.opponents.damage_estimate(foe) for foe in turn.hostiles if turn.distance_to(foe) <= 3)
+            if health.current > min(health.maximum / 2, 1.5 * worst):
+                # Circling that costs nothing is worth starting at half Health, or as soon as one blow could kill.
+                if (health.current > max(health.maximum / 2, worst)
+                        or self.circle_on_open_ground(turn, fight) is None):
+                    return None
+        exchange = fight.planner.cheapest_exchange(turn.cell.key, fight.squares, fight.opponents)
+        if exchange is not None and fight.attacks_needed * exchange.harm / exchange.attacks <= 0.3 * health.current:
+            return None
+        if step := self.circle_on_open_ground(turn, fight):
+            self.recovering_on_the_run = self.circling_ground_sought = True
+            self.last_recovery_run = turn.tick
+            return step
+        circle = fight.planner.plan(turn.cell.key, fight.squares, fight.opponents, attack_value=0)
+        if circle.square in (None, turn.cell.key) or circle.harm > min(2.0, 0.1 * health.current):
+            return None
+        self.recovering_on_the_run, self.last_recovery_run = True, turn.tick
+        return self.outrun(turn)
+
+    def circle_on_open_ground(self, turn: Turn, fight: Engagement) -> tuple[Action, str] | None:
+        """Lead foes that can be circled for nothing to known open ground, and walk around it there."""
+        planner, here = fight.planner, turn.cell.key
+        if not planner.circles_freely(fight.opponents) or not (ground := planner.open_ground()):
+            return None
+        # Getting into the circle may cost a blow. Once in it, the player is not struck again.
+        budget, square = 0.4 * turn.health.current, None
+        if any(planner.distances_to(here).get(middle, 99) <= CIRCLING_RADIUS for middle in ground):
+            circle = planner.plan(here, fight.squares, fight.opponents, attack_value=0,
+                                  within=planner.block_around(ground))
+            if circle.harm <= budget and circle.square != here:
+                square = circle.square
+        elif run := planner.run_for(here, fight.squares, fight.opponents, dict.fromkeys(ground, 0.0)):
+            route, harm = run
+            if harm <= budget and len(route) > 1:
+                square = route[1]
+        direction = direction_to(turn, square) if square else None
+        return (Move(direction), MemoryReason.OUTRUN) if direction else None
+
     def footwork(self, turn: Turn) -> tuple[Action, str] | None:
         """Carry out the first action of an affordable melee plan."""
+        if run := self.recover_on_the_run(turn):
+            return run
         plan = self.plan_footwork(turn)
         if plan is None or turn.cell is None:
             return None
@@ -898,10 +1146,21 @@ class Adventurer:
             attack = self.melee_attack(turn, make_space=False)
             # An unseen pursuer has to come back into view before it can be attacked.
             return (attack, "melee") if attack else (Wait(), MemoryReason.AWAIT_APPROACH)
+        if weapon := self.ready_weapon_before_contact(turn):
+            return weapon
         if plan.square == turn.cell.key:
             return Wait(), MemoryReason.AWAIT_APPROACH
         direction = direction_to(turn, plan.square)
         return (Move(direction), MemoryReason.STEP_CLEAR) if direction else None
+
+    def ready_weapon_before_contact(self, turn: Turn) -> tuple[Action, str] | None:
+        """Use the time before a closing foe arrives to put a melee weapon in hand. Beside it, a swap costs blows."""
+        slot = primary_weapon_slot(turn)
+        if (slot is None or (slot.occupant is not None and melee_score(slot.occupant) >= 0)
+                or any(map(turn.in_contact, turn.hostiles))
+                or not any(foe.target in self.approaching for foe in turn.hostiles)):
+            return None
+        return ready_weapon(turn, bow=False)
 
     def combat(self, turn: Turn) -> tuple[Action, str] | None:
         pursued = bool(turn.hostiles or self.foe_clocks.unseen_pursuers(turn.tick))
@@ -911,18 +1170,23 @@ class Adventurer:
             # A run of fights must not postpone an urgent meal, unless a single exchange could be fatal.
             if not self.opponents.melee_exposure(turn).threatens(turn.health, rounds=2):
                 return UseItem(meal, ItemUse.EAT), "eat"
-        if pursued and not self.on_scare_ward(turn) and (decision := self.footwork(turn)):
+        if decision := self.shelter_on_ward(turn):
             return decision
+        if pursued and (decision := self.footwork(turn)):
+            return self.read_before_losing(turn, decision)
         exposure = self.opponents.melee_exposure(turn)
-        fleeing = pursued and not self.on_scare_ward(turn)
-        if fleeing and self.on_escape_stairs(turn) and (decision := self.outrun(turn)):
+        if pursued and self.on_escape_stairs(turn) and (decision := self.outrun(turn)):
             return decision
         if decision := self.survival_consumable(turn, exposure):
             return decision
-        if fleeing and exposure.foes and exposure.threatens(turn.health, rounds=2):
+        if pursued and exposure.foes and exposure.threatens(turn.health, rounds=2):
             if decision := self.counter_threat(turn, turn.health.current, in_melee=True):
                 return decision
-        if fleeing and (decision := self.outrun(turn)):
+        if pursued and (decision := self.stand_against_faster_foe(turn)):
+            return self.read_before_losing(turn, decision)
+        if pursued and (decision := self.outrun(turn)):
+            return decision
+        if decision := self.escape_by_scroll(turn):
             return decision
 
         if step := self.approach_blocker(turn):
@@ -940,23 +1204,71 @@ class Adventurer:
             return Escape(turn.holds[0]), "escape_hold"
         return None
 
+    def escape_by_scroll(self, turn: Turn) -> tuple[Action, str] | None:
+        """Read a known teleportation scroll once two more exchanges of blows could kill.
+
+        Reading takes about as long as one exchange, so leave while a further exchange is still survivable.
+        """
+        exposure = self.opponents.melee_exposure(turn)
+        if exposure.foes and exposure.threatens(turn.health, rounds=2) and not self.nearly_beaten(exposure.foes):
+            if teleport := offered_item_use(turn, "item.scroll.teleportation", ItemUse.READ):
+                return teleport, "escape_pursuit"
+        return None
+
+    def read_before_losing(self, turn: Turn, decision: tuple[Action, str]) -> tuple[Action, str]:
+        """Escape or heal rather than trade another blow that the player may not be able to afford."""
+        if decision[1] != "melee":
+            return decision
+        return self.escape_by_scroll(turn) or self.drink_before_losing(turn) or decision
+
+    def drink_before_losing(self, turn: Turn) -> tuple[Action, str] | None:
+        """Drink a known healing potion once two more exchanges of blows could kill.
+
+        A fight judged affordable on average damage can still go badly, and drinking costs an exchange itself.
+        """
+        exposure = self.opponents.melee_exposure(turn)
+        if (exposure.foes and exposure.threatens(turn.health, rounds=2) and not self.nearly_beaten(exposure.foes)
+                and (potion := exposure.healing_potion(turn))):
+            return UseItem(potion, ItemUse.DRINK), "heal"
+        return None
+
+    def nearly_beaten(self, foes: Sequence[Creature]) -> bool:
+        """Whether the next blow to land should finish the only foe in contact."""
+        return len(foes) == 1 and self.opponents.attacks_to_kill(foes[0], 1.0, depth=self.depth) <= 1.0
+
     def approach_blocker(self, turn: Turn) -> Move | None:
         """Close with a lone foe that has held one square for a long time instead of turning back from it again."""
         health = turn.health
         if len(turn.hostiles) != 1 or health is None or 10 * health.current < 7 * health.maximum:
             return None
         foe = turn.hostiles[0]
-        if (turn.in_contact(foe) or not self.foe_clocks.is_holding_post(foe, turn.tick)
-                or self.carrying_objective(turn) or self.opponents.is_drainer(foe)
-                or self.opponents.species_speed(foe) > 2):
-            return None
         square = ground_square(turn, foe)
         memory = self.maps.get(self.depth)
         if square is None or memory is None:
             return None
-        beside = {key for key in memory.passages(square) if key not in self.fall_sites}
-        step = memory.toward_avoiding_traps(turn, beside, max_steps=4)
+        in_the_way = self.foe_clocks.has_stayed(foe, turn.tick) and self.way_on_is_blocked(turn, memory)
+        if (turn.in_contact(foe) or not (in_the_way or self.foe_clocks.is_holding_post(foe, turn.tick))
+                or self.carrying_objective(turn) or self.opponents.is_drainer(foe)
+                or self.opponents.species_speed(foe) > 2):
+            return None
+        # Walk up only to a fight that the footwork planner will then accept, or the player just comes and goes.
+        timing = self.opponents.species_timing(foe)
+        blows = self.attack_ticks / (timing.wind_up + timing.recovery)
+        attacks = self.opponents.attacks_to_kill(foe, HIT_CHANCE_DEEP if self.depth >= 8 else HIT_CHANCE_SHALLOW,
+                                                 depth=self.depth)
+        if attacks * blows * self.opponents.expected_harm(foe, depth=self.depth) > ROOTED_FIGHT_SHARE * health.current:
+            return None
+        beside = {key for key in memory.passages(square) if key not in self.hazard_sites}
+        # A foe that fills the only way on is worth a longer walk. Turning back would bring the player here again.
+        max_steps = None if in_the_way else 4
+        step = memory.toward_avoiding_traps(turn, beside, max_steps=max_steps)
         return step if isinstance(step, Move) else None
+
+    def way_on_is_blocked(self, turn: Turn, memory: FloorMap) -> bool:
+        """Whether a visible body closes every known route to the stairs, or else to unexplored ground."""
+        goals = self.safe_stairs(turn, Direction.DOWN) or memory.frontier
+        return (turn.cell is not None and turn.cell.key not in goals
+                and memory.distance(turn.cell.key, goals) is not None and memory.toward(turn, goals) is None)
 
     def fight_visible_hostiles(self, turn: Turn, exposure: MeleeExposure) -> tuple[Action, str] | None:
         health = turn.health
@@ -964,24 +1276,22 @@ class Adventurer:
         surrounded = len(adjacent) >= 2
         injured = below_half_health(health)
         two_hit_threat = exposure.threatens(health, rounds=2)
-        on_ward = self.on_scare_ward(turn)
-        if not on_ward:
-            if adjacent and (two_hit_threat or injured or surrounded):
-                if zap := self.aim_combat_wand(turn, adjacent, {"item.wand.wand-teleport-away"}):
-                    return zap, "displace_threat"
-            elif not adjacent:
-                ranged_displace = [
-                    foe for foe in turn.hostiles
-                    if turn.distance_to(foe) <= ELEMENTAL_RAY_RANGE and (
-                        injured
-                        or (health is not None and 2 * self.opponents.damage_estimate(foe) >= health.current)
-                        or (turn.distance_to(foe) <= 3 and (
-                            self.opponents.is_heavy_threat(foe) or self.opponents.is_drainer(foe)
-                        ))
-                    )
-                ]
-                if ranged_displace and (zap := self.aim_combat_wand(turn, ranged_displace, {"item.wand.wand-teleport-away"})):
-                    return zap, "displace_threat"
+        if adjacent and (two_hit_threat or injured or surrounded):
+            if zap := self.aim_combat_wand(turn, adjacent, {"item.wand.wand-teleport-away"}):
+                return zap, "displace_threat"
+        elif not adjacent:
+            ranged_displace = [
+                foe for foe in turn.hostiles
+                if turn.distance_to(foe) <= ELEMENTAL_RAY_RANGE and (
+                    injured
+                    or (health is not None and 2 * self.opponents.damage_estimate(foe) >= health.current)
+                    or (turn.distance_to(foe) <= 3 and (
+                        self.opponents.is_heavy_threat(foe) or self.opponents.is_drainer(foe)
+                    ))
+                )
+            ]
+            if ranged_displace and (zap := self.aim_combat_wand(turn, ranged_displace, {"item.wand.wand-teleport-away"})):
+                return zap, "displace_threat"
 
         if any(self.opponents.is_rust_threat(turn, foe) for foe in turn.hostiles):
             if protect := offered_item_use(turn, "item.scroll.protect-armor", ItemUse.READ):
@@ -1009,31 +1319,26 @@ class Adventurer:
                     slot = primary_weapon_slot(turn)
                     if slot and slot.occupant and slot.occupant.identity == "item.weapon.shortbow":
                         aim_distance = max(8, slot.occupant.launch_range.short_cells if slot.occupant.launch_range else 8)
-                        shot = choose_projectile(turn.ranged_attacks(max_distance=aim_distance, hostile_only=True))
+                        shot = choose_projectile(clear_shots(turn, aim_distance))
                         if shot is not None and shot.launcher is not None:
                             return shot, "launch_projectile"
 
-        if not on_ward and (decision := self.respond_to_pursuit(turn, in_contact=bool(adjacent), injured=injured,
-                                                                two_hit_threat=two_hit_threat)):
+        if decision := self.respond_to_pursuit(turn, in_contact=bool(adjacent), injured=injured,
+                                               two_hit_threat=two_hit_threat):
             return decision
 
-        if adjacent and not on_ward and (surrounded or two_hit_threat):
-            if (injured or two_hit_threat) and (ward := self.drop_scare_monster(turn)):
-                return ward
+        if adjacent and (surrounded or two_hit_threat):
             if hold := offered_item_use(turn, "item.scroll.hold-monster", ItemUse.READ):
                 return hold, "hold_threat"
 
         fight_blocker = self.should_fight_blocking_threat(turn)
         needs_distance = (
-            not on_ward
-            and (
-                injured or self.recovering_from_pursuit or surrounded or two_hit_threat
-                or (not fight_blocker and any(
-                    self.opponents.nearby_drainer(turn, foe)
-                    or (self.opponents.is_rust_threat(turn, foe) and turn.distance_to(foe) <= 2)
-                    for foe in turn.hostiles
-                ))
-            )
+            injured or self.recovering_from_pursuit or surrounded or two_hit_threat
+            or (not fight_blocker and any(
+                self.avoids_drainer(turn, foe)
+                or (self.opponents.is_rust_threat(turn, foe) and turn.distance_to(foe) <= 2)
+                for foe in turn.hostiles
+            ))
         )
         if needs_distance and not self.restrained(turn):
             if decision := self.evade(turn):
@@ -1041,6 +1346,15 @@ class Adventurer:
                 if not (exposure.threatens(health, rounds=1)
                         and self.opponents.melee_exposure(turn, offset).threatens(health, rounds=1)):
                     return decision
+
+        # Magic takes several turns to help, so a player who cannot win or leave has to start while still healthy.
+        if surrounded and self.is_pinned(turn):
+            if teleport := offered_item_use(turn, "item.scroll.teleportation", ItemUse.READ):
+                return teleport, "escape_pursuit"
+            if zap := self.try_desperate_wand(turn, adjacent):
+                return zap, MemoryReason.TEST_UNKNOWN_DEVICE
+            if not self.scroll_trials.tried_in_encounter and (trial := self.scroll_trial(turn)):
+                return trial
 
         make_space = surrounded or two_hit_threat
         if decision := self.ranged_combat(turn, adjacent, make_space=make_space):
@@ -1051,7 +1365,7 @@ class Adventurer:
             and health is not None
             and (injured or health.current <= 25)
         )
-        if desperate and not on_ward:
+        if desperate:
             if zap := self.drain_life_wand(turn, emergency=True):
                 return zap, "drain_life"
             if zap := self.try_desperate_wand(turn, exposure.foes):
@@ -1062,7 +1376,7 @@ class Adventurer:
             if trial := self.sample_unknown_potion(turn):
                 return trial
 
-        if exposure.threatens(health, rounds=2) and not on_ward:
+        if exposure.threatens(health, rounds=2):
             if decision := self.outrun(turn, desperate=True):
                 return decision
 
@@ -1156,7 +1470,11 @@ class Adventurer:
         aim_distance = 8
         if self.has_arrows(turn):
             nearest = min(turn.distance_to(foe) for foe in turn.hostiles)
-            if (self.depth < 12 or nearest <= 2) and (weapon := ready_weapon_for_range(turn, nearest)):
+            closing = any(foe.target in self.approaching and turn.distance_to(foe) == nearest for foe in turn.hostiles)
+            # A foe that stays behind a corner is no reason to draw the bow. Aiming past it needs a little more reach.
+            wants_bow = closing or any(turn.clear_aim(foe, foe.distance + 2) for foe in turn.hostiles)
+            if (self.depth < 12 or nearest <= 2) and (
+                    weapon := ready_weapon_for_range(turn, nearest, closing=closing, wants_bow=wants_bow)):
                 return weapon
             slot = primary_weapon_slot(turn)
             if slot and slot.occupant and slot.occupant.launch_range:
@@ -1164,7 +1482,7 @@ class Adventurer:
 
         if self.last_shot_tick is not None and turn.tick <= self.last_shot_tick:
             return None
-        shot = choose_projectile(turn.ranged_attacks(max_distance=aim_distance, hostile_only=True))
+        shot = choose_projectile(clear_shots(turn, aim_distance))
         if shot is None:
             return None
         if shot.launcher is not None:
@@ -1197,11 +1515,17 @@ class Adventurer:
         Left alone it can stand in the only way out, or follow and strike for a whole floor.
         """
         health = turn.health
-        if turn.hostiles or health is None or 10 * health.current < 6 * health.maximum or self.carrying_objective(turn):
+        if turn.hostiles or health is None or self.carrying_objective(turn):
             return None
         body = next((c for c in turn.creatures if not c.name and c.hostile is None and turn.in_contact(c)), None)
         if body is None or (attack := turn.attack(body)) is None:
             return None
+        if 10 * health.current < 6 * health.maximum:
+            # It follows a player who runs, so finish a fight that is mostly won.
+            landed = self.unseen_hits[body.target]
+            if not landed or health.current < UNSEEN_BODY_BLOW_COST * max(1, UNSEEN_BODY_BLOWS - landed):
+                return None
+        self.unseen_hits.setdefault(body.target, 0)
         if self.under_unseen_attack(turn) and (action := reveal_unseen_attacker(turn)):
             return action, "reveal_attacker"
         return ready_weapon(turn, bow=False) or (attack, "strike_unseen")
@@ -1236,7 +1560,7 @@ class Adventurer:
                 if turn.cell.stairs_down and not returning and self.depth < self.retrieval_depth:
                     return Move(Direction.DOWN), MemoryReason.RETREAT_DOWNSTAIRS
             if exits:
-                avoid = self.fall_sites | ({origin} - exits)
+                avoid = self.hazard_sites | ({origin} - exits)
                 if step := stair_retreat_step(turn, self.maps[self.depth], exits, self.last_retreat_origin, avoid=avoid):
                     return step, MemoryReason.RETREAT_TO_STAIRS
         # An attacker that must keep walking to stay in reach rarely lands a blow, so keep covering new ground.
@@ -1269,8 +1593,8 @@ class Adventurer:
         if self.walk_goal == turn.cell.key:
             self.walk_goal = None
         # Recent attacks can close off the only way out of a dead end. Then cross those squares anyway.
-        around_danger = self.danger_until.keys() | self.fall_sites | ({origin} if origin else set())
-        avoid = around_danger if len(memory.travel_costs(turn, avoid=around_danger)) >= 6 else self.fall_sites
+        around_danger = self.danger_until.keys() | self.hazard_sites | ({origin} if origin else set())
+        avoid = around_danger if len(memory.travel_costs(turn, avoid=around_danger)) >= 6 else self.hazard_sites
         for _ in range(2):
             if self.walk_goal is None:
                 costs = memory.travel_costs(turn, avoid=avoid)
@@ -1284,18 +1608,47 @@ class Adventurer:
             self.walk_goal = None
         return None
 
+    def wand_can_hurt(self, device: Device, foe: Creature) -> bool:
+        """Whether a species is open to an elemental wand. Hallucination hides what it really is."""
+        immune = ELEMENT_IMMUNE_SPECIES.get(device.item.identity or "", ())
+        return self.opponents.hallucinating or foe.name.casefold() not in immune
+
     def aim_combat_wand(self, turn: Turn, foes: Iterable[Creature], identities: set[str],
                         *, reflected_ray_range: int | None = None) -> Zap | None:
         # These wands share a ray range, so the first usable offer can test every target.
+        foes = list(foes)
         device = next((wand for wand in turn.devices
                        if wand.item.identity in identities and wand.activation is not DeviceActivation.SELF_TARGET
-                       and self.wand_trials.can_spend_charge(wand)), None)
+                       and self.wand_trials.can_spend_charge(wand)
+                       and any(self.wand_can_hurt(wand, foe) for foe in foes)), None)
         if device is None:
             return None
         for foe in sorted(foes, key=self.opponents.damage_estimate, reverse=True):
+            if not self.wand_can_hurt(device, foe):
+                continue
             if zap := turn.aim_device(device, foe, clear_horizontal_ray=True, reflected_ray_range=reflected_ray_range):
                 return zap
         return None
+
+    def ray_instead_of_blow(self, turn: Turn, decision: tuple[Action, str]) -> tuple[Action, str]:
+        """Fire a known elemental wand in place of a blow, or of waiting for a foe, in a fight that would cost much.
+
+        A ray takes little longer than a blow and does the damage of several.
+        """
+        if decision[1] not in ("melee", MemoryReason.AWAIT_APPROACH) or turn.health is None:
+            return decision
+        chance = HIT_CHANCE_DEEP if self.depth >= 8 else HIT_CHANCE_SHALLOW
+        costly = []
+        for foe in turn.hostiles:
+            attacks = self.opponents.attacks_to_kill(foe, chance, depth=self.depth)
+            cost = attacks * self.opponents.expected_harm(foe, depth=self.depth)
+            if turn.distance_to(foe) <= ELEMENTAL_RAY_RANGE and attacks >= 2 and cost >= RAY_FIGHT_SHARE * turn.health.current:
+                costly.append(foe)
+        # The ray ends at the first body it hurts, so it only bounces back when the foe dodges it both ways.
+        safe_range = None if turn.health.current > RAY_REFLECTION_HEALTH else ELEMENTAL_RAY_RANGE
+        if costly and (zap := self.aim_combat_wand(turn, costly, ELEMENTAL_WANDS, reflected_ray_range=safe_range)):
+            return zap, "elemental_ray"
+        return decision
 
     def try_unknown_wand(self, turn: Turn) -> Zap | None:
         health = turn.health
@@ -1319,7 +1672,8 @@ class Adventurer:
 
     def try_desperate_wand(self, turn: Turn, foes: Iterable[Creature]) -> Zap | None:
         """When facing a lethal melee hit, gamble an unidentified wand against an adjacent threat."""
-        device = next((wand for wand in turn.devices if self.wand_trials.can_experiment(wand)), None)
+        device = next((wand for wand in turn.devices if self.wand_trials.can_experiment(wand)), None) or next(
+            (wand for wand in turn.devices if self.wand_trials.can_repeat(wand)), None)
         if device is None:
             return None
         ranked = sorted(foes, key=self.opponents.damage_estimate, reverse=True)
@@ -1384,6 +1738,14 @@ class Adventurer:
         return {key for key in self.maps[self.depth].stairs(direction)
                 if self.stair_is_safe(key, direction, turn.tick)}
 
+    def avoids_drainer(self, turn: Turn, foe: Creature) -> bool:
+        """Keep away from a close drainer, unless a healthy player is only pacing in front of one that stays put."""
+        if not self.opponents.nearby_drainer(turn, foe):
+            return False
+        health = turn.health
+        healthy = health is not None and health.current * 4 >= health.maximum * 3
+        return not healthy or max(Counter(self.recent_steps).values(), default=0) < PACING_VISITS
+
     def should_fight_blocking_threat(self, turn: Turn) -> bool:
         """Fight threats we have already fled repeatedly when healthy enough to engage safely."""
         if not turn.hostiles or self.carrying_objective(turn):
@@ -1428,7 +1790,7 @@ class Adventurer:
                 or (self.opponents.is_heavy_threat(foe)
                     and health is not None and 2 * self.opponents.damage_estimate(foe) >= health.current)
             ))
-            or self.opponents.nearby_drainer(turn, foe)
+            or self.avoids_drainer(turn, foe)
             for foe in turn.hostiles
         )
         if not (dangerous or pressed or self.recovering_from_pursuit):
@@ -1536,8 +1898,26 @@ class Adventurer:
         )
         if step is None:
             return None
+        if free := self.unanswered_step(turn, step.direction, exits):
+            return Move(free), MemoryReason.RETREAT
         reason = MemoryReason.RETREAT if step.improves_immediately else MemoryReason.BREAK_CONTACT
         return Move(step.direction), reason
+
+    def unanswered_step(self, turn: Turn, chosen: Direction, exits: set[str]) -> Direction | None:
+        """A step out of reach that no foe can strike at, when the chosen one gives a follower time to."""
+        fight, cell = self.engagement(turn), turn.cell_at(chosen.offset)
+        if fight is None or cell is None or cell.key in exits:
+            return None
+        if fight.planner.harm_along([turn.cell.key, cell.key], fight.squares, fight.opponents) == 0:
+            return None
+        plan = fight.planner.plan(turn.cell.key, fight.squares, fight.opponents, attack_value=0)
+        if plan.harm_first > 0 or plan.square in (None, turn.cell.key):
+            return None
+        direction = direction_to(turn, plan.square)
+        # The planner only knows the foes in this fight, so the step must also stay clear of any others.
+        if direction is None or any(turn.in_contact(foe, from_offset=direction.offset) for foe in turn.hostiles):
+            return None
+        return direction
 
     def can_afford_wait(self, turn: Turn, memory: FloorMap, direction: Direction, ticks: int,
                         *, returning: bool = False) -> bool:
@@ -1648,7 +2028,7 @@ class Adventurer:
         if turn.restorable_losses and turn.restorable_losses.strength:
             if restore := offered_item_use(turn, "item.potion.restore-strength", ItemUse.DRINK):
                 return restore, "restore_strength"
-        if upgrade := choose_armor(turn, depth=self.depth) or choose_ring(turn):
+        if upgrade := choose_armor(turn) or choose_ring(turn):
             return upgrade
         if action := self.recovery_action(turn):
             if self.defer_potion_sampling and action[1] == "recover" and not self.carrying_objective(turn):
@@ -1661,6 +2041,9 @@ class Adventurer:
                 return scroll, "arm_confusion"
         if improvement := improve_worn_gear(turn, depth=self.depth):
             return improvement
+        if (any(slot.kind == "body_armor" and slot.occupant for slot in turn.equipment)
+                and (copy := self.scroll_trials.spare_copy(turn))):
+            return UseItem(copy, ItemUse.READ), "read_spare_copy"
         slot = primary_weapon_slot(turn)
         if slot is not None and turn.hunger not in URGENT_HUNGER:
             if slot.occupant is not None:
@@ -1784,7 +2167,7 @@ class Adventurer:
         direction = self.objective_stair_direction(returning=returning)
         if turn.cell is None or direction is None:
             return None
-        avoid_hazards = self.danger_until.keys() | self.hostile_cells_until.keys() | self.fall_sites
+        avoid_hazards = self.danger_until.keys() | self.hostile_cells_until.keys() | self.hazard_sites
         if returning and self.return_stair is not None:
             if step := self._remembered_return_route(turn, avoid_hazards):
                 return step, MemoryReason.SEEK_STAIRS
@@ -1801,6 +2184,10 @@ class Adventurer:
         if turn.cell.key in stairs:
             if turn.has_condition("rogue.levitation"):
                 return Wait(), "wait_for_ground_contact"
+            # A foe seen at the foot of the stairs holds the landing. The player arrives beside it, off the stairs.
+            if (not returning and any(z < 0 for foe in turn.hostiles for _, _, z in foe.cells)
+                    and (weapon := ready_weapon(turn, bow=False))):
+                return weapon
             return Move(direction), "ascend" if returning else "descend"
         if returning and not turn.hostiles and avoid_hazards and memory.known_traps:
             if step := route_around_danger(turn, memory, stairs, avoid_hazards, avoid_traps=True):
@@ -1829,12 +2216,68 @@ class Adventurer:
         sites = self.search_history.stair_connection_sites(memory, turn.cell.key, stairs, limit=limit)
         return self.search_at_sites(turn, memory, sites, search)
 
+    def search_promising_site(self, turn: Turn, memory: FloorMap, *,
+                              thorough: bool = False) -> tuple[Action, str] | None:
+        """Search where the floor plan and earlier failures leave the best chance of a hidden door."""
+        search = self.ready_search(turn)
+        if any(turn.distance_to(foe) < DISTANT_FOE for foe in turn.hostiles):
+            goal, health = self.search_goal, turn.health
+            if goal is not None:
+                healthy = health is not None and 10 * health.current >= 7 * health.maximum
+                if (healthy and self.search_retreats[goal] >= MAX_SEARCH_RETREATS
+                        and (step := self.step_past_distant_bodies(turn, memory))):
+                    self.steps_since_search += 1
+                    return step, "search"
+                self.search_retreats[goal] += 1
+            self.search_goal = None
+            return None
+        if search is None:
+            return None
+        if self.search_goal is not None and self.steps_since_search < MAX_SEARCH_APPROACH_STEPS:
+            decision = self.search_at_sites(turn, memory, {self.search_goal}, search)
+            if decision is None and turn.hostiles and (step := self.step_past_distant_bodies(turn, memory)):
+                decision = step, "search"
+            if decision:
+                self.steps_since_search = 0 if isinstance(decision[0], UseAbility) else self.steps_since_search + 1
+                return decision
+        avoid = self.danger_until.keys() | self.hazard_sites | self.hostile_cells_until.keys()
+        for _ in range(4):
+            barred = {key for key, until in self.barred_search_sites.items() if turn.tick < until}
+            site = (self.search_history.promising_site(turn, memory, avoid=avoid | self.dangers_since_search,
+                                                       barred=barred, thorough=thorough)
+                    or self.search_history.promising_site(turn, memory, avoid=avoid, barred=barred, thorough=thorough))
+            if site is None:
+                return None
+            decision = self.search_at_sites(turn, memory, {site}, search, strict_safe=bool(self.danger_until))
+            # A body in the way can turn the player back to other sites each time it comes into view.
+            if decision is not None and self.steps_since_search < MAX_SEARCH_APPROACH_STEPS:
+                self.steps_since_search = 0 if isinstance(decision[0], UseAbility) else self.steps_since_search + 1
+                self.search_goal = site
+                return decision
+            self.steps_since_search = 0
+            self.search_goal = None
+            self.barred_search_sites[site] = turn.tick + BARRED_SITE_TICKS
+        return None
+
+    def step_past_distant_bodies(self, turn: Turn, memory: FloorMap) -> Move | None:
+        """Walk on toward the search goal although a distant creature stands on the way, as it may well move."""
+        avoid = self.hazard_sites | memory.known_traps
+        ahead = {direction: memory.distance(cell.key, {self.search_goal}, avoid=avoid)
+                 for direction in turn.walkable_directions
+                 if (cell := turn.cell_at(direction.offset)) is not None and cell.key not in avoid}
+        ahead = {direction: steps for direction, steps in ahead.items() if steps is not None}
+        now = memory.distance(turn.cell.key, {self.search_goal}, avoid=avoid)
+        if not ahead or now is None:
+            return None
+        best = min(ahead, key=lambda direction: ahead[direction])
+        return Move(best) if ahead[best] < now else None
+
     def search_at_sites(self, turn: Turn, memory: FloorMap, sites: set[str],
                         search: UseAbility, *, strict_safe: bool = False) -> tuple[Action, str] | None:
         """Search here if eligible, otherwise approach an eligible site."""
         if turn.cell.key in sites:
             return search, "search"
-        avoid = self.danger_until.keys() | self.fall_sites
+        avoid = self.danger_until.keys() | self.hazard_sites
         if strict_safe or below_half_health(turn.health) or turn.tick < self.retreat_pursuit_until:
             strict_avoid = avoid | self.hostile_cells_until.keys()
             safe_sites = sites - strict_avoid
@@ -1855,7 +2298,7 @@ class Adventurer:
         search = self.ready_search(turn)
         if search is None or turn.cell is None:
             return None
-        avoid = self.danger_until.keys() | self.fall_sites
+        avoid = self.danger_until.keys() | self.hazard_sites
         if self.danger_until or self.hostile_cells_until:
             strict_avoid = avoid | self.hostile_cells_until.keys()
             for sites in self.search_history.ranked_search_sites(
@@ -1893,7 +2336,7 @@ class Adventurer:
         food_cells = remembered_item_destinations(turn, memory, lambda item: item.category == "food")
         if not food_cells:
             return None
-        avoid = self.danger_until.keys() | self.supplies_guarded_until.keys() | self.fall_sites
+        avoid = self.danger_until.keys() | self.supplies_guarded_until.keys() | self.hazard_sites
         if turn.hunger not in MEAL_HUNGER:
             avoid = avoid | self.food_guards.keys()
             safe_food = food_cells - avoid
@@ -1914,14 +2357,15 @@ class Adventurer:
             return None
         if packed.spare_ticks_after_travel(nutrition, required) >= 0:
             return None
-        if step := self.route_to_food(turn, memory):
+        if (self.broken_food_trips[self.depth] < MAX_BROKEN_FOOD_TRIPS
+                and (step := self.route_to_food(turn, memory))):
             return step, "forage"
         if returning or self.depth >= self.retrieval_depth:
             return None
         if not self.food_scouts.can_explore(self.depth, turn):
             return None
         if ChartKind.FOOD in turn.supported_charts:
-            if ChartKind.FOOD in turn.available_charts:
+            if self.drawn_here(turn, ChartKind.FOOD):
                 try:
                     food_chart = turn.chart(ChartKind.FOOD)
                 except RuntimeError:
@@ -1933,7 +2377,7 @@ class Adventurer:
                 return food_scroll, "detect_food"
         if not self.scouts_for_food:
             return None
-        avoid = self.danger_until.keys() | self.fall_sites
+        avoid = self.danger_until.keys() | self.hazard_sites
         if step := route_around_danger(turn, memory, memory.frontier, avoid, avoid_traps=True):
             return step, MemoryReason.SCOUT_FOR_FOOD
         return None
@@ -1947,9 +2391,8 @@ class Adventurer:
 
     def route_scroll(self, turn: Turn, memory: FloorMap, returning: bool) -> tuple[UseItem, str] | None:
         """When cut off from remembered upstairs, prefer mapping or a known teleport to a trial."""
-        if (ChartKind.MAPPING in turn.supported_charts and ChartKind.MAPPING not in turn.available_charts):
-            if mapping := offered_item_use(turn, "item.scroll.magic-mapping", ItemUse.READ):
-                return mapping, "map_floor"
+        if mapping := self.map_scroll(turn):
+            return mapping
         if returning and memory.stairs(Direction.UP):
             if teleport := offered_item_use(turn, "item.scroll.teleportation", ItemUse.READ):
                 return teleport, "find_return_route"
@@ -1977,7 +2420,7 @@ class Adventurer:
         return tuple(
             ground for ground in ground_items
             if not (
-                ground.item.identity == "item.scroll.scare-monster"
+                ground.item.identity == SCARE_SCROLL
                 and ground.cell is not None
                 and ground.cell.key in wards
             )
@@ -1987,9 +2430,9 @@ class Adventurer:
         return preferred_pickup(turn, self._non_ward_ground_items(ground_items), objective=self.objective, returning=returning)
 
     def paces_after_supplies(self, turn: Turn, decision: tuple[Action, str]) -> bool:
-        """Leave supplies alone for a while once they keep dropping out of view and pulling the player back."""
-        action, reason = decision
-        if reason != "seek_supplies" or not isinstance(action, Move):
+        """Leave loot alone for a while once it keeps dropping out of view and pulling the player back."""
+        action, _ = decision
+        if not isinstance(action, Move):
             return False
         ahead = turn.cell_at(action.direction.offset)
         if ahead is not None and self.recent_steps.count(ahead.key) >= PACING_VISITS:
@@ -1997,6 +2440,9 @@ class Adventurer:
         return turn.tick < self.supplies_paused_until
 
     def loot_goals(self, turn: Turn, ground_items: tuple[GroundItem, ...], returning: bool) -> LootGoals:
+        if self.depth in XEROC_FLOORS:
+            # A guised xeroc looks exactly like a mace and strikes whoever touches it. Real maces are far rarer there.
+            ground_items = tuple(ground for ground in ground_items if ground.item.name != "mace")
         return loot_goals(turn, self._non_ward_ground_items(ground_items), returning=returning, objective=self.objective,
                           guarded=self.supplies_guarded_until.keys(), blocked_arrows=self.arrow_recovery.guards.keys())
 
@@ -2027,18 +2473,26 @@ class Adventurer:
         return health is not None and 2 * self.opponents.damage_estimate(foe) >= health.current
 
     def _toward_useful_unexplored(self, turn: Turn, memory: FloorMap, *, avoid: Set[str] = frozenset()) -> Action | None:
-        """Head for the unexplored edge that costs least to reach and lies closest to a room that may hold stairs."""
+        """Head for the unexplored edge that costs least to reach and lies closest to a room that may hold stairs.
+
+        Once the way down is known, the nearest leftovers come first instead.
+        """
         frontier = memory.frontier
         here = memory.coordinates(turn.cell.key) if turn.cell else None
         if here is not None and len(frontier) > 1:
             costs = memory.travel_costs(turn, avoid=avoid)
             reachable = frontier & costs.keys()
             if len(reachable) > 1:
-                beyond = frontier_scores(memory, here[0], reachable)
-                if beyond:
-                    farthest = max(beyond.values())
-                    best = min(reachable, key=lambda key: (
-                        costs[key] / 10 + FRONTIER_DISTANCE_WEIGHT * beyond.get(key, farthest), key))
+                if charted := self.charted_distances(turn, memory, reachable):
+                    extra = {key: charted.get(key, OFF_CHART_STEPS) for key in reachable}
+                elif memory.stairs(Direction.DOWN):
+                    extra = {key: -value for key, value in leftover_value(memory, reachable).items()}
+                else:
+                    beyond = frontier_scores(memory, here[0], reachable)
+                    farthest = max(beyond.values(), default=0.0)
+                    extra = {key: FRONTIER_DISTANCE_WEIGHT * beyond.get(key, farthest) for key in reachable if beyond}
+                if extra:
+                    best = min(reachable, key=lambda key: (costs[key] / 10 + extra[key], key))
                     if step := memory.toward_avoiding_traps(turn, {best}, avoid=avoid):
                         return step
         return memory.toward(turn, frontier, avoid=avoid)
@@ -2062,16 +2516,14 @@ class Adventurer:
         health = turn.health
         if health is None or 10 * health.current < 7 * health.maximum:
             return None
-        packed = estimate_carried_food(edible_items(turn), self.meals.gains)
-        meals = 1000 if packed.has_unmeasured_meals else 0
-        if turn.nutrition.reserve + packed.known_reserve + meals < EXPLORATION_RESERVE:
+        if self.short_of_food(turn):
             return None
         if turn.tick - self.map_grew_at[1] > FRUITLESS_EXPLORATION_TICKS:
             return None
         return self.explore_frontier(turn, memory)
 
     def explore_frontier(self, turn: Turn, memory: FloorMap) -> Action | None:
-        avoid = self.danger_until.keys() | self.hostile_cells_until.keys() | self.fall_sites
+        avoid = self.danger_until.keys() | self.hostile_cells_until.keys() | self.dangers_since_growth | self.hazard_sites
         if self.opened_exploration_door and not turn.hostiles:
             doorway = {cell.key for cell in turn.visible_cells if cell.door and cell.door.open
                        and cell.door.target == self.opened_exploration_door and cell.key not in memory.visited}
@@ -2079,9 +2531,17 @@ class Adventurer:
                 return step
         step = self._toward_useful_unexplored(turn, memory, avoid=avoid)
         if step is None and avoid:
-            # Avoid known fall holes before crossing recent combat danger.
-            if self.fall_sites:
-                step = self._toward_useful_unexplored(turn, memory, avoid=self.fall_sites)
+            if turn.tick < self.crossing_barred_until:
+                return None
+            if turn.cell and not turn.hostiles:
+                self.crossings_since_growth[turn.cell.key] += 1
+                if self.crossings_since_growth[turn.cell.key] > MAX_REPEATED_CROSSINGS:
+                    self.crossings_since_growth.clear()
+                    self.crossing_barred_until = turn.tick + BARRED_SITE_TICKS
+                    return None
+            # Avoid known holes and bait before crossing recent combat danger.
+            if self.hazard_sites:
+                step = self._toward_useful_unexplored(turn, memory, avoid=self.hazard_sites)
             if step is None:
                 step = self._toward_useful_unexplored(turn, memory)
         elif isinstance(step, Move) and self.last_exploration_origin is not None:
@@ -2106,7 +2566,7 @@ class Adventurer:
             return step
 
         # Exclude every unsafe first step before looking for another frontier.
-        avoid = set(self.danger_until) | self.fall_sites
+        avoid = set(self.danger_until) | self.hazard_sites
         for direction in turn.walkable_directions:
             cell = turn.cell_at(direction.offset)
             if (cell.trap or closes_distance(direction)
@@ -2120,33 +2580,50 @@ class Adventurer:
         if light := self.light_dark_room(turn):
             return light
         exit_direction = Direction.UP if returning else Direction.DOWN
+        # Where only the way on matters, a map is worth most before the walking starts.
+        if (not turn.hostiles and not memory.stairs(exit_direction)
+                and (returning or self.depth not in FULLY_EXPLORED_FLOORS or self.short_of_food(turn))
+                and (mapping := self.map_scroll(turn))):
+            return mapping
         wall = junction_wall(turn)
-        if (wall and self.search_history.direct_wall_searches[wall.key] < ORDINARY_WALL_SEARCHES
+        plan = self.floor_plans.get(self.depth)
+        # A chart that has been placed shows every hidden door, so no other wall is worth trying.
+        if (wall and not (plan and plan.placed and wall.key not in self.search_history.charted_entrances)
+                and self.search_history.direct_wall_searches[wall.key] < ORDINARY_WALL_SEARCHES
                 and not memory.stairs(exit_direction) and (ability := self.ready_search(turn))):
             return ability, "search"
         if action := self.explore_frontier(turn, memory):
             return action, MemoryReason.EXPLORE
-        if (not memory.stairs(exit_direction) and ChartKind.MAPPING in turn.supported_charts
-                and ChartKind.MAPPING not in turn.available_charts):
-            if mapping := offered_item_use(turn, "item.scroll.magic-mapping", ItemUse.READ):
-                return mapping, "map_floor"
+        if not memory.stairs(exit_direction) and (mapping := self.map_scroll(turn)):
+            return mapping
         here = memory.coordinates(turn.cell.key) if turn.cell else None
-        if here is not None and not returning and not memory.stairs(Direction.DOWN):
+        # A teleport can leave the player sealed off from stairs already seen, which is no better than not knowing them.
+        cut_off = turn.cell is None or memory.distance(turn.cell.key, memory.stairs(exit_direction)) is None
+        if here is not None and not returning and cut_off:
+            # A search can outlast the food. A starving player leaves the sealed area while it still can.
+            if turn.hunger in URGENT_HUNGER and not turn.hostiles:
+                if teleport := offered_item_use(turn, "item.scroll.teleportation", ItemUse.READ):
+                    return teleport, "find_exit_route"
+            if decision := self.search_promising_site(turn, memory):
+                return decision
             if likely := hidden_doorway_walls(memory, here[0]):
                 if decision := self.search(turn, memory, returning, allow_unseen=False,
                                            wall_limit=LIKELY_WALL_SEARCHES, likely=likely):
                     return decision
         scroll = self.route_scroll(turn, memory, returning)
+        # Look further only while food is known to remain, as an open-ended search could otherwise never stop.
+        fed = turn.nutrition is not None and turn.nutrition.reserve > -600
+        if here is not None and not returning and cut_off and fed and scroll is None:
+            if not turn.hostiles and (teleport := offered_item_use(turn, "item.scroll.teleportation", ItemUse.READ)):
+                return teleport, "find_exit_route"
+            if decision := self.search_promising_site(turn, memory, thorough=True):
+                return decision
         if decision := self.search(turn, memory, returning, allow_unseen=scroll is None):
             return decision
         if scroll is not None:
             return scroll
         # A stairless arrival can leave the player on either leg without a known exit.
-        missing_exit = not memory.stairs(exit_direction) or (
-            returning and turn.cell is not None
-            and memory.distance(turn.cell.key, memory.stairs(Direction.UP)) is None
-        )
-        if missing_exit and not any(turn.in_contact(foe) for foe in turn.hostiles):
+        if cut_off and not any(turn.in_contact(foe) for foe in turn.hostiles):
             if decision := self.search(turn, memory, returning, allow_unseen=False, wall_limit=6):
                 return decision
             # Retry corridor dead ends before scanning overlooked wall faces.
@@ -2177,13 +2654,14 @@ class Adventurer:
                         sites = self.search_history.overlooked_boundary_sites(memory, turn.cell.key, limit=limit)
                         if decision := self.search_at_sites(turn, memory, sites, ability):
                             return decision
-        if step := self.sweep_unvisited(turn, memory, avoid=self.fall_sites):
+        if step := self.sweep_unvisited(turn, memory, avoid=self.hazard_sites):
             return step, MemoryReason.EXPLORE
-        if turn.tick < self.retreat_pursuit_until or self.hostile_cells_until:
+        if turn.tick < self.retreat_pursuit_until or self.saw_hostile_recently(turn.tick):
             return Wait(), "hold_position"
         # Keep looking while there is any food. A wall that has resisted every pass can still hide a door.
         if turn.nutrition is not None and turn.nutrition.reserve > -600 and (ability := self.ready_search(turn)):
-            if self.walk_goal is not None and (step := self.walk_away(turn)):
+            # Search at the end of each walk. Asking for the next step there would only choose another walk.
+            if self.walk_goal not in (None, turn.cell.key) and (step := self.walk_away(turn)):
                 return step, "search"
             self.walk_away(turn)
             return ability, "search"
@@ -2195,12 +2673,13 @@ class Adventurer:
             return False
         if turn.hunger in URGENT_HUNGER and choose_meal(turn, self.meals.gains) is not None:
             return True
-        if not turn.hostiles:
+        if not turn.hostiles or self.on_scare_ward(turn):
             return False
         plan = self.plan_footwork(turn)
         if plan is not None:
             return plan.square is not None
-        if self.outrun(turn) is not None:
+        standing = self.stand_against_faster_foe(turn) is not None
+        if not standing and self.outrun(turn) is not None:
             return True
         exposure = self.opponents.melee_exposure(turn)
         if exposure.healing_potion(turn) is not None:
@@ -2214,7 +2693,7 @@ class Adventurer:
         if not urgent:
             return False
         if (
-            self.drop_scare_monster(turn) is not None
+            self.shelter_on_ward(turn) is not None
             or offered_item_use(turn, "item.scroll.teleportation", ItemUse.READ) is not None
             or (any(turn.distance_to(foe) <= 2 for foe in turn.hostiles)
                 and offered_item_use(turn, "item.scroll.hold-monster", ItemUse.READ) is not None)
@@ -2230,7 +2709,7 @@ class Adventurer:
                 or self.sample_unknown_potion(turn) is not None
             ):
                 return True
-        if not self.restrained(turn):
+        if not self.restrained(turn) and not standing:
             if self.retreat_to_stairs(turn, pressed=True) is not None:
                 return True
             if escape := self.evade(turn):
@@ -2257,7 +2736,14 @@ class Adventurer:
 
     def choose_ready_action(self, turn: Turn) -> tuple[Action | None, str]:
         """Choose a gameplay action once prompts, interruptions and falling are handled."""
-        if decision := self.combat(turn):
+        decision = self.combat(turn)
+        if decision:
+            decision = self.ray_instead_of_blow(turn, decision)
+        if (foe := turn.held_up_by) and (decision is None or isinstance(decision[0], Move | Wait)):
+            # The server refuses every step from here, so the way down is through the creature.
+            if foe in turn.hostiles and (attack := turn.attack(foe)):
+                return attack, "strike_underfoot"
+        if decision:
             action, _ = decision
             if not (isinstance(action, Move) and self.crossings.deferred_departure == (turn.cell.key, action.direction)):
                 return decision
@@ -2287,10 +2773,11 @@ class Adventurer:
         if self.search_history.pending_search is not None:
             return Wait(), "await_search_result"
         loot = self.loot_goals(turn, ground_items, returning)
-        if decision := route_to_loot(turn, memory, loot, self.danger_until.keys() | self.fall_sites,
+        if decision := route_to_loot(turn, memory, loot, self.danger_until.keys() | self.hazard_sites,
                                      guarded=self.supplies_guarded_until.keys(), recovery=self.arrow_recovery):
             if not self.paces_after_supplies(turn, decision):
                 return decision
+            self.arrow_recovery.proposed = None
 
         if not turn.hostiles and (decision := self.provision(turn, memory, returning)):
             return decision

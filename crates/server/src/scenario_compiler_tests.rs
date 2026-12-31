@@ -865,6 +865,7 @@ fn compilation_preserves_manifest_attributes_and_concealed_assets() {
             readable: None,
             ground_scare: None,
             drop_ward_ticks: None,
+            drop_ward_bars_melee: false,
             suspends_baseline_hunger: false,
             device: None,
             held_light: None,

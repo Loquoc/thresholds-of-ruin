@@ -186,7 +186,7 @@ improvement from these runs. A later paired guarded-stair change took seed
 42 from floor 8 to 9. The [findings log](rogue-o-matic-findings.md) records
 the observed encounters and the separate experimental policies.
 
-The production player now also folds in fall-hole memory, `MappingChart`
+The production player now also folds in fall-hole memory, `FloorPlan`
 secret-door wall hints, `Food` chart provisioning, quiet high-tier melee
 weapon trials, food-buffered ring management, trap-consistent search site
 ranking, stair-bounce loop breaking, and lethal retreat/cancel guards. On the
