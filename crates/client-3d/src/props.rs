@@ -567,6 +567,33 @@ pub(crate) struct Parts {
     pub(crate) study_ground_support: bool,
 }
 
+/// Visit the vertices of a triangle clipped to an axial strip. Linear
+/// support extrema in the strip occur at these retained vertices or at
+/// edge/plane crossings, not merely at the original triangle vertices.
+pub(crate) fn for_each_strip_vertex(
+    triangle: [Vec3; 3],
+    coordinate: impl Fn(Vec3) -> f32,
+    low: f32,
+    high: f32,
+    mut visit: impl FnMut(Vec3),
+) {
+    let coordinates = triangle.map(&coordinate);
+    for i in 0..3 {
+        let a = triangle[i];
+        let b = triangle[(i + 1) % 3];
+        let ca = coordinates[i];
+        let cb = coordinates[(i + 1) % 3];
+        if (low..=high).contains(&ca) {
+            visit(a);
+        }
+        for plane in [low, high] {
+            if (ca < plane && cb > plane) || (ca > plane && cb < plane) {
+                visit(a.lerp(b, (plane - ca) / (cb - ca)));
+            }
+        }
+    }
+}
+
 impl Parts {
     #[cfg(test)]
     pub(crate) fn finish(self, meshes: &mut Assets<Mesh>, materials: &PropMaterials) -> Model {
@@ -742,6 +769,48 @@ impl Parts {
     pub(crate) fn set_transform(&mut self, xf: Affine3A) {
         for b in self.all_builders_mut() {
             b.xf = xf;
+        }
+    }
+
+    /// Reserve local volumes only within a newly emitted attachment. Existing
+    /// anatomy and earlier layers remain untouched, including materials.
+    pub(crate) fn with_local_apertures(
+        &mut self,
+        apertures: &[Vec<(Vec3, f32)>],
+        emit: impl FnOnce(&mut Self),
+    ) {
+        if apertures.is_empty() {
+            emit(self);
+            return;
+        }
+        let starts = self.all_builders_mut().map(|b| (b.positions.len(), b.xf));
+        emit(self);
+        for (builder, (start, frame)) in self.all_builders_mut().into_iter().zip(starts) {
+            if builder.positions.len() == start {
+                continue;
+            }
+            // Transform the local half spaces once per material into the
+            // stored attachment frame. Retain the actual authored face fit.
+            let normal_frame = frame.matrix3.inverse().transpose();
+            let translation = Vec3::from(frame.translation);
+            let mut surface = builder.empty_like();
+            surface.positions = builder.positions.split_off(start);
+            surface.normals = builder.normals.split_off(start);
+            surface.colors = builder.colors.split_off(start);
+            surface.shades = builder.shades.split_off(start);
+            for aperture in apertures {
+                let planes: Vec<_> = aperture
+                    .iter()
+                    .map(|(normal, offset)| {
+                        let n = normal_frame.mul_vec3(*normal);
+                        (n, offset + n.dot(translation))
+                    })
+                    .collect();
+                surface = surface.subtract_convex(&planes);
+            }
+            builder.contacts.clear();
+            builder.settled = false;
+            builder.absorb(surface);
         }
     }
 
@@ -2875,11 +2944,6 @@ impl Builder {
         self
     }
 
-    /// Append already fitted, local-space triangles through this attachment frame.
-    pub(crate) fn absorb_local(&mut self, other: Builder) {
-        self.absorb_fit_samples(other, |at| (at, Mat3::IDENTITY));
-    }
-
     /// Append recipe-local triangles through a smooth fitting map, preserving
     /// authored smooth normals and this builder's enclosing attachment frame.
     pub(crate) fn absorb_fitted(&mut self, other: Builder, fit: impl Fn(Vec3) -> Vec3) {
@@ -3757,6 +3821,79 @@ mod scoped_opacity_tests {
 #[cfg(test)]
 pub(crate) mod fitted_builder_contract_tests {
     use super::*;
+
+    #[test]
+    fn axial_strip_reserves_crossings_even_without_contained_corners() {
+        let triangle = [
+            Vec3::new(-2., 0., 0.),
+            Vec3::new(2., 4., 0.),
+            Vec3::new(2., 0., 4.),
+        ];
+        let mut retained = Vec::new();
+        for_each_strip_vertex(
+            triangle,
+            |p| p.x,
+            -1.,
+            1.,
+            |point| {
+                retained.push(point);
+            },
+        );
+        assert_eq!(retained.len(), 4);
+        let expected = [
+            Vec3::new(-1., 1., 0.),
+            Vec3::new(1., 3., 0.),
+            Vec3::new(1., 0., 3.),
+            Vec3::new(-1., 0., 1.),
+        ];
+        assert!(expected.iter().all(|p| retained.contains(p)));
+        for_each_strip_vertex(
+            triangle,
+            |p| p.x,
+            3.,
+            4.,
+            |_| {
+                panic!("disjoint strip has no vertices");
+            },
+        );
+    }
+
+    #[test]
+    fn scoped_apertures_preserve_earlier_layers_and_transform_local_planes() {
+        let mut parts = Parts::default();
+        let frame = Affine3A::from_scale_rotation_translation(
+            Vec3::new(1.25, 0.85, 1.4),
+            Quat::from_rotation_z(0.47),
+            Vec3::new(0.2, -0.3, 0.4),
+        );
+        parts.set_transform(frame);
+        let tri = [Vec3::ZERO, Vec3::X * 4., Vec3::Y * 4.];
+        parts.matte.tri(tri, Vec3::X);
+        parts.skin.tri(tri, Vec3::Y);
+        let anatomy = parts.skin.positions.clone();
+        let prefix = parts.matte.positions.clone();
+        let aperture = vec![
+            (Vec3::NEG_X, -1.),
+            (Vec3::X, 2.),
+            (Vec3::NEG_Y, -0.5),
+            (Vec3::Y, 1.5),
+        ];
+        parts.with_local_apertures(&[aperture], |p| {
+            p.matte.tri(tri, Vec3::Z);
+            p.gold.tri(tri, Vec3::ONE);
+        });
+        assert_eq!(parts.skin.positions, anatomy);
+        assert_eq!(&parts.matte.positions[..3], prefix.as_slice());
+        for (part, start) in [(&parts.matte, 1), (&parts.gold, 0)] {
+            let area: f32 = part
+                .surface_triangles()
+                .skip(start)
+                // surface_triangles already returns local recipe coordinates.
+                .map(|[a, b, c]| (b - a).cross(c - a).z * 0.5)
+                .sum();
+            assert!((area - 7.).abs() < 1e-4, "{area}");
+        }
+    }
 
     #[test]
     fn convex_aperture_preserves_area_orientation_and_corner_attributes() {

@@ -42,7 +42,11 @@ pub enum Topic {
     Status,
     /// Readiness changed: the observer can act again, or must wait.
     Pacing,
-    /// Server-authored tutorial, hint or narration text. The line's text names
+    /// What the observer perceived of a built-in event.
+    Perceived(Perceived),
+    /// Why the player's own action could not complete.
+    Interrupted(ActionInterruption),
+    /// A scenario author's tutorial, hint or narration text. The line's text names
     /// controls neutrally; a client with key bindings re-renders the segments
     /// with [`user_message_text`].
     UserMessage {
@@ -106,6 +110,17 @@ pub fn user_messages(lines: &[Line]) -> Vec<UserMessageView> {
                 text: line.text.clone(),
                 segments: segments.clone(),
             }),
+            _ => None,
+        })
+        .collect()
+}
+
+/// What the observer perceived among narrated lines, in order.
+pub fn perceptions(lines: &[Line]) -> Vec<&Perceived> {
+    lines
+        .iter()
+        .filter_map(|line| match &line.topic {
+            Topic::Perceived(perceived) => Some(perceived),
             _ => None,
         })
         .collect()
@@ -466,6 +481,14 @@ pub fn outcome_line(outcomes: &OutcomeFacts, fact: &OutcomeFact) -> Option<Line>
             )
         }
         OutcomeFact::Activity { .. } => return None,
+        OutcomeFact::Perceived { perceived } => Line::new(
+            Topic::Perceived(perceived.clone()),
+            crate::perceived::text(perceived),
+        ),
+        OutcomeFact::ActionInterrupted { reason } => Line::new(
+            Topic::Interrupted(reason.clone()),
+            crate::perceived::interruption_text(reason),
+        ),
         OutcomeFact::UserMessage { style, segments } => Line::new(
             Topic::UserMessage {
                 style: *style,
@@ -836,7 +859,7 @@ fn combat_event_with_names(
                 "You fail to escape the hold.".into()
             }
         }
-        CombatEventView::Condition { condition } => {
+        CombatEventView::Condition { condition, .. } => {
             format!("You are affected by {}.", condition.name)
         }
         CombatEventView::Interrupted { .. } => "Your attack was interrupted.".into(),

@@ -492,7 +492,7 @@ mod tests {
                             direction: Direction::East,
                         }),
                     },
-                    narration: Vec::new(),
+                    facts: vec![],
                 })),
             },
         };

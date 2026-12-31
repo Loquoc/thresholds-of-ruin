@@ -522,6 +522,7 @@ fn expiring_recovery_modifier_settles_the_old_period_then_rephases_remaining_wor
     rules.conditions.push(ConditionDef {
         detecting_monsters: false,
         hallucinating: false,
+        sleeping: false,
         id: condition.clone(),
         family: tor_simulation::content_ids::ConditionFamilyId::new(condition.as_str()).unwrap(),
         lifecycle: tor_simulation::rules::ConditionLifecycle::Timed,
@@ -679,6 +680,7 @@ fn damage_resets_quiet_before_later_effects_can_change_its_policy() {
     rules.conditions.push(ConditionDef {
         detecting_monsters: false,
         hallucinating: false,
+        sleeping: false,
         id: condition.clone(),
         family: tor_simulation::content_ids::ConditionFamilyId::new(condition.as_str()).unwrap(),
         lifecycle: tor_simulation::rules::ConditionLifecycle::Timed,

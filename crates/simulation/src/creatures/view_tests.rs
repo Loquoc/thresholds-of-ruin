@@ -41,6 +41,7 @@ fn eager_reference(state: &CreatureState) -> OwnStats {
                 condition: entry.condition.clone(),
                 phase: entry.phase,
                 remaining_ticks: entry.remaining,
+                bear_trap: false,
             })
             .collect(),
         health_recovery_reset_percent: derived.health_recovery_reset_percent,

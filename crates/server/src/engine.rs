@@ -27,7 +27,7 @@ use crate::journal::{
     WizardResult,
 };
 
-pub(crate) const ARCHIVE_VERSION: u32 = 115;
+pub(crate) const ARCHIVE_VERSION: u32 = 116;
 #[path = "action_resolution.rs"]
 mod action_resolution;
 #[path = "advancement_query.rs"]
@@ -958,7 +958,7 @@ impl Failure {
 
     pub(crate) fn batch_transfer_refusal(error: tor_simulation::GameError) -> Option<Self> {
         crate::journal::RecordedRefusal::for_transfer_error(error)
-            .map(|detail| Self::new(ErrorCode::InvalidAction, &detail.player_message()))
+            .map(|detail| Self::new(ErrorCode::InvalidAction, &detail.disclosed().description()))
     }
 
     pub(crate) fn simulation_failure(error: tor_simulation::GameError) -> Option<Self> {
@@ -1342,7 +1342,7 @@ pub(crate) enum ItemPresentationKind {
 pub(crate) struct CommittedItemView {
     pub(crate) kind: ItemPresentationKind,
     pub(crate) label: OutcomeName,
-    pub(crate) narration: Vec<String>,
+    pub(crate) facts: Vec<HistoryFact>,
 }
 
 /// Archive-owned operand presentation. Its role gate is independent of the
@@ -1419,37 +1419,18 @@ pub(crate) struct Record {
     pub(crate) hooks: Option<tor_simulation::scripting::ScriptReport>,
 }
 
-const _: () = assert!(
-    tor_simulation::scripting::MAX_GAMEPLAY_NARRATION_LINES
-        == tor_protocol::MAX_HISTORY_NARRATION_LINES
-);
+const _: () = assert!(tor_simulation::perceived::MAX_PERCEIVED == tor_protocol::MAX_HISTORY_FACTS);
 
 impl Record {
-    /// Built-in, event-time lines only. Script tutorials don't change anyone's
-    /// history scope, and literal wording is validated identically at look-up.
-    pub(crate) fn historic_cues(&self) -> impl Iterator<Item = (ActorId, &str)> {
-        self.historic_cues_with_item_details(false)
-    }
-
-    fn historic_cues_with_item_details(
+    /// Built-in, event-time perceptions only. Script messages don't change
+    /// anyone's history scope.
+    pub(crate) fn perceptions(
         &self,
-        read_private_items: bool,
-    ) -> impl Iterator<Item = (ActorId, &str)> {
-        use tor_simulation::scripting::{Audience, MessageSegment};
+    ) -> impl Iterator<Item = (ActorId, &tor_simulation::perceived::Perceived)> {
         self.hooks
             .iter()
-            .flat_map(|report| &report.gameplay_narration)
-            .filter_map(move |cue| match (cue.audience, cue.segments.as_slice()) {
-                (Audience::Actor(actor), [MessageSegment::Text(line)])
-                    if tor_protocol::valid_history_narration_line(line) =>
-                {
-                    Some((
-                        ActorId(actor.0),
-                        private_item_line(cue, read_private_items).unwrap_or(line),
-                    ))
-                }
-                _ => None,
-            })
+            .flat_map(|report| &report.perceived)
+            .map(|fact| (ActorId(fact.actor.0), &fact.perceived))
     }
 
     pub(crate) fn committed_action_feedback(
@@ -1460,31 +1441,32 @@ impl Record {
             .flat_map(|report| &report.committed_action_feedback)
     }
 
-    fn narration_for_actor(&self, actor: ActorId, player: bool) -> Vec<String> {
-        self.historic_cues_with_item_details(player)
+    fn facts_for_actor(&self, actor: ActorId, player: bool) -> Vec<HistoryFact> {
+        self.perceptions()
             .filter(|(recipient, _)| *recipient == actor)
-            .take(tor_protocol::MAX_HISTORY_NARRATION_LINES)
-            .map(|(_, line)| line.to_owned())
+            .filter_map(|(_, perceived)| adapt::perceived::perceived(perceived, player))
+            .take(tor_protocol::MAX_HISTORY_FACTS)
+            .map(|perceived| HistoryFact::Perceived { perceived })
             .collect()
     }
 
-    fn add_recorded_item_line(
-        narration: &mut Vec<String>,
+    fn add_recorded_item(
+        facts: &mut Vec<HistoryFact>,
         event: &tor_protocol::Event,
         kind: ItemPresentationKind,
         label: &OutcomeName,
     ) {
-        if narration.len() == tor_protocol::MAX_HISTORY_NARRATION_LINES {
+        if facts.len() == tor_protocol::MAX_HISTORY_FACTS {
             return;
         }
-        if let Some(line) = crate::adapt::recorded_item_line(event, kind, label) {
-            narration.insert(0, line);
+        if let Some(fact) = adapt::perceived::recorded_item(event, kind, label) {
+            facts.insert(0, fact);
         }
     }
 
-    /// A failed intention can add literal narration without making its
+    /// A failed intention can add a perception without making its
     /// internal scheduler entry visible as a player action.
-    pub(crate) fn accepts_extra_history_cue_for(&self, actor: ActorId) -> bool {
+    pub(crate) fn accepts_extra_perception_for(&self, actor: ActorId) -> bool {
         self.entry.audience == Audience::Actor
             && (self.entry.actor != actor
                 || matches!(
@@ -1494,61 +1476,27 @@ impl Record {
                 ))
     }
 
-    fn extra_history_cue_visible_to(&self, actor: ActorId) -> bool {
-        self.accepts_extra_history_cue_for(actor)
-            && self
-                .historic_cues()
-                .any(|(recipient, _)| recipient == actor)
+    fn extra_perception_visible_to(&self, actor: ActorId) -> bool {
+        self.accepts_extra_perception_for(actor)
+            && self.perceptions().any(|(recipient, _)| recipient == actor)
     }
 }
 
-/// The alternate never changes which actor, event, or cursor is visible.
-fn private_item_line(
-    cue: &tor_simulation::scripting::ScriptMessage,
-    read_private_items: bool,
-) -> Option<&str> {
-    read_private_items
-        .then_some(cue.private_item_detail.as_deref())
-        .flatten()
-        .filter(|line| tor_protocol::valid_history_narration_line(line))
-}
-
-fn describe_action_interruption(
-    reason: &tor_simulation::scripting::ActionInterruptionReason,
-) -> String {
-    use tor_simulation::scripting::ActionInterruptionReason::*;
-    match reason {
-        DoorAlreadyOpen => "The door is already open.",
-        DoorAlreadyClosed => "The door is already closed.",
-        MeleeOutOfReach { target_name } => {
-            if let Some(name) = target_name {
-                let line = format!("The {name} is out of reach before you strike.");
-                if tor_protocol::valid_history_narration_line(&line) {
-                    return line;
-                }
-            }
-            "Your target is out of reach before you strike."
-        }
-        MutualSightUnavailable => "The ability couldn't complete: you and your target need to see each other from within range.",
-    }
-    .to_owned()
-}
-
-/// The user-message facts `report` shows to an attachment for `actor`. Messages
-/// outside the protocol's vocabulary or bounds are never delivered; the
-/// simulation already rejects them, so this only guards the wire contract.
-fn user_message_facts(
+/// The authored messages and built-in perceptions `report` shows to an
+/// attachment for `actor`. Any outside the protocol's vocabulary or bounds are
+/// never delivered; the simulation already rejects them, so this only guards
+/// the wire contract.
+fn report_facts(
     game: &Game,
     report: &tor_simulation::scripting::ScriptReport,
     actor: ActorId,
     read_character_private: bool,
 ) -> Vec<tor_protocol::OutcomeFact> {
-    use tor_protocol::{OutcomeFact, UserMessageSegment, UserMessageStyle};
+    use tor_protocol::{OutcomeFact, UserMessageStyle};
     use tor_simulation::scripting::{CommittedActionFeedback, MessageStyle};
-    let public = report
+    let authored = report
         .messages
         .iter()
-        .chain(&report.gameplay_narration)
         .filter(|message| game.hears_script_message(message, SimActor(actor.0)))
         .filter_map(|message| {
             let style = match message.style {
@@ -1556,31 +1504,34 @@ fn user_message_facts(
                 MessageStyle::Hint => UserMessageStyle::Hint,
                 MessageStyle::Narration => UserMessageStyle::Narration,
             };
-            let generic = adapt::message_segments(&message.segments)?;
-            let segments = private_item_line(message, read_character_private)
-                .map(|line| vec![UserMessageSegment::Text(line.to_owned())])
-                .unwrap_or(generic);
+            let segments = adapt::message_segments(&message.segments)?;
             Some(OutcomeFact::UserMessage { style, segments })
         });
-    let private = report.committed_action_feedback.iter().filter_map(|fact| {
-        match fact {
+    let perceived = report
+        .perceived
+        .iter()
+        .filter(|fact| fact.actor.0 == actor.0)
+        .filter_map(|fact| {
+            let perceived = adapt::perceived::perceived(&fact.perceived, read_character_private)?;
+            Some(OutcomeFact::Perceived { perceived })
+        });
+    let private = report
+        .committed_action_feedback
+        .iter()
+        .filter_map(|fact| match fact {
             CommittedActionFeedback::Interrupted {
                 actor: recipient,
                 reason,
                 ..
             } if read_character_private && recipient.0 == actor.0 => {
-                Some(OutcomeFact::UserMessage {
-                    style: UserMessageStyle::Narration,
-                    segments: vec![UserMessageSegment::Text(describe_action_interruption(
-                        reason,
-                    ))],
+                Some(OutcomeFact::ActionInterrupted {
+                    reason: adapt::perceived::interruption(reason),
                 })
             }
             // Strike facts already have a separately scoped live combat event.
             _ => None,
-        }
-    });
-    public.chain(private).collect()
+        });
+    authored.chain(perceived).chain(private).collect()
 }
 
 impl Engine {
@@ -1622,8 +1573,8 @@ impl Engine {
             .then_some(detail)
     }
 
-    /// Script messages the committed transaction `result` shows `actor`.
-    pub(crate) fn transaction_user_messages(
+    /// Messages and perceptions the committed transaction `result` shows `actor`.
+    pub(crate) fn transaction_report_facts(
         &self,
         result: &CommandResult,
         actor: ActorId,
@@ -1635,14 +1586,14 @@ impl Engine {
             .filter(|record| record.entry.id == result.entry.id)
             .and_then(|record| record.hooks.as_ref())
             .map_or_else(Vec::new, |report| {
-                user_message_facts(&self.game, report, actor, read_character_private)
+                report_facts(&self.game, report, actor, read_character_private)
             })
     }
 
     /// Script messages from the run's start, for a game nobody has acted in.
-    pub(crate) fn opening_user_messages(&self, actor: ActorId) -> Vec<tor_protocol::OutcomeFact> {
+    pub(crate) fn opening_report_facts(&self, actor: ActorId) -> Vec<tor_protocol::OutcomeFact> {
         match (&self.archive.initial_hooks, self.archive.records.is_empty()) {
-            (Some(report), true) => user_message_facts(&self.game, report, actor, false),
+            (Some(report), true) => report_facts(&self.game, report, actor, false),
             _ => Vec::new(),
         }
     }
@@ -4701,7 +4652,7 @@ impl Engine {
                 HISTORY_RECORD_VISITS.with(|visits| visits.set(visits.get() + 1));
                 if &entry.branch != branch
                     || !(entry.visible_to(actor, user)
-                        || record.extra_history_cue_visible_to(actor)
+                        || record.extra_perception_visible_to(actor)
                         || self.history_index.has_refusal(viewer, branch, position)
                         || self
                             .history_index
@@ -4729,18 +4680,20 @@ impl Engine {
                             .history_index
                             .recorded_refusal_visible_to(viewer, branch, position) =>
                         {
-                            Some(detail.player_message().into_owned())
+                            Some(HistoryFact::Refused {
+                                reason: detail.disclosed(),
+                            })
                         }
                         JournalContent::TravelStopped { obstruction, .. }
                             if self
                                 .history_index
                                 .has_character_private(viewer, branch, position) =>
                         {
-                            Some(format!("Travel stopped: {}.", obstruction.description()))
+                            Some(HistoryFact::TravelStopped { obstruction })
                         }
                         _ => None,
                     };
-                    let mut narration = record.narration_for_actor(actor, player);
+                    let mut facts = record.facts_for_actor(actor, player);
                     // Most rows have no committed failure facts. Only consult
                     // the private index once we find a fact for this character.
                     let mut feedback = record
@@ -4760,10 +4713,10 @@ impl Engine {
                     let mut entry = if let Some(entry) = disclosed {
                         entry
                     } else if record.entry.audience == Audience::Actor
-                        && !narration.is_empty()
-                        && (visible || record.accepts_extra_history_cue_for(actor))
+                        && !facts.is_empty()
+                        && (visible || record.accepts_extra_perception_for(actor))
                     {
-                        // A literal cue can be visible when the action is not:
+                        // A perception can be visible when the action is not:
                         // e.g. our Identify or another actor's movement. Keep
                         // the cursor but disclose no action or targeting data.
                         HistoryEntry {
@@ -4775,8 +4728,8 @@ impl Engine {
                                 component: "perception".into(),
                             },
                             audience: Audience::Actor,
-                            content: HistoryContent::Narration {},
-                            narration: Vec::new(),
+                            content: HistoryContent::Perceived {},
+                            facts: Vec::new(),
                         }
                     } else if has_primary_reason || feedback.peek().is_some() {
                         HistoryEntry {
@@ -4792,42 +4745,27 @@ impl Engine {
                                 }
                             },
                             audience: Audience::Private,
-                            content: HistoryContent::PrivateNarration {
+                            content: HistoryContent::PrivateFacts {
                                 recipient: user.to_owned(),
                             },
-                            narration: Vec::new(),
+                            facts: Vec::new(),
                         }
                     } else {
                         return None;
                     };
                     // Committed reasons already have a per-recipient bound. Reserve
                     // space for them in the authorized History row, dropping only
-                    // trailing ordinary cues if both groups fill the page. A private
-                    // fact must not displace a spectator's public narration.
-                    let ordinary_lines = narration.len();
-                    let limit = tor_protocol::MAX_HISTORY_NARRATION_LINES;
-                    let reasons =
-                        private_reason.into_iter().chain(feedback.map(|fact| {
-                            match fact {
-                        tor_simulation::scripting::CommittedActionFeedback::StrikeUnavailable {
-                            strike,
-                            reason,
-                            ..
-                        } => tor_protocol::describe_unavailable_strike(
-                            "You",
-                            *strike,
-                            reason.map(adapt::strike_unavailable_reason),
-                        ),
-                        tor_simulation::scripting::CommittedActionFeedback::Interrupted {
-                            reason,
-                            ..
-                        } => describe_action_interruption(reason),
-                    }
-                        }));
-                    narration.extend(reasons.take(limit));
-                    let overflow = narration.len().saturating_sub(limit);
+                    // trailing perceptions if both groups fill the page. A private
+                    // fact must not displace a spectator's public facts.
+                    let ordinary = facts.len();
+                    let limit = tor_protocol::MAX_HISTORY_FACTS;
+                    let reasons = private_reason
+                        .into_iter()
+                        .chain(feedback.map(adapt::perceived::recorded_feedback));
+                    facts.extend(reasons.take(limit));
+                    let overflow = facts.len().saturating_sub(limit);
                     if overflow != 0 {
-                        drop(narration.drain(ordinary_lines - overflow..ordinary_lines));
+                        drop(facts.drain(ordinary - overflow..ordinary));
                     }
                     if let (Some(recorded), HistoryContent::Action { event, .. }) = (
                         record
@@ -4837,9 +4775,9 @@ impl Engine {
                         &entry.content,
                     ) {
                         let name = recorded.disclose(true);
-                        Record::add_recorded_item_line(&mut narration, event, recorded.kind, &name);
+                        Record::add_recorded_item(&mut facts, event, recorded.kind, &name);
                     }
-                    entry.narration = narration;
+                    entry.facts = facts;
                     Some(entry)
                 })
                 .collect(),
@@ -6056,14 +5994,14 @@ impl Engine {
         };
         let player = role != AccessRole::Spectator;
         let label = presentation.disclose(player);
-        let mut narration = record.narration_for_actor(actor, player);
+        let mut facts = record.facts_for_actor(actor, player);
         if player {
-            Record::add_recorded_item_line(&mut narration, event, presentation.kind, &label);
+            Record::add_recorded_item(&mut facts, event, presentation.kind, &label);
         }
         Some(CommittedItemView {
             kind: presentation.kind,
             label,
-            narration,
+            facts,
         })
     }
 
@@ -8013,10 +7951,10 @@ mod presentation_boundary_tests {
 
     #[test]
     fn bounded_history_preserves_committed_feedback_without_changing_spectator_rows() {
-        use tor_protocol::{OutcomeFact, UserMessageSegment};
+        use tor_protocol::{ActionInterruption, OutcomeFact, Perceived};
+        use tor_simulation::perceived::{Perceived as SimPerceived, PerceivedBy};
         use tor_simulation::scripting::{
-            ActionInterruptionReason, Audience as ScriptAudience, CommittedActionFeedback,
-            MessageSegment, MessageStyle, ScriptMessage, ScriptReport,
+            ActionInterruptionReason, CommittedActionFeedback, ScriptReport,
         };
 
         let mut engine = Engine::memory(Scenario::two_room(42)).unwrap();
@@ -8044,18 +7982,19 @@ mod presentation_boundary_tests {
 
         // This is a projection boundary fixture, not a claim that an
         // ordinary Wait can generate this saturated mix of messages.
-        let public: Vec<_> = (0..tor_protocol::MAX_HISTORY_NARRATION_LINES)
-            .map(|index| format!("Observed event {index}."))
+        let public: Vec<_> = (0..tor_protocol::MAX_HISTORY_FACTS)
+            .map(|index| Perceived::Recognized {
+                name: format!("item {index}"),
+            })
             .collect();
         record.hooks = Some(ScriptReport {
-            gameplay_narration: public
-                .iter()
-                .map(|line| ScriptMessage {
+            perceived: (0..tor_protocol::MAX_HISTORY_FACTS)
+                .map(|index| PerceivedBy {
                     tick: record.after_tick,
-                    audience: ScriptAudience::Actor(SimActor(1)),
-                    style: MessageStyle::Narration,
-                    segments: vec![MessageSegment::Text(line.clone())],
-                    private_item_detail: None,
+                    actor: SimActor(1),
+                    perceived: SimPerceived::Recognized {
+                        name: format!("item {index}"),
+                    },
                 })
                 .collect(),
             ..ScriptReport::default()
@@ -8089,42 +8028,41 @@ mod presentation_boundary_tests {
         engine.history_index =
             crate::history_index::HistoryIndex::rebuild_records(&engine.archive.records);
 
-        let message_lines = |player| {
-            engine
-                .transaction_user_messages(&result, actor, player)
-                .into_iter()
-                .map(|fact| match fact {
-                    OutcomeFact::UserMessage { segments, .. } => match segments.as_slice() {
-                        [UserMessageSegment::Text(line)] => line.clone(),
-                        other => panic!("unexpected segments: {other:?}"),
-                    },
-                    other => panic!("unexpected fact: {other:?}"),
-                })
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(message_lines(false), public);
-        let player_live = message_lines(true);
-        assert_eq!(player_live.len(), public.len() + 2);
-        assert_eq!(&player_live[..public.len()], public);
-        assert_eq!(player_live[public.len()], "The door is already closed.");
+        let live = |player| engine.transaction_report_facts(&result, actor, player);
+        let perceived: Vec<_> = public
+            .iter()
+            .map(|perceived| OutcomeFact::Perceived {
+                perceived: perceived.clone(),
+            })
+            .collect();
+        assert_eq!(live(false), perceived);
+        let player_live = live(true);
+        assert_eq!(&player_live[..public.len()], perceived);
+        let interrupted = [
+            ActionInterruption::DoorAlreadyClosed {},
+            ActionInterruption::MutualSightUnavailable {},
+        ];
+        assert_eq!(
+            &player_live[public.len()..],
+            interrupted
+                .clone()
+                .map(|reason| OutcomeFact::ActionInterrupted { reason })
+        );
 
         let page = engine
             .history_for_session(actor, "new-user", &branch, None, 1, AccessRole::Player)
             .unwrap();
         let row = &page.entries[0];
         assert_eq!(row.id, result.entry.id);
-        assert_eq!(
-            row.narration.len(),
-            tor_protocol::MAX_HISTORY_NARRATION_LINES
-        );
-        assert_eq!(
-            &row.narration[public.len() - 2..],
-            &player_live[public.len()..]
-        );
-        assert_eq!(
-            &row.narration[..public.len() - 2],
-            &public[..public.len() - 2]
-        );
+        let expected: Vec<_> = public[..public.len() - 2]
+            .iter()
+            .map(|perceived| HistoryFact::Perceived {
+                perceived: perceived.clone(),
+            })
+            .chain(interrupted.map(|reason| HistoryFact::ActionInterrupted { reason }))
+            .collect();
+        assert_eq!(expected.len(), tor_protocol::MAX_HISTORY_FACTS);
+        assert_eq!(row.facts, expected);
         assert_eq!(
             engine
                 .history_for_session(
@@ -8188,7 +8126,9 @@ mod presentation_boundary_tests {
                     },
                     obstruction: tor_protocol::TravelObstruction::ClosedDoor,
                 };
-                "Travel stopped: a closed door blocks the way."
+                HistoryFact::TravelStopped {
+                    obstruction: tor_protocol::TravelObstruction::ClosedDoor,
+                }
             } else {
                 record.entry.content = JournalContent::IntentionFailed {
                     admission: admission.clone(),
@@ -8196,7 +8136,9 @@ mod presentation_boundary_tests {
                     cause: crate::journal::FailureCause::Simulation,
                     refusal: Some(crate::journal::RecordedRefusal::PickupStackCapacity),
                 };
-                "The destination stack cannot hold the selected amount. Try a smaller amount."
+                HistoryFact::Refused {
+                    reason: tor_protocol::ActionRefusal::PickupStackCapacity,
+                }
             };
             record.entry.audience = Audience::Private;
             record.hooks = Some(ScriptReport {
@@ -8216,20 +8158,15 @@ mod presentation_boundary_tests {
             let player = page("original-user", AccessRole::Player, None).unwrap();
             let row = &player.entries[0];
             assert_eq!(row.id, result.entry.id);
-            assert_eq!(row.narration.first().map(String::as_str), Some(primary));
-            assert_eq!(row.narration.len(), 2);
-            assert_eq!(
-                row.narration[1],
-                describe_action_interruption(&ActionInterruptionReason::MutualSightUnavailable)
-            );
+            let interrupted = HistoryFact::ActionInterrupted {
+                reason: tor_protocol::ActionInterruption::MutualSightUnavailable {},
+            };
+            assert_eq!(row.facts, [primary, interrupted]);
 
             let successor = page("new-user", AccessRole::Player, None).unwrap();
             assert_eq!(successor.entries[0].id, row.id);
             let first_visible = usize::from(!travel_stop);
-            assert_eq!(
-                successor.entries[0].narration,
-                row.narration[first_visible..]
-            );
+            assert_eq!(successor.entries[0].facts, row.facts[first_visible..]);
 
             let spectator = page("original-user", AccessRole::Spectator, None).unwrap();
             assert!(spectator.entries.is_empty());

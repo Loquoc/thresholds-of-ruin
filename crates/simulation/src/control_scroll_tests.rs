@@ -303,7 +303,7 @@ fn ward_recoil_is_seen_once_and_uses_the_observers_apparent_creature() {
         let report = game.take_script_report();
         if blind {
             assert!(
-                report.gameplay_narration.is_empty(),
+                report.perceived.is_empty(),
                 "no visual ward cue while blind"
             );
         } else {
@@ -321,28 +321,21 @@ fn ward_recoil_is_seen_once_and_uses_the_observers_apparent_creature() {
                     "subject4"
                 },
             );
+            assert_eq!(report.perceived.len(), 1, "one cue when flight begins");
+            assert_eq!(report.perceived[0].actor, reader);
             assert_eq!(
-                report.gameplay_narration.len(),
-                1,
-                "one cue when flight begins"
-            );
-            assert_eq!(
-                report.gameplay_narration[0].audience,
-                crate::scripting::Audience::Actor(reader)
-            );
-            assert_eq!(
-                report.gameplay_narration[0].segments,
-                [crate::scripting::MessageSegment::Text(format!(
-                    "The {} recoils and flees.",
-                    mob.name
-                ))]
+                report.perceived[0].perceived,
+                Perceived::Creature {
+                    name: mob.name.as_str().to_owned(),
+                    reaction: CreatureReaction::Fled,
+                }
             );
         }
         for _ in 0..3 {
             game.reconcile_control_contacts().unwrap();
         }
         assert!(
-            game.take_script_report().gameplay_narration.is_empty(),
+            game.take_script_report().perceived.is_empty(),
             "no repeats while still near"
         );
     }
@@ -581,31 +574,35 @@ fn paid_scare_reversal_requires_real_sight_and_uses_curse_or_either_confusion() 
             "unrelated action denial must remain"
         );
         let cue = match special_condition {
-            Some("fixture.blindness") => "You hear a drawn-out wail in the distance.",
-            Some("fixture.hallucination") => "You hear teapots cackling nearby.",
-            _ => "You hear a drawn-out wail nearby.",
+            Some("fixture.blindness") => Perceived::MagicSound {
+                sound: MagicVoice::Wail,
+                nearby: false,
+                distorted: false,
+            },
+            Some("fixture.hallucination") => Perceived::MagicSound {
+                sound: MagicVoice::Laughter,
+                nearby: true,
+                distorted: true,
+            },
+            _ => Perceived::MagicSound {
+                sound: MagicVoice::Wail,
+                nearby: true,
+                distorted: false,
+            },
         };
         let report = game.take_script_report();
-        assert_eq!(report.gameplay_narration.len(), 1);
-        assert_eq!(
-            report.gameplay_narration[0].segments,
-            [crate::scripting::MessageSegment::Text(cue.into())]
-        );
+        assert_eq!(report.perceived.len(), 1);
+        assert_eq!(report.perceived[0].perceived, cue);
     }
 }
 
 #[test]
 fn arming_confusion_uses_the_readers_actual_senses_not_a_creature_reaction() {
-    for (blind, hallucinating, cue) in [
-        (false, false, "Your hands begin to glow red."),
-        (true, false, "Your hands begin to tingle."),
-        (false, true, "Your hands glow a color you can't quite name."),
-        (
-            true,
-            true,
-            "Your hands tingle as if they were full of tiny bells.",
-        ),
-    ] {
+    for (blind, hallucinating) in [(false, false), (true, false), (false, true), (true, true)] {
+        let cue = Perceived::HandsCharged {
+            seen: !blind,
+            distorted: hallucinating,
+        };
         let mut game = game();
         let reader = ActorId(1);
         for (active, id) in [
@@ -630,11 +627,8 @@ fn arming_confusion_uses_the_readers_actual_senses_not_a_creature_reaction() {
             .conditions()
             .has_active(&condition));
         let report = game.take_script_report();
-        assert_eq!(report.gameplay_narration.len(), 1);
-        assert_eq!(
-            report.gameplay_narration[0].segments,
-            [crate::scripting::MessageSegment::Text(cue.into())]
-        );
+        assert_eq!(report.perceived.len(), 1);
+        assert_eq!(report.perceived[0].perceived, cue);
     }
 }
 
@@ -660,14 +654,16 @@ fn ordinary_paid_scare_distinguishes_resistance_from_the_audible_distance() {
         read_last_scare(&mut game, item, false);
         assert_eq!(game.forced_flee_location(target), landed.then_some(at(1)));
         let report = game.take_script_report();
-        let cue = &report.gameplay_narration;
+        let cue = &report.perceived;
         assert_eq!(cue.len(), 1, "the reader hears one cue even when resisted");
-        assert_eq!(cue[0].audience, crate::scripting::Audience::Actor(reader));
+        assert_eq!(cue[0].actor, reader);
         assert_eq!(
-            cue[0].segments,
-            [crate::scripting::MessageSegment::Text(
-                "You hear a burst of laughter nearby.".into()
-            )]
+            cue[0].perceived,
+            Perceived::MagicSound {
+                sound: MagicVoice::Laughter,
+                nearby: true,
+                distorted: false,
+            }
         );
     }
 }
@@ -694,13 +690,15 @@ fn scare_laughter_signals_nearby_unseen_life_on_a_visible_square() {
     assert!(!game.genuinely_sees_actor(reader, target, 8));
     read_last_scare(&mut game, item, false);
     let report = game.take_script_report();
-    let cue = &report.gameplay_narration;
+    let cue = &report.perceived;
     assert_eq!(cue.len(), 1);
     assert_eq!(
-        cue[0].segments,
-        [crate::scripting::MessageSegment::Text(
-            "You hear a burst of laughter nearby.".into(),
-        )],
+        cue[0].perceived,
+        Perceived::MagicSound {
+            sound: MagicVoice::Laughter,
+            nearby: true,
+            distorted: false,
+        },
         "the sound discloses proximity, not the creature or its position",
     );
 }

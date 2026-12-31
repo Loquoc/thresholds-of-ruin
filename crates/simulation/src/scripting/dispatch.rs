@@ -132,38 +132,6 @@ impl Game {
         }
     }
 
-    pub(crate) fn narrate_gameplay(&mut self, actor: ActorId, text: String) {
-        self.narrate_gameplay_with_item_detail(actor, text, None);
-    }
-
-    pub(crate) fn narrate_gameplay_with_item_detail(
-        &mut self,
-        actor: ActorId,
-        text: String,
-        private_item_detail: Option<String>,
-    ) {
-        if self
-            .script_report
-            .gameplay_narration
-            .iter()
-            .filter(|cue| cue.audience == Audience::Actor(actor))
-            .take(super::MAX_GAMEPLAY_NARRATION_LINES)
-            .count()
-            == super::MAX_GAMEPLAY_NARRATION_LINES
-        {
-            return;
-        }
-        let segments = vec![super::MessageSegment::Text(text)];
-        debug_assert!(super::valid_message(&segments));
-        self.script_report.gameplay_narration.push(ScriptMessage {
-            tick: self.tick,
-            audience: Audience::Actor(actor),
-            style: super::MessageStyle::Narration,
-            segments,
-            private_item_detail,
-        });
-    }
-
     pub(crate) fn record_action_interruption(
         &mut self,
         actor: ActorId,
@@ -197,7 +165,7 @@ impl Game {
             || rows
                 .iter()
                 .filter(|row| row.recipient() == actor)
-                .nth(super::MAX_GAMEPLAY_NARRATION_LINES - 1)
+                .nth(crate::perceived::MAX_PERCEIVED - 1)
                 .is_some()
         {
             return;
@@ -806,7 +774,6 @@ impl Game {
                     audience: *audience,
                     style: *style,
                     segments: segments.clone(),
-                    private_item_detail: None,
                 });
             }
             ScriptEffect::SetVar { scope, name, value } => {

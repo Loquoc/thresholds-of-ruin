@@ -120,9 +120,9 @@ pub enum Event {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum HistoryContent {
     /// A disclosed perception without access to the action that triggered it.
-    Narration {},
-    /// Backend narration disclosed to the designated recipient for this actor.
-    PrivateNarration {
+    Perceived {},
+    /// Facts disclosed only to the designated recipient for this actor.
+    PrivateFacts {
         recipient: String,
     },
     PlaceRenamed {
@@ -164,37 +164,19 @@ pub struct HistoryEntry {
     pub author: Author,
     pub audience: Audience,
     pub content: HistoryContent,
-    /// Literal actor-scoped wording captured at the committed action boundary.
-    /// A history query must not project it again against current senses.
+    /// What the entry's actor perceived or was told at the committed action
+    /// boundary. A history query must not project it against current senses.
     #[serde(
         default,
         skip_serializing_if = "Vec::is_empty",
-        deserialize_with = "read_history_narration"
+        deserialize_with = "crate::perceived::read_history_facts"
     )]
-    pub narration: Vec<String>,
-}
-
-pub const MAX_HISTORY_NARRATION_LINES: usize = 16;
-
-pub fn valid_history_narration_line(text: &str) -> bool {
-    !text.trim().is_empty()
-        && text.len() <= crate::user_message::MAX_USER_MESSAGE_SEGMENT_BYTES
-        && !text.chars().any(char::is_control)
-}
-
-pub(crate) fn read_history_narration<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> Result<Vec<String>, D::Error> {
-    let lines = crate::bounded::bounded::<D, String, MAX_HISTORY_NARRATION_LINES>(d)?;
-    if !lines.iter().all(|line| valid_history_narration_line(line)) {
-        return Err(serde::de::Error::custom("invalid history narration"));
-    }
-    Ok(lines)
+    pub facts: Vec<crate::HistoryFact>,
 }
 
 impl HistoryEntry {
     pub fn visible_to(&self, actor: ActorId, user: &str) -> bool {
-        if let HistoryContent::PrivateNarration { recipient } = &self.content {
+        if let HistoryContent::PrivateFacts { recipient } = &self.content {
             return self.actor == actor
                 && self.audience == Audience::Private
                 && matches!(self.author, Author::Backend { .. })

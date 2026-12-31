@@ -119,7 +119,10 @@ pub enum Beat {
     },
     /// The scenario's new goal, with controls named as this client's commands.
     Goal(String),
-    /// Server-authored tutorial, hint or narration text, with controls
+    /// What the character perceived, or why its action failed. Told on its
+    /// own line.
+    Told(String),
+    /// A scenario author's tutorial, hint or narration text, with controls
     /// already named as this client's commands. Told on its own line.
     UserMessage {
         style: UserMessageStyle,
@@ -233,7 +236,10 @@ impl Chronicler {
             OutcomeFact::LostSight { .. } => 10,
             OutcomeFact::DoorChanged { .. } => 11,
             OutcomeFact::Pacing { .. } => 12,
-            OutcomeFact::UserMessage { .. } => 13,
+            // One group, so they keep the order in which they happened.
+            OutcomeFact::Perceived { .. }
+            | OutcomeFact::ActionInterrupted { .. }
+            | OutcomeFact::UserMessage { .. } => 13,
         });
         let mut beats = Vec::new();
         for fact in ordered {
@@ -346,7 +352,7 @@ impl Chronicler {
                     }
                     CombatEventView::Interrupted { .. } => Beat::Interrupted,
                     CombatEventView::StrikeUnavailable { .. } => Beat::CombatDescription(line.text),
-                    CombatEventView::Condition { condition } => {
+                    CombatEventView::Condition { condition, .. } => {
                         Beat::Condition(condition.name.clone())
                     }
                     _ => Beat::EscapeHold(line.text),
@@ -407,6 +413,9 @@ impl Chronicler {
                 }),
                 OutcomeFact::TrapDiscovered { .. } | OutcomeFact::DoorDiscovered => {
                     beats.push(Beat::Discovery(line.text))
+                }
+                OutcomeFact::Perceived { .. } | OutcomeFact::ActionInterrupted { .. } => {
+                    beats.push(Beat::Told(line.text))
                 }
                 OutcomeFact::ItemRefused { .. } | OutcomeFact::CurseBlocked { .. } => {
                     beats.push(Beat::ItemFinished(line.text))
@@ -567,7 +576,7 @@ impl Chronicler {
                         | CombatEventView::EscapeResolved { .. } => {
                             Beat::EscapeHold(tor_client_common::narration::combat_event(e, b, a))
                         }
-                        CombatEventView::Condition { ref condition } => {
+                        CombatEventView::Condition { ref condition, .. } => {
                             Beat::Condition(condition.name.clone())
                         }
                         CombatEventView::Interrupted { .. } => Beat::Interrupted,

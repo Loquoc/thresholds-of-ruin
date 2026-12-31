@@ -1033,7 +1033,7 @@ class Recorder(ProcessTestCase):
         self.assertIs(combat(active)["own_stats"]["nutrition"]["fainting"], True)
         self.assertEqual(combat(active)["own_stats"]["conditions"], [{
             "condition": {"id": "fixture_stupor", "name": "Fixture Faint"},
-            "phase": "active", "appearance": "status_indicator", "cue": "status", "remaining_ticks": "1100"}])
+            "phase": "active", "appearance": "status_indicator", "cue": "status", "bear_trap": False, "remaining_ticks": "1100"}])
         messages = [json.loads(line).get("message") for line in player.transcript if line.startswith("{")]
         server_samples["zz.condition_active"] = next(message for message in reversed(messages)
             if message and message["type"] == "snapshot")
@@ -1047,7 +1047,7 @@ class Recorder(ProcessTestCase):
         self.assertNotIn("fainting", combat(protected)["own_stats"]["nutrition"])
         self.assertEqual(combat(protected)["own_stats"]["conditions"], [{
             "condition": {"id": "fixture_stupor", "name": "Fixture Faint"},
-            "phase": "protection", "appearance": "status_indicator", "cue": "status", "remaining_ticks": "400"}])
+            "phase": "protection", "appearance": "status_indicator", "cue": "status", "bear_trap": False, "remaining_ticks": "400"}])
         messages = [json.loads(line).get("message") for line in player.transcript if line.startswith("{")]
         server_samples["zz.condition_protection"] = next(message for message in reversed(messages)
             if message and message["type"] == "snapshot")

@@ -125,7 +125,7 @@ impl Game {
             return Ok(());
         };
         // Ordinary strikes and searches already publish their own results.
-        let unstyled_bite = super::contact_narration::is_natural_bite(definition)
+        let unstyled_bite = super::contact_perception::is_natural_bite(definition)
             && definition.effect_style.is_none()
             && definition.effect_visual == crate::rules::EffectVisual::Neutral;
         if definition.basic_attack

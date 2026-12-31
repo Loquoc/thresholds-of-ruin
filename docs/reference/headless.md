@@ -130,7 +130,10 @@ Every stdout line is a JSON frame containing:
   or `response` frame like any other message.
 - `narration`: on an outcome update, the shared narration sentences for its
   facts; otherwise empty.
-- `user_messages`: on an outcome update, each server-authored tutorial, hint or
+- `perceived`: on an outcome update, the built-in [perceptions](protocol.md#perceptions)
+  among those facts, as the server sent them; otherwise empty. Automation should
+  read these rather than parse `narration`.
+- `user_messages`: on an outcome update, each scenario-authored tutorial, hint or
   narration message as `style`, `text` and `segments`; otherwise empty. The
   headless client has no keys, so `text` names each control neutrally in
   brackets (`[pick up]`) and `segments` keeps the closed control ids
@@ -168,7 +171,7 @@ with `type`, `error`, `map_hydration` and `state_omitted: true`. Only their repe
 derived attachment fields are not constructed: `state`, `branch`, `cursor`, `role`,
 `has_control`, `readiness`, `input_context`, `history`, `intentions`, `travel`,
 `memory`, `palette`, `advancement`, `advancement_page`, `synchronized`,
-`capabilities`, `observation_base`, `narration` and `user_messages`. Absence means no derived
+`capabilities`, `observation_base`, `narration`, `perceived` and `user_messages`. Absence means no derived
 snapshot was printed, never empty state. Consumers must read the raw message or
 wait for a complete frame rather than clear their state. Every `ready` frame, observation and lifecycle update,
 snapshot, protocol error and local error remains complete, apart from the

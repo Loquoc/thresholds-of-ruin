@@ -15,6 +15,7 @@ fn definition() -> ConditionDef {
     ConditionDef {
         detecting_monsters: true,
         hallucinating: false,
+        sleeping: false,
         id: condition(),
         family: ConditionFamilyId::new("fixture_monster_chart").unwrap(),
         name: "Monster sense".into(),

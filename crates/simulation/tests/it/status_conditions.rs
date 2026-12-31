@@ -188,10 +188,11 @@ fn fainting_style_status_expires_without_acquiring_ice_protection() {
 fn timing_and_restriction_inputs_require_explicit_closed_named_semantics() {
     let authored = definition("fixture_lock", Some(400));
     let parsed: ConditionDef = serde_json::from_value(authored.clone()).unwrap();
-    assert!(!parsed.hallucinating && !parsed.detecting_monsters);
+    assert!(!parsed.hallucinating && !parsed.detecting_monsters && !parsed.sleeping);
     let mut valid = authored;
     valid["hallucinating"] = json!(false);
     valid["detecting_monsters"] = json!(false);
+    valid["sleeping"] = json!(false);
     assert_eq!(serde_json::to_value(parsed).unwrap(), valid);
     let explicit: ConditionDef = serde_json::from_value(valid.clone()).unwrap();
     assert_eq!(serde_json::to_value(explicit).unwrap(), valid);

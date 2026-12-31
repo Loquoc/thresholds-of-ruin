@@ -363,6 +363,9 @@ fn merge(older: Box<View>, mut newer: Box<View>) -> Box<View> {
     let mut narration = older.narration;
     narration.append(&mut newer.narration);
     newer.narration = narration;
+    let mut perceived = older.perceived;
+    perceived.append(&mut newer.perceived);
+    newer.perceived = perceived;
     let mut spans = older.activity.spans;
     for (index, span) in std::mem::take(&mut newer.activity.spans) {
         // A later span carries all previously seen strikes plus any new
@@ -546,12 +549,18 @@ fn picture_event(connection: &Connection, message: &ServerMessage) -> Option<Eve
             };
             let mut picture = view(&connection.state, &connection.palette);
             picture.narration = gameplay_narration(connection.state.narration_lines());
+            picture.perceived =
+                tor_client_common::narration::perceptions(connection.state.narration_lines())
+                    .into_iter()
+                    .cloned()
+                    .collect();
             picture.work = tor_client_3d_model::work_cues(facts);
             picture
                 .events
                 .extend(tor_client_3d_model::outcome_happenings(
                     facts,
                     &picture.visible,
+                    &picture.actors,
                 ));
             for event in &mut picture.events {
                 if let Happening::Effect {
@@ -1208,6 +1217,9 @@ mod tests {
         use tor_client_common::compositor::{ActorSpan, SpanEnd, SpanKind};
         let mut view = crate::test_support::view(revision);
         view.narration = vec![format!("line {revision}")];
+        view.perceived = vec![tor_protocol::Perceived::Recognized {
+            name: format!("line {revision}"),
+        }];
         view.events = vec![Happening::Died(ActorTarget::from_digest(
             [revision as u8; 32],
         ))];
@@ -1253,6 +1265,11 @@ mod tests {
         };
         assert_eq!(view.revision, 3, "the newest picture wins");
         assert_eq!(view.narration, ["line 1", "line 2", "line 3"]);
+        assert_eq!(
+            view.perceived,
+            ["line 1", "line 2", "line 3"]
+                .map(|line| tor_protocol::Perceived::Recognized { name: line.into() })
+        );
         assert_eq!(view.events.len(), 3, "every happening is kept, in order");
         assert_eq!(
             view.activity

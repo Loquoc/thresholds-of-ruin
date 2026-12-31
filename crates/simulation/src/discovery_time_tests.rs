@@ -331,30 +331,39 @@ fn sleep_trap_uses_ordinary_timed_condition_and_no_query_retrigger() {
 #[test]
 fn sleep_expiry_narrates_once_after_extension_and_never_from_queries() {
     let (mut game, actor) = fixture_with(vec![], |document| {
-        let sleep = document.conditions.last_mut().unwrap();
-        sleep.id = crate::content_ids::ConditionId::new("rogue.sleep").unwrap();
+        document.conditions.last_mut().unwrap().sleeping = true;
     });
-    let sleep = crate::content_ids::ConditionId::new("rogue.sleep").unwrap();
+    let sleep = crate::content_ids::ConditionId::new("fixture_sleep").unwrap();
+    let rules = game.content.rules.clone();
     for _ in 0..2 {
         game.apply_condition(actor, &sleep, actor, 100).unwrap();
     }
     game.advance_physics(100).unwrap();
     game.observe(actor).unwrap();
-    assert!(game.take_script_report().gameplay_narration.is_empty());
-    assert!(game.actors[&actor].under_sleep_effect());
+    assert!(game.take_script_report().perceived.is_empty());
+    assert!(game.actors[&actor].under_sleep_effect(&rules));
     game.advance_physics(200).unwrap();
-    assert!(!game.actors[&actor].under_sleep_effect());
+    assert!(!game.actors[&actor].under_sleep_effect(&rules));
     let report = game.take_script_report();
-    assert_eq!(report.gameplay_narration.len(), 1);
+    assert_eq!(report.perceived.len(), 1);
     assert_eq!(
-        report.gameplay_narration[0].segments,
-        [crate::scripting::MessageSegment::Text(
-            "You wake up.".into()
-        )]
+        report.perceived[0].perceived,
+        crate::perceived::Perceived::WokeUp
     );
     game.observe(actor).unwrap();
     game.advance_physics(300).unwrap();
-    assert!(game.take_script_report().gameplay_narration.is_empty());
+    assert!(game.take_script_report().perceived.is_empty());
+}
+
+#[test]
+fn a_stupor_the_rules_do_not_call_sleep_ends_without_waking() {
+    let (mut game, actor) = fixture(vec![]);
+    let stupor = crate::content_ids::ConditionId::new("fixture_sleep").unwrap();
+    game.apply_condition(actor, &stupor, actor, 100).unwrap();
+    assert!(!game.condition_allows_voluntary_input(actor));
+    game.advance_physics(100).unwrap();
+    assert!(game.condition_allows_voluntary_input(actor));
+    assert!(game.take_script_report().perceived.is_empty());
 }
 
 #[test]

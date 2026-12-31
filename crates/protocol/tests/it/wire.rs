@@ -55,7 +55,7 @@ fn history_actions_preserve_the_tagged_wire_shape_and_validate_event_payload() {
 
 #[test]
 fn current_wire_protocol_revision_is_explicitly_pinned() {
-    assert_eq!(PROTOCOL_VERSION, 97);
+    assert_eq!(PROTOCOL_VERSION, 98);
 }
 
 #[test]
@@ -810,16 +810,17 @@ fn capability_limits_are_explicit_bounded_and_required_in_welcome() {
 
 #[test]
 fn standalone_personal_condition_event_requires_only_licensed_content_facts() {
-    let raw = r#"{"type":"condition","condition":{"id":"fixture_faint","name":"Fixture Faint"}}"#;
+    let raw = r#"{"type":"condition","condition":{"id":"fixture_faint","name":"Fixture Faint"},"bear_trap":false}"#;
     let event: CombatEventView = serde_json::from_str(raw).unwrap();
     assert_eq!(
         serde_json::to_value(event).unwrap(),
         serde_json::from_str::<serde_json::Value>(raw).unwrap()
     );
     for forged in [
-        r#"{"type":"condition","condition":{"id":"fixture_faint","name":"Fixture Faint"},"source":"1"}"#,
-        r#"{"type":"condition","condition":{"id":"fixture_faint","name":"Fixture Faint"},"opponent":"1"}"#,
-        r#"{"type":"condition"}"#,
+        r#"{"type":"condition","condition":{"id":"fixture_faint","name":"Fixture Faint"},"bear_trap":false,"source":"1"}"#,
+        r#"{"type":"condition","condition":{"id":"fixture_faint","name":"Fixture Faint"},"bear_trap":false,"opponent":"1"}"#,
+        r#"{"type":"condition","bear_trap":false}"#,
+        r#"{"type":"condition","condition":{"id":"fixture_faint","name":"Fixture Faint"}}"#,
     ] {
         assert!(serde_json::from_str::<CombatEventView>(forged).is_err());
     }
@@ -904,27 +905,55 @@ fn anonymous_ability_feedback_requires_complete_named_identity_free_fields() {
 }
 
 #[test]
-fn history_narration_is_literal_and_bounded() {
+fn history_facts_are_typed_bounded_and_presentable() {
+    let charged = serde_json::json!({
+        "kind": "perceived",
+        "perceived": {"kind": "hands_charged", "seen": false, "distorted": false}
+    });
     let mut entry = serde_json::json!({
-        "id": "heard-while-blind",
+        "id": "felt-while-blind",
         "branch": "main",
         "actor": "1",
         "tick": "123",
         "author": {"type": "backend", "component": "fixture"},
         "audience": "actor",
         "content": {"type": "action", "action": {"type": "wait"}, "event": {"type": "waited"}},
-        "narration": ["Your hands begin to tingle."]
+        "facts": [charged.clone()]
     });
     let decoded: HistoryEntry = serde_json::from_value(entry.clone()).unwrap();
-    assert_eq!(decoded.narration, ["Your hands begin to tingle."]);
+    assert_eq!(
+        decoded.facts,
+        [HistoryFact::Perceived {
+            perceived: Perceived::HandsCharged {
+                seen: false,
+                distorted: false,
+            },
+        }]
+    );
     assert_eq!(serde_json::to_value(decoded).unwrap(), entry);
-    for bad in [
-        serde_json::json!(["bad\nline"]),
-        serde_json::json!(["   "]),
-        serde_json::json!(["x".repeat(513)]),
-        serde_json::json!(vec!["x"; MAX_HISTORY_NARRATION_LINES + 1]),
+    let bitten = |by: serde_json::Value| serde_json::json!([{"kind": "perceived", "perceived": {"kind": "bitten", "by": by}}]);
+    for good in [
+        bitten("n".repeat(512).into()),
+        bitten(serde_json::Value::Null),
+        serde_json::json!(vec![charged.clone(); MAX_HISTORY_FACTS]),
     ] {
-        entry["narration"] = bad;
-        assert!(serde_json::from_value::<HistoryEntry>(entry.clone()).is_err());
+        entry["facts"] = good;
+        assert!(serde_json::from_value::<HistoryEntry>(entry.clone()).is_ok());
+    }
+    for bad in [
+        bitten("bad\nname".into()),
+        bitten("   ".into()),
+        bitten("n".repeat(513).into()),
+        serde_json::json!(vec![charged; MAX_HISTORY_FACTS + 1]),
+        serde_json::json!(["Your hands begin to tingle."]),
+        serde_json::json!([{"kind": "perceived", "perceived": {"kind": "bitten"}}]),
+        serde_json::json!([{"kind": "perceived", "perceived": {"kind": "smelled"}}]),
+        serde_json::json!([{"kind": "perceived", "perceived": {"kind": "woke_up", "why": "noise"}}]),
+    ] {
+        entry["facts"] = bad;
+        assert!(
+            serde_json::from_value::<HistoryEntry>(entry.clone()).is_err(),
+            "{entry}"
+        );
     }
 }

@@ -3309,6 +3309,32 @@ save round raised save p95 by 20% (n = 5; p50 +3.9%), and saved bytes again
 varied by one 4 KiB page between rounds on both sides. Not in the ledger,
 since it is a behavior change rather than an optimization.
 
+### Footstep loudness, hearing messages and typed perceptions, December 30, 2026
+
+The [follow-ups](../plans/ai-behavior.md#follow-ups-to-the-delivered-steps) to
+the AI behavior plan size footsteps by the walker, let a pack leader's flight
+frighten its pack, and tell player characters what they hear. The server now
+sends every built-in perception as a [typed fact](../reference/protocol.md#perceptions).
+
+`scripts/perf_compare.py 61165f61 --case active-mobs --rounds 4 --order balanced`
+on December 30, 2026 in a Linux cloud container (`r20-ai100-s64`):
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 50,800 | 0.251 / 0.575 ms | 0.255 / 0.574 ms (+1.4% / -0.2%) |
+| Player command | 256 | 0.909 / 5.530 ms | 0.933 / 5.578 ms (+2.6% / +0.9%) |
+| Player cycle | 256 | 77.5 / 87.8 ms | 77.9 / 91.6 ms (+0.5% / +4.4%) |
+| Workload | 4 | 4,882 / 5,090 ms | 4,902 / 5,179 ms (+0.4% / +1.8%) |
+
+The AI command p50 is within the plan's 5% budget. Every behavior count
+matched except sound fields, which doubled from 15,964 to 31,864 (3.03 million
+cells instead of 1.52 million): the check of what player characters hear floods
+from each sound again instead of sharing the creatures' field. The two could
+share one if hearing ever shows in a profile. Projection p95 rose 10% (0.152 to
+0.168 ms, with an unchanged p50), but the rounds' ranges overlap (base
+0.150–0.156 ms, change 0.145–0.181 ms). Not in the ledger, since it is a
+behavior change rather than an optimization.
+
 ### Not yet investigated
 
 These follow-ups remain open after the December 12 and 13 work. None has a

@@ -2,6 +2,7 @@
 use crate::abilities::{PlannedEffect, ResolvedEffect};
 use crate::attributes::Attribute;
 use crate::combat::{CombatEvent, SequenceEnd};
+use crate::perceived::Perceived;
 use crate::preparation_validity::Candidate;
 use crate::{Game, GameError, ScheduleError, Work};
 
@@ -534,14 +535,14 @@ impl Game {
                     source,
                 )?;
                 if sees_new_light {
-                    self.narrate_gameplay(id, "The room lights up.".into());
+                    self.perceive(id, Perceived::RoomLit);
                 }
                 if change == Some(DiscerniblePolymorph::VisibleFigure)
                     && discernible
                         .as_ref()
                         .is_some_and(|witness| witness.reliable_sight)
                 {
-                    self.narrate_gameplay(id, "You see a figure change shape.".into());
+                    self.perceive(id, Perceived::FigureChanged);
                 }
             }
             Work::Read { .. }
@@ -658,11 +659,11 @@ impl Game {
                     source,
                 )?;
                 if matches!(&resolved.plan, crate::abilities::Plan::Read { .. }) {
-                    self.narrate_read_effects(id, &outcome.outcome)?;
+                    self.perceive_read_effects(id, &outcome.outcome)?;
                 } else if let Some(before) = strength_before {
-                    self.narrate_strength_dose(id, before, &outcome.outcome);
+                    self.perceive_strength_dose(id, before, &outcome.outcome);
                 } else if restored_sight {
-                    self.narrate_gameplay(id, "Your sight returns.".into());
+                    self.perceive(id, Perceived::SightReturned);
                 }
             }
             Work::Equip { .. }
@@ -678,7 +679,7 @@ impl Game {
         Ok(PreparationStep::Again)
     }
 
-    fn narrate_strength_dose(
+    fn perceive_strength_dose(
         &mut self,
         actor: crate::ActorId,
         before: u16,
@@ -697,16 +698,16 @@ impl Game {
             return;
         }
         let cue = if *amount == 0 {
-            Some("Nothing seems to happen.")
+            Some(Perceived::NothingHappened)
         } else {
             // A lost-point refund can be masked by a derived modifier.
             // Felt recovery requires a change and needs no visual evidence.
             self.creature(actor)
                 .is_some_and(|owner| owner.derived().attributes.get(Attribute::Strength) > before)
-                .then_some("You feel your strength return.")
+                .then_some(Perceived::StrengthReturned)
         };
         if let Some(cue) = cue {
-            self.narrate_gameplay(actor, cue.into());
+            self.perceive(actor, cue);
         }
     }
 }

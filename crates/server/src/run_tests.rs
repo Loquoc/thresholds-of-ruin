@@ -895,7 +895,9 @@ fn verify_closed_door_stop_history(checkpoint_interval: u64) {
     assert!(!snapshot.has_control);
 
     // Both live delivery and later History use a reason from the same stop.
-    let line = "Travel stopped: a closed door blocks the way.";
+    let reason = HistoryFact::TravelStopped {
+        obstruction: TravelObstruction::ClosedDoor,
+    };
     let page = |service: &mut Service, connection: &mut Connection| {
         service.handle(
             connection.id,
@@ -917,7 +919,7 @@ fn verify_closed_door_stop_history(checkpoint_interval: u64) {
     let [stop]: [&HistoryEntry; 1] = history
         .entries
         .iter()
-        .filter(|entry| entry.narration.iter().any(|text| text == line))
+        .filter(|entry| entry.facts.contains(&reason))
         .collect::<Vec<_>>()
         .try_into()
         .expect("exactly one terminal reason");
@@ -961,7 +963,7 @@ fn verify_closed_door_stop_history(checkpoint_interval: u64) {
     assert!(inherited
         .entries
         .iter()
-        .any(|entry| entry.id == stop.id && entry.narration == stop.narration));
+        .any(|entry| entry.id == stop.id && entry.facts == stop.facts));
 
     service.engine.flush().unwrap();
     drop(service);

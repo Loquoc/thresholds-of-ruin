@@ -106,6 +106,7 @@ pub mod expertise;
 mod hallucination;
 mod hallucination_clock;
 mod hazard_checks;
+mod hearing;
 mod lifecycle;
 pub mod linked_hold;
 mod linked_regions;
@@ -121,7 +122,7 @@ mod region_contributions;
 mod residency;
 mod scheduler_memo;
 pub mod scope_projection;
-mod scroll_narration;
+mod scroll_perception;
 mod search_clock;
 pub mod spatial_scope;
 mod transaction;
@@ -180,6 +181,7 @@ pub use intention::{
     TerminalExitContext,
 };
 pub mod locomotion;
+pub mod perceived;
 pub mod perception;
 mod physics;
 mod polymorph;

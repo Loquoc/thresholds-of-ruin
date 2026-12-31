@@ -217,6 +217,7 @@ mod tests {
                         remaining_ticks: Some(60),
                         appearance: tor_protocol::EffectAppearance::StatusIndicator,
                         cue: tor_protocol::EffectCue::Status,
+                        bear_trap: false,
                     })
             },
             |v| v.identify = Some(vec![]),

@@ -49,6 +49,7 @@ fn sleeping_gas_requires_finite_actor_active_incapacity() {
         document.conditions.push(ConditionDef {
             detecting_monsters: false,
             hallucinating: false,
+            sleeping: false,
             id: ConditionId::new("fixture_trap_sleep").unwrap(),
             family: ConditionFamilyId::new("fixture_trap_sleep").unwrap(),
             lifecycle: ConditionLifecycle::Timed,

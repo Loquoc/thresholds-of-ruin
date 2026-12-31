@@ -190,7 +190,7 @@ fn queued_move_does_not_reinterpret_direction_after_teleport_or_frame_change() {
 
 #[test]
 fn queued_wall_cue_binds_to_the_admitted_square_not_where_the_actor_ends_up() {
-    use crate::scripting::{Audience, MessageSegment};
+    use crate::perceived::{Perceived, StepObstacle};
 
     for displaced in [true, false] {
         let (mut game, actor) = fixture();
@@ -240,7 +240,7 @@ fn queued_wall_cue_binds_to_the_admitted_square_not_where_the_actor_ends_up() {
         assert_eq!(game.tick(), before);
         assert_eq!(game.draws.clone(), rng);
         assert!(game.pending_intention(actor).is_none());
-        let lines = game.take_script_report().gameplay_narration;
+        let lines = game.take_script_report().perceived;
         if displaced {
             assert!(
                 lines.is_empty(),
@@ -250,10 +250,12 @@ fn queued_wall_cue_binds_to_the_admitted_square_not_where_the_actor_ends_up() {
             let [line] = lines.as_slice() else {
                 panic!("expected one wall cue")
             };
-            assert_eq!(line.audience, Audience::Actor(actor));
+            assert_eq!(line.actor, actor);
             assert_eq!(
-                line.segments,
-                [MessageSegment::Text("A wall blocks your step.".into())]
+                line.perceived,
+                Perceived::StepBlocked {
+                    by: StepObstacle::Wall
+                }
             );
         }
     }
@@ -261,7 +263,7 @@ fn queued_wall_cue_binds_to_the_admitted_square_not_where_the_actor_ends_up() {
 
 #[test]
 fn queued_door_cue_does_not_reveal_an_undiscovered_secret_entrance() {
-    use crate::scripting::{Audience, MessageSegment};
+    use crate::perceived::{Perceived, StepObstacle};
     use tor_world::{ConcealedFeatureId, Concealment};
 
     for secret in [true, false] {
@@ -309,19 +311,19 @@ fn queued_door_cue_does_not_reveal_an_undiscovered_secret_entrance() {
         let report = game.take_script_report();
         if secret {
             assert!(
-                report.gameplay_narration.is_empty(),
+                report.perceived.is_empty(),
                 "an undisclosed entrance must not be named"
             );
         } else {
-            let [message] = report.gameplay_narration.as_slice() else {
+            let [message] = report.perceived.as_slice() else {
                 panic!("expected the disclosed door to explain the blocked step")
             };
-            assert_eq!(message.audience, Audience::Actor(actor));
+            assert_eq!(message.actor, actor);
             assert_eq!(
-                message.segments,
-                [MessageSegment::Text(
-                    "A closed door blocks your step.".into()
-                )]
+                message.perceived,
+                Perceived::StepBlocked {
+                    by: StepObstacle::ClosedDoor
+                }
             );
         }
     }

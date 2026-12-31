@@ -25,9 +25,26 @@ fn through_ready(
             match event {
                 Event::View(next) => {
                     flight |= next.events.iter().any(|e| {
-                        matches!(e, Happening::Effect {
+                        if matches!(e, Happening::Effect {
                             delivery: EffectDelivery::Projectile, segments, ..
                         } if !segments.is_empty())
+                        {
+                            let release =
+                                crate::presentation::release_for(e, bevy::prelude::IVec3::ZERO)
+                                    .expect("visible tutorial shot owns an animation cue");
+                            assert_eq!(
+                                release.motion,
+                                crate::creatures::Move::Projectile(
+                                    crate::creatures::ProjectileMotion::Launch(
+                                        crate::creatures::GripSide::Right,
+                                        tor_client_3d_model::ItemModel::Shortbow,
+                                    ),
+                                )
+                            );
+                            true
+                        } else {
+                            false
+                        }
                     });
                     *picture = *next;
                 }
@@ -138,6 +155,7 @@ fn cell(key: i32, x: i32) -> CellView {
 fn arrow(path: Vec<Position>) -> Happening {
     Happening::Effect {
         caster: None,
+        source: None,
         ability: None,
         tick: 1,
         timing: EffectTiming::Instant,
@@ -234,4 +252,52 @@ fn folded_missiles_never_bridge_missing_ambiguous_or_rotated_cells() {
         ]
     );
     assert!(hidden.is_empty(), "lost anchors cannot leave stale pixels");
+}
+
+#[test]
+fn folded_projectile_retains_only_its_source_picture_grip() {
+    use crate::creatures::{GripSide, Move, ProjectileMotion};
+    use tor_client_3d_model::ItemModel;
+    use tor_protocol::ContentRef;
+    for source_visible in [true, false] {
+        let mut before = Box::new(crate::test_support::view(1));
+        let mut actor = crate::test_support::actor(11);
+        actor.wearing.weapons = [Some(ItemModel::Shortbow), None];
+        let mut shot = arrow(vec![point(0), point(1)]);
+        if let Happening::Effect {
+            caster, ability, ..
+        } = &mut shot
+        {
+            *caster = Some(actor.id);
+            *ability = Some(ContentRef {
+                id: "rogue.launch".into(),
+                name: "Launch".into(),
+            });
+        }
+        if source_visible {
+            before.actors.push(actor.clone());
+        }
+        before.visible = vec![cell(1, 0), cell(2, 1)];
+        if let Happening::Effect { caster, source, .. } = &mut shot {
+            *source =
+                tor_client_3d_model::EffectSource::from_picture(*caster, point(0), &before.actors);
+        }
+        before.events.push(shot);
+        let mut after = Box::new(crate::test_support::view(2));
+        after.visible = vec![cell(1, 0), cell(2, 1)];
+        actor.wearing.weapons = [Some(ItemModel::Crossbow), None];
+        after.actors.push(actor);
+        let folded = merge(before, after);
+        let release =
+            crate::presentation::release_for(&folded.events[0], bevy::prelude::IVec3::ZERO);
+        let expected = source_visible.then_some(Move::Projectile(ProjectileMotion::Launch(
+            GripSide::Right,
+            ItemModel::Shortbow,
+        )));
+        assert_eq!(
+            release.map(|r| r.motion),
+            expected,
+            "a later picture cannot supply the release's source or weapon"
+        );
+    }
 }

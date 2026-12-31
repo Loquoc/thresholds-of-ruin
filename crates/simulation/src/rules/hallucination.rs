@@ -52,6 +52,24 @@ mod tests {
     }
 
     #[test]
+    fn sleep_must_stop_voluntary_actions_and_defaults_to_false() {
+        let mut document = crate::test_creatures::ruleset().document().clone();
+        let mut sleep = definition();
+        sleep.hallucinating = false;
+        sleep.sleeping = true;
+        sleep.restrictions = vec![ConditionRestriction::VoluntaryActions];
+        document.conditions.push(sleep);
+        Ruleset::validate(document.clone()).unwrap();
+        for restrictions in [vec![], vec![ConditionRestriction::OrdinaryMovement]] {
+            document.conditions.last_mut().unwrap().restrictions = restrictions;
+            assert!(
+                matches!(Ruleset::validate(document.clone()), Err(RulesetError::Bound { field }) if field == "sleeping_condition_shape")
+            );
+        }
+        assert!(!definition().sleeping);
+    }
+
+    #[test]
     fn one_pure_marked_condition_is_valid_and_unmarked_authoring_defaults_false() {
         let mut document = crate::test_creatures::ruleset().document().clone();
         document.conditions.push(definition());

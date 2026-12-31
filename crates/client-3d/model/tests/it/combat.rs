@@ -162,7 +162,7 @@ fn authoritative_effect_projection_keeps_redacted_path_breaks_without_actor_look
     assert_eq!(events.len(), 1);
     assert!(
         matches!(&events[0], tor_client_3d_model::Happening::Effect {
-        caster: None, ability: None, tick: 17,
+        caster: None, source: None, ability: None, tick: 17,
         timing: EffectTiming::Instant,
         presentation: tor_protocol::EffectPresentation { form: EffectAppearance::Bolt, .. },
         object_model: None,
@@ -228,7 +228,7 @@ fn ordered_effects_align_each_cell_and_split_missing_or_rotated_picture_points()
         }],
     };
     let projected = |cells: &[CellView]| {
-        let events = outcome_happenings(&facts, cells);
+        let events = outcome_happenings(&facts, cells, &[]);
         events
             .into_iter()
             .map(|e| match e {
@@ -266,7 +266,7 @@ fn ordered_effects_align_each_cell_and_split_missing_or_rotated_picture_points()
     assert!(projected(&[]).is_empty());
     // A second fold must not restore a point that vanished in the first,
     // even if the final picture covers the original route again.
-    let mut folded = outcome_happenings(&facts, &cells);
+    let mut folded = outcome_happenings(&facts, &cells, &[]);
     Happening::reframe_effects(&mut folded, &cells, &missing);
     let mut shifted = cells.clone();
     for cell in &mut shifted {
@@ -285,9 +285,58 @@ fn ordered_effects_align_each_cell_and_split_missing_or_rotated_picture_points()
     {
         segments[0].remove(1);
     }
-    let gaps = outcome_happenings(&gap_facts, &cells);
+    let gaps = outcome_happenings(&gap_facts, &cells, &[]);
     assert!(
         matches!(&gaps[..], [Happening::Effect { segments, .. }] if *segments == vec![vec![point(10,5)], vec![point(12,5)]])
+    );
+    // A source belongs to its original projected origin, not to a surviving
+    // fragment or the later picture's body. Unique-cell alignment moves the
+    // source along with its own path and cannot restore lost evidence.
+    let mut source_facts = facts.clone();
+    let mut actor = tor_client_3d_model::view(
+        &super::projection::state(),
+        &tor_client_common::Palette::default(),
+    )
+    .actors
+    .into_iter()
+    .next()
+    .unwrap();
+    actor.position = point(10, 5);
+    actor.wearing = tor_client_3d_model::Wearing::default();
+    actor.wearing.weapons = [Some(tor_client_3d_model::ItemModel::Shortbow), None];
+    if let OutcomeFact::Combat {
+        event: CombatEventView::Effect { caster, .. },
+        ..
+    } = &mut source_facts.facts[0]
+    {
+        *caster = Some(actor.id);
+    }
+    let mut sourced = outcome_happenings(&source_facts, &cells, std::slice::from_ref(&actor));
+    let grip = Some(tor_client_3d_model::ItemModel::Shortbow);
+    assert!(
+        matches!(&sourced[..], [Happening::Effect { source: Some(source), .. }]
+        if source.origin == point(10, 5) && source.grips == [grip, None])
+    );
+    Happening::reframe_effects(&mut sourced, &cells, &shifted);
+    assert!(
+        matches!(&sourced[..], [Happening::Effect { source: Some(source), .. }]
+        if source.origin == point(9, 5) && source.grips == [grip, None])
+    );
+    Happening::reframe_effects(&mut sourced, &shifted, &shifted[1..]);
+    assert!(
+        matches!(&sourced[..], [Happening::Effect { source: None, segments, .. }]
+        if segments == &vec![vec![point(10, 5), point(11, 5)]])
+    );
+    Happening::reframe_effects(&mut sourced, &shifted[1..], &cells);
+    assert!(matches!(
+        &sourced[..],
+        [Happening::Effect { source: None, .. }]
+    ));
+    actor.position = point(11, 5);
+    let clipped = outcome_happenings(&source_facts, &cells[1..], &[actor]);
+    assert!(
+        matches!(&clipped[..], [Happening::Effect { source: None, segments, .. }]
+        if segments == &vec![vec![point(11, 5), point(12, 5)]])
     );
 }
 
@@ -315,7 +364,7 @@ fn ordered_outcome_keeps_ordinary_ability_animation_without_spatial_effect() {
             basic_attack: false,
         }],
     };
-    let events = outcome_happenings(&facts, &[]);
+    let events = outcome_happenings(&facts, &[], &[]);
     assert!(
         matches!(&events[..], [Happening::Ability {caster: Some(caster), id, outcome: AbilityOutcome::Miss, ..}] if *caster == actor && id == "fixture.swing")
     );
@@ -329,6 +378,7 @@ fn interruption_and_private_status_do_not_create_a_3d_contact() {
         CombatEventView::Interrupted { actor: target },
         CombatEventView::Condition {
             condition: content("rattled"),
+            bear_trap: false,
         },
     ] {
         observed.combat.as_mut().unwrap().events = vec![event];

@@ -1267,6 +1267,13 @@ lifetimes require an explicit nullable `remaining`: null means until removed,
 while active finite lifetimes must be positive. The existing private reserved-token
 zero tombstone remains distinct from an active finite or persistent condition.
 
+Set `sleeping = true` on a condition that is sleep. It must restrict
+`voluntary_actions`. Its owner is told when a scroll makes it drowsy and when it
+wakes, that is, when its last active sleeping condition ends. Other conditions
+that stop their owner acting, such as paralysis or fainting, leave the field out
+(it defaults to `false`) and end without those messages. No condition ID has a
+meaning of its own here.
+
 Restrictions are a bounded, unique set of operation kinds: `voluntary_actions`,
 `ordinary_movement` and `movement_abilities`. The required preparation response is
 `preserve` or `pause`; pause applies only to work matching the condition's

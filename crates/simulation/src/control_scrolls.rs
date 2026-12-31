@@ -2,6 +2,7 @@
 //! Location-only fleeing never licenses an actor identity. The ordinary timed
 //! condition owns expiry, immunity and active-floor time; no second timer exists.
 use crate::content_ids::ConditionId;
+use crate::perceived::{CreatureReaction, MagicVoice, Perceived, ReadingEffect};
 use crate::{ActorId, Game, GameError, ItemId, ItemLocation};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -640,14 +641,19 @@ impl Game {
                 changed = true;
             }
         }
-        let sound = match (reversed, hallucinating) {
-            (false, false) => "a burst of laughter",
-            (true, false) => "a drawn-out wail",
-            (false, true) => "teapots cackling",
-            (true, true) => "a choir of tea kettles wailing",
+        let sound = if reversed {
+            MagicVoice::Wail
+        } else {
+            MagicVoice::Laughter
         };
-        let distance = if nearby { "nearby" } else { "in the distance" };
-        self.narrate_gameplay(reader, format!("You hear {sound} {distance}."));
+        self.perceive(
+            reader,
+            Perceived::MagicSound {
+                sound,
+                nearby,
+                distorted: hallucinating,
+            },
+        );
         Ok(changed)
     }
 
@@ -665,12 +671,11 @@ impl Game {
             ControlSpec::Nothing {} => Ok(false),
             ControlSpec::Aggravate {} => {
                 if self.alert_location_pulse(reader)? {
-                    let cue = if self.projected_hallucination(reader)?.is_some() {
-                        "You feel an itch of unease crawl up your spine."
-                    } else {
-                        "You feel a sudden jolt of unease."
+                    let unease = Perceived::Reading {
+                        effect: ReadingEffect::Unease,
+                        distorted: self.projected_hallucination(reader)?.is_some(),
                     };
-                    self.narrate_gameplay(reader, cue.into());
+                    self.perceive(reader, unease);
                 }
                 Ok(true)
             }
@@ -678,7 +683,13 @@ impl Game {
                 let created = self.create_population_monster(reader)?;
                 if let Some(name) = created.and_then(|actor| self.sighted_actor_name(reader, actor))
                 {
-                    self.narrate_gameplay(reader, format!("The {name} appears."));
+                    self.perceive(
+                        reader,
+                        Perceived::Creature {
+                            name,
+                            reaction: CreatureReaction::Appeared,
+                        },
+                    );
                 }
                 Ok(created.is_some())
             }
@@ -692,15 +703,11 @@ impl Game {
                     duration: *duration,
                 });
                 self.apply_outcome(outcome)?;
-                let sight = self.actors[&reader].perception().sight;
-                let hallucinating = self.projected_hallucination(reader)?.is_some();
-                let cue = match (sight, hallucinating) {
-                    (true, false) => "Your hands begin to glow red.",
-                    (true, true) => "Your hands glow a color you can't quite name.",
-                    (false, false) => "Your hands begin to tingle.",
-                    (false, true) => "Your hands tingle as if they were full of tiny bells.",
+                let charged = Perceived::HandsCharged {
+                    seen: self.actors[&reader].perception().sight,
+                    distorted: self.projected_hallucination(reader)?.is_some(),
                 };
-                self.narrate_gameplay(reader, cue.into());
+                self.perceive(reader, charged);
                 Ok(true)
             }
             ControlSpec::HoldNearby {
@@ -765,7 +772,13 @@ impl Game {
                         self.apply_outcome(outcome)?;
                         if !already_held {
                             if let Some(name) = self.sighted_actor_name(reader, target) {
-                                self.narrate_gameplay(reader, format!("The {name} stops short."));
+                                self.perceive(
+                                    reader,
+                                    Perceived::Creature {
+                                        name,
+                                        reaction: CreatureReaction::Stopped,
+                                    },
+                                );
                             }
                         }
                         applied = true;
@@ -843,9 +856,12 @@ impl Game {
                     && !already_confused
                 {
                     if let Some(name) = self.sighted_actor_name(outcome.actor, outcome.target) {
-                        self.narrate_gameplay(
+                        self.perceive(
                             outcome.actor,
-                            format!("The {name} reels in confusion."),
+                            Perceived::Creature {
+                                name,
+                                reaction: CreatureReaction::Confused,
+                            },
                         );
                     }
                 }
@@ -1089,7 +1105,13 @@ impl Game {
                 self.apply_outcome(outcome)?;
                 if self.forced_flee_location(recipient).is_some() {
                     if let Some(name) = self.sighted_actor_name(*source, recipient) {
-                        self.narrate_gameplay(*source, format!("The {name} recoils and flees."));
+                        self.perceive(
+                            *source,
+                            Perceived::Creature {
+                                name,
+                                reaction: CreatureReaction::Fled,
+                            },
+                        );
                     }
                 }
                 break;

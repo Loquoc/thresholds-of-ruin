@@ -349,7 +349,8 @@ ROUTE_WIRE_PREFIXES = ('crates/protocol/src/wire/', 'crates/protocol/src/lib.rs'
                        'crates/protocol/src/chart_pages', 'crates/protocol/src/effect_presentation.rs',
                        'crates/protocol/src/item_identity.rs', 'crates/protocol/src/item_knowledge.rs',
                        'crates/protocol/src/item_transfer.rs', 'crates/protocol/src/object_presentation.rs',
-                       'crates/protocol/src/outcome_facts.rs', 'crates/protocol/src/planes.rs',
+                       'crates/protocol/src/outcome_facts.rs', 'crates/protocol/src/perceived.rs',
+                       'crates/protocol/src/planes.rs',
                        'crates/protocol/src/user_message.rs', 'crates/protocol/src/wizard_report.rs')
 # New protocol modules need an explicit representation/consumer review.
 PROTOCOL_SOURCE_OWNERS = frozenset({
@@ -378,6 +379,7 @@ PROTOCOL_SOURCE_OWNERS = frozenset({
     'crates/protocol/src/map_pages.rs',
     'crates/protocol/src/object_presentation.rs',
     'crates/protocol/src/outcome_facts.rs',
+    'crates/protocol/src/perceived.rs',
     'crates/protocol/src/planes.rs',
     'crates/protocol/src/projectile_choice_tests.rs',
     'crates/protocol/src/projectile_choices.rs',

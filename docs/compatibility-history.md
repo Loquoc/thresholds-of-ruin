@@ -4,6 +4,9 @@ This record preserves earlier save-format changes and recovery links. See
 [current compatibility](status.md#current-compatibility) for supported formats.
 Finish an older game with a build that wrote its format.
 
+Save format 115 records generated regions' creature `groups`. Finish
+existing format-114 games with the [format-114 build](https://github.com/Loquoc/thresholds-of-ruin/blob/8f214739c9c16d593d811bbb7385f865543b74f8/README.md#play-from-source).
+
 Save format 114 records each species' `lookahead` and `hoard` behavior. Finish
 existing format-113 games with the [format-113 build](https://github.com/Loquoc/thresholds-of-ruin/blob/6523ac8509d51c81b2581078d1b1e1a1abb7b837/README.md#play-from-source).
 

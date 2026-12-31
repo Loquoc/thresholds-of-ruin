@@ -323,24 +323,18 @@ pub(super) fn receive(
             }
         }
         let offset = game.offset;
-        let mut happened = presentation_events(&view.events, offset);
+        let mut happened = plan_events(&view, offset);
         if fresh {
             if let Some(before) = &game.view {
                 let harm = tor_client_3d_model::observed_harm(before, &view);
-                happened.extend(harm.into_iter().map(Happening::Hurt));
+                happened.extend(harm.into_iter().map(|id| Happening::Hurt(id).into()));
             }
         }
         // Start each blow early enough that its impact frame lands on
         // the strike's own tick.
         let lead = happened
             .iter()
-            .filter_map(|event| match event {
-                Happening::Ability { id, strike, .. } => {
-                    let action = Move::for_ability(id, *strike);
-                    Some(f64::from(action.duration() * action.impact()))
-                }
-                _ => None,
-            })
+            .map(|event| f64::from(event.lead()))
             .fold(0.0, f64::max);
         let discontinuous = game.discontinuous_snap;
         // Ordered spatial facts are injected once by net, not replayed from
@@ -1399,17 +1393,7 @@ fn build_actors(
         .iter()
         .map(|actor| (actor.id, actor.position))
         .collect();
-    let anchor = |actor: &tor_client_3d_model::Actor| {
-        let mut at = actor.position;
-        while let Some(z) = at.z.checked_sub(1) {
-            let below = Position { z, ..at };
-            if !occupied.contains(&(actor.id, below)) {
-                break;
-            }
-            at = below;
-        }
-        at
-    };
+
     let snap = game.discontinuous_snap;
     let mut wanted = HashMap::new();
     let mut record_props = |actor: &tor_client_3d_model::Actor, grips: GripJoints| {
@@ -1426,7 +1410,7 @@ fn build_actors(
         let Some(fully_lit) = present.remove(&actor.id) else {
             continue;
         };
-        let cell = ivec(anchor(actor)) + game.offset;
+        let cell = ivec(tor_client_3d_model::body_anchor(actor, &occupied)) + game.offset;
         let goal = if let Some((_, CellLook::StairsUp(surface), _)) = game.cells.get(&cell) {
             stand(cell) + Vec3::Y * library.ascent_height(*surface)
         } else {
@@ -1688,6 +1672,17 @@ pub(super) fn evict_dormant(
     }
 }
 
+fn plan_events(view: &View, offset: IVec3) -> Vec<presentation::Event> {
+    view.events
+        .iter()
+        .map(|fact| presentation::Event {
+            release: presentation::release_for(fact, offset),
+            fact: place_effect(fact.clone(), offset),
+        })
+        .collect()
+}
+
+#[cfg(test)]
 fn presentation_events(events: &[Happening], offset: IVec3) -> Vec<Happening> {
     events
         .iter()
@@ -1699,8 +1694,15 @@ fn presentation_events(events: &[Happening], offset: IVec3) -> Vec<Happening> {
 /// Capture the presentation translation with the event, before a later observation
 /// moves its coordinate frame. Segment boundaries and event-time semantics stay intact.
 fn place_effect(mut event: Happening, offset: IVec3) -> Happening {
-    if let Happening::Effect { segments, .. } = &mut event {
-        for point in segments.iter_mut().flatten() {
+    if let Happening::Effect {
+        segments, source, ..
+    } = &mut event
+    {
+        for point in segments
+            .iter_mut()
+            .flatten()
+            .chain(source.iter_mut().map(|source| &mut source.origin))
+        {
             let at = ivec(*point) + offset;
             *point = Position {
                 x: at.x,
@@ -1724,7 +1726,7 @@ pub(super) fn react(
     let pending = std::mem::take(&mut game.pending);
     let authoritative: HashSet<_> = pending
         .iter()
-        .filter_map(|event| match event {
+        .filter_map(|event| match &event.fact {
             Happening::Effect {
                 caster,
                 ability: Some(ability),
@@ -1737,10 +1739,10 @@ pub(super) fn react(
     // leaves the hand then, not when the wind-up starts.
     let leads: HashMap<_, _> = pending
         .iter()
-        .filter_map(|event| match event {
+        .filter_map(|event| match &event.fact {
             Happening::Ability {
                 caster, id, strike, ..
-            } => {
+            } if !presentation::is_projectile_ability(id) => {
                 let action = Move::for_ability(id, *strike);
                 Some(((*caster, id.clone()), action.duration() * action.impact()))
             }
@@ -1757,8 +1759,9 @@ pub(super) fn react(
                 .or_else(|| game.dying.iter().find(|d| d.id == id).map(|d| d.entity))
         })
     };
-    for happening in pending {
-        match happening {
+    let mut released = HashSet::new();
+    for event in pending {
+        match event.fact {
             Happening::Effect {
                 caster,
                 ability,
@@ -1770,12 +1773,41 @@ pub(super) fn react(
                 segments,
                 ..
             } => {
+                let projectile = ability.as_ref().is_some_and(|ability| {
+                    delivery == tor_protocol::EffectDelivery::Projectile
+                        && presentation::is_projectile_ability(&ability.id)
+                });
                 let key = ability.map(|ability| (caster, ability.id));
-                let launch = key
-                    .as_ref()
-                    .and_then(|key| leads.get(key))
-                    .copied()
-                    .unwrap_or(0.0);
+                let launch = if projectile {
+                    // This committed release owns the body gesture, even if no
+                    // matching combat Ability event exists (a shot into a wall).
+                    if let Some(release) = event.release {
+                        if !released.contains(&release.actor) {
+                            if let Some(entity) = game.actors.get(&release.actor).copied() {
+                                if let Ok((body, mut anim)) = bodies.get_mut(entity) {
+                                    if anim.dead.is_none()
+                                        && release
+                                            .still_matches(body_cell(body.goal), &body.wearing)
+                                    {
+                                        released.insert(release.actor);
+                                        anim.act_facing(release.motion, release.facing);
+                                    }
+                                }
+                            }
+                        }
+                        // The scheduler admitted this lead with the immutable
+                        // picture. If the body later disappears or changes its
+                        // grip, omit only the gesture, not the planned timing.
+                        release.lead()
+                    } else {
+                        0.0
+                    }
+                } else {
+                    key.as_ref()
+                        .and_then(|key| leads.get(key))
+                        .copied()
+                        .unwrap_or(0.0)
+                };
                 let points: Vec<Vec<Vec3>> = segments
                     .iter()
                     .map(|segment| {
@@ -1807,6 +1839,10 @@ pub(super) fn react(
                     // Stationary effects keep their existing timing; only
                     // missile fragments schedule a delayed point fade.
                     legs.retain(|leg| !leg.is_point());
+                }
+                if projectile {
+                    let travel = legs.last().map_or(0.0, |leg| leg.delay + leg.duration);
+                    game.playback.reserve_flight(f64::from(launch) + travel);
                 }
                 let struck: Vec<_> = game
                     .actors
@@ -1882,41 +1918,44 @@ pub(super) fn react(
                     .filter(|_| !self_targeted)
                     .and_then(|e| bodies.get(e).ok())
                     .map(|(b, _)| (b.goal, b.height));
-                if let Ok((_, mut anim)) = bodies.get_mut(caster_entity) {
-                    let facing = to.and_then(|(at, _)| {
-                        let d = at - from.0;
-                        (d.length_squared() > 0.01).then(|| d.x.atan2(d.z))
-                    });
-                    anim.act_facing(action, facing);
+                if !presentation::is_projectile_ability(&id) {
+                    if let Ok((_, mut anim)) = bodies.get_mut(caster_entity) {
+                        let facing = to.and_then(|(at, _)| {
+                            let d = at - from.0;
+                            (d.length_squared() > 0.01).then(|| d.x.atan2(d.z))
+                        });
+                        anim.act_facing(action, facing);
+                    }
                 }
-                let reaction = if let Some((segments, legs, launch)) =
-                    flights.get(&(caster, id.clone()))
-                {
-                    // Authoritative geometry wins over canned endpoint-only visuals.
-                    // The target reacts when the flight reaches its disclosed cell,
-                    // or at launch when its cell was not part of the disclosure.
-                    let cell = to.map(|(at, _)| body_cell(at));
-                    let travel = cell
-                        .and_then(|cell| {
-                            tor_client_3d_model::playback::arrival(segments, legs, cell)
-                        })
-                        .unwrap_or(0.0);
-                    Some(*launch + travel as f32)
-                } else if matches!(action, Move::Breath(_)) || authoritative.contains(&(caster, id))
-                {
-                    // Breath never falls back, even when its path was not disclosed.
-                    None
-                } else {
-                    creatures::stage(
-                        &mut commands,
-                        &mut library,
-                        &mut meshes,
-                        action,
-                        (caster_entity, from.0, from.1),
-                        to,
-                        outcome == tor_protocol::AbilityOutcome::Applied,
-                    )
-                };
+                let reaction =
+                    if let Some((segments, legs, launch)) = flights.get(&(caster, id.clone())) {
+                        // Authoritative geometry wins over canned endpoint-only visuals.
+                        // The target reacts when the flight reaches its disclosed cell,
+                        // or at launch when its cell was not part of the disclosure.
+                        let cell = to.map(|(at, _)| body_cell(at));
+                        let travel = cell
+                            .and_then(|cell| {
+                                tor_client_3d_model::playback::arrival(segments, legs, cell)
+                            })
+                            .unwrap_or(0.0);
+                        Some(*launch + travel as f32)
+                    } else if presentation::is_projectile_ability(&id)
+                        || matches!(action, Move::Breath(_))
+                        || authoritative.contains(&(caster, id))
+                    {
+                        // Breath never falls back, even when its path was not disclosed.
+                        None
+                    } else {
+                        creatures::stage(
+                            &mut commands,
+                            &mut library,
+                            &mut meshes,
+                            action,
+                            (caster_entity, from.0, from.1),
+                            to,
+                            outcome == tor_protocol::AbilityOutcome::Applied,
+                        )
+                    };
                 if let (Some(delay), Some(target_entity)) =
                     (reaction, target_entity.filter(|_| !self_targeted))
                 {

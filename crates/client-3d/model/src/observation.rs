@@ -4,7 +4,7 @@ use crate::{
     creature_model, item_model, object_model, wearing, CreatureModel, ItemModel, ItemSurface,
     Wearing,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use tor_client_common::{ClientState, Palette};
 use tor_protocol::*;
 
@@ -28,6 +28,19 @@ pub struct Actor {
     pub hostile: bool,
     pub injury: Option<Injury>,
     pub is_self: bool,
+}
+
+/// Use the same representative cell for a body and its vertical aliases.
+pub fn body_anchor(actor: &Actor, occupied: &HashSet<(ActorTarget, Position)>) -> Position {
+    let mut at = actor.position;
+    while let Some(z) = at.z.checked_sub(1) {
+        let below = Position { z, ..at };
+        if !occupied.contains(&(actor.id, below)) {
+            break;
+        }
+        at = below;
+    }
+    at
 }
 
 /// Everything the window draws, in the observer frame of this moment.
@@ -74,6 +87,8 @@ pub struct View {
     pub identify: Option<Vec<ItemTarget>>,
     /// One-shot lines attached by the transport to their outcome. Plain pictures carry none.
     pub narration: Vec<String>,
+    /// The built-in perceptions among those lines, as facts.
+    pub perceived: Vec<tor_protocol::Perceived>,
     /// The shared status rows: attributes and place, then health, pools,
     /// gold, hunger, time, holds and combat state.
     pub status: [String; 2],
@@ -162,6 +177,42 @@ pub struct Activity {
     pub spans: Vec<(usize, tor_client_common::compositor::ActorSpan)>,
 }
 
+/// Visual source evidence from the effect's own disclosed picture, not from
+/// a later picture into which the effect may be folded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EffectSource {
+    pub origin: Position,
+    pub grips: [Option<ItemModel>; 2],
+}
+
+impl EffectSource {
+    /// Bind a source only to its actual disclosed body anchor. An absent
+    /// caster or a fragment beginning elsewhere cannot authorize the cue.
+    pub fn from_picture(
+        caster: Option<ActorTarget>,
+        origin: Position,
+        actors: &[Actor],
+    ) -> Option<Self> {
+        let caster = caster?;
+        let actor = actors.iter().find(|actor| actor.id == caster)?;
+        let occupied = actors
+            .iter()
+            .filter(|actor| actor.id == caster)
+            .map(|actor| (actor.id, actor.position))
+            .collect();
+        if body_anchor(actor, &occupied) != origin {
+            return None;
+        }
+        Some(Self {
+            origin,
+            grips: actor
+                .wearing
+                .held_grips()
+                .map(|grip| grip.map(|(model, _)| model)),
+        })
+    }
+}
+
 /// Something seen to happen, from the combat events the server disclosed.
 #[derive(Clone, Debug)]
 pub enum Happening {
@@ -169,6 +220,8 @@ pub enum Happening {
     /// A segment boundary is a disclosure/topology boundary, never a drawable edge.
     Effect {
         caster: Option<ActorTarget>,
+        /// Optional immutable visual evidence from this effect’s own picture.
+        source: Option<EffectSource>,
         ability: Option<ContentRef>,
         tick: u64,
         timing: EffectTiming,
@@ -639,6 +692,7 @@ pub fn view(state: &ClientState, palette: &Palette) -> View {
                     .collect()
             }),
         narration: Vec::new(),
+        perceived: Vec::new(),
         status: tor_client_common::status::lines(state, &[]),
         hud,
         hp: o.combat.as_ref().map(|c| (c.hp, c.max_hp)),
@@ -698,7 +752,11 @@ pub fn happenings(observation: &Observation) -> Vec<Happening> {
 }
 
 /// New combat facts from one accepted ordered outcome, never from a reset picture.
-pub fn outcome_happenings(facts: &OutcomeFacts, cells: &[CellView]) -> Vec<Happening> {
+pub fn outcome_happenings(
+    facts: &OutcomeFacts,
+    cells: &[CellView],
+    actors: &[Actor],
+) -> Vec<Happening> {
     facts
         .facts
         .iter()
@@ -706,16 +764,33 @@ pub fn outcome_happenings(facts: &OutcomeFacts, cells: &[CellView]) -> Vec<Happe
             OutcomeFact::Combat {
                 event:
                     event @ CombatEventView::Effect {
-                        anchors, segments, ..
+                        caster,
+                        anchors,
+                        segments,
+                        ..
                     },
                 ..
             } => {
-                let projected = align_effect_segments(segments, anchors, cells);
+                let points =
+                    effect_points(anchors.iter().map(|a| (a.position, a.key.as_str())), cells);
+                let projected = remap_segments(segments, &points);
+                let origin = segments
+                    .first()
+                    .and_then(|segment| segment.first())
+                    .and_then(|point| points.get(point).copied().flatten());
                 if projected.is_empty() {
                     return None;
                 }
                 let mut result = happening(event)?;
-                if let Happening::Effect { segments, .. } = &mut result {
+                if let Happening::Effect {
+                    segments, source, ..
+                } = &mut result
+                {
+                    *source = origin
+                        .filter(|origin| {
+                            projected.first().and_then(|segment| segment.first()) == Some(origin)
+                        })
+                        .and_then(|origin| EffectSource::from_picture(*caster, origin, actors));
                     *segments = projected;
                 }
                 Some(result)
@@ -818,6 +893,7 @@ fn happening(e: &CombatEventView) -> Option<Happening> {
             ..
         } => Some(Happening::Effect {
             caster: *caster,
+            source: None,
             ability: ability.clone(),
             tick: *tick,
             timing: *timing,
@@ -861,8 +937,16 @@ impl Happening {
             .filter_map(|(key, at)| at.map(|p| (p, key)));
         let points = effect_points(anchors, to);
         for event in events {
-            if let Self::Effect { segments, .. } = event {
+            if let Self::Effect {
+                segments, source, ..
+            } = event
+            {
                 *segments = remap_segments(segments, &points);
+                *source = source.and_then(|source| {
+                    let origin = points.get(&source.origin).copied().flatten()?;
+                    (segments.first().and_then(|segment| segment.first()) == Some(&origin))
+                        .then_some(EffectSource { origin, ..source })
+                });
             }
         }
     }

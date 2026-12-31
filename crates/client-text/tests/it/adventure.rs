@@ -1990,6 +1990,7 @@ fn personal_stats_distinguish_active_fainting_and_protection_without_hidden_caus
             appearance: tor_protocol::EffectAppearance::StatusIndicator,
             cue: tor_protocol::EffectCue::Status,
             remaining_ticks: Some(200),
+            bear_trap: false,
         },
         PersonalCondition {
             condition: ContentRef {
@@ -2000,6 +2001,7 @@ fn personal_stats_distinguish_active_fainting_and_protection_without_hidden_caus
             appearance: tor_protocol::EffectAppearance::StatusIndicator,
             cue: tor_protocol::EffectCue::Status,
             remaining_ticks: Some(400),
+            bear_trap: false,
         },
         PersonalCondition {
             condition: ContentRef {
@@ -2010,6 +2012,7 @@ fn personal_stats_distinguish_active_fainting_and_protection_without_hidden_caus
             appearance: tor_protocol::EffectAppearance::StatusIndicator,
             cue: tor_protocol::EffectCue::Status,
             remaining_ticks: None,
+            bear_trap: false,
         },
     ];
     state.observation.combat = Some(combat);

@@ -560,19 +560,14 @@ impl RecordedRefusal {
         }
     }
 
-    pub(crate) fn player_message(self) -> std::borrow::Cow<'static, str> {
+    /// The same refusal as clients receive it.
+    pub(crate) fn disclosed(self) -> tor_protocol::ActionRefusal {
+        use tor_protocol::ActionRefusal;
         match self {
-            Self::PickupStackCapacity => {
-                "The destination stack cannot hold the selected amount. Try a smaller amount."
-                    .into()
-            }
-            Self::TransferQuantityUnavailable => {
-                "A selected quantity is unavailable. Check the amounts and try again.".into()
-            }
-            Self::TransferItemUnavailable => {
-                "A selected item is unavailable. Refresh the selection and try again.".into()
-            }
-            Self::Unfunded => tor_protocol::IntentionFailure::Unfunded.message().into(),
+            Self::PickupStackCapacity => ActionRefusal::PickupStackCapacity,
+            Self::TransferQuantityUnavailable => ActionRefusal::TransferQuantityUnavailable,
+            Self::TransferItemUnavailable => ActionRefusal::TransferItemUnavailable,
+            Self::Unfunded => ActionRefusal::Unfunded,
         }
     }
 

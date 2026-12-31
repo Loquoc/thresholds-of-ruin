@@ -5386,9 +5386,7 @@ fn active_bear_trap(observation: &Observation) -> Option<&tor_protocol::Personal
         .as_ref()?
         .conditions
         .iter()
-        .find(|condition| {
-            condition.condition.id == "rogue.bear_trap" && condition.phase == ConditionPhase::Active
-        })
+        .find(|condition| condition.bear_trap)
 }
 
 fn bear_trapped(observation: &Observation) -> bool {

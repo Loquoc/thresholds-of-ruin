@@ -320,6 +320,7 @@ mod tests {
         document.conditions.push(ConditionDef {
             detecting_monsters: false,
             hallucinating: false,
+            sleeping: false,
             id: condition.clone(),
             family: ConditionFamilyId::new("borrowed_vitality").unwrap(),
             lifecycle: ConditionLifecycle::Timed,

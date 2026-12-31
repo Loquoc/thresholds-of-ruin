@@ -1511,6 +1511,8 @@ pub struct ConditionDef {
     pub detecting_monsters: bool,
     /// Opt-in pure, target-wide temporary visual disorientation.
     pub hallucinating: bool,
+    /// This condition is sleep: its owner is told of growing drowsy and waking.
+    pub sleeping: bool,
     pub id: ConditionId,
     pub family: ConditionFamilyId,
     pub lifecycle: ConditionLifecycle,
@@ -1553,6 +1555,8 @@ impl<'de> Deserialize<'de> for ConditionDef {
             detecting_monsters: bool,
             #[serde(default)]
             hallucinating: bool,
+            #[serde(default)]
+            sleeping: bool,
             id: ConditionId,
             family: ConditionFamilyId,
             lifecycle: ConditionLifecycle,
@@ -1570,6 +1574,7 @@ impl<'de> Deserialize<'de> for ConditionDef {
         Ok(Self {
             detecting_monsters: fields.detecting_monsters,
             hallucinating: fields.hallucinating,
+            sleeping: fields.sleeping,
             id: fields.id,
             family: fields.family,
             lifecycle: fields.lifecycle,
@@ -1867,6 +1872,12 @@ fn validate_condition(
     bound(
         d.preparation != ConditionPreparation::Pause || !d.restrictions.is_empty(),
         "condition_pause_scope",
+    )?;
+    bound(
+        !d.sleeping
+            || d.restrictions
+                .contains(&ConditionRestriction::VoluntaryActions),
+        "sleeping_condition_shape",
     )?;
     // Protected operations cannot be removed by capacity/reconciliation
     // pressure. Only the bounded confusion probability is also safe:
@@ -4107,6 +4118,7 @@ mod tests {
         document.conditions.push(ConditionDef {
             detecting_monsters: false,
             hallucinating: false,
+            sleeping: false,
             id: ConditionId::new("fixture_repeatable_lock").unwrap(),
             family: ConditionFamilyId::new("fixture_repeatable_lock").unwrap(),
             lifecycle: ConditionLifecycle::Timed,
@@ -4240,6 +4252,7 @@ mod tests {
         doc.conditions.push(ConditionDef {
             detecting_monsters: false,
             hallucinating: false,
+            sleeping: false,
             id: ConditionId::new("marked").unwrap(),
             family: crate::content_ids::ConditionFamilyId::new("marked").unwrap(),
             lifecycle: crate::rules::ConditionLifecycle::Timed,

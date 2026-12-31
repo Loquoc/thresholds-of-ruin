@@ -402,6 +402,7 @@ fn timed(id: &str, op: ModifierOp) -> tor_simulation::rules::ConditionDef {
     tor_simulation::rules::ConditionDef {
         detecting_monsters: false,
         hallucinating: false,
+        sleeping: false,
         id: ConditionId::new(id).unwrap(),
         family: tor_simulation::content_ids::ConditionFamilyId::new(id).unwrap(),
         lifecycle: tor_simulation::rules::ConditionLifecycle::Timed,

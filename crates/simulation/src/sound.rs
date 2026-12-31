@@ -6,12 +6,16 @@ use std::collections::BTreeSet;
 
 use tor_world::{Location, RegionId, SoundField};
 
+use crate::attributes::Skill;
+use crate::creatures::CreatureSize;
+use crate::hearing::Noise;
 use crate::{ActorId, Game, GameError};
 
 /// How many steps a hostile attack carries, from the attacker's cell and,
 /// when the strike reaches, the target's.
 pub(crate) const ATTACK_LOUDNESS: u8 = 6;
-/// How many steps an ordinary creature's footsteps carry.
+/// How many steps an unskilled medium creature's footsteps carry; see
+/// [`footstep_loudness`].
 pub(crate) const FOOTSTEP_LOUDNESS: u8 = 3;
 /// How many steps opening or closing a door carries.
 pub(crate) const DOOR_LOUDNESS: u8 = 5;
@@ -25,29 +29,54 @@ pub(crate) const MAX_HEARING_BONUS: u8 = 2;
 /// A sound some actor made, other than an attack.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Sound {
-    /// Footsteps into a cell. Only listeners hostile to the walker heed
+    /// Footsteps out of `from`, `loudness` steps loud. Only listeners hostile to the walker heed
     /// them: a creature knows its own kind's tread.
-    Footsteps,
+    Footsteps { loudness: u8, from: Location },
     /// A door opened or closed. Only listeners hostile to whoever moved it
     /// heed it.
-    Door,
+    Door { open: bool },
     /// An alarm: only the shouter's allies heed it, and it wakes them.
     Shout,
+}
+
+/// How many steps the footsteps of a body this size with this many ranks of
+/// Stealth carry. Training quiets a walker but never silences it.
+fn footstep_loudness(size: Option<CreatureSize>, stealth: u8) -> u8 {
+    let body = match size {
+        Some(CreatureSize::Tiny | CreatureSize::Small) => FOOTSTEP_LOUDNESS - 1,
+        None | Some(CreatureSize::Medium) => FOOTSTEP_LOUDNESS,
+        Some(CreatureSize::Large | CreatureSize::Huge | CreatureSize::Colossal) => {
+            FOOTSTEP_LOUDNESS + 1
+        }
+    };
+    let quieted = match stealth {
+        0 => 0,
+        1..=2 => 1,
+        _ => 2,
+    };
+    body.saturating_sub(quieted).max(1)
 }
 
 impl Sound {
     fn loudness(self) -> u8 {
         match self {
-            Self::Footsteps => FOOTSTEP_LOUDNESS,
-            Self::Door => DOOR_LOUDNESS,
+            Self::Footsteps { loudness, .. } => loudness,
+            Self::Door { .. } => DOOR_LOUDNESS,
             Self::Shout => SHOUT_LOUDNESS,
         }
     }
     fn heard(self) -> crate::scripting::HeardSound {
         match self {
-            Self::Footsteps => crate::scripting::HeardSound::Footsteps,
-            Self::Door => crate::scripting::HeardSound::Door,
+            Self::Footsteps { .. } => crate::scripting::HeardSound::Footsteps,
+            Self::Door { .. } => crate::scripting::HeardSound::Door,
             Self::Shout => crate::scripting::HeardSound::Shout,
+        }
+    }
+    fn noise(self) -> Noise {
+        match self {
+            Self::Footsteps { from, .. } => Noise::Footsteps { from },
+            Self::Door { open } => Noise::Door { open },
+            Self::Shout => Noise::Cry,
         }
     }
 }
@@ -110,6 +139,17 @@ impl crate::Actor {
             .is_some_and(|steps| steps <= loudness.saturating_add(self.hearing_bonus()))
     }
 
+    /// How many steps this actor's footsteps carry, from its body's size and
+    /// its Stealth.
+    pub(crate) fn footstep_loudness(&self) -> u8 {
+        let creature = self.combat.as_ref().map(|combat| combat.creature());
+        let derived = creature.as_ref().map(|creature| creature.derived());
+        footstep_loudness(
+            derived.and_then(|derived| Some(derived.displacement?.size)),
+            derived.map_or(0, |derived| derived.skills.get(Skill::Stealth)),
+        )
+    }
+
     /// Whether this actor's movement is silent: it flies or hovers, cannot
     /// move, or moves with continual stealth.
     pub(crate) fn moves_silently(&self) -> bool {
@@ -156,7 +196,7 @@ impl Game {
     /// reacts only if it hears the sound and heeds its kind; see [`Sound`].
     /// An awake listener installs an alert at `at`. A sleeper wakes and
     /// installs one on a shout, or on a loud enough sound it passes a
-    /// hearing check for.
+    /// hearing check for. Players' characters are told of it instead.
     pub(crate) fn emit_sound(
         &mut self,
         source: ActorId,
@@ -165,6 +205,7 @@ impl Game {
     ) -> Result<(), GameError> {
         let loudness = sound.loudness();
         self.note_heard(source, &[at], sound.heard(), loudness);
+        self.tell_of_sound(&[source], &[at], loudness, sound.noise())?;
         if self.combat.ai.is_empty() {
             return Ok(());
         }
@@ -183,7 +224,7 @@ impl Game {
                 continue;
             }
             let heeds = match sound {
-                Sound::Footsteps | Sound::Door => self.hostile(listener, source),
+                Sound::Footsteps { .. } | Sound::Door { .. } => self.hostile(listener, source),
                 Sound::Shout => self.allied(listener, source),
             };
             if !heeds {
@@ -221,4 +262,4 @@ impl Game {
 
 #[cfg(test)]
 #[path = "sound_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -584,19 +584,9 @@ fn sleeve_support<const ROWS: usize>(
             let hi = top - row as f32 * step;
             let lo = hi - step;
             let mut radius_squared = 0.0f32;
-            let mut include = |point: Vec3| {
+            crate::props::for_each_strip_vertex(triangle, |p| p.y, lo, hi, |point| {
                 radius_squared = radius_squared.max(point.x * point.x + point.z * point.z);
-            };
-            for (a, b) in triangle.into_iter().zip(triangle.into_iter().cycle().skip(1)) {
-                if (lo..=hi).contains(&a.y) {
-                    include(a);
-                }
-                for y in [lo, hi] {
-                    if (a.y < y && b.y > y) || (a.y > y && b.y < y) {
-                        include(a.lerp(b, (y - a.y) / (b.y - a.y)));
-                    }
-                }
-            }
+            });
             *radius = radius.max(radius_squared.sqrt());
         }
     }

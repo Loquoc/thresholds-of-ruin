@@ -698,6 +698,16 @@ approved this scoped dependency and CI review on December 28. Only the two
 requirements hashes are refreshed; the final PR head must still pass its
 automatic CI qualification.
 
+## December 30 perception protocol module
+
+The new `crates/protocol/src/perceived.rs` holds typed perception and history
+facts. `scripts/ci_test_contracts.py` lists it beside `outcome_facts.rs` as an
+owned protocol source and as route wire, so a change to it selects the same
+protocol, persistence, floor-route and earned-route coverage as the facts it
+extends; `test_ci_test_contracts` pins that selection. The change selects
+existing tests only. It adds no workflow command, trigger, runner, network
+destination, permission, dependency, cache, artifact, timeout or workload. Only
+the reviewed `ci_test_contracts.py` hash was refreshed after this source review.
 
 ## December 30 zstd wrapper patch review
 

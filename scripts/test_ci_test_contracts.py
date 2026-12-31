@@ -200,7 +200,7 @@ class ContractSelectionTests(unittest.TestCase):
         release = 'test_checkpoint_process.CheckpointProcesses.test_checkpoint_tail_crash_and_restart_through_real_headless_client'
         for name in ('atmosphere.rs', 'attachments.rs', 'chart_pages.rs', 'chart_pages/read.rs', 'chart_pages/stream.rs',
                      'chart_pages/tests.rs', 'effect_presentation.rs', 'item_identity.rs', 'item_knowledge.rs',
-                     'item_transfer.rs', 'object_presentation.rs', 'outcome_facts.rs', 'planes.rs',
+                     'item_transfer.rs', 'object_presentation.rs', 'outcome_facts.rs', 'perceived.rs', 'planes.rs',
                      'user_message.rs', 'wizard_report.rs'):
             path = 'crates/protocol/src/' + name
             with self.subTest(path=path):

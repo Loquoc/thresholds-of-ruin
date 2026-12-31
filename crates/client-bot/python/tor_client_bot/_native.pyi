@@ -24,7 +24,8 @@ class UserMessage(TypedDict):
     segments: list[UserMessageSegment]
 
 class Observation:
-    # Includes "user_messages": list[UserMessage] from the latest outcome.
+    # Includes, from the latest outcome, "user_messages": list[UserMessage] and
+    # "perceived": the typed built-in perceptions, each a dict with a "kind".
     def data(self) -> dict[str, Any]: ...
 
 class Session:

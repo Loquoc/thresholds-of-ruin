@@ -4,14 +4,15 @@ use std::num::NonZeroU64;
 
 use tor_world::{Extent, Location, Position, Region, RegionId, World};
 
-use super::{Sound, ATTACK_LOUDNESS};
+use super::{footstep_loudness, Sound, ATTACK_LOUDNESS};
+use crate::attributes::Skill;
 use crate::behavior::Disposition;
-use crate::creatures::Species;
+use crate::creatures::{CreatureSize, DisplacementProfile, Species};
 use crate::natural_rest::LairRest;
 use crate::test_creatures;
 use crate::{Action, ActorId, Direction, Game};
 
-fn at(x: i32, y: i32) -> Location {
+pub(crate) fn at(x: i32, y: i32) -> Location {
     Location {
         region: RegionId(1),
         position: Position { x, y, z: 0 },
@@ -24,6 +25,14 @@ fn variant(id: &str, edit: impl FnOnce(&mut Species)) -> Species {
     species.id = crate::content_ids::SpeciesId::new(id).unwrap();
     edit(&mut species);
     species
+}
+
+/// A species of this body size.
+fn sized(species: &mut Species, size: CreatureSize) {
+    species.displacement = Some(DisplacementProfile {
+        size,
+        anchored: false,
+    });
 }
 
 /// Every species these tests spawn: the mean test species and its variants.
@@ -52,6 +61,9 @@ fn content() -> std::sync::Arc<crate::creatures::Content> {
         variant("silent", |s| s.behavior.alarm = false),
         variant("keen", |s| s.modifiers.push(keen)),
         variant("flier", |s| s.modifiers.push(flying)),
+        variant("small", |s| sized(s, CreatureSize::Small)),
+        variant("medium", |s| sized(s, CreatureSize::Medium)),
+        variant("large", |s| sized(s, CreatureSize::Large)),
     ];
     crate::creatures::Content::new(
         test_creatures::ruleset(),
@@ -65,7 +77,7 @@ fn content() -> std::sync::Arc<crate::creatures::Content> {
 
 /// A lit 12x5 room. `wall` stands at x = 5 over every row but `gap`, where
 /// a door stands if `door` is given (open or closed).
-fn room(wall: bool, gap: i32, door: Option<bool>) -> Game {
+pub(crate) fn room(wall: bool, gap: i32, door: Option<bool>) -> Game {
     let mut world = World::new(vec![], vec![]).unwrap();
     world
         .add_region(Region {
@@ -87,7 +99,19 @@ fn room(wall: bool, gap: i32, door: Option<bool>) -> Game {
 }
 
 /// Spawn one of [`content`]'s species: `unit_subject` is the mean default.
-fn spawn(game: &mut Game, x: i32, y: i32, faction: &str, species: &str) -> ActorId {
+pub(crate) fn spawn(game: &mut Game, x: i32, y: i32, faction: &str, species: &str) -> ActorId {
+    spawn_skilled(game, x, y, faction, species, Skill::Deception)
+}
+
+/// As [`spawn`], with a first rank in `skill`.
+fn spawn_skilled(
+    game: &mut Game,
+    x: i32,
+    y: i32,
+    faction: &str,
+    species: &str,
+    skill: Skill,
+) -> ActorId {
     let id = game
         .spawn_actor(at(x, y), NonZeroU64::new(100).unwrap())
         .unwrap();
@@ -100,10 +124,7 @@ fn spawn(game: &mut Game, x: i32, y: i32, faction: &str, species: &str) -> Actor
         )])
         .unwrap(),
         crate::attributes::ManaBinding::Intellect,
-        [
-            crate::attributes::Skill::Deception,
-            crate::attributes::Skill::Persuasion,
-        ],
+        [skill, Skill::Persuasion],
     )
     .unwrap();
     game.configure_creature(
@@ -121,7 +142,7 @@ fn spawn(game: &mut Game, x: i32, y: i32, faction: &str, species: &str) -> Actor
 
 /// Make `hero` the run's character, `guard` hostile to `hero`, and give
 /// every actor in `ai` an AI.
-fn begin(game: &mut Game, hero: ActorId, ai: &[ActorId]) {
+pub(crate) fn begin(game: &mut Game, hero: ActorId, ai: &[ActorId]) {
     game.configure_run(
         hero,
         BTreeSet::from([hero]),
@@ -139,7 +160,7 @@ fn alert(game: &Game, id: ActorId) -> Option<Location> {
     game.actors[&id].awareness.alert.map(|alert| alert.location)
 }
 
-fn sleep(game: &mut Game, id: ActorId) {
+pub(crate) fn sleep(game: &mut Game, id: ActorId) {
     let anchor = game.actors[&id].location;
     game.actors.get_mut(&id).unwrap().natural_rest = Some(LairRest::new(anchor, 1, 42));
     assert!(game.naturally_asleep(id));
@@ -243,6 +264,59 @@ fn footsteps_alert_only_nearby_listeners_hostile_to_the_walker() {
     assert_eq!(after.sounds_heeded - before.sounds_heeded, 1);
 }
 
+/// The farthest a mean listener stands from the cell `walker` steps into and
+/// still takes an alert from the step.
+fn footstep_reach(walker: &str, skill: Skill) -> i32 {
+    (1..=8)
+        .take_while(|steps| {
+            let mut game = room(false, 0, None);
+            let hero = spawn_skilled(&mut game, 1, 2, "hero", walker, skill);
+            let listener = spawn(&mut game, 2 + steps, 2, "guard", "unit_subject");
+            begin(&mut game, hero, &[listener]);
+            // Start from no alert: only the step itself may install one.
+            game.actors.awareness_mut(&listener).unwrap().alert = None;
+            game.act(hero, Action::Move(Direction::East)).unwrap();
+            assert_eq!(game.actors[&hero].location, at(2, 2));
+            alert(&game, listener) == Some(at(2, 2))
+        })
+        .last()
+        .unwrap_or(0)
+}
+
+#[test]
+fn a_walker_s_size_and_stealth_set_how_far_its_footsteps_carry() {
+    for (walker, skill, reach) in [
+        ("unit_subject", Skill::Deception, 3),
+        ("small", Skill::Deception, 2),
+        ("medium", Skill::Deception, 3),
+        ("large", Skill::Deception, 4),
+        ("unit_subject", Skill::Stealth, 2),
+        ("small", Skill::Stealth, 1),
+        ("large", Skill::Stealth, 3),
+    ] {
+        let heard = footstep_reach(walker, skill);
+        assert_eq!(heard, reach, "{walker}, {skill:?}");
+    }
+}
+
+#[test]
+fn footstep_loudness_falls_with_stealth_rank_but_never_to_silence() {
+    use CreatureSize::{Colossal, Huge, Large, Medium, Small, Tiny};
+    for (size, by_rank) in [
+        (None, [3, 2, 2, 1, 1, 1]),
+        (Some(Tiny), [2, 1, 1, 1, 1, 1]),
+        (Some(Small), [2, 1, 1, 1, 1, 1]),
+        (Some(Medium), [3, 2, 2, 1, 1, 1]),
+        (Some(Large), [4, 3, 3, 2, 2, 2]),
+        (Some(Huge), [4, 3, 3, 2, 2, 2]),
+        (Some(Colossal), [4, 3, 3, 2, 2, 2]),
+    ] {
+        for (rank, loudness) in (0u8..).zip(by_rank) {
+            assert_eq!(footstep_loudness(size, rank), loudness, "{size:?} {rank}");
+        }
+    }
+}
+
 #[test]
 fn a_flying_walker_makes_no_footsteps() {
     let mut game = room(false, 0, None);
@@ -287,7 +361,15 @@ fn only_a_loud_sound_can_wake_a_sleeper_and_only_on_a_passed_check() {
     sleep(&mut game, sleeper);
     // Footsteps are below the wake loudness: no check and no draw.
     let draws = game.draws.clone();
-    game.emit_sound(hero, at(3, 2), Sound::Footsteps).unwrap();
+    game.emit_sound(
+        hero,
+        at(3, 2),
+        Sound::Footsteps {
+            loudness: 3,
+            from: at(2, 2),
+        },
+    )
+    .unwrap();
     assert!(game.naturally_asleep(sleeper));
     assert_eq!(alert(&game, sleeper), None);
     assert_eq!(game.draws.clone(), draws);
@@ -297,7 +379,9 @@ fn only_a_loud_sound_can_wake_a_sleeper_and_only_on_a_passed_check() {
         .map(|seed| {
             let mut trial = game.clone();
             trial.draws = crate::draws::Draws::new(seed);
-            trial.emit_sound(hero, at(3, 2), Sound::Door).unwrap();
+            trial
+                .emit_sound(hero, at(3, 2), Sound::Door { open: true })
+                .unwrap();
             let awake = !trial.naturally_asleep(sleeper);
             assert_eq!(alert(&trial, sleeper).is_some(), awake, "seed {seed}");
             awake
@@ -307,7 +391,7 @@ fn only_a_loud_sound_can_wake_a_sleeper_and_only_on_a_passed_check() {
 }
 
 /// Park every actor but `id`, then run one admitted AI turn for it.
-fn ai_turn(game: &mut Game, id: ActorId) {
+pub(crate) fn ai_turn(game: &mut Game, id: ActorId) {
     let others: Vec<_> = game.actors.keys().copied().filter(|a| *a != id).collect();
     for other in others {
         game.actors.get_mut(&other).unwrap().ready_at = game.tick + 1000;

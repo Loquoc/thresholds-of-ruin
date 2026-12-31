@@ -457,7 +457,7 @@ fn bounded_polymorph_prepares_off_ray_shape_without_selecting_or_loading() {
 #[test]
 fn paid_polymorph_identifies_only_immediate_visible_changed_form() {
     let actor = ActorId(1);
-    use crate::scripting::{Audience, MessageSegment};
+    use crate::perceived::Perceived;
     let mut facts = Vec::new();
     // Independent SplitMix64 witnesses: neutral launch/save each consume 3d6.
     // Seed 1: 9 vs 13 -> saved; seed 2: 12 vs 7, seventh word even -> one;
@@ -565,17 +565,10 @@ fn paid_polymorph_identifies_only_immediate_visible_changed_form() {
             );
             let lines = game
                 .take_script_report()
-                .gameplay_narration
+                .perceived
                 .into_iter()
-                .filter_map(|message| {
-                    if message.audience != Audience::Actor(actor) {
-                        return None;
-                    }
-                    let [MessageSegment::Text(line)] = message.segments.as_slice() else {
-                        panic!("expected one literal owner outcome line");
-                    };
-                    Some(line.clone())
-                })
+                .filter(|message| message.actor == actor)
+                .map(|message| message.perceived)
                 .collect::<Vec<_>>();
             facts.push((visible, seed, lines));
         }
@@ -591,7 +584,7 @@ fn paid_polymorph_identifies_only_immediate_visible_changed_form() {
     );
     assert_eq!(
         facts[1].2,
-        ["You see a figure change shape."],
+        [Perceived::FigureChanged],
         "a discernible paid change should be mentioned without naming a creature or recipe"
     );
     assert!(!facts[0].2.contains(&facts[1].2[0]));

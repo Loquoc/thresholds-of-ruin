@@ -8,6 +8,7 @@ import tomllib
 from arena_matrix import toml_source
 
 from headless_frames import completed_state
+from perceived_facts import interrupted, perceived, recorded, refused, told
 from process_harness import ProcessTestCase, ROOT, SPECTATOR_TOKEN, WIZARD_TOKEN, spawned_actor
 
 # The developer console spawns the second actor in region 1 during play.
@@ -58,7 +59,7 @@ class IntentionProcesses(ProcessTestCase):
         from contextlib import closing
 
         from checkpoint_payload import read_records
-        from transfer_capacity_service_contracts import CAPACITY_MESSAGE, LARGE_PILE
+        from transfer_capacity_service_contracts import CAPACITY_MESSAGE, CAPACITY_REFUSAL, LARGE_PILE
         from utility_potions_package import observation
 
         package = self.pickup_capacity_package()
@@ -90,7 +91,7 @@ class IntentionProcesses(ProcessTestCase):
 
         def reasons(peer):
             return [row for row in paged_history(self, peer)
-                    if CAPACITY_MESSAGE in row.get("narration", [])]
+                    if CAPACITY_REFUSAL in row.get("facts", [])]
 
         visible = reasons(owner)
         self.assertEqual(len(visible), 1, "the admitted automatic failure was visible live but lost from History")
@@ -124,7 +125,7 @@ class IntentionProcesses(ProcessTestCase):
     def check_refusal(self, interval, *, verify_text=True):
         from contextlib import closing
 
-        from transfer_capacity_service_contracts import CAPACITY_MESSAGE, LARGE_PILE
+        from transfer_capacity_service_contracts import CAPACITY_MESSAGE, CAPACITY_REFUSAL, LARGE_PILE
         from utility_potions_package import observation
 
         package = self.pickup_capacity_package()
@@ -168,16 +169,16 @@ class IntentionProcesses(ProcessTestCase):
         owner_history = paged_history(self, player)
         watched_history = paged_history(self, watcher)
         self.assertEqual(
-            [row.get("narration") for row in owner_history
-             if CAPACITY_MESSAGE in row.get("narration", [])],
-            [[CAPACITY_MESSAGE]], "the live refusal must appear once in player History",
+            [row.get("facts") for row in owner_history
+             if CAPACITY_REFUSAL in row.get("facts", [])],
+            [[CAPACITY_REFUSAL]], "the live refusal must appear once in player History",
         )
         move, refusal = owner_history
         self.assertEqual(move["content"]["action"]["type"], "move")
         self.assertEqual(watched_history, [move])
         self.assertEqual(refusal["author"], {"type": "backend", "component": "scheduler"})
         self.assertEqual(refusal["audience"], "private")
-        self.assertEqual(refusal["content"], {"type": "private_narration", "recipient": "local"})
+        self.assertEqual(refusal["content"], {"type": "private_facts", "recipient": "local"})
 
         def page(observer, scope, before):
             observer.write(json.dumps({"type": "request", "request":
@@ -283,13 +284,13 @@ class IntentionProcesses(ProcessTestCase):
                                  before["combat"]["own_stats"]["resources"])
                 break
         self.assertEqual(failure, "unfunded")
-        cue = "You cannot pay the cost of this action."
-        matching = [row for row in paged_history(self, player) if cue in row.get("narration", [])]
+        cue = refused("unfunded")
+        matching = [row for row in paged_history(self, player) if cue in row.get("facts", [])]
         self.assertEqual(len(matching), 1)
         row, = matching
         self.assertEqual(row["audience"], "private")
-        self.assertEqual(row["content"], {"type": "private_narration", "recipient": "local"})
-        self.assertEqual(row["narration"], [cue])
+        self.assertEqual(row["content"], {"type": "private_facts", "recipient": "local"})
+        self.assertEqual(row["facts"], [cue])
         spectator_rows = paged_history(self, spectator)
         self.assertNotIn(row["id"], [r["id"] for r in spectator_rows])
         bodies = ((json.loads(raw).get("message") or {}).get("update", {}).get("body", {})
@@ -314,7 +315,7 @@ class IntentionProcesses(ProcessTestCase):
             stored, = [r["entry"]["content"] for r in read_records(archive)
                        if r["entry"]["id"] == row["id"]]
         self.assertEqual((stored["type"], stored["refusal"]), ("intention_failed", "unfunded"))
-        self.assertNotIn(cue, json.dumps(stored))
+        self.assertNotIn("You cannot pay", json.dumps(stored))
         shutil.rmtree(package)
         self.server("--checkpoint-interval", 0, seed=None)
         player, _ = self.client()
@@ -323,7 +324,7 @@ class IntentionProcesses(ProcessTestCase):
         self.assertNotIn(row["id"], [r["id"] for r in paged_history(self, spectator)])
         text = self.launch("tor-client-text", ["--script", "--observe", "--connect", self.address])
         text.until(lambda line: line == "Ready.")
-        self.assertEqual(text.command("history").count(cue), 1)
+        self.assertEqual(text.command("history").count("You cannot pay the cost of this action."), 1)
         text.stop(save=False)
 
     def test_queued_transfer_refusal_survives_journal_replay_privately(self):
@@ -354,16 +355,19 @@ class IntentionProcesses(ProcessTestCase):
         admission, = queued["intentions"]
         self.assertEqual(admission["phase"], "queued")
         self.wizard_command(wizard, "teleport 2 1 3 2 0")
+        # The teleport also changes the bystander's picture; act on the new one.
+        self.request(first, {"type": "observe"})
         self.assertIsNone(self.act(first, {"type": "wait"})["error"])
         phase = self.frame(mover, lambda f: lifecycle(f, admission["intention"], "failed"))
         self.assertEqual(phase["intentions"], [])
         denial = self.frame(mover, lambda f: (f.get("message") or {}).get("type") == "error")
         reason = denial["message"]["message"]
         self.assertEqual(reason, "A selected item is unavailable. Refresh the selection and try again.")
-        own, = [row for row in paged_history(self, mover) if reason in row.get("narration", ())]
-        self.assertEqual(own["narration"], [reason])
-        self.assertEqual(own["content"], {"type": "private_narration", "recipient": "local"})
-        self.assertFalse(any(reason in row.get("narration", ())
+        fact = refused("transfer_item_unavailable")
+        own, = [row for row in paged_history(self, mover) if fact in row.get("facts", ())]
+        self.assertEqual(own["facts"], [fact])
+        self.assertEqual(own["content"], {"type": "private_facts", "recipient": "local"})
+        self.assertFalse(any(fact in row.get("facts", ())
                              for row in paged_history(self, spectator)))
         self.assertNotIn(reason, "\n".join(spectator.transcript))
         self.flush_save()
@@ -380,8 +384,8 @@ class IntentionProcesses(ProcessTestCase):
         restored, _ = self.client(actor=2)
         restored_spectator, _ = self.client(SPECTATOR_TOKEN, observe=True, actor=2)
         self.assertEqual([row for row in paged_history(self, restored)
-                          if reason in row.get("narration", ())], [own])
-        self.assertFalse(any(reason in row.get("narration", ())
+                          if fact in row.get("facts", ())], [own])
+        self.assertFalse(any(fact in row.get("facts", ())
                              for row in paged_history(self, restored_spectator)))
 
     def test_decimal_readiness_revisions_cross_digit_boundaries_in_real_play(self):
@@ -805,24 +809,23 @@ class IntentionProcesses(ProcessTestCase):
         def finished(frame):
             body = ((frame.get("message") or {}).get("update") or {}).get("body") or {}
             if body.get("type") == "outcome":
-                live.extend(s["text"] for f in body["facts"]["facts"]
-                            if f["kind"] == "user_message" for s in f["segments"] if "text" in s)
+                live.extend(told(body["facts"]["facts"]))
             return lifecycle(frame, identity, "failed")
 
         failure = self.frame(mover, finished)
         self.assertEqual(failure["intentions"], [])
         self.assertEqual(failure["state"]["observation"]["position"], start)
         self.assertEqual(failure["state"]["observation"]["tick"], before_tick)
-        cue = "A closed door blocks your step."
+        cue = perceived("step_blocked", by="closed_door")
         self.assertEqual(live.count(cue), 1, live)
 
         def history_rows(client, before=None):
-            return [entry for entry in paged_history(self, client, before) if cue in entry.get("narration", [])]
+            return [entry for entry in paged_history(self, client, before) if cue in entry.get("facts", [])]
 
         stored = history_rows(mover)
         self.assertEqual(len(stored), 1, stored)
         narrated, = stored
-        self.assertEqual(narrated["content"], {"type": "narration"})
+        self.assertEqual(narrated["content"], {"type": "perceived"})
         self.assertEqual(history_rows(mover, narrated["id"]), [])
         self.assertEqual(history_rows(closer), [])
         self.flush_save(actor=1)
@@ -905,8 +908,7 @@ class IntentionProcesses(ProcessTestCase):
         def finished(frame):
             body = ((frame.get("message") or {}).get("update") or {}).get("body") or {}
             if body.get("type") == "outcome":
-                live.extend(s["text"] for f in body["facts"]["facts"]
-                            if f["kind"] == "user_message" for s in f["segments"] if "text" in s)
+                live.extend(told(body["facts"]["facts"]))
             return lifecycle(frame, identity, "failed")
 
         failure = self.frame(mover, finished)
@@ -922,7 +924,8 @@ class IntentionProcesses(ProcessTestCase):
             watched_cell, = [cell for cell in watched_now["state"]["observation"]["visible_cells"]
                              if cell["position"] == pending_cell["position"]]
             self.assertEqual(watched_cell["door"]["open"], not open_before)
-        cue = "The door is already closed." if open_before else "The door is already open."
+        cue = interrupted("door_already_closed" if open_before else "door_already_open")
+        line = "The door is already closed." if open_before else "The door is already open."
         count = 0 if displaced else 1
         with self.subTest(surface="live"):
             self.assertEqual(live.count(cue), count, live)
@@ -941,14 +944,14 @@ class IntentionProcesses(ProcessTestCase):
             return message["page"]
 
         def history_rows(client, before=None):
-            return [entry for entry in paged_history(self, client, before) if cue in entry.get("narration", [])]
+            return [entry for entry in paged_history(self, client, before) if cue in entry.get("facts", [])]
 
         stored = history_rows(mover)
         with self.subTest(surface="history"):
             self.assertEqual(len(stored), count, stored)
             if stored:
                 narrated, = stored
-                self.assertEqual(narrated["content"]["type"], "private_narration")
+                self.assertEqual(narrated["content"]["type"], "private_facts")
                 self.assertEqual(narrated["audience"], "private")
                 self.assertEqual(history_rows(mover, narrated["id"]), [])
         self.assertEqual(history_rows(closer), [])
@@ -958,7 +961,8 @@ class IntentionProcesses(ProcessTestCase):
 
         def spectator_pages(spectator, owner):
             rows = paged_history(self, spectator)
-            self.assertNotIn(cue, "\n".join(spectator.transcript))
+            self.assertNotIn(cue, recorded(rows))
+            self.assertNotIn(line, "\n".join(spectator.transcript))
             pages = [page(spectator, scope) for scope in scopes]
             for scope, seen in zip(scopes, pages):
                 self.assertIsInstance(seen, dict, seen)
@@ -1034,8 +1038,7 @@ class IntentionProcesses(ProcessTestCase):
             update = (frame.get("message") or {}).get("update") or {}
             body = update.get("body") or {}
             if body.get("type") == "outcome":
-                messages.extend(fact for fact in body["facts"]["facts"]
-                                if fact["kind"] == "user_message")
+                messages.extend(told(body["facts"]["facts"]))
             return lifecycle(frame, identity, "failed")
 
         self.act(first, {"type": "wait"})
@@ -1044,12 +1047,12 @@ class IntentionProcesses(ProcessTestCase):
         self.assertEqual(failed["state"]["observation"]["tick"], view["tick"])
         self.assertEqual(failed["state"]["observation"]["position"], view["position"])
 
-        reason = "A wall blocks your step."
+        reason = perceived("step_blocked", by="wall")
 
         def wall_entries(client, before=None):
-            return [entry for entry in paged_history(self, client, before) if reason in entry.get("narration", [])]
+            return [entry for entry in paged_history(self, client, before) if reason in entry.get("facts", [])]
 
-        self.assertNotIn(reason, json.dumps(messages))
+        self.assertNotIn(reason, messages)
         self.assertEqual(wall_entries(second), [])
         self.assertEqual(wall_entries(first), [])
         self.flush_save(actor=1)
@@ -1150,11 +1153,6 @@ class IntentionProcesses(ProcessTestCase):
         view = self.request(client, {"type": "observe"})["state"]["observation"]
         return status["phase"], frame["intentions"], view, facts
 
-    @staticmethod
-    def message_lines(facts):
-        return [segment["text"] for fact in facts if fact["kind"] == "user_message"
-                for segment in fact["segments"] if "text" in segment]
-
     def reopened_history(self, package, server, delver, guard, owner, *, interruption=None):
         self.flush_save(actor=1)
         delver.stop(save=False)
@@ -1195,20 +1193,20 @@ class IntentionProcesses(ProcessTestCase):
         history = paged_history(self, attacker)
         self.assertEqual([row["content"]["event"]["type"] for row in history
                           if row["content"]["type"] == "action"], ["ability_started"] * expected_starts)
-        cue = f'The {target["name"]} is out of reach before you strike.'
-        records = [row for row in history if cue in row.get("narration", [])]
-        self.assertEqual((self.message_lines(facts).count(cue), len(records)), (1, 1))
+        cue = interrupted("melee_out_of_reach", target=target["name"])
+        records = [row for row in history if cue in row.get("facts", [])]
+        self.assertEqual((told(facts).count(cue), len(records)), (1, 1))
         return cue, records
 
     def assert_retreat_privacy(self, watcher, cue, records):
         # Reading History also drains the preceding live outcome on this connection.
         rows = paged_history(self, watcher)
         leaked = [line for frame in watcher.transcript for line in json.loads(frame).get("narration", [])
-                  if line == cue]
+                  if "is out of reach before you strike." in line]
         self.assertEqual(leaked, [], "private failure appeared live")
         self.assertNotIn(records[0]["id"], [row["id"] for row in rows])
         self.assertEqual(records[0]["audience"], "private")
-        self.assertEqual(records[0]["content"]["type"], "private_narration")
+        self.assertEqual(records[0]["content"]["type"], "private_facts")
         return rows
 
     def test_visible_retreat_before_queued_melee_starts(self):
@@ -1220,12 +1218,12 @@ class IntentionProcesses(ProcessTestCase):
         movement = self.act(delver, {"type": "move", "direction": "west"})
         self.assertIsNone(movement["error"], movement["error"])
         cue, records = self.assert_retreat_failure(identity, guard, initial, aim, -1, 0)
-        self.assertFalse(any(cue in r.get("narration", []) for r in paged_history(self, delver)))
+        self.assertFalse(any(cue in r.get("facts", []) for r in paged_history(self, delver)))
         watched_history = self.assert_retreat_privacy(watcher, cue, records)
         watcher.stop(save=False)
         restored = self.reopened_history(package, server, delver, guard, 2,
                                          interruption=(records[0]["id"], aim["name"], False))
-        self.assertEqual([r for r in restored if cue in r.get("narration", [])], records)
+        self.assertEqual([r for r in restored if cue in r.get("facts", [])], records)
         reopened, _ = self.client(SPECTATOR_TOKEN, observe=True, actor=2)
         self.assertEqual(self.assert_retreat_privacy(reopened, cue, records), watched_history)
 
@@ -1239,12 +1237,12 @@ class IntentionProcesses(ProcessTestCase):
         movement = self.act(guard, {"type": "move", "direction": "east"})
         self.assertIsNone(movement["error"], movement["error"])
         cue, records = self.assert_retreat_failure(identity, delver, initial, aim, 1, 1)
-        self.assertFalse(any(cue in r.get("narration", []) for r in paged_history(self, guard)))
+        self.assertFalse(any(cue in r.get("facts", []) for r in paged_history(self, guard)))
         watched_history = self.assert_retreat_privacy(watcher, cue, records)
         watcher.stop(save=False)
         restored = self.reopened_history(package, server, delver, guard, 1,
                                          interruption=(records[0]["id"], aim["name"], True))
-        self.assertEqual([r for r in restored if cue in r.get("narration", [])], records)
+        self.assertEqual([r for r in restored if cue in r.get("facts", [])], records)
         reopened, _ = self.client(SPECTATOR_TOKEN, observe=True)
         self.assertEqual(self.assert_retreat_privacy(reopened, cue, records), watched_history)
 
@@ -1267,13 +1265,12 @@ class IntentionProcesses(ProcessTestCase):
         self.assertEqual(visible["position"]["x"], aim["position"]["x"] + 1)
         self.assertEqual(visible["name"], "", "the target is trackable but unnamed at failure")
         self.assertFalse(any(fact["kind"] == "combat" for fact in facts))
-        cue = "Your target is out of reach before you strike."
-        live = [line for line in self.message_lines(facts) if "out of reach" in line]
-        self.assertEqual(live, [cue])
+        cue = interrupted("melee_out_of_reach", target=None)
+        self.assertEqual([fact for fact in told(facts) if fact["kind"] == "action_interrupted"], [cue])
         records = [row for row in paged_history(self, delver)
-                   if cue in row.get("narration", [])]
+                   if cue in row.get("facts", [])]
         record, = records
-        self.assertEqual(record["narration"], [cue])
+        self.assertEqual(record["facts"], [cue])
         watched_history = self.assert_retreat_privacy(watcher, cue, records)
         watcher.stop(save=False)
         wizard.stop(save=False)
@@ -1296,9 +1293,9 @@ class IntentionProcesses(ProcessTestCase):
         self.assertFalse(any(a["name"] == aim["name"] for a in view["visible_actors"]))
         failures = [f for f in facts if f["kind"] == "own_work_changed" and f["change"]["kind"] == "failed"]
         self.assertEqual(len(failures), 1)
-        self.assertFalse(any("out of reach" in line for line in self.message_lines(facts)))
+        self.assertFalse(any(fact["kind"] == "action_interrupted" for fact in facts))
         restored = self.reopened_history(package, server, delver, guard, 1)
-        self.assertFalse(any("out of reach" in line for row in restored for line in row.get("narration", [])))
+        self.assertFalse(any(fact["kind"] == "action_interrupted" for fact in recorded(restored)))
 
     def test_in_range_miss_is_not_failed_melee_work(self):
         _, _, (delver, current), (guard, _) = self.combat_pair("ordinary-melee-miss", forced_miss=True)
@@ -1312,7 +1309,7 @@ class IntentionProcesses(ProcessTestCase):
                     if a["name"] == aim["name"] and a["position"]["z"] == 0]
         self.assertEqual(visible["position"], aim["position"])
         self.assertEqual([f["event"]["outcome"] for f in facts if f["kind"] == "combat"], ["miss"])
-        self.assertFalse(any(f["kind"] in ("user_message", "own_work_changed") for f in facts))
+        self.assertFalse(any(f["kind"] in ("user_message", "action_interrupted", "own_work_changed") for f in facts))
 
 class IntentionNativeProcesses(ProcessTestCase):
     graphical = True

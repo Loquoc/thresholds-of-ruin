@@ -964,7 +964,7 @@ impl Game {
             }),
         };
         let (at, frame) = landings[index];
-        self.narrate_gameplay(id, "You slide off the creature beneath you.".into());
+        self.perceive(id, crate::perceived::Perceived::SlidOffCreature);
         self.physics.displaced.insert(id);
         self.publish_physical_entry(PhysicsEntity::Actor(id), at, frame, &MotionState::default())?;
         self.sync_actor_lifecycle(id)?;
@@ -1782,7 +1782,7 @@ impl Game {
         actor.motion = motion.clone();
         let first_visit = actor.visited.insert(at.region);
         drop(actor);
-        self.narrate_trapdoor_fall(id, from, at)?;
+        self.perceive_trapdoor_fall(id, from, at)?;
         if first_visit {
             self.note_first_visit(id, at.region);
         }
