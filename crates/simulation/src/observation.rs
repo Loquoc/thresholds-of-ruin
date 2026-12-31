@@ -211,7 +211,6 @@ impl CachedScene {
                 observer,
                 &self.cells,
                 &indexes.cells,
-                &indexes.eyes,
                 None,
                 earlier
                     .as_ref()
@@ -221,13 +220,7 @@ impl CachedScene {
         #[cfg(test)]
         if earlier.is_some() {
             let fresh = crate::diagnostics::uncounted(|| {
-                game.perception_projection_in_cells(
-                    observer,
-                    &self.cells,
-                    &indexes.cells,
-                    &indexes.eyes,
-                    None,
-                )
+                game.perception_projection_in_cells(observer, &self.cells, &indexes.cells, None)
             })?;
             assert_eq!(
                 *projection, fresh,

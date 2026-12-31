@@ -110,7 +110,7 @@ fn anonymous_contact_across_rotated_join_emits_only_the_reachable_limb() {
             game.world.physics_neighbor(at(1, 2, 2), Direction::East),
             Some((limb, quarter_turn())),
         );
-        let (scene, sight) = game.scene_snapshot(OWNER).unwrap();
+        let (scene, _) = game.scene_snapshot(OWNER).unwrap();
         assert!(scene
             .iter()
             .any(|cell| cell.location == limb && cell.physical));
@@ -122,7 +122,7 @@ fn anonymous_contact_across_rotated_join_emits_only_the_reachable_limb() {
         // callers provide no scene occurrences.
         assert!(checked_neighborhood(&game, OWNER, &[SUBJECT], &[], None).contains(&limb));
         let before = game.clone();
-        let rows = game.perception_projection(OWNER, &scene, &sight).unwrap();
+        let rows = game.perception_projection(OWNER, &scene).unwrap();
         assert_eq!(rows[&SUBJECT].disclosure, ActorDisclosure::AnonymousContact);
         assert_eq!(
             rows[&SUBJECT]
@@ -191,11 +191,11 @@ fn prospective_contact_uses_location_and_orientation_without_mutating_the_actor(
             true,
         ),
     ] {
-        let (scene, sight) = game.scene_snapshot_at_placement(OWNER, placement).unwrap();
+        let (scene, _) = game.scene_snapshot_at_placement(OWNER, placement).unwrap();
         let contacts = checked_neighborhood(&game, OWNER, &[SUBJECT], &scene, Some(placement));
         assert_eq!(contacts.contains(&at(1, 4, 2)), expected);
         let rows = game
-            .perception_projection_at(OWNER, &scene, &sight, Some(placement))
+            .perception_projection_at(OWNER, &scene, Some(placement))
             .unwrap();
         assert_eq!(
             rows[&SUBJECT].disclosure,
@@ -227,12 +227,10 @@ fn noncombat_observer_cannot_acquire_anonymous_physical_contact() {
         .unwrap();
     assert!(game.alive(observer));
     assert!(game.actors[&observer].combat.is_none());
-    let (scene, sight) = game.scene_snapshot(observer).unwrap();
+    let (scene, _) = game.scene_snapshot(observer).unwrap();
     assert!(scene.iter().any(|cell| cell.location == at(1, 3, 2)));
     assert!(checked_neighborhood(&game, observer, &[SUBJECT], &scene, None).is_empty());
-    let rows = game
-        .perception_projection(observer, &scene, &sight)
-        .unwrap();
+    let rows = game.perception_projection(observer, &scene).unwrap();
     assert_eq!(rows[&SUBJECT].disclosure, ActorDisclosure::Hidden);
 }
 
@@ -247,9 +245,9 @@ fn ordinary_and_visually_identified_candidates_build_no_contact_neighborhood() {
         } else {
             fixture(&[], &[])
         };
-        let (scene, sight) = game.scene_snapshot(OWNER).unwrap();
+        let (scene, _) = game.scene_snapshot(OWNER).unwrap();
         let before = crate::diagnostics::work_counts();
-        let rows = game.perception_projection(OWNER, &scene, &sight).unwrap();
+        let rows = game.perception_projection(OWNER, &scene).unwrap();
         let after = crate::diagnostics::work_counts();
         assert_eq!(rows[&SUBJECT].disclosure, ActorDisclosure::Creature);
         assert_eq!(
@@ -279,13 +277,13 @@ fn concealed_candidates_share_one_source_body_neighborhood_per_projection() {
     for (x, y) in [(3, 1), (3, 3), (4, 1), (4, 2), (4, 3)] {
         targets.push(spawn(&mut game, "fixture_perception_subject", at(1, x, y)));
     }
-    let (scene, sight) = game.scene_snapshot(OWNER).unwrap();
+    let (scene, _) = game.scene_snapshot(OWNER).unwrap();
     let contacts = checked_neighborhood(&game, OWNER, &targets, &scene, None);
     // Repeating the projection proves the cache is projection-local, not a
     // persisted observer/world cache. Count only the projection itself.
     for _ in 0..2 {
         let before = crate::diagnostics::work_counts();
-        let rows = game.perception_projection(OWNER, &scene, &sight).unwrap();
+        let rows = game.perception_projection(OWNER, &scene).unwrap();
         let after = crate::diagnostics::work_counts();
         assert_eq!(rows.len(), targets.len() + 1);
         for &target in &targets {
@@ -342,7 +340,7 @@ fn empty_contact_neighborhood_is_cached_across_concealed_stair_candidates() {
         )
         .unwrap();
     }
-    let (scene, sight) = game.scene_snapshot(OWNER).unwrap();
+    let (scene, _) = game.scene_snapshot(OWNER).unwrap();
     let targets = [SUBJECT, other];
     for target in targets {
         let location = game.actors[&target].location;
@@ -352,7 +350,7 @@ fn empty_contact_neighborhood_is_cached_across_concealed_stair_candidates() {
     }
     assert!(checked_neighborhood(&game, OWNER, &targets, &scene, None).is_empty());
     let before = crate::diagnostics::work_counts();
-    let rows = game.perception_projection(OWNER, &scene, &sight).unwrap();
+    let rows = game.perception_projection(OWNER, &scene).unwrap();
     let after = crate::diagnostics::work_counts();
     assert_eq!(rows.len(), 3);
     for target in targets {

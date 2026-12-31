@@ -129,8 +129,9 @@ after the last unit and through save/replay. See [item knowledge](../reference/i
 
 Poison potions identify when drunk. Poison immunity blocks their exposure;
 otherwise failed Athletics resistance permits 1–3 restorable Strength loss.
-See-invisible potions cure blindness and reveal invisible creatures through normal
-illuminated sight for 808–892 actor turns. A second dose extends the remaining
+See-invisible potions cure blindness. For 808–892 actor turns they reveal invisible
+creatures wherever an ordinary creature would be noticed, including beside the player
+in a dark room. A second dose extends the remaining
 duration. Effective use does not identify this potion. Both can occur in the
 existing one-unit random potion stock. Sustain-strength rings prevent new
 restorable Strength loss. The Hallucination potion identifies on use, lasts

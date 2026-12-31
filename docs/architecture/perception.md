@@ -284,8 +284,15 @@ conditions and restorable attribute losses participate; observation, recovery
 and AI cache witnesses change with the resulting range.
 
 This is ordinary disclosure, **not genuine sight, a discovery check, or true
-sight**. It does not recognize guises, expose secret doors or ground traps,
-identify invisible creatures at range, or license gaze/sight-required abilities.
+sight**. It does not recognize guises, expose secret doors or ground traps, or
+license gaze/sight-required abilities. Without See Invisible, an invisible
+creature is at most an unnamed body within contact reach.
+
+**See Invisible** removes only that concealment. Its owner perceives an invisible
+creature wherever they would perceive an ordinary one: in the light, beside them
+in the dark or while blind, and within their Awareness range. Abilities that
+require sight still need a lit target and working eyes, a guise still hides what
+wears it, and nobody perceives a creature on the far landing of a staircase.
 Paid adjacent Search remains a separate checked action. Contact, touch and melee
 reach do not grow with the disclosure range. Illuminated sight retains its own
 eye origin and eligibility rather than acquiring extra body-origin viewpoints.

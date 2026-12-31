@@ -4185,16 +4185,21 @@ with Session.connect(address, token, 1) as game, Session.connect(address, token,
     def test_bot_equips_a_sight_ring_to_reveal_an_invisible_attacker(self):
         self.check_unseen_attack(sight="ring")
 
+    def test_a_sight_ring_reveals_an_invisible_attacker_in_the_dark(self):
+        self.check_unseen_attack(sight="ring", dark=True)
+
     def test_cohort_attributes_a_live_unseen_attack_as_the_cause_of_death(self):
         self.check_unseen_attack(let_die=True)
 
-    def check_unseen_attack(self, *, sight="", injured=False, let_die=False):
+    def check_unseen_attack(self, *, sight="", injured=False, let_die=False, dark=False):
         from discovery_package import write_package
         from utility_potions_package import fixture
 
         contents = fixture()
         region, = contents["regions"]
         region["actors"][0].update(at=[2, 2, 0], turn_ticks=100)
+        if dark:
+            region["lit"] = False
         character = contents["manifest"]["characters"][0]
         character["loadout"] = []
         if injured:

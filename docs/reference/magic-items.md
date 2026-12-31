@@ -250,8 +250,11 @@ See-invisible grants the shared perception capability for `1d85 + 807` source-ba
 turns (808–892), converted through the prepared actor's turn ticks. It also removes
 `rogue.blindness`; repeated doses extend the same actor-active condition, which
 expires without protection. Even a successful blindness cure or invisible-creature
-reveal leaves the potion unidentified. Sight still needs the shared illuminated,
-unobstructed eye witness; this does not grant monster detection or pierce a guise.
+reveal leaves the potion unidentified. An invisible creature is then perceived wherever
+an ordinary one would be, including beside the owner in the dark; see
+[perception](../architecture/perception.md#ambient-illumination-and-local-awareness).
+Sight-required abilities still need an illuminated, unobstructed eye witness, and this
+does not grant monster detection or pierce a guise.
 These bindings follow the pinned [potion cases](https://github.com/phs/rogue/blob/c7c119f893bd2f8255f2ad78d58a32664ddb9a97/potions.c)
 and the actual [spread expression](https://github.com/phs/rogue/blob/c7c119f893bd2f8255f2ad78d58a32664ddb9a97/misc.c).
 Sustain-strength uses the shared worn attribute-loss protection above. Poison does

@@ -61,7 +61,7 @@ fn initialize_unrecognized(game: &mut Game, pairs: &[(ActorId, ActorId)]) {
 }
 
 #[test]
-fn see_invisible_requires_an_illuminated_eye_witness_even_with_local_contact() {
+fn see_invisible_identifies_a_neighbor_without_light_but_does_not_license_sight() {
     let mut game = fixture(
         &[PerceptionValue::SeeInvisible { enabled: true }],
         &[invisible()],
@@ -70,22 +70,57 @@ fn see_invisible_requires_an_illuminated_eye_witness_even_with_local_contact() {
     assert!(game.genuinely_sees_actor(OWNER, SUBJECT, 6));
 
     game.set_cell_light(at(1, 3, 2), false).unwrap();
-    assert_eq!(
-        disclosure(&game, OWNER, SUBJECT),
-        ActorDisclosure::AnonymousContact
-    );
+    assert_eq!(disclosure(&game, OWNER, SUBJECT), ActorDisclosure::Creature);
     assert!(!game.genuinely_sees_actor(OWNER, SUBJECT, 6));
     assert!(game
         .ability_plan(OWNER, &id("fixture_sight"), SUBJECT)
         .is_err());
+    assert!(game
+        .ability_plan(OWNER, &id("basic_melee"), SUBJECT)
+        .is_ok());
 
     game.set_cell_light(at(1, 3, 2), true).unwrap();
     apply(&mut game, OWNER, "fixture_blind", 1000);
-    assert_eq!(
-        disclosure(&game, OWNER, SUBJECT),
-        ActorDisclosure::AnonymousContact
-    );
+    assert_eq!(disclosure(&game, OWNER, SUBJECT), ActorDisclosure::Creature);
     assert!(!game.genuinely_sees_actor(OWNER, SUBJECT, 6));
+
+    // Without the capability a neighbor stays an unnamed body, lit or not.
+    let mut unaware = fixture(&[], &[invisible()]);
+    for lit in [true, false] {
+        unaware.set_cell_light(at(1, 3, 2), lit).unwrap();
+        assert_eq!(
+            disclosure(&unaware, OWNER, SUBJECT),
+            ActorDisclosure::AnonymousContact
+        );
+    }
+}
+
+#[test]
+fn see_invisible_perceives_exactly_where_an_ordinary_creature_would_be() {
+    let mut detected = Vec::new();
+    for lit in [true, false] {
+        for x in 3..=8 {
+            let place = |owner: &[PerceptionValue], subject: &[PerceptionValue]| {
+                let mut game = fixture(owner, subject);
+                game.teleport(SUBJECT, at(1, x, 2)).unwrap();
+                game.set_cell_light(at(1, x, 2), lit).unwrap();
+                disclosure(&game, OWNER, SUBJECT)
+            };
+            let ordinary = place(&[], &[]);
+            assert_eq!(
+                place(
+                    &[PerceptionValue::SeeInvisible { enabled: true }],
+                    &[invisible()]
+                ),
+                ordinary,
+                "x {x}, lit {lit}"
+            );
+            detected.push(ordinary == ActorDisclosure::Creature);
+        }
+    }
+    // Light reaches the whole row. In the dark only nearby cells are perceived.
+    assert!(detected[..6].iter().all(|seen| *seen));
+    assert!(detected[6] && !detected[11]);
 }
 
 #[test]
@@ -1179,7 +1214,13 @@ fn item_preparation_keeps_known_threat_reference_domains_separate() {
             "same-domain known threat must not interrupt again"
         );
         if initially_detected {
-            apply(&mut game, OWNER, "fixture_blind", 1000);
+            // Losing the capability, unlike losing the light, makes it unnamed again.
+            assert!(game
+                .remove_condition(
+                    OWNER,
+                    &crate::content_ids::ConditionId::new("fixture_detection").unwrap()
+                )
+                .unwrap());
             game.actors
                 .get_mut(&OWNER)
                 .unwrap()
@@ -1264,17 +1305,17 @@ fn reused_projection_indexes_preserve_independent_disclosure_boundaries() {
                 PerceptionValue::Sight { enabled: false },
             ],
             vec![invisible()],
-            ActorDisclosure::AnonymousContact,
+            ActorDisclosure::Creature,
         ),
         (vec![], vec![guise()], ActorDisclosure::ApparentObject),
     ];
     for (owner, subject, expected) in cases {
         let mut game = fixture(&owner, &subject);
-        let (scene, sight) = game.scene_snapshot(OWNER).unwrap();
+        let (scene, _) = game.scene_snapshot(OWNER).unwrap();
         // This independently enumerates the subject's body and scans the scene,
         // rather than using the entity-projection location index under test.
         assert_eq!(
-            game.actor_disclosure_in_scene(OWNER, SUBJECT, &scene, &sight)
+            game.actor_disclosure_in_scene(OWNER, SUBJECT, &scene)
                 .unwrap(),
             expected
         );
@@ -1347,7 +1388,7 @@ fn reused_projection_indexes_keep_rotated_portal_sight_distinct_from_stair_discl
     assert!(view.visible_actors.iter().all(|row| row.id != SUBJECT));
     assert!(view.combat.unwrap().actors.is_empty());
     assert_eq!(
-        game.actor_disclosure_in_scene(OWNER, SUBJECT, &scene, &sight)
+        game.actor_disclosure_in_scene(OWNER, SUBJECT, &scene)
             .unwrap(),
         ActorDisclosure::Hidden
     );
@@ -1369,7 +1410,7 @@ fn reused_projection_indexes_keep_rotated_portal_sight_distinct_from_stair_discl
         .iter()
         .any(|cell| cell.location == landing && cell.rotation == 1));
     assert_eq!(
-        game.actor_disclosure_in_scene(OWNER, SUBJECT, &scene, &sight)
+        game.actor_disclosure_in_scene(OWNER, SUBJECT, &scene)
             .unwrap(),
         ActorDisclosure::Creature
     );
