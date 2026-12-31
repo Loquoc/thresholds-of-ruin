@@ -4469,3 +4469,31 @@ in ordinary turning without any attack on the original renderer. The
 walking handoff can change the timing of this exposure. This movement
 checkpoint is separable from garment fitting; it does not establish
 visual acceptance of that outfit, which needs a shared fitting review.
+
+### Split skirt relief follows the covered knee
+
+The [actual turning mesh witness](../../crates/client-3d/src/creatures/skirt_contact_tests.rs)
+samples the radial extent of rendered leg and skirt triangles after an
+ordinary stop and 90-degree restart. The original Maiden result was
+97 mm of excess leg depth, with or without an apron. The slit was
+attenuating the entire hanging panel rather than only its free hem.
+The shared relief profile now retains its full lower-panel gain through
+the knee and eases to the authored hem gain along the actual knee-to-ankle
+span. An independent unit test checks equality with the closed profile
+through the knee, a free ankle hem and continuous release along the shin.
+Closed garments retain their original gain; no new collision query,
+mesh or per-outfit exception is involved.
+
+Thirty actual cases cover all three builds of Maiden, Tavern and Juliet
+with and without aprons, and Maiden's mirrored turn following a physical
+strike. The original worst Maiden case fell to 24 mm plain and 26 mm
+with apron; the expanded maximum was 29 mm near the upper hip, not the
+knee. All 343 selected native tests passed. Local review of 196 matched
+front and side frame pairs also covered Sarong, Pirate, the native female
+Vampire and Sylvan Duelist in attack recovery. The knee breakthrough is
+no longer visible in the matched Maiden views, and the split, layered
+hems, trim and embroidery remain recognizable. The 56 closed-dress
+control frames were unchanged. Scene-specific CPU drape timings varied
+in both directions; no frame-rate claim is made. Some existing upper-hip
+breakthrough remains in the fitted split outfits and is a separate
+upper-band fitting problem.

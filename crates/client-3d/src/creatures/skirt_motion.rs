@@ -696,6 +696,7 @@ pub(super) struct LegRelief {
     upper_span: f32,
     upper_gain: f32,
     lower_gain: f32,
+    hem_gain: f32,
     follow_at_rest: bool,
     knee_contact: Option<KneeContact>,
 }
@@ -709,6 +710,7 @@ impl LegRelief {
         upper_span: 0.120,
         upper_gain: 1.10,
         lower_gain: 1.04,
+        hem_gain: 1.04,
         follow_at_rest: false,
         knee_contact: None,
     };
@@ -717,6 +719,7 @@ impl LegRelief {
         upper_span: 0.115,
         upper_gain: 1.22,
         lower_gain: 1.10,
+        hem_gain: 1.10,
         follow_at_rest: false,
         knee_contact: None,
     };
@@ -755,7 +758,7 @@ impl LegRelief {
     /// pushing the whole hem outward with each long step.
     pub const fn with_hem_yield(self, gain: f32) -> Self {
         Self {
-            lower_gain: gain,
+            hem_gain: gain,
             ..self
         }
     }
@@ -773,9 +776,13 @@ impl LegRelief {
         let upper = animation::ease((-self.seam - point.y) / self.upper_span) * (1.0 - hanging);
         let side = animation::ease((out.x + 0.125) / 0.25);
         let near = pressure[0] * side + pressure[1] * (1.0 - side);
+        // The slit frees the lower hem, not the covered knee. Resolve its
+        // reduced drag over the actual knee-to-ankle span rather than
+        // attenuating the whole hanging panel as soon as it leaves the waist.
+        let lower_gain = self.lower_gain + (self.hem_gain - self.lower_gain) * shin;
         let moved = point
             + out
-                * (pressure[0].max(pressure[1]) * hanging * self.lower_gain
+                * (pressure[0].max(pressure[1]) * hanging * lower_gain
                     + near * upper * self.upper_gain);
         if let (Some(contact), Some(shin)) = (self.knee_contact, legs.shin) {
             shin.blend(moved, contact.clearance(moved, shin.frames))
@@ -2272,4 +2279,37 @@ fn knee_contact_ray_exit_tracks_the_full_posed_shin_frame() {
         KneeContact::exit(beside, direction, center, radii, pose.inverse()),
         0.
     );
+}
+
+#[test]
+fn split_hem_yield_releases_below_the_knee_not_at_the_waist() {
+    let legs = ReliefLegs {
+        knee_y: -0.35,
+        ankle_y: -0.68,
+        knee: [Vec3::Z * 0.18; 2],
+        ankle: [Vec3::Z * 0.18; 2],
+        shin: None,
+    };
+    let closed = LegRelief::CLOSE;
+    let split = LegRelief::CLOSE_SPLIT;
+    // The upper body, waist and supported knee all use the same relief.
+    for y in [0.0, -0.12, legs.knee_y] {
+        let point = Vec3::new(0.12, y, 0.18);
+        assert_eq!(closed.clearance(point, legs), split.clearance(point, legs));
+    }
+    // The cut retains its freedom at the ankle and changes continuously
+    // across the shin instead of following a whole-panel gain.
+    let correction = |profile: LegRelief, y| {
+        let point = Vec3::new(0.12, y, 0.18);
+        profile.clearance(point, legs).distance(point)
+    };
+    let heel = correction(split, legs.ankle_y);
+    assert!(heel < correction(closed, legs.ankle_y) * 0.65);
+    let mut previous = correction(split, legs.knee_y);
+    for i in 1..=100 {
+        let y = legs.knee_y + (legs.ankle_y - legs.knee_y) * i as f32 / 100.0;
+        let displacement = correction(split, y);
+        assert!((displacement - previous).abs() < 0.005);
+        previous = displacement;
+    }
 }
