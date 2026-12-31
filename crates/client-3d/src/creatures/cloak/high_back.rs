@@ -15,6 +15,7 @@ pub(in crate::creatures) struct Panel {
     cut: DrapeCut,
     lowered_hood: bool,
     anchor: Vec3,
+    dorsal_gap: Option<DorsalGap>,
     hem: f32,
     depth: [f32; ROWS + 1],
 }
@@ -26,6 +27,7 @@ impl Panel {
         cut: DrapeCut,
         support: crate::sdf::Sculpt,
         raised_hood: bool,
+        dorsal_gap: Option<DorsalGap>,
     ) -> Self {
         let anchor = clasp(body, 1.) + Vec3::Z * 0.008;
         // A hanging fabric can fall clear of the waist. Following every
@@ -55,6 +57,7 @@ impl Panel {
             style,
             cut,
             anchor,
+            dorsal_gap,
             lowered_hood: style == Style::HoodedCloak && !raised_hood,
             hem: hem * body.build,
             depth,
@@ -168,6 +171,31 @@ impl Panel {
         Vec3::new(x, y, z) - PIVOT
     }
 
+    fn fit_dorsal_gap(&self, points: &mut [Vec3]) {
+        let Some(gap) = self.dorsal_gap else {
+            return;
+        };
+        // Fit the actual authored cross-section, including the asymmetric
+        // sweep and torn grain, rather than its nominal unturned width.
+        // One scale per row preserves the shape of the folds.
+        for (row, vertices) in points
+            .as_chunks_mut::<{ COLUMNS + 1 }>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
+            let t = row as f32 / ROWS as f32;
+            let pin_width = self.anchor.x * (1.0 - (t * 8.0).min(1.0));
+            let scale = vertices.iter().fold(1.0_f32, |scale, point| {
+                let limit = gap.limit(point.y + PIVOT.y).max(pin_width);
+                scale.min(limit / point.x.abs().max(1e-5))
+            });
+            for point in vertices {
+                point.x *= scale;
+            }
+        }
+    }
+
     fn pigment(
         &self,
         recipe: &OuterwearRecipe,
@@ -211,9 +239,10 @@ impl Panel {
     ) -> Skin {
         let palette = self.style.recipe_dyed(finish);
         let dye = finish.unwrap_or_default();
-        let points: Vec<_> = (0..GRID)
+        let mut points: Vec<_> = (0..GRID)
             .map(|i| self.point(i / (COLUMNS + 1), i % (COLUMNS + 1)))
             .collect();
+        self.fit_dorsal_gap(&mut points);
         let mut normals = vec![Vec3::ZERO; GRID];
         surface_normals(&points, &mut normals);
         let (mesh, material) = if self.style == Style::OrnamentalCope && !ghost {
@@ -395,11 +424,50 @@ mod tests {
         };
         Panel {
             style,
+            dorsal_gap: None,
             cut,
             lowered_hood: false,
             anchor: Vec3::new(0.092, 0.513, -0.174),
             hem: (0.185 * cut.fullness).min(0.135 + 0.305 * cut.length),
             depth: [-0.2; ROWS + 1],
+        }
+    }
+
+    #[test]
+    fn dorsal_fit_preserves_authored_rows_inside_the_wing_gap() {
+        let gap = DorsalGap {
+            half_span: 0.18,
+            lower_seat: 0.35,
+        };
+        for style in Style::ALL {
+            if !matches!(style.recipe().cut, OuterwearCut::Drape(_)) {
+                continue;
+            }
+            let mut panel = sample_panel(style);
+            panel.dorsal_gap = Some(gap);
+            let original: Vec<_> = (0..GRID)
+                .map(|i| panel.point(i / (COLUMNS + 1), i % (COLUMNS + 1)))
+                .collect();
+            let mut fitted = original.clone();
+            panel.fit_dorsal_gap(&mut fitted);
+            assert_eq!(&original[..=COLUMNS], &fitted[..=COLUMNS]);
+            for (row, (before, after)) in original
+                .as_chunks::<{ COLUMNS + 1 }>()
+                .0
+                .iter()
+                .zip(fitted.as_chunks::<{ COLUMNS + 1 }>().0)
+                .enumerate()
+            {
+                let t = row as f32 / ROWS as f32;
+                let pin_width = panel.anchor.x * (1.0 - (t * 8.0).min(1.0));
+                let scale = after[0].x / before[0].x;
+                for (a, b) in before.iter().zip(after) {
+                    let limit = gap.limit(b.y + PIVOT.y).max(pin_width);
+                    assert!(b.x.abs() <= limit + 1e-6, "{style:?}/{row}");
+                    assert!((b.x - a.x * scale).abs() < 1e-6);
+                    assert_eq!((a.y, a.z), (b.y, b.z));
+                }
+            }
         }
     }
 

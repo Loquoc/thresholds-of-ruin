@@ -4081,3 +4081,271 @@ spending a turn. Reopen the client and check the time and inventory after
 continuing. Save modification times alone identified the wrong game in
 this case. A rendering test checks that changing the selected adventure's
 name or seed also changes the Continue button.
+
+## Fitted Fairy forearm foliage and worn-layer ownership
+
+Local paired 3D views revealed that the native leaf cuffs were separate
+unscaled joint children rather than composed forearm pieces. In a solid
+equipped robe, their leaves visibly broke through the sleeve. The shared
+forearm plan now owns the fitted cuff and its wrist fastening. The
+[mesh witness](../../crates/client-3d/src/creatures/geometry/foliage_parts.rs)
+checks all six body variants on Fairy and Human recipients, both sides,
+actual retained arm contact, the complete band and clearance from the
+hand pivot. The
+[slot witnesses](../../crates/client-3d/src/creatures/outfit/slots.rs)
+check removal by shirts, gloves, sleeves and bracers, retention under an
+ordinary breastplate or cape, restoration and independent livery.
+
+Three distinct test issues arose during this change: one existing pigment
+test still referenced the former leather-only structure; the new wrist
+witness looked at the palm pivot instead of the authored bracelet seat
+(two failed executions); and an existing source-boundary check assumed
+the independent bracelet was the only possible band owner. These were
+fixture/oracle issues, not three production defects. The corrected tests
+retain the independent pigment checks, the full actual bracelet witness
+and the single resolved forearm emitter's layer-order checks. The paired
+local robe, glove, cloak, plate and sword-grip views independently check
+that apparel replacement does not erase a native cuff when it should
+remain visible or let hidden leaves protrude.
+
+## Sewn Fairy torso details retain their garment's layer
+
+Local 3D inspection showed native gold vine scrolls drawn over an equipped
+robe and apron, and the native court collar protruding through the robe's
+cowl. Both are layer-ownership defects, not failures of the ribbon fitter.
+The [emitted-mesh regressions](../../crates/client-3d/src/creatures/geometry/biped/fairy.rs)
+first failed on the unchanged renderer: all mid-torso scroll vertices
+(766–776 per wearer) moved when either the robe or apron was equipped,
+across six body variants. The first male robe fixture retained all
+266 sampled upper collar-rim vertices when none should remain. The open
+cloak did not move the embroidery.
+
+The transferred torso-ornament recipe now emits the scrolls against the
+inner garment before unrelated outer pieces, and resolves the separate
+collar against the neck layer. The same cowl predicate determines robe
+emission and collar coverage when a hat displaces the hood. The original
+native attachment check now reads the actual retained gold mesh instead
+of reconstructing ornament positions from the completed matte surface,
+which would repeat the original wrong-layer fit. Both Fairy and Human
+recipients retain the collar under an open cloak or apron and yield it
+to the robe; the shared Vampire collar tests include the hat combination.
+The costume-transfer, slot replacement and independent dye checks
+cover the recipe rather than the wearer's species.
+The actual collar-root witness also checks all three builds on both
+species against the recipient's retained torso support, independent of
+the upper-rim ownership check.
+
+## Front apron retains the underlying short skirt's motion
+
+A hard dark oval on the exposed side of a Vampire's Argent tunic
+persisted in the same ambient-only capture, ruling out a directional
+shadow. The [actual-mesh regression](../../crates/client-3d/src/creatures/skirt_contact_tests.rs)
+on unchanged production measured 87–93 mm of thigh protrusion through
+the retained short Vampire skirt with an apron and 106–113 mm through
+the Human tunic. Both native controls had zero measured penetration at
+all three builds. The original oracle also required every sampled
+Human motion ray to hit cloth; that was incorrect for its short exposed
+hem, which has fewer legitimately covered rays than the closed Vampire
+skirt. The revised oracle preserves the full closed-panel check and
+requires actual positive leg/cloth samples on both sides.
+
+The front-only apron used to opt the surrounding skirt out of normal
+thigh motion. The inner skirt now retains its motion owner; the apron
+uses its independent contact solver against actual published private
+inner mesh faces selected by skirt-layer identity, not species or
+motion profile. The [ownership test](../../crates/client-3d/src/creatures/skirt_motion.rs)
+checks that the overlay is not a thigh-driven mesh and that missing
+or self-referential layer identity supplies no support. The
+[apron contact witness](../../crates/client-3d/src/creatures/apron.rs)
+now also measures the native Human and Vampire in both sexes through
+rest, walk and strike, checking the outer panel against retained
+cloth rather than only the leg anatomy. The same upper-leg sample
+counts and poses are preserved with and without the apron.
+
+## Conservative projected cloth-contact indexing
+
+The same projected contact calculation serves dynamic aprons and
+fitted garment ribbons. Real apron requests collected from four
+native Human and Vampire wearers at four motion ticks contained
+1,710–1,810 cloth faces and 36,080–44,380 support faces per request.
+The [candidate-selection oracle](../../crates/client-3d/src/creatures/projected_contact.rs)
+compares the indexed result with exhaustive narrow-phase evaluation:
+80 deterministic cases mix positive and empty contacts, negative
+coordinates, shared output nodes, duplicate cell membership, both
+windings, degenerate faces and supports crossing the projection
+boundary.
+
+Whole-garment rejection uses the existing conservative face bound;
+cell ranges intersect before indexing, and a per-face visit stamp
+prevents processing a support twice. Neither change modifies exact
+triangle clipping, depth interpolation or the outward-only maximum.
+All sixteen recorded workload results matched the old indexed
+algorithm bit for bit. This is a contact-kernel correctness comparison,
+not a requirement for camera-dependent pixel equality or a frame-rate
+benchmark.
+
+## Upper-thigh clearance of short trousered tunics
+
+Ambient-only captures of each male Vampire build reproduced an
+upper-thigh crescent even without the front apron. The
+[actual-triangle walk regression](../../crates/client-3d/src/creatures/skirt_contact_tests.rs)
+samples the band above the earlier apron witness, in the same 20 Hz
+motion as the capture. Unchanged production protruded 16–20 mm on
+Vampires and 46–66 mm on Humans; rest poses were clear. The first
+candidate used the existing angular swing-ease profile but failed
+retained-skirt/apron, armored layering and idle-publication contracts,
+despite removing the measured penetrations. It was rejected.
+
+The ordinary single short tunic instead uses the compact profile of
+its composed thigh mesh, shared with the existing limb contact
+infrastructure. The correction is limited to the upper front and
+relative to the neutral envelope, leaving the pinned waist, free
+hem, equipment and explicit relief recipes in their existing owners.
+The same actual-triangle oracle exercises all three builds of both
+models plus an equipped Vampire and the worst Human build; it also
+checks the retained panel against the actual apron back face and
+requires no rejected outer solves. The
+[paced/full motion oracle](../../crates/client-3d/src/creatures/skirt_motion.rs)
+checks that the compact profile is active and bounded reuse compares
+against the last published mesh.
+Repeated forward rays reuse the posed limb bounds and one transformed
+ray direction per limb; the [independent forward-query
+oracle](../../crates/client-3d/src/creatures/visual_contact.rs)
+compares 24,600 rays across six paired leg bends with the uncropped
+cylinder calculation, including positive and empty contact. This
+preserves the same correction and narrow-phase arithmetic.
+A separate local experiment used 32 actual native Human and Vampire
+motion requests (14,864 upper-cloth queries, including 2,544 positive
+contacts) and compared every result bit for bit with the uncropped
+calculation. It measured the contact kernel, not renderer FPS.
+
+## Invocation, observation and drain gestures use the occupied grip state
+
+Local motion captures exposed a held weapon obscuring the face during
+nonoffensive gestures. The animation and effect source now share the
+resolved grip choice. The [effect pose witnesses](../../crates/client-3d/src/creatures/effects.rs)
+exercise free, occupied and delayed equipment-swap cases, including the
+effect origin at launch. The [actual attached-prop witnesses](../../crates/client-3d/src/creatures/rogue_tests.rs)
+cover biped focus and hand cues, quadruped rider cues and drain actions;
+they check actual head clearance, native and disclosed held grips, and
+ordinary weapon strike controls. A Centaur's offensive spear is not
+reassigned to a nonoffensive pose, and a missing shield mount supplies
+no usable grip.
+
+The drain witness covered 324 poses across models, body variants and
+loadouts and 432 attached-prop samples, including recovery; it found
+no head crossings in the accepted result. Separate rest and ordinary
+strike captures guard the existing character motion.
+
+## Shared four-foot support and fall contact
+
+The jump preview formerly left supported quadrupeds near the floor
+while lowering the torso. The shared [animation witnesses](../../crates/client-3d/src/creatures/animation.rs)
+check actual four-foot support sockets, planted endpoints, apex tuck,
+walk/landing continuity and dense rotation samples across nine rigs.
+The accepted motion is a visual review animation, not a new gameplay
+jump ability.
+
+The [corpse witnesses](../../crates/client-3d/src/creatures/rogue_tests.rs)
+measure actual geometry rather than a nominal root height. Reaching
+Zombie arms now release during collapse; ordinary Human, Vampire and
+Wraith controls preserve their settled carriage. Rigid arthropods had
+unsettled ground contact; the shared support solve was exercised in
+144 fall/revival cases. A Drider's articulated rear platform formerly
+buried more than a metre of its body below the floor. The radial
+support solver now settles actual core and limb geometry together;
+36 fall/revival cases check floor clearance and continuity. Local
+matched renders verify the fall, settled corpse and unchanged living
+motion. A more complex proposed support cache did not demonstrate a
+clear construction-time benefit and was not adopted.
+
+## Permanent cranial anatomy owns its space beneath clothing
+
+Solid issued helmets and transferred decorative crowns formerly
+intersected Medusa's living serpents. The [headgear tests](../../crates/client-3d/src/creatures/geometry/rogue.rs)
+check the actual crown against 144 issued and 120 wardrobe poses.
+A separate [skinned veil witness](../../crates/client-3d/src/creatures/geometry/veil.rs)
+exposed the bridal veil's gold trim intersecting the crown, even after
+the circlet had been fitted. The accepted attachment keeps the trim
+below the actual serpent crown throughout rest, gaze, movement and
+collapse; it clears all 18 tested poses. Ordinary headgear and veil
+controls retain their geometry.
+
+A raised cloak hood also incorrectly removed permanent lateral horns
+on Horned Reapers and Bile Demons. The shared crown-clearance decision
+lowers incompatible hoods without removing the native horns or their
+permitted adornments. The [actual horn witness](../../crates/client-3d/src/creatures/geometry/dungeon_parts.rs)
+checks the resulting anatomy rather than assuming that a head-slot
+replacement may remove permanent anatomy. Explicit head-slot owners
+retain precedence.
+
+## Wing gap follows the actual dorsal mount
+
+The [wing and cape mesh witnesses](../../crates/client-3d/src/creatures/rogue_tests.rs)
+exposed outerwear crossing wing surfaces beyond their attachment
+region. The common dorsal profile uses the actual bilateral mount
+spacing and height, preserving the spine band and a gradually flared
+lower cape. The asymmetric cape test then reproduced a distal contact
+in the tattered Dark Angel cut even when the symmetrical fit passed.
+Row-width scaling fits the existing authored sweep without replacing
+its folds or torn edge with a symmetric panel. The accepted cases
+clear distal wing contact while retaining the near attachment region.
+Tests exercise actual cloak meshes and styled back panels, with native
+and ordinary armor controls; matched local captures check the
+silhouette rather than imposing a pixel-based gate.
+
+## Resolved limbs and regalia own their equipment materials
+
+Salamander walking shoes formerly covered the hock like tall boots.
+The [digitigrade footwear checks](../../crates/client-3d/src/creatures/geometry/biped/salamander/wear.rs)
+exercise the actual authored coverage, both feet, planted soles and
+the Goddess, Juliet and Royal Princess wardrobe recipes; bare and
+re-equipped variants retain their appropriate metallic straps. The
+same model's gloves and the Bile Demon's decorative forearm bracers
+exposed a separate angled-arm ownership problem. The [composed arm
+witnesses](../../crates/client-3d/src/creatures/rogue_tests.rs) now check
+the actual forearm frame, independent glove, robe and wrapping layers,
+skin/cloth/metal finish and restoration.
+
+The [regalia cache regression](../../crates/client-3d/src/creatures/geometry/biped.rs)
+reproduced an order-dependent footwear defect: plate-first construction
+could leave the native model with bare-looking feet, while native-first
+construction preserved its native footwear. Native shoe identity and finish are independent of body
+armor; hidden decorative greaves yield to the robe or plate. The
+warm replacement, reverse-load, restoration and dye paths distinguish
+actual recipe keys rather than relying on one cold-render order.
+
+## Shared fitted mesh and limb contact construction
+
+The [fitted-corner oracle](../../crates/client-3d/src/props.rs) compares
+actual corner positions, normals, pigment and shading with the old
+append path, including a nonlinear map and different normals on
+coincident vertices. Only mapped positions and normal transforms are
+reused for covered hair; neither material attributes nor corner
+normals are shared. Local construction measurements are not a frame
+rate claim.
+
+An initial ray-based robe sleeve fit was unnecessarily expensive and
+could miss narrow support features between rays. The [sleeve and
+winding witnesses](../../crates/client-3d/src/creatures/geometry/equipment_outerwear.rs)
+check clipped triangle strip extrema and dense actual surface support.
+Prepared winding rays use a shared exact intersection calculation
+with conservative axial candidates. All 5,856 tested prepared rays
+match the direct result within 20 micrometres. Local captures cover
+Salamander, Human and Bile Demon forearm coverings; no runtime contact
+query was added to these fitted material recipes.
+
+### Fitted issued headwear with lateral-horn apertures
+
+Issued hats and helmets previously removed permanent lateral horns
+rather than fitting around them. Headwear now reserves two convex
+envelopes derived from the actual horn and root geometry at the
+wearer's mesh detail. The [issued headwear witness](../../crates/client-3d/src/creatures/geometry/equipment_headwear.rs)
+checks 132 sex, build, species and gear combinations, retaining actual
+horn samples and confirming each remaining headgear triangle is
+outside each reserved volume. The [clipping oracle](../../crates/client-3d/src/props.rs)
+independently verifies area, winding and interpolated corner
+attributes after subtracting an enclosed rectangle. This is a
+local, construction-time opening, with no per-frame collision or
+remeshing. Legacy native helmets and decorative wardrobe hats remain
+separate from this issued-headwear change.

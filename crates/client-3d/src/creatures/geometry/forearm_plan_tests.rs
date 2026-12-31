@@ -673,13 +673,13 @@ fn forearm_binding_dyes_are_independent_resolved_cache_inputs() {
         ..default()
     })));
     let bindings = |plan: Plan| match plan.cuff {
-        Some(Cuff::FittedBindings(binding)) => binding,
-        _ => panic!("native fitted binding plan"),
+        Some(Cuff::FittedBindings(ForearmBindings::Leather { leather, metal, .. })) => (leather, metal),
+        _ => panic!("native fitted leather binding plan"),
     };
-    assert_eq!(bindings(leather).metal, bindings(base).metal);
-    assert_eq!(bindings(metal).leather, bindings(base).leather);
-    assert_ne!(bindings(leather).leather, bindings(base).leather);
-    assert_ne!(bindings(metal).metal, bindings(base).metal);
+    assert_eq!(bindings(leather).1, bindings(base).1);
+    assert_eq!(bindings(metal).0, bindings(base).0);
+    assert_ne!(bindings(leather).0, bindings(base).0);
+    assert_ne!(bindings(metal).1, bindings(base).1);
     let key = |plan: Plan| match plan.source(body, "forearm") {
         JointSource::Ordinary(key) | JointSource::Frequent(key) => key,
     };

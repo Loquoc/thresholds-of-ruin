@@ -10,6 +10,27 @@ const TAIL_MOUNT: V = V::new(0., 0., -0.178);
 const TAIL_FRONT: f32 = 0.074;
 const TAIL_ROOT_RADII: (f32, f32) = (0.167, 0.183);
 const TAIL_RIDGE: f32 = 0.035;
+const HAND_BUILD: f32 = 1.36;
+
+// The raised heel and ankle are shared by bare and equipped foot recipes.
+// Fractional coverage runs from the shoe opening toward the hock.
+const TARSUS: [(V, Vec2); 3] = [
+    (V::ZERO, Vec2::new(0.06, 0.063)),
+    (V::new(0.011, -0.112, 0.051), Vec2::new(0.051, 0.054)),
+    (V::new(0.026, -0.21, 0.123), Vec2::new(0.079, 0.062)),
+];
+
+fn tarsus_section(side: f32, t: f32) -> (V, Vec2) {
+    let (a, b, blend) = if t < 0.5 {
+        (TARSUS[0], TARSUS[1], t * 2.)
+    } else {
+        (TARSUS[1], TARSUS[2], t * 2. - 1.)
+    };
+    (
+        a.0.lerp(b.0, blend) * V::new(side, 1., 1.),
+        a.1.lerp(b.1, blend),
+    )
+}
 
 // Seat each overlapping shield in the finished skin of this joint. Sampling
 // only this surface keeps the ridge independent of armor and adjacent bones.
@@ -68,6 +89,28 @@ fn hide_with_pigment<const N: usize>(
                 dorsal.lerp(belly, ((underside - 0.24) * 4.1).clamp(0., 1.)),
             )
         });
+}
+
+/// Keep the same angled anatomical surface for exposed hide, fitted cloth
+/// or armour. Native skin retains its original scales and countershading;
+/// clothing resolves pigment/material from the composed arm slot.
+fn arm_segment(
+    p: &mut Parts,
+    look: &Look,
+    material: forearm_plan::ArmMaterial,
+    joint: (f32, u64),
+    path: [V; 3],
+    radii: [(f32, f32); 3],
+    ventral: V,
+) {
+    if matches!(material, forearm_plan::ArmMaterial::Skin(_)) {
+        p.skin.blob(V::ZERO, V::splat(joint.0), joint.1, 0.0, look.skin);
+        hide(p, look, path, radii, ventral);
+    } else {
+        let (surface, color) = material.surface(p);
+        surface.blob(V::ZERO, V::splat(joint.0), joint.1, 0.0, color);
+        surface.tube(&path, &radii.map(|(x, y)| Vec2::new(x, y)), 20, &|_, _, _| color);
+    }
 }
 
 fn talon(p: &mut Parts, root: V, mid: V, tip: V, r: f32) {
@@ -354,6 +397,9 @@ pub(super) fn build(kit: &mut Kit, lift: Entity, f: &Figure) {
             );
         },
     );
+    let upper_material = forearm_plan::ArmMaterial::resolve(l, &f.outfit, false);
+    let lower_material = forearm_plan::ArmMaterial::resolve(l, &f.outfit, true);
+    let arm_covering = equipment_outerwear::ArmCovering::resolve(l, &f.outfit);
     for (s, thigh, shin, foot, arm, fore, hand) in [
         (1., J::BL, J::BLs, J::HoofBL, J::ArmL, J::ForeL, J::HandL),
         (-1., J::BR, J::BRs, J::HoofBR, J::ArmR, J::ForeR, J::HandR),
@@ -401,14 +447,14 @@ pub(super) fn build(kit: &mut Kit, lift: Entity, f: &Figure) {
                 l,
                 [
                     V::ZERO,
-                    v(0.011, -0.112, 0.051),
-                    v(0.026, -0.21, 0.123),
+                    tarsus_section(s, 0.5).0,
+                    tarsus_section(s, 1.).0,
                     v(0.037, -0.223, 0.186),
                 ],
                 [
-                    (0.06, 0.063),
-                    (0.051, 0.054),
-                    (0.079, 0.062),
+                    (TARSUS[0].1.x, TARSUS[0].1.y),
+                    (TARSUS[1].1.x, TARSUS[1].1.y),
+                    (TARSUS[2].1.x, TARSUS[2].1.y),
                     (0.092, 0.053),
                 ],
                 -V::X * s,
@@ -441,25 +487,42 @@ pub(super) fn build(kit: &mut Kit, lift: Entity, f: &Figure) {
             v(0.164 * mass, 0.326, 0.221),
             &format!("arm{s}"),
             |p| {
-                p.skin.blob(V::ZERO, V::splat(0.099 * mass), 9, 0., l.skin);
-                hide(
+                arm_segment(
                     p,
                     l,
+                    upper_material,
+                    (0.099 * mass, 9),
                     [V::ZERO, elbow * 0.41, elbow],
                     [(0.089 * mass, 0.087), (0.079 * mass, 0.079), (0.052, 0.052)],
                     -V::X * s,
                 );
+                if let Some(covering) = arm_covering {
+                    covering.emit_along(p, elbow, HAND_BUILD, true);
+                }
             },
         );
         let lower = kit.joint(fore, shoulder, elbow, &format!("forearm{s}"), |p| {
-            p.skin.blob(V::ZERO, V::splat(0.058), 8, 0., l.skin);
-            hide(
+            arm_segment(
                 p,
                 l,
+                lower_material,
+                (0.058, 8),
                 [V::ZERO, wrist * 0.37, wrist],
                 [(0.052, 0.054), (0.063 * mass, 0.066), (0.042, 0.041)],
                 -V::X * s,
             );
+            if let Some(covering) = arm_covering {
+                covering.emit_along(p, wrist, HAND_BUILD, false);
+            } else if let Some(glove) = l.equipment.hands {
+                equipment_gloves::emit_cuff_along(
+                    p,
+                    (glove, l.equipment.finishes.hands),
+                    wrist,
+                    -wrist,
+                    HAND_BUILD,
+                    wrist.length() / 0.3,
+                );
+            }
         });
         let grip = kit.joint(hand, lower, wrist, &format!("claw{s}"), |p| {
             if let Some(glove) = l.equipment.hands {
@@ -468,7 +531,7 @@ pub(super) fn build(kit: &mut Kit, lift: Entity, f: &Figure) {
                     (glove, l.equipment.finishes.hands),
                     V::new(0., 0.029, 0.047),
                     s,
-                    1.36,
+                    HAND_BUILD,
                     true,
                     true,
                 );

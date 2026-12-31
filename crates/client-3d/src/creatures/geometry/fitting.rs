@@ -115,6 +115,97 @@ pub(in crate::creatures) fn torso_surface_hit_offset(
     surface_ray_hit(form, Vec3::new(x, y, 0.0), outward, clearance, 0.45)
 }
 
+const RADIAL_STATIONS: usize = 24;
+
+/// Prepared radial queries against actual retained mesh triangles in a
+/// joint-local frame. Unlike a generic three-dimensional ray, a horizontal
+/// ray can reject triangles outside its axial station before intersection.
+pub(super) struct RadialSurface {
+    stations: [Vec<RadialTriangle>; RADIAL_STATIONS],
+    low: f32,
+    span: f32,
+}
+
+#[derive(Clone, Copy)]
+struct RadialTriangle {
+    root: Vec3,
+    edge1: Vec3,
+    edge2: Vec3,
+    min_y: f32,
+    max_y: f32,
+}
+
+impl RadialSurface {
+    pub(super) fn new(triangles: impl Iterator<Item = [Vec3; 3]>) -> Self {
+        let triangles: Vec<_> = triangles
+            .map(|[a, b, c]| {
+                let low = a.y.min(b.y).min(c.y);
+                let high = a.y.max(b.y).max(c.y);
+                // Match the narrow barycentric tolerance of the mesh ray
+                // query, including triangles on a shared axial boundary.
+                let margin = (high - low) * 0.00003 + 0.000001;
+                RadialTriangle {
+                    root: a,
+                    edge1: b - a,
+                    edge2: c - a,
+                    min_y: low - margin,
+                    max_y: high + margin,
+                }
+            })
+            .collect();
+        let low = triangles
+            .iter()
+            .map(|t| t.min_y)
+            .reduce(f32::min)
+            .unwrap_or(0.0);
+        let high = triangles
+            .iter()
+            .map(|t| t.max_y)
+            .reduce(f32::max)
+            .unwrap_or(low);
+        let span = (high - low).max(0.000001);
+        let mut surface = Self {
+            stations: std::array::from_fn(|_| Vec::new()),
+            low,
+            span,
+        };
+        for triangle in triangles {
+            let first = surface.station(triangle.min_y);
+            let last = surface.station(triangle.max_y);
+            for bucket in &mut surface.stations[first..=last] {
+                bucket.push(triangle);
+            }
+        }
+        surface
+    }
+
+    fn station(&self, y: f32) -> usize {
+        (((y - self.low) / self.span * RADIAL_STATIONS as f32) as usize).min(RADIAL_STATIONS - 1)
+    }
+
+    /// Farthest forward intersection at a horizontal station, measured
+    /// from the axis. Direction is a unit vector in the XZ plane.
+    pub(super) fn radius(&self, y: f32, direction: Vec3) -> Option<f32> {
+        let origin = Vec3::Y * y;
+        let mut farthest: Option<f32> = None;
+        for triangle in &self.stations[self.station(y)] {
+            if y < triangle.min_y || y > triangle.max_y {
+                continue;
+            }
+            if let Some(distance) = crate::props::triangle_ray_distance(
+                origin,
+                direction,
+                triangle.root,
+                triangle.edge1,
+                triangle.edge2,
+            ) {
+                farthest = Some(farthest.map_or(distance, |old| old.max(distance)));
+            }
+        }
+        farthest
+    }
+}
+
 /// Exterior-to-interior ray against an offset support surface.
 pub(in crate::creatures) fn surface_ray_hit(
     form: &crate::sdf::Sculpt,

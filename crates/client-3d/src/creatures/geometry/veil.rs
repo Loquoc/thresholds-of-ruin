@@ -1,10 +1,10 @@
 //! A bordered veil is an independent head attachment, not part of a crown.
 //! One shared sampled sheet supplies cloth, scalloped edging and its ornaments.
 use super::*;
-use crate::creatures::outfit::Veil;
+use crate::creatures::outfit::{CrownClearance, Veil};
 use bevy::mesh::{
-    skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
     VertexAttributeValues,
+    skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
 };
 
 const ROWS: usize = 24;
@@ -14,16 +14,35 @@ const COLS: usize = 32;
 /// train bone in the torso frame and keeps floor support through a fall.
 /// Use one continuous skin for the sheet and all its edging rather than
 /// splitting the translucent fabric or deforming cached vertices per wearer.
-pub(super) fn spawn(kit: &mut Kit, head: Entity, torso: Entity, body: HumanoidBody, recipe: Veil) {
-    let roots = attachment_roots(body.head);
+pub(super) fn spawn(
+    kit: &mut Kit,
+    head: Entity,
+    torso: Entity,
+    body: HumanoidBody,
+    mut recipe: Veil,
+    crown: CrownClearance,
+) {
+    let roots = attachment_roots(body.head, body.woman, crown);
+    let release_after = match crown {
+        CrownClearance::Standard | CrownClearance::LateralHorns => 0.0,
+        CrownClearance::PermanentCrown => {
+            // Lower the leading seam onto the fitted band, keeping the hem at
+            // its authored height. The cloth must descend below the mobile
+            // crown before flaring and handing motion over to the train.
+            let ordinary = attachment_roots(body.head, body.woman, CrownClearance::Standard);
+            recipe.length -= (ordinary[COLS / 2].y - roots[COLS / 2].y).max(0.0);
+            0.145 * storybook_part(Plan::Biped, J::Head).y / storybook_part(Plan::Biped, J::Torso).y
+        }
+    };
     let top = roots
         .iter()
         .map(|root| root.y)
         .fold(f32::INFINITY, f32::min)
-        - 0.005;
+        - 0.005
+        - release_after;
     let model = kit.part_prepared(
         "veil",
-        |p| emit(p, &roots, body.shoulders, recipe),
+        |p| emit(p, &roots, body.shoulders, recipe, release_after),
         |mesh| bind_drape(mesh, top),
     );
     let scale = storybook_part(Plan::Biped, J::Torso);
@@ -41,7 +60,7 @@ pub(super) fn spawn(kit: &mut Kit, head: Entity, torso: Entity, body: HumanoidBo
         train,
         motion: Quat::IDENTITY,
         pivot: roots[COLS / 2],
-        samples: sheet(&roots, body.shoulders, recipe)
+        samples: sheet(&roots, body.shoulders, recipe, release_after)
             .into_iter()
             .flatten()
             .filter_map(|p| {
@@ -204,8 +223,8 @@ fn bind_drape(mesh: &mut Mesh, held_above: f32) {
     mesh.insert_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, weights);
 }
 
-fn emit(p: &mut Parts, roots: &[Vec3], shoulders: f32, recipe: Veil) {
-    let grid = sheet(roots, shoulders, recipe);
+fn emit(p: &mut Parts, roots: &[Vec3], shoulders: f32, recipe: Veil, release_after: f32) {
+    let grid = sheet(roots, shoulders, recipe, release_after);
     for row in 0..ROWS {
         for column in 0..COLS {
             // Sheer material is already double-sided. No coincident reverse
@@ -268,39 +287,49 @@ fn emit(p: &mut Parts, roots: &[Vec3], shoulders: f32, recipe: Veil) {
 /// geometry. The ordinary scalp envelope includes a 35 mm hair allowance;
 /// ornate hairstyles still require visual review rather than an expensive
 /// second head mesh construction for every torso.
-fn attachment_roots(head_origin: Vec3) -> Vec<Vec3> {
+fn attachment_roots(head_origin: Vec3, woman: bool, crown: CrownClearance) -> Vec<Vec3> {
     let head_scale = storybook_part(Plan::Biped, J::Head);
     let torso_scale = storybook_part(Plan::Biped, J::Torso);
     (0..=COLS)
         .map(|column| {
             let u = column as f32 / COLS as f32 * 2.0 - 1.0;
             let angle = PI - u * PI * 0.42;
-            let local = Vec3::new(
-                angle.sin() * 0.145,
-                0.247 - 0.006 * angle.cos(),
-                -0.012 + angle.cos() * 0.155,
-            );
+            let local = match crown {
+                CrownClearance::Standard | CrownClearance::LateralHorns => Vec3::new(
+                    angle.sin() * 0.145,
+                    0.247 - 0.006 * angle.cos(),
+                    -0.012 + angle.cos() * 0.155,
+                ),
+                CrownClearance::PermanentCrown => head::humanoid_presentation(woman)
+                    .transform_point3(equipment_headwear::open_crown_veil_mount(angle)),
+            };
             (local * head_scale + head_origin) / torso_scale
         })
         .collect()
 }
 
-fn sheet(roots: &[Vec3], shoulders: f32, recipe: Veil) -> Vec<Vec<Vec3>> {
+fn sheet(roots: &[Vec3], shoulders: f32, recipe: Veil, release_after: f32) -> Vec<Vec<Vec3>> {
     (0..=ROWS)
         .map(|row| {
             let t = row as f32 / ROWS as f32;
+            let free = if release_after == 0.0 {
+                t
+            } else {
+                ((recipe.length * t - release_after) / (recipe.length - release_after).max(0.001))
+                    .clamp(0.0, 1.0)
+            };
             (0..=COLS)
                 .map(|column| {
                     let u = column as f32 / COLS as f32 * 2.0 - 1.0;
                     let root = roots[column];
-                    let release = (t * 5.0).min(1.0);
-                    let flare = shoulders * recipe.spread * t.powf(0.8);
-                    let folds = 0.012 * (u * PI * 6.0).cos() * t;
-                    let scallop = 0.007 * (t * PI * 8.0).sin().powi(2) * u.abs().powi(8);
+                    let release = (free * 5.0).min(1.0);
+                    let flare = shoulders * recipe.spread * free.powf(0.8);
+                    let folds = 0.012 * (u * PI * 6.0).cos() * free;
+                    let scallop = 0.007 * (free * PI * 8.0).sin().powi(2) * u.abs().powi(8);
                     Vec3::new(
                         root.x + u * (flare + scallop),
                         root.y - recipe.length * t + 0.018 * (u * PI * 8.0).cos() * t.powi(12),
-                        root.z - release * 0.10 - t * recipe.length * 0.20 + folds,
+                        root.z - release * 0.10 - free * recipe.length * 0.20 + folds,
                     )
                 })
                 .collect()
@@ -330,7 +359,7 @@ mod tests {
         let mut parts = Parts::creature(None);
         let original = (parts.metal.res, parts.satin.res);
         let roots = roots();
-        emit(&mut parts, &roots, 0.18, recipe());
+        emit(&mut parts, &roots, 0.18, recipe(), 0.0);
         assert_eq!((parts.metal.res, parts.satin.res), original);
         assert_eq!(parts.sheer.surface_triangles().count(), ROWS * COLS * 2);
         let flower_count = (4..ROWS * 2 + COLS + 1 - 4).step_by(8).count();
@@ -344,7 +373,7 @@ mod tests {
 
     #[test]
     fn bridal_veil_follows_the_head_at_its_root_but_not_at_the_hem() {
-        use crate::creatures::{rogue_tests::spawn_one, CreatureModel, Equipment, Look, Wardrobe};
+        use crate::creatures::{CreatureModel, Equipment, Look, Wardrobe, rogue_tests::spawn_one};
         let look = Look::preview_adjusted(CreatureModel::Human, 76, |v| {
             v.woman = true;
             v.hair = 4;
@@ -355,7 +384,7 @@ mod tests {
         let head = rig.joint(J::Head).unwrap();
         let torso = rig.joint(J::Torso).unwrap();
         let body = rig.humanoid.unwrap();
-        let roots = attachment_roots(body.head);
+        let roots = attachment_roots(body.head, true, CrownClearance::Standard);
         let mut query = world.query::<(&Mesh3d, &SkinnedMesh, &ChildOf)>();
         let layers: Vec<_> = query
             .iter(&world)
@@ -448,7 +477,12 @@ mod tests {
 
     /// Evaluate the actual emitted cloth, trim and ornaments in actor-local
     /// ground space with their renderer skin bindings.
-    fn posed_veil_layers(world: &mut World, root: Entity, head: Entity) -> Vec<Vec<(Vec3, Vec3)>> {
+    fn posed_veil_meshes<T>(
+        world: &mut World,
+        root: Entity,
+        head: Entity,
+        read: impl Fn(&Mesh, Vec<(Vec3, Vec3)>) -> T,
+    ) -> Vec<T> {
         let mut query = world.query::<(&Mesh3d, &SkinnedMesh)>();
         let frame = |world: &World, mut entity: Entity| {
             let mut matrix = Mat4::IDENTITY;
@@ -487,7 +521,7 @@ mod tests {
                 else {
                     panic!("veil indices");
                 };
-                positions
+                let points = positions
                     .iter()
                     .zip(weights)
                     .zip(indices)
@@ -498,15 +532,139 @@ mod tests {
                             .sum::<Vec3>();
                         (Vec3::from(p), at)
                     })
-                    .collect()
+                    .collect();
+                read(mesh, points)
             })
             .collect()
+    }
+
+    fn posed_veil_layers(world: &mut World, root: Entity, head: Entity) -> Vec<Vec<(Vec3, Vec3)>> {
+        posed_veil_meshes(world, root, head, |_, points| points)
+    }
+
+    #[test]
+    fn skinned_bridal_veil_clears_the_permanent_crown_in_actual_poses() {
+        use crate::creatures::{
+            CreatureModel, Look, Variant, Wardrobe,
+            skirt_contact_tests::{crossing, spawn_fixture, triangles},
+        };
+        let mut failures = Vec::new();
+        for build in 0..3 {
+            let look = Look::with_choice(
+                CreatureModel::Medusa,
+                42,
+                Some(Variant {
+                    woman: true,
+                    build,
+                    ..default()
+                }),
+            )
+            .dressed(Wardrobe::RoyalBride);
+            let (mut world, root) = spawn_fixture(&look, 42);
+            let mut schedule = crate::review_script::animation_schedule();
+            for tick in 0..=66 {
+                world.resource_mut::<Time>().advance_by(if tick == 0 {
+                    std::time::Duration::ZERO
+                } else {
+                    std::time::Duration::from_millis(50)
+                });
+                if tick == 6 {
+                    world.get_mut::<Anim>(root).unwrap().act(Move::Gaze);
+                }
+                if (24..=36).contains(&tick) {
+                    world.get_mut::<Transform>(root).unwrap().translation += Vec3::X * 0.04;
+                }
+                if tick == 42 {
+                    let mut anim = world.get_mut::<Anim>(root).unwrap();
+                    anim.death_motion = DeathMotion::Collapse;
+                    anim.dead = Some(0.0);
+                }
+                schedule.run(&mut world);
+                if ![2, 14, 29, 38, 51, 66].contains(&tick) {
+                    continue;
+                }
+                let rig = world.get::<Rig>(root).unwrap();
+                let head = rig.joint(J::Head).unwrap();
+                let inv = world
+                    .get::<GlobalTransform>(root)
+                    .unwrap()
+                    .affine()
+                    .inverse();
+                assert_eq!(rig.segments.len(), 11);
+                let crown: Vec<_> = rig
+                    .segments
+                    .iter()
+                    .flat_map(|&e| triangles(&world, e, inv))
+                    .collect();
+                assert!(!crown.is_empty());
+                let low = crown
+                    .iter()
+                    .flatten()
+                    .copied()
+                    .fold(Vec3::splat(f32::INFINITY), Vec3::min);
+                let high = crown
+                    .iter()
+                    .flatten()
+                    .copied()
+                    .fold(Vec3::splat(f32::NEG_INFINITY), Vec3::max);
+                let layers = posed_veil_meshes(&mut world, root, head, |mesh, points| {
+                    let corners: Vec<usize> = mesh
+                        .indices()
+                        .map(|ix| ix.iter().collect())
+                        .unwrap_or_else(|| (0..points.len()).collect());
+                    corners
+                        .as_chunks::<3>()
+                        .0
+                        .iter()
+                        .map(|ids| ids.map(|i| points[i].1))
+                        .filter(|f| {
+                            !(f.iter().all(|p| p.x > high.x)
+                                || f.iter().all(|p| p.x < low.x)
+                                || f.iter().all(|p| p.y > high.y)
+                                || f.iter().all(|p| p.y < low.y)
+                                || f.iter().all(|p| p.z > high.z)
+                                || f.iter().all(|p| p.z < low.z))
+                        })
+                        .collect::<Vec<_>>()
+                });
+                assert_eq!(layers.len(), 3);
+                let mut count = 0;
+                let mut contact_low = Vec3::splat(f32::INFINITY);
+                let mut contact_high = Vec3::splat(f32::NEG_INFINITY);
+                let inv_head = world
+                    .get::<GlobalTransform>(head)
+                    .unwrap()
+                    .affine()
+                    .inverse()
+                    * world.get::<GlobalTransform>(root).unwrap().affine();
+                for layer in layers {
+                    for a in layer {
+                        for &b in &crown {
+                            if let Some(p) = crossing(a, b) {
+                                count += 1;
+                                let p = inv_head.transform_point3(p);
+                                contact_low = contact_low.min(p);
+                                contact_high = contact_high.max(p);
+                            }
+                        }
+                    }
+                }
+                eprintln!("build {build}, tick {tick}: {count} actual veil intersections");
+                if count != 0 {
+                    failures.push((build, tick, count, contact_low, contact_high));
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "skinned veil crosses living crown: {failures:?}"
+        );
     }
 
     #[test]
     fn bridal_train_follows_locomotion_and_settles_without_leaving_its_attachments() {
         use crate::creatures::{
-            rogue_tests::animate_look, CreatureModel, Equipment, Look, Wardrobe,
+            CreatureModel, Equipment, Look, Wardrobe, rogue_tests::animate_look,
         };
         for (build, hair) in [(0, 0), (2, 2)] {
             let look = Look::preview_adjusted(CreatureModel::Human, 42, |v| {
@@ -584,8 +742,8 @@ mod tests {
     #[test]
     fn fallen_veil_train_rests_above_the_floor() {
         use crate::creatures::{
-            animation::DeathMotion, rogue_tests::animate_look, CreatureModel, Equipment, Look,
-            Wardrobe,
+            CreatureModel, Equipment, Look, Wardrobe, animation::DeathMotion,
+            rogue_tests::animate_look,
         };
         let look = Look::preview_adjusted(CreatureModel::Human, 42, |v| {
             v.woman = true;
@@ -660,9 +818,9 @@ mod tests {
 
     #[test]
     fn veil_roots_translate_through_torso_presentation_frame() {
-        let a = attachment_roots(Vec3::ZERO);
+        let a = attachment_roots(Vec3::ZERO, true, CrownClearance::Standard);
         let offset = Vec3::new(0.0, 0.4, 0.02);
-        let b = attachment_roots(offset);
+        let b = attachment_roots(offset, true, CrownClearance::Standard);
         let expected = offset / storybook_part(Plan::Biped, J::Torso);
         for (a, b) in a.iter().zip(b) {
             assert!((b - *a - expected).length() < 1e-6);
@@ -674,7 +832,7 @@ mod tests {
         let roots = roots();
         for length in [0.85, 1.55, 1.80] {
             for shoulders in [0.85, 1.0, 1.12] {
-                let grid = sheet(&roots, shoulders, Veil { length, ..recipe() });
+                let grid = sheet(&roots, shoulders, Veil { length, ..recipe() }, 0.0);
                 assert_eq!(grid[0], roots);
                 assert!(grid.iter().flatten().all(|v| v.is_finite()));
                 assert!(grid[ROWS][COLS].x > roots[COLS].x + shoulders * 0.9);
@@ -685,7 +843,7 @@ mod tests {
     }
     #[test]
     fn veil_cells_are_non_degenerate_single_surface() {
-        let grid = sheet(&roots(), 0.2, recipe());
+        let grid = sheet(&roots(), 0.2, recipe(), 0.0);
         for row in 0..ROWS {
             for col in 0..COLS {
                 let a = grid[row][col];

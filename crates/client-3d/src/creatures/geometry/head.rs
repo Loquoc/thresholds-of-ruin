@@ -1,7 +1,7 @@
 //! A resolved head component owns both its cache dependencies and its geometry.
 //! Unrelated garments reuse the head; neck adornments cannot inherit an older
 //! outfit merely because it selected the same headwear.
-use super::super::outfit::{Earrings, FaceJewelry, HornAdornment, Neck};
+use super::super::outfit::{CrownClearance, Earrings, FaceJewelry, HornAdornment, Neck};
 use super::*;
 
 #[path = "sentinel_helm.rs"]
@@ -10,6 +10,7 @@ mod sentinel_helm;
 #[derive(Clone, Copy, Debug)]
 struct Finish {
     headwear: Headwear,
+    crown_clearance: CrownClearance,
     neck_band: Option<Neck>,
     earrings: Option<Earrings>,
     face_jewelry: Option<FaceJewelry>,
@@ -34,6 +35,14 @@ fn helm_dye(look: &Look) -> tor_protocol::livery::Livery {
     }
 }
 
+/// The same authored-face presentation applies to its attached equipment.
+pub(super) fn humanoid_presentation(woman: bool) -> Affine3A {
+    let size = if woman { 1.1 } else { 1.14 };
+    Affine3A::from_translation(Vec3::Y * 0.08)
+        * Affine3A::from_scale(Vec3::splat(size))
+        * Affine3A::from_translation(Vec3::Y * -0.08)
+}
+
 impl Recipe {
     pub(super) fn resolve(look: &Look) -> Self {
         let outfit = Outfit::worn(look);
@@ -45,6 +54,7 @@ impl Recipe {
         Self {
             finish: Finish {
                 headwear: outfit.head,
+                crown_clearance: CrownClearance::for_look(look),
                 neck_band: outfit.trimmings.neck,
                 earrings: outfit
                     .trimmings
@@ -92,6 +102,7 @@ impl Recipe {
         let furry = style == Style::Yeti;
         let Finish {
             headwear,
+            crown_clearance,
             neck_band,
             earrings,
             face_jewelry,
@@ -261,12 +272,7 @@ impl Recipe {
             }
             _ => {
                 // A slightly large head reads well from above.
-                let size = if fem { 1.1 } else { 1.14 };
-                p.set_transform(
-                    Affine3A::from_translation(Vec3::Y * 0.08)
-                        * Affine3A::from_scale(Vec3::splat(size))
-                        * Affine3A::from_translation(Vec3::Y * -0.08),
-                );
+                p.set_transform(humanoid_presentation(fem));
                 if !dungeon_parts::head(p, l, headwear) {
                     human_face(p, l, !matches!(style, Style::Hobgoblin | Style::Troll));
                 }
@@ -307,11 +313,33 @@ impl Recipe {
                     accessory_parts::face_jewelry(p, recipe);
                 }
                 match headwear {
+                    // Permanent crown anatomy owns its volume regardless
+                    // of whether the visible piece is issued or decorative.
+                    _ if crown_clearance == CrownClearance::PermanentCrown
+                        && equipment_headwear::emit_wardrobe_open_crown(p, headwear) => {}
                     Headwear::Equipment(kind) => {
-                        equipment_headwear::emit_dyed(p, kind, l.equipment.finishes.head);
+                        if crown_clearance == CrownClearance::LateralHorns {
+                            let apertures = dungeon_parts::lateral_horn_apertures(l, p);
+                            equipment_headwear::emit_dyed_for_lateral_horns(
+                                p,
+                                kind,
+                                l.equipment.finishes.head,
+                                &apertures,
+                            );
+                        } else {
+                            equipment_headwear::emit_dyed_for_crown(
+                                p,
+                                kind,
+                                l.equipment.finishes.head,
+                                crown_clearance,
+                            );
+                        }
                         // Covered scalp stays hidden; the selected hairstyle
                         // emerges below the equipment's actual rear opening.
                         equipment_hair(p, l, kind);
+                    }
+                    Headwear::Helm if crown_clearance == CrownClearance::PermanentCrown => {
+                        equipment_headwear::emit_open_native_helm(p, helm_dye(l));
                     }
                     Headwear::Helm => {
                         let mut shell = p.metal.empty_like();

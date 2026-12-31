@@ -235,6 +235,8 @@ pub(super) mod salamander_motion {
 #[derive(Clone)]
 pub(super) struct JointFloorSupport {
     pub joint: J,
+    /// Parent joint index in the authored rigid hierarchy.
+    pub parent: Option<usize>,
     pub points: Vec<Vec3>,
 }
 

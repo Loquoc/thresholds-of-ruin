@@ -1591,3 +1591,173 @@ fn closed_armored_skirt_clears_covered_thigh_during_strike() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn short_apron_inner_skirts_keep_actual_thigh_clearance() {
+    let mut failures = Vec::new();
+    // A closed native tunic has a real lower surface, not an intentional
+    // thigh opening. Equip the apron independently over the same tunic.
+    for model in [CreatureModel::Vampire, CreatureModel::Human] {
+        for build in 0..3 {
+            for apron in [false, true] {
+                let mut look = Look::preview_adjusted(model, 42, |v| {
+                    v.woman = false;
+                    v.build = build;
+                });
+                if apron {
+                    look.equipment.select("apron").unwrap();
+                }
+                let SkirtSweep {
+                    peak,
+                    worst,
+                    sampled_body,
+                    coverage,
+                } = long_skirt_knee_sweep(
+                    &look,
+                    42,
+                    &[0, 2, 12, 16, 18, 22, 27],
+                    &[-18, -13, -8],
+                    usize::from(apron),
+                );
+                assert!(
+                    sampled_body >= 24 && coverage.body.iter().flatten().all(|hits| *hits > 0),
+                    "{model:?}/{build}/{apron}: exercise actual upper legs on both sides"
+                );
+                eprintln!("{model:?}/{build}/{apron} peak={peak:.4} {worst:?} samples={sampled_body} {coverage:?}");
+                // The Human tunic has a shorter, intentionally mobile hem;
+                // an absent low ray is not necessarily an intersection.
+                let closed = model == CreatureModel::Vampire;
+                if peak > 0.03 || (closed && coverage.body != coverage.cloth) {
+                    failures.push(format!(
+                        "{model:?}/{build}/{apron}: penetration={peak:.4} {worst:?} {coverage:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "closed inner skirts must cover actual upper thighs: {failures:?}"
+    );
+}
+
+#[test]
+fn short_tunic_upper_thigh_contact_during_walk() {
+    let mut failures = Vec::new();
+    let cases = [CreatureModel::Vampire, CreatureModel::Human]
+        .into_iter()
+        .flat_map(|model| (0..3).map(move |build| (model, build, false)))
+        .chain([
+            (CreatureModel::Vampire, 1, true),
+            (CreatureModel::Human, 2, true),
+        ]);
+    for (model, build, apron) in cases {
+        let mut look = Look::preview_adjusted(model, 42, |v| {
+            v.woman = false;
+            v.build = build;
+            v.bust = 1;
+            v.figure = 1;
+            v.pattern = 1;
+        });
+        if apron {
+            look.equipment.select("apron").unwrap();
+        }
+        let (mut world, root) = spawn_fixture(&look, 42);
+        let mut advance = crate::review_script::animation_schedule();
+        for tick in 0..=16 {
+            world.resource_mut::<Time>().advance_by(if tick == 0 {
+                Duration::ZERO
+            } else {
+                Duration::from_millis(50)
+            });
+            if tick >= 5 {
+                world.get_mut::<Transform>(root).unwrap().translation += Vec3::Z * 0.6 / 20.0;
+            }
+            advance.run(&mut world);
+            if ![2, 6, 8, 10, 12, 14, 16].contains(&tick) {
+                continue;
+            }
+            let rig = world.get::<Rig>(root).unwrap();
+            let hips = rig.joint(J::Hips).unwrap();
+            let inverse = world
+                .get::<GlobalTransform>(hips)
+                .unwrap()
+                .affine()
+                .inverse();
+            let body: Vec<_> = [J::LegL, J::LegR]
+                .into_iter()
+                .flat_map(|j| triangles(&world, rig.joint(j).unwrap(), inverse))
+                .collect();
+            let cloth = triangles(&world, rig.skirt_layers[usize::from(apron)], inverse);
+            assert!(body.len() > 100 && cloth.len() > 100);
+            let mut peak = 0.0_f32;
+            let mut worst = Vec3::ZERO;
+            let mut samples = 0;
+            // Sample above the free hem, towards the hip joint where
+            // the thigh starts rotating beneath the pinned upper ring.
+            for xi in (-17_i32..=17).filter(|x| x.abs() >= 5) {
+                for yi in -10..=3 {
+                    let (x, y) = (xi as f32 * 0.01 + 0.0003, yi as f32 * 0.01 + 0.0004);
+                    let Some(leg) = front_depth(&body, x, y) else {
+                        continue;
+                    };
+                    let Some(skirt) = front_depth(&cloth, x, y).filter(|z| *z > 0.0) else {
+                        continue;
+                    };
+                    samples += 1;
+                    if leg - skirt > peak {
+                        peak = leg - skirt;
+                        worst = Vec3::new(x, y, leg);
+                    }
+                }
+            }
+            eprintln!("{model:?}/{build}/{apron} t={tick}: {samples} peak={peak:.4} at {worst:?}");
+            assert!(samples >= 200, "exercise actual covered upper thighs");
+            if apron {
+                assert_eq!(
+                    rig.aprons[0].rejected(),
+                    0,
+                    "outer apron contact must remain satisfiable"
+                );
+                // Same upper-band pose, actual retained skirt and outer
+                // apron back faces (rather than the trouser envelope).
+                let outer = triangles(&world, rig.aprons[0].entity, inverse);
+                let mut overlap = 0;
+                let mut outer_gap = f32::INFINITY;
+                for xi in -8..=8 {
+                    for yi in -10..=3 {
+                        let (x, y) = (xi as f32 * 0.01 + 0.0003, yi as f32 * 0.01 + 0.0004);
+                        let Some(inner) = front_depth(&cloth, x, y).filter(|z| *z > 0.0) else {
+                            continue;
+                        };
+                        let Some(back) = outer
+                            .iter()
+                            .filter_map(|&tri| {
+                                edge_hit(Vec3::new(x, y, -1.0), Vec3::new(x, y, 1.0), tri)
+                                    .map(|p| p.z)
+                            })
+                            .reduce(f32::min)
+                        else {
+                            continue;
+                        };
+                        outer_gap = outer_gap.min(back - inner);
+                        overlap += 1;
+                    }
+                }
+                assert!(
+                    overlap >= 24 && outer_gap >= -0.003,
+                    "{model:?}/{build} tick={tick}: outer apron gap={outer_gap} overlaps={overlap}"
+                );
+            }
+            if peak > 0.012 {
+                failures.push(format!(
+                    "{model:?}/{build}/{apron} tick={tick}: {peak:.4} at {worst:?}"
+                ));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "upper tunic thigh penetration: {failures:?}"
+    );
+}

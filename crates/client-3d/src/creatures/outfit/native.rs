@@ -153,8 +153,8 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             o.belt = true;
             o.legs = Legs::Bare(Pigment::Skin(1.));
             o.trimmings.armlets = Some(brass);
-            o.details.forearm_bindings = Some(ForearmBindings {
-                cut: ForearmBindingCut::StuddedBracer,
+            o.details.forearm_bindings = Some(ForearmBindings::Leather {
+                cut: LeatherBindingCut::StuddedBracer,
                 leather: LEATHER * 0.65,
                 metal: GILT,
             });
@@ -202,8 +202,8 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
                     o.torso_ornament = Some(harness(Some(LEATHER)));
                 }
                 o.cuffs = Some(CuffWear::Soft(hide));
-                o.details.forearm_bindings = Some(ForearmBindings {
-                    cut: ForearmBindingCut::ThreeBands,
+                o.details.forearm_bindings = Some(ForearmBindings::Leather {
+                    cut: LeatherBindingCut::ThreeBands,
                     leather: LEATHER * 0.76,
                     metal: l.trim,
                 });
@@ -286,8 +286,8 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
                 o.legs = Legs::Fitted(Pigment::Fixed(Vec3::new(0.21, 0.18, 0.14)));
             }
             o.hands = Handwear::Soft(LEATHER);
-            o.details.forearm_bindings = Some(ForearmBindings {
-                cut: ForearmBindingCut::StuddedBracer,
+            o.details.forearm_bindings = Some(ForearmBindings::Leather {
+                cut: LeatherBindingCut::StuddedBracer,
                 leather: LEATHER * 0.65,
                 metal: GILT,
             });
@@ -347,8 +347,16 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             }
             o.armhole_edge = Some(l.trim);
             o.bodice.edge = l.trim;
+            o.torso_ornament = Some(TorsoOrnament::VineScrolls {
+                thread: l.trim,
+                court_collar: (!l.v.woman).then_some(l.cloth),
+            });
             o.trimmings.armlets = Some(l.trim);
             o.trimmings.bracelets = Some(l.trim);
+            o.details.forearm_bindings = Some(ForearmBindings::LeafFan {
+                leaf: l.cloth,
+                trim: l.trim,
+            });
             o.details.shoulder_sleeve = Some(if l.v.woman {
                 ShoulderSleeve::Drape {
                     sleeve: Sleeve {
@@ -397,8 +405,11 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             o.legs = Legs::Fitted(Pigment::Skin(1.));
             o.bodice.cover = Cover::Bare;
             if l.model == BileDemon {
-                o.cuffs = Some(CuffWear::Soft(hide));
-                o.trimmings.bracelets = Some(brass);
+                o.details.forearm_bindings = Some(ForearmBindings::Leather {
+                    cut: LeatherBindingCut::SpikedBracer,
+                    leather: l.cloth * 0.56,
+                    metal: GILT,
+                });
                 o.trimmings.horn_adornment = Some(HornAdornment {
                     band: GILT,
                     weight: STEEL,

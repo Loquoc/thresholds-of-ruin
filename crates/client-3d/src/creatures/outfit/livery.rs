@@ -228,9 +228,20 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
         }
         None => {}
     }
-    if let Some(wrap) = &mut outfit.details.forearm_bindings {
-        wrap.leather = leather.unwrap_or(wrap.leather);
-        wrap.metal = dye.metal.map(metal).or(trim).unwrap_or(wrap.metal);
+    match &mut outfit.details.forearm_bindings {
+        Some(ForearmBindings::Leather {
+            leather: hide,
+            metal: studs,
+            ..
+        }) => {
+            *hide = leather.unwrap_or(*hide);
+            *studs = dye.metal.map(metal).or(trim).unwrap_or(*studs);
+        }
+        Some(ForearmBindings::LeafFan { leaf, trim: edge }) => {
+            *leaf = field.unwrap_or(*leaf);
+            *edge = trim.unwrap_or(*edge);
+        }
+        None => {}
     }
     tint(&mut outfit.details.shoulder_discs, trim);
     match &mut outfit.details.shoulder_sleeve {
@@ -348,6 +359,13 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
         Some(TorsoOrnament::LeafBodice { leaves, pin }) => {
             *leaves = field.unwrap_or(*leaves);
             *pin = trim.unwrap_or(*pin);
+        }
+        Some(TorsoOrnament::VineScrolls {
+            thread,
+            court_collar,
+        }) => {
+            *thread = trim.unwrap_or(*thread);
+            tint(court_collar, field);
         }
         Some(TorsoOrnament::NeckBandAndDisc { metal }) => *metal = trim.unwrap_or(*metal),
         None => {}

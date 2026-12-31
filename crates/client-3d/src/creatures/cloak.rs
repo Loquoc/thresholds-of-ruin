@@ -100,8 +100,42 @@ impl ContactSurface {
     }
 }
 
+/// A cloak for a dorsally mounted pair of appendages hangs between their
+/// seats rather than draping across the hinges. Use their actual rig spacing
+/// and reserve room for the wing roots; allow fullness to return below them.
+#[derive(Clone, Copy)]
+pub(super) struct DorsalGap {
+    half_span: f32,
+    lower_seat: f32,
+}
+
+impl DorsalGap {
+    pub(super) fn from_rig(rig: &Rig) -> Option<Self> {
+        rig.joint(J::WingL)?;
+        rig.joint(J::WingR)?;
+        let left = rig.rest[J::WingL as usize];
+        let right = rig.rest[J::WingR as usize];
+        let half_span = left.x.abs().min(right.x.abs());
+        if half_span <= 0.0 {
+            return None;
+        }
+        let lower_seat = left.y.min(right.y);
+        Some(Self {
+            half_span,
+            lower_seat,
+        })
+    }
+
+    fn limit(self, y: f32) -> f32 {
+        // A tailored spinal panel opens gradually below the attachment
+        // region. Keep a margin for the thickness of the moving root.
+        self.half_span * 0.68 + (self.lower_seat - y).max(0.0) * 0.16
+    }
+}
+
 pub(super) struct Recipe {
     shoulders: f32,
+    dorsal_gap: Option<DorsalGap>,
     yoke: Vec2,
     fitted_turnover: OnceLock<[Vec3; COLUMNS + 1]>,
     fitted_outer_collar: OnceLock<Option<[Vec3; COLUMNS + 1]>>,
@@ -124,11 +158,26 @@ pub(super) struct Recipe {
 }
 
 impl Recipe {
+    #[cfg(test)]
     pub fn new(body: HumanoidBody, exterior: Vec3, lining: Vec3, ragged: bool) -> Self {
+        Self::new_with_dorsal_gap(body, exterior, lining, ragged, None)
+    }
+
+    pub(super) fn new_with_dorsal_gap(
+        body: HumanoidBody,
+        exterior: Vec3,
+        lining: Vec3,
+        ragged: bool,
+        dorsal_gap: Option<DorsalGap>,
+    ) -> Self {
         // The upper back has the same supports in the existing fitted torso
         // layers. Leather's ease keeps this yoke just above the cloth beneath.
         let support = geometry::torso_shape(body, Some(geometry::TorsoMaterial::Leather), false);
         let mut recipe = Self::with_support(body, exterior, lining, ragged, support);
+        recipe.dorsal_gap = dorsal_gap;
+        if let Some(gap) = dorsal_gap {
+            recipe.shoulders = recipe.shoulders.min(gap.limit(0.50));
+        }
         recipe.reserve_back_layer(0.0);
         recipe
     }
@@ -142,6 +191,7 @@ impl Recipe {
     ) -> Self {
         Self {
             shoulders: 0.205 * body.shoulders * body.build * anatomy::HIP_SCALE.x,
+            dorsal_gap: None,
             yoke: Vec2::new(
                 0.25 * body.shoulders * body.build + 0.115 * body.build,
                 0.17 * body.build,
@@ -263,6 +313,9 @@ impl Recipe {
         let u = column as f32 / COLUMNS as f32 * 2.0 - 1.0;
         let spread = t * t * (3.0 - 2.0 * t);
         let width = self.shoulders + (self.hem - self.shoulders) * spread;
+        let width = self.dorsal_gap.map_or(width, |gap| {
+            width.min(gap.limit(0.53 + self.top[column].y * (1.0 - t) - self.length * t))
+        });
         // A gathered shoulder edge, broad hanging folds and a gently returned
         // side edge: the lining occupies the whole inside, not colored rods.
         let fold = (u * PI * 6.0).cos() * (0.006 + 0.027 * t);
