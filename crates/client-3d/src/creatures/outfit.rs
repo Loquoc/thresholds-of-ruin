@@ -91,6 +91,13 @@ impl Arms {
             _ => false,
         }
     }
+
+    /// Whether the lower arm is uncovered by the inner arm garment.
+    pub fn forearm_bare(self) -> bool {
+        self.bare()
+            && !matches!(self, Arms::Styled(sleeve)
+                if matches!(sleeve.cut, SleeveCut::Gauntlet | SleeveCut::Draped))
+    }
 }
 
 /// How a styled sleeve is cut.
@@ -1161,6 +1168,7 @@ pub(crate) struct FittedRobe {
 pub(crate) enum LeatherBindingCut {
     ThreeBands,
     StuddedBracer,
+    SpikedBracer,
 }
 
 /// Fitted forearm adornment, with independent pigment and fastening material.

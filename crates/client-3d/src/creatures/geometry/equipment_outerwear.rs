@@ -513,9 +513,63 @@ pub(super) fn emit_robe_sleeve_dyed(
     if appearance != OuterwearAppearance::Robe || length <= 0.0 {
         return;
     }
+    let r = appearance.recipe_dyed(finish);
+    fitted_robe_sleeve(p, length, build, upper, r.cloth, r.trim);
+}
+
+/// The resolved sleeve cut travels with the outerwear. Both ordinary
+/// and angled limbs use the same fitted sleeve or winding construction.
+#[derive(Clone, Copy)]
+pub(super) enum ArmCovering {
+    Robe(outfit::FittedRobe),
+    Wraps(Option<tor_protocol::livery::Livery>),
+}
+
+impl ArmCovering {
+    pub(super) fn resolve(look: &Look, outfit: &Outfit) -> Option<Self> {
+        if look.equipment.outerwear() == Some(OuterwearAppearance::MummyWrapping) {
+            Some(Self::Wraps(look.equipment.finishes.back))
+        } else {
+            outfit.robe.map(Self::Robe)
+        }
+    }
+
+    /// Fit in the actual joint-to-joint frame, retaining underlying anatomy
+    /// and independent armor or cloth.
+    pub(super) fn emit_along(self, p: &mut Parts, limb: Vec3, build: f32, upper: bool) {
+        let Some(axis) = limb.try_normalize() else {
+            return;
+        };
+        let frame = Quat::from_rotation_arc(Vec3::NEG_Y, axis);
+        p.set_transform(Affine3A::from_quat(frame));
+        match self {
+            Self::Robe(robe) => {
+                fitted_robe_sleeve(p, limb.length(), build, upper, robe.color, robe.trim);
+            }
+            Self::Wraps(finish) => emit_arm_wraps(p, limb.length(), build, upper, finish),
+        }
+        p.set_transform(Affine3A::IDENTITY);
+    }
+}
+
+/// Substrates that can remain beneath a fitted sleeve or winding.
+fn arm_support(p: &Parts) -> [&Builder; 9] {
+    [
+        &p.skin, &p.matte, &p.satin, &p.metal, &p.steel, &p.gold,
+        &p.glow, &p.ghost, &p.sheer,
+    ]
+}
+
+fn fitted_robe_sleeve(
+    p: &mut Parts,
+    length: f32,
+    build: f32,
+    upper: bool,
+    cloth: Vec3,
+    trim: Vec3,
+) {
     const ROWS: usize = 32;
     const SIDES: usize = 64;
-    let r = appearance.recipe_dyed(finish);
     // Cover the positive-y shoulder dome, not just the arm below its joint.
     // Forearm cloth overlaps above the elbow so bending cannot open a seam.
     let top = if upper { 0.10 * build } else { 0.035 * build };
@@ -529,7 +583,7 @@ pub(super) fn emit_robe_sleeve_dyed(
         for col in 0..SIDES {
             let a = col as f32 / SIDES as f32 * TAU;
             let direction = Vec3::new(a.sin(), 0.0, a.cos());
-            for builder in [&p.matte, &p.satin, &p.metal, &p.glow, &p.ghost, &p.sheer] {
+            for builder in arm_support(p) {
                 if let Some(hit) = builder.outer_surface(origin, direction) {
                     *radius = radius.max((hit - origin).length());
                 }
@@ -571,9 +625,9 @@ pub(super) fn emit_robe_sleeve_dyed(
             ];
             let inside = Vec3::Y * height((row as f32 + 0.5) / ROWS as f32);
             let color = if !upper && row >= ROWS - 2 {
-                r.trim * 0.78
+                trim * 0.78
             } else {
-                r.cloth
+                cloth
             };
             p.matte.quad_out(q, inside, color);
             // The entire sleeve is lined and open-ended, not a solid cone
@@ -582,7 +636,7 @@ pub(super) fn emit_robe_sleeve_dyed(
             p.matte.quad_out(
                 inner,
                 inside + Vec3::new(q[0].x, 0.0, q[0].z) * 3.0,
-                r.cloth * 0.70,
+                cloth * 0.70,
             );
         }
     }
@@ -592,7 +646,7 @@ pub(super) fn emit_robe_sleeve_dyed(
             p.matte.tri_out(
                 [center, rings[0][col], rings[0][(col + 1) % SIDES]],
                 center - Vec3::Y,
-                r.cloth,
+                cloth,
             );
         }
     }
@@ -606,9 +660,9 @@ pub(super) fn emit_robe_sleeve_dyed(
                 [a, b, inward(b), inward(a)],
                 Vec3::Y * if row == 0 { -length } else { 0.0 },
                 if upper || row == 0 {
-                    r.cloth
+                    cloth
                 } else {
-                    r.trim * 0.78
+                    trim * 0.78
                 },
             );
         }
@@ -639,7 +693,7 @@ fn emit_arm_wraps(
                     let origin = Vec3::Y * y;
                     let out = Vec3::new(a.sin(), 0.0, a.cos());
                     let mut radius = 0.04 * build;
-                    for builder in [&p.matte, &p.satin, &p.metal, &p.glow, &p.ghost, &p.sheer] {
+                    for builder in arm_support(p) {
                         for dy in [-0.008, 0.0, 0.008] {
                             let at = origin + Vec3::Y * dy;
                             if let Some(hit) = builder.outer_surface(at, out) {

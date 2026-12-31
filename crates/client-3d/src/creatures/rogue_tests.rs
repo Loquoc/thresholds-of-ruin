@@ -6282,6 +6282,171 @@ fn assert_native_claw_attachment(model: CreatureModel, joints: &[J]) {
     }
 }
 #[test]
+fn spiked_bracers_follow_outfit_ownership_and_release_the_glove_slot() {
+    use outfit::{ForearmBindings, LeatherBindingCut};
+    use tor_protocol::livery::{Livery, Rgb};
+
+    let bile = Look::of(CreatureModel::BileDemon, 42);
+    let native = outfit::Outfit::native(&bile);
+    assert!(matches!(
+        native.details.forearm_bindings,
+        Some(ForearmBindings::Leather { cut: LeatherBindingCut::SpikedBracer, .. })
+    ));
+    let binding = ForearmBindings::Leather {
+        cut: LeatherBindingCut::SpikedBracer,
+        leather: Vec3::new(0.27, 0.18, 0.10),
+        metal: Vec3::Y,
+    };
+    let blue = Rgb::hex(0x0000dd);
+    let dye = Livery { primary: Some(blue), secondary: Some(blue), leather: Some(blue), ..default() };
+    let has_pigment = |samples: &[(Vec3, Vec3)], pigment: Vec3| {
+        samples.iter().filter(|(_, c)| c.normalize_or_zero().distance(pigment) < 0.001).count()
+    };
+    for model in [CreatureModel::BileDemon, CreatureModel::Human] {
+        for woman in [false, true] {
+            let mut wearer = Look::preview_adjusted(model, 42, |v| v.woman = woman);
+            let mut recipe = outfit::Outfit::native(&wearer);
+            // Transfer to a physically exposed forearm, not underneath the
+            // ordinary Human's default sleeve or another independent cuff.
+            recipe.arms = outfit::Arms::Bare;
+            recipe.cuffs = None;
+            recipe.robe = None;
+            recipe.trimmings.bracelets = None;
+            recipe.details.forearm_bindings = Some(binding);
+            wearer.outfit = Some(recipe);
+            let (world, rig, _, meshes) = spawn_one(&wearer);
+            for kind in super::geometry::equipment_gloves::GloveAppearance::ALL {
+                let mut gear = outfit::Equipment::default();
+                gear.select_finished(kind.name(), Some(dye)).unwrap();
+                let covered = wearer.clone().equipped(gear);
+                assert!(outfit::Outfit::worn(&covered).details.forearm_bindings.is_none());
+                let (worn_world, worn_rig, _, worn_meshes) = spawn_one(&covered);
+                let restored = covered.equipped(outfit::Equipment::default());
+                let (restored_world, restored_rig, _, restored_meshes) = spawn_one(&restored);
+                for (fore, hand) in [(J::ForeL, J::HandL), (J::ForeR, J::HandR)] {
+                    let baseline = joint_surface_samples_in(&world, &rig, &meshes, fore, true);
+                    let equipped = joint_surface_samples_in(&worn_world, &worn_rig, &worn_meshes, fore, true);
+                    let after = joint_surface_samples_in(&restored_world, &restored_rig, &restored_meshes, fore, true);
+                    assert_eq!(rig.rest[hand as usize], worn_rig.rest[hand as usize]);
+                    assert!(has_pigment(&baseline, Vec3::Y) > 40, "missing native or transferred bracer: {model:?}/{woman}/{fore:?}");
+                    assert_eq!(has_pigment(&equipped, Vec3::Y), 0, "concealed bracer: {model:?}/{woman}/{fore:?}");
+                    assert!(has_pigment(&equipped, Vec3::Z) > 300, "missing glove cuff: {model:?}/{woman}/{kind:?}/{fore:?}");
+                    assert_eq!(surface_signature(after), surface_signature(baseline));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn bile_demon_robe_and_plate_keep_distinct_fitted_arm_layers() {
+    use outfit::{Equipment, ForearmBindings, LeatherBindingCut};
+    use tor_protocol::livery::{Livery, Metal, Rgb};
+
+    let blue = Rgb::hex(0x0000dd);
+    let robe = Livery {
+        primary: Some(blue),
+        trim: Some(Rgb::hex(0xdd0000)),
+        ..default()
+    };
+    let plate = Livery { metal: Some(Metal::Bronze), ..default() };
+    let color = super::geometry::insignia::metal(Metal::Bronze);
+    let linear = Color::srgb(color.x, color.y, color.z).to_linear();
+    let bronze = Vec3::new(linear.red, linear.green, linear.blue).normalize();
+    let pigment_count = |samples: &[(Vec3, Vec3)], pigment: Vec3| {
+        samples.iter().filter(|(_, color)| {
+            color.normalize_or_zero().distance(pigment) < 0.001
+        }).count()
+    };
+    for woman in [false, true] {
+        let mut wearer = Look::preview_adjusted(CreatureModel::BileDemon, 42, |l| {
+            l.woman = woman;
+        });
+        let mut recipe = outfit::Outfit::native(&wearer);
+        recipe.details.forearm_bindings = Some(ForearmBindings::Leather {
+            cut: LeatherBindingCut::SpikedBracer,
+            leather: Vec3::new(0.27, 0.18, 0.10),
+            metal: Vec3::Y,
+        });
+        wearer.outfit = Some(recipe);
+        let mut robes = Equipment::default();
+        robes.select_finished("robe", Some(robe)).unwrap();
+        robes.select_finished("plate-mail", Some(plate)).unwrap();
+        let layered = wearer.clone().equipped(robes);
+        let mut armor = Equipment::default();
+        armor.select_finished("plate-mail", Some(plate)).unwrap();
+        let armored = layered.clone().equipped(armor);
+        let restored = armored.clone().equipped(Equipment::default());
+        let (native_world, native_rig, _, native_meshes) = spawn_one(&wearer);
+        let (robe_world, robe_rig, _, robe_meshes) = spawn_one(&layered);
+        let (plate_world, plate_rig, _, plate_meshes) = spawn_one(&armored);
+        let (back_world, back_rig, _, back_meshes) = spawn_one(&restored);
+        for joint in [J::ArmL, J::ArmR, J::ForeL, J::ForeR] {
+            let native = joint_surface_samples_in(&native_world, &native_rig, &native_meshes, joint, true);
+            let robe = joint_surface_samples_in(&robe_world, &robe_rig, &robe_meshes, joint, true);
+            let plate = joint_surface_samples_in(&plate_world, &plate_rig, &plate_meshes, joint, true);
+            let back = joint_surface_samples_in(&back_world, &back_rig, &back_meshes, joint, true);
+            assert!(pigment_count(&robe, Vec3::Z) > 1000, "missing fitted robe: {woman}/{joint:?}");
+            assert!(pigment_count(&robe, bronze) > 100, "missing retained plate: {woman}/{joint:?}");
+            assert!(pigment_count(&plate, bronze) > 100, "missing visible plate: {woman}/{joint:?}");
+            assert_eq!(pigment_count(&plate, Vec3::Z), 0);
+            assert_eq!(pigment_count(&robe, Vec3::Y), 0);
+            assert_eq!(pigment_count(&plate, Vec3::Y), 0);
+            if matches!(joint, J::ForeL | J::ForeR) {
+                assert!(pigment_count(&native, Vec3::Y) > 40);
+                assert!(pigment_count(&robe, Vec3::X) > 100, "missing lined cuff trim");
+            }
+            assert_eq!(surface_signature(native), surface_signature(back));
+        }
+    }
+}
+
+#[test]
+fn bile_demon_wrapping_replaces_decorative_bracers_with_actual_windings() {
+    use outfit::{Equipment, ForearmBindings, LeatherBindingCut};
+    use tor_protocol::livery::{Livery, Rgb};
+
+    let mut wearer = Look::preview_adjusted(CreatureModel::BileDemon, 42, |l| l.woman = true);
+    let mut recipe = outfit::Outfit::native(&wearer);
+    recipe.details.forearm_bindings = Some(ForearmBindings::Leather {
+        cut: LeatherBindingCut::SpikedBracer,
+        leather: Vec3::new(0.27, 0.18, 0.10),
+        metal: Vec3::Y,
+    });
+    wearer.outfit = Some(recipe);
+    let dye = Livery { primary: Some(Rgb::hex(0x3366ff)), ..default() };
+    let mut gear = Equipment::default();
+    gear.select_finished("mummy-wrapping", Some(dye)).unwrap();
+    let wrapped = wearer.clone().equipped(gear);
+    let restored = wrapped.clone().equipped(Equipment::default());
+    let (native_world, native_rig, _, native_meshes) = spawn_one(&wearer);
+    let (wrap_world, wrap_rig, _, wrap_meshes) = spawn_one(&wrapped);
+    let (back_world, back_rig, _, back_meshes) = spawn_one(&restored);
+    let cloth = outfit::outerwear::OuterwearAppearance::MummyWrapping.recipe_dyed(Some(dye)).cloth;
+    let band_colors: Vec<_> = (0..4).map(|band| {
+        let c = cloth * (0.78 + 0.07 * band as f32);
+        let linear = Color::srgb(c.x, c.y, c.z).to_linear();
+        Vec3::new(linear.red, linear.green, linear.blue).normalize()
+    }).collect();
+    for joint in [J::ArmL, J::ArmR, J::ForeL, J::ForeR] {
+        let native = joint_surface_samples_in(&native_world, &native_rig, &native_meshes, joint, true);
+        let wrap = joint_surface_samples_in(&wrap_world, &wrap_rig, &wrap_meshes, joint, true);
+        let back = joint_surface_samples_in(&back_world, &back_rig, &back_meshes, joint, true);
+        // Mesh upload shares identical vertices; check each authored band
+        // pigment independently rather than requiring triangle-stream counts.
+        for (band, pigment) in band_colors.iter().enumerate() {
+            let count = wrap.iter().filter(|(_, c)|
+                c.normalize_or_zero().distance(*pigment) < 0.001
+            ).count();
+            assert!(count >= 48, "missing winding {band}: {joint:?}, {count} vertices");
+            eprintln!("winding {joint:?}/{band}: {count} distinct vertices");
+        }
+        assert!(!wrap.iter().any(|(_, c)| c.normalize_or_zero().distance(Vec3::Y) < 0.001));
+        assert_eq!(surface_signature(native), surface_signature(back));
+    }
+}
+
+#[test]
 fn salamander_worn_gloves_keep_their_cuffs_on_the_actual_forearm() {
     use super::geometry::equipment_gloves::GloveAppearance;
     for woman in [false, true] {

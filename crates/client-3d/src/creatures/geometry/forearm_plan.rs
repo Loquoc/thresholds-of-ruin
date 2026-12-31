@@ -66,6 +66,46 @@ pub(super) struct Plan {
     back_finish: Option<tor_protocol::livery::Livery>,
 }
 
+/// Material for a resolved arm region on a body whose anatomy is not the
+/// ordinary humanoid sculpt. Outer sleeves are separate fitted garments.
+#[derive(Clone, Copy)]
+pub(super) enum ArmMaterial {
+    Skin(Vec3),
+    Cloth(Vec3),
+    Metal(Vec3, Option<tor_protocol::livery::Metal>),
+}
+
+impl ArmMaterial {
+    pub(super) fn resolve(look: &Look, outfit: &Outfit, forearm: bool) -> Self {
+        if outfit.arms == Arms::Plate {
+            let finish = armor_parts::limb_finish(look).metal;
+            return Self::Metal(finish.map_or(STEEL, insignia::metal), finish);
+        }
+        let bare = if forearm {
+            outfit.arms.forearm_bare()
+        } else {
+            outfit.arms.bare()
+        };
+        if bare {
+            Self::Skin(look.skin)
+        } else {
+            Self::Cloth(if forearm {
+                outfit.forearm(look.skin)
+            } else {
+                outfit.sleeve(look.skin)
+            })
+        }
+    }
+
+    pub(super) fn surface(self, p: &mut Parts) -> (&mut Builder, Vec3) {
+        match self {
+            Self::Skin(color) => (&mut p.skin, color),
+            Self::Cloth(color) => (&mut p.matte, color),
+            Self::Metal(color, finish) => (insignia::plate(p, finish), color),
+        }
+    }
+}
+
 impl Plan {
     /// Both forearm occurrences use this recipe in their own existing frame.
     /// No body shape, mesh, ray query or mutable construction state is needed.
@@ -96,8 +136,7 @@ impl Plan {
             )
         } else if furry {
             Surface::NoOrganicBase
-        } else if outfit.arms.bare()
-            && !styled.is_some_and(|s| matches!(s.cut, SleeveCut::Gauntlet | SleeveCut::Draped))
+        } else if outfit.arms.forearm_bare()
         {
             let color = outfit.forearm(look.skin);
             if look.model == CreatureModel::Skeleton {
@@ -344,6 +383,13 @@ impl Plan {
                 } => {
                     fitted_studded_bracer(p, body, leather, metal);
                 }
+                ForearmBindings::Leather {
+                    cut: LeatherBindingCut::SpikedBracer,
+                    leather,
+                    metal,
+                } => {
+                    spiked_bracer(p, body.hand, b, leather, metal);
+                }
                 ForearmBindings::LeafFan { leaf, trim } => {
                     foliage_parts::forearm_fan(p, side, b, length, leaf, trim);
                 }
@@ -433,6 +479,62 @@ fn fitted_leather_bands(p: &mut Parts, body: HumanoidBody, leather: Vec3, metal:
         }
         p.matte.absorb_fitted(band, |at| at);
     }
+}
+
+/// A detached spiked bracer has its own outfit slot. The wrist-to-elbow
+/// frame is shared by nonvertical arms and ordinary humanoids; fit against
+/// the retained forearm rather than using a species-specific radius.
+pub(super) fn spiked_bracer(
+    p: &mut Parts,
+    wrist: Vec3,
+    build: f32,
+    leather: Vec3,
+    metal: Vec3,
+) {
+    let Some(axis) = (-wrist).try_normalize() else {
+        return;
+    };
+    let frame = Quat::from_rotation_arc(Vec3::Y, axis);
+    p.set_transform(Affine3A::from_rotation_translation(frame, wrist));
+    let length = wrist.length();
+    let profile = radial_parts::LimbShellProfile {
+        heights: Vec2::new(length * 0.08, length * 0.55),
+        clearance: 0.002 * build,
+        thickness: 0.006 * build,
+        rows: 4,
+        sides: 14,
+    };
+    let shell = profile.resolve(
+        &|height, angle| {
+            let out = Vec3::new(angle.sin(), 0., angle.cos());
+            radial_parts::outermost_layer_radius(
+                &[&p.skin, &p.matte, &p.metal, &p.satin],
+                Vec3::Y * height,
+                out,
+            )
+        },
+        leather,
+        metal * 0.76,
+        true,
+    );
+    if let Some(shell) = shell {
+        let origin = Vec3::Y * (length * 0.31);
+        for direction in [Vec3::X, Vec3::NEG_X, Vec3::Z] {
+            if let Some(at) = shell.outer_surface(origin, direction) {
+                p.gold.prism(
+                    at - direction * (0.004 * build),
+                    at + direction * (0.037 * build),
+                    0.017 * build,
+                    0.001 * build,
+                    6,
+                    metal,
+                    0.0,
+                );
+            }
+        }
+        p.matte.absorb_fitted(shell, |at| at);
+    }
+    p.set_transform(Affine3A::IDENTITY);
 }
 
 /// The continuous leather vambrace is its own support for the crossed

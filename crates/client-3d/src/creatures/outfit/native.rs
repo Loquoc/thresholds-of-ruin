@@ -405,8 +405,11 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             o.legs = Legs::Fitted(Pigment::Skin(1.));
             o.bodice.cover = Cover::Bare;
             if l.model == BileDemon {
-                o.cuffs = Some(CuffWear::Soft(hide));
-                o.trimmings.bracelets = Some(brass);
+                o.details.forearm_bindings = Some(ForearmBindings::Leather {
+                    cut: LeatherBindingCut::SpikedBracer,
+                    leather: l.cloth * 0.56,
+                    metal: GILT,
+                });
                 o.trimmings.horn_adornment = Some(HornAdornment {
                     band: GILT,
                     weight: STEEL,
