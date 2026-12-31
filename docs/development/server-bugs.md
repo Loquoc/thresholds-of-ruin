@@ -825,6 +825,23 @@ the affected floor while the action is prepared, and keeps the floor loaded arou
 still have the defect. The other scenarios leave it off. The regressions in `theft_residency_tests.rs` use a five-region
 floor whose last region is not loaded. Each of the three items moves someone with the constant and nobody without it.
 
+### See invisible never reveals a phantom in Rogue
+
+Open. The fix changes a documented rule, so it needs the maintainer's decision.
+
+A potion or ring of see invisible reveals an invisible creature only on a lit square. In the dark, a neighbor stays an
+unnamed body, while an ordinary monster there is named. The
+`see_invisible_requires_an_illuminated_eye_witness_even_with_local_contact` test fixes this rule on purpose.
+
+Rogue's phantoms live on floors 15 to 24. The scenario's `darkness_roll = 10` makes every room dark from floor 11, so unless
+the player lights the room, the potion and ring do nothing against the only monster that is naturally invisible. In 960
+recorded bot games, players drank the potion against an unseen attacker five times and at least two met one with the ring
+on. None saw a phantom.
+
+In Rogue 5.4 a player who can see invisible sees such a monster in the next square even in a dark room, as with any other
+monster. Following it would mean letting see invisible identify a neighbor by local awareness, as an opt-in rule for the
+Rogue scenario. Sight-required abilities could keep needing light.
+
 ## Investigated reports
 
 ### Starting and found arrows stay separate
