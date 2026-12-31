@@ -567,6 +567,33 @@ pub(crate) struct Parts {
     pub(crate) study_ground_support: bool,
 }
 
+/// Visit the vertices of a triangle clipped to an axial strip. Linear
+/// support extrema in the strip occur at these retained vertices or at
+/// edge/plane crossings, not merely at the original triangle vertices.
+pub(crate) fn for_each_strip_vertex(
+    triangle: [Vec3; 3],
+    coordinate: impl Fn(Vec3) -> f32,
+    low: f32,
+    high: f32,
+    mut visit: impl FnMut(Vec3),
+) {
+    let coordinates = triangle.map(&coordinate);
+    for i in 0..3 {
+        let a = triangle[i];
+        let b = triangle[(i + 1) % 3];
+        let ca = coordinates[i];
+        let cb = coordinates[(i + 1) % 3];
+        if (low..=high).contains(&ca) {
+            visit(a);
+        }
+        for plane in [low, high] {
+            if (ca < plane && cb > plane) || (ca > plane && cb < plane) {
+                visit(a.lerp(b, (plane - ca) / (cb - ca)));
+            }
+        }
+    }
+}
+
 impl Parts {
     #[cfg(test)]
     pub(crate) fn finish(self, meshes: &mut Assets<Mesh>, materials: &PropMaterials) -> Model {
@@ -3794,6 +3821,42 @@ mod scoped_opacity_tests {
 #[cfg(test)]
 pub(crate) mod fitted_builder_contract_tests {
     use super::*;
+
+    #[test]
+    fn axial_strip_reserves_crossings_even_without_contained_corners() {
+        let triangle = [
+            Vec3::new(-2., 0., 0.),
+            Vec3::new(2., 4., 0.),
+            Vec3::new(2., 0., 4.),
+        ];
+        let mut retained = Vec::new();
+        for_each_strip_vertex(
+            triangle,
+            |p| p.x,
+            -1.,
+            1.,
+            |point| {
+                retained.push(point);
+            },
+        );
+        assert_eq!(retained.len(), 4);
+        let expected = [
+            Vec3::new(-1., 1., 0.),
+            Vec3::new(1., 3., 0.),
+            Vec3::new(1., 0., 3.),
+            Vec3::new(-1., 0., 1.),
+        ];
+        assert!(expected.iter().all(|p| retained.contains(p)));
+        for_each_strip_vertex(
+            triangle,
+            |p| p.x,
+            3.,
+            4.,
+            |_| {
+                panic!("disjoint strip has no vertices");
+            },
+        );
+    }
 
     #[test]
     fn scoped_apertures_preserve_earlier_layers_and_transform_local_planes() {

@@ -4361,5 +4361,15 @@ presentations and builds. Bile Demons resolve a single authored body;
 the test does not pretend that an unsupported preview is another
 body. Local matched rest and strike views retain the permanent
 silhouette while keeping the recognizable hat, crown or helmet.
-The conservative openings leave room around curved horns without
-per-frame work.
+Curved horns benefit from sectional rather than whole-horn
+clearance. The [section witness](../../crates/client-3d/src/creatures/geometry/dungeon_parts.rs)
+covers actual horn and root surfaces across resolved bodies, with
+each section contained in the former coarse envelope. Both sleeve
+support and horn clearance now use the same exact strip vertices
+(original vertices and edge/plane crossings). The [strip
+oracle](../../crates/client-3d/src/props.rs) checks a triangle which
+has no corners inside the strip. Local comparisons show the curved
+Bile Demon horn's helmet opening no longer unnecessarily exposes the
+upper side of the head, and brim trim retains more of its authored
+shape. Isolated construction measurements show a modest extra cost
+for tighter-fitting headwear; neither path adds per-frame work.
