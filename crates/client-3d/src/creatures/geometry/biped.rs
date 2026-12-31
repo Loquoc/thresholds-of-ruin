@@ -3253,9 +3253,10 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
             .equipment
             .footwear()
             .map(|kind| (kind, kind.colors(l.equipment.finishes.feet).1));
+        let regalia_foot = reaper::boots(figure).then(|| reaper::Finish::of(figure));
         let build = |p: &mut Parts| {
-            if reaper::boots(figure) {
-                reaper::foot(p, figure);
+            if let Some(finish) = regalia_foot {
+                reaper::foot(p, finish, b);
                 return;
             }
             if body.skeletal && matches!(outfit.feet, Feet::Bare(Pigment::Skin(_))) {
@@ -3367,11 +3368,22 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
         if !kit.ghost
             && !blocky
             && !furry
-            && (footwear.is_some() || (shoes.is_none() && boots.is_some()))
+            && (regalia_foot.is_some()
+                || footwear.is_some()
+                || (shoes.is_none() && boots.is_some()))
         {
             let shape = b.to_bits();
             let color = boot.to_array().map(f32::to_bits);
-            let cut = if let Some((kind, trim)) = footwear {
+            // The cache identity belongs to the resolved foot construction,
+            // not merely its underlying boot pigment. Species regalia uses
+            // different geometry and independent metal/trim finishes.
+            let cut = if let Some(finish) = regalia_foot {
+                format!(
+                    "regalia/{:x?}/{:x?}",
+                    finish.plate.to_array().map(f32::to_bits),
+                    finish.trim.to_array().map(f32::to_bits),
+                )
+            } else if let Some((kind, trim)) = footwear {
                 format!("{kind:?}/{:x?}", trim.to_array().map(f32::to_bits))
             } else {
                 format!(
@@ -4183,6 +4195,96 @@ mod retained_layer_tests {
                     let figure = Figure::resolve(HumanoidBody::resolve(&soft), &soft);
                     assert_eq!(figure.boot, insignia::rgb(finish.leather.unwrap()));
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn native_armored_foot_recipe_remains_independent_of_warm_armor_and_robe_swaps() {
+        use tor_protocol::livery::{Livery, Metal, Rgb};
+
+        for model in [CreatureModel::DarkAngel, CreatureModel::HornedReaper] {
+            for (woman, build) in [(true, 0), (false, 2)] {
+                let mut materials = Assets::<StandardMaterial>::default();
+                let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+                let mut meshes = Assets::<Mesh>::default();
+                let mut world = World::new();
+                world.init_resource::<bevy::transform::StaticTransformOptimizations>();
+                let base = Look::preview_adjusted(model, 42, |body| {
+                    body.woman = woman;
+                    body.build = build;
+                });
+                let mut draw = |look: &Look| {
+                    let parent = world.spawn(Transform::default()).id();
+                    let mut queue = bevy::ecs::world::CommandQueue::default();
+                    let rig = super::super::spawn(
+                        &mut Commands::new(&mut queue, &world),
+                        &mut library,
+                        &mut meshes,
+                        parent,
+                        look,
+                    );
+                    queue.apply(&mut world);
+                    let mut feet = Vec::new();
+                    let mut shin_vertices = 0;
+                    for (foot, shin) in [(J::FootL, J::ShinL), (J::FootR, J::ShinR)] {
+                        let mut handles: Vec<_> = super::super::test_support::joint_meshes(
+                            &world, &rig, &meshes, rig.joint(foot).unwrap(),
+                        )
+                        .iter()
+                        .map(|piece| world.get::<Mesh3d>(piece.entity).unwrap().0.id())
+                        .collect();
+                        handles.sort();
+                        feet.push(handles);
+                        shin_vertices += super::super::test_support::joint_meshes(
+                            &world, &rig, &meshes, rig.joint(shin).unwrap(),
+                        )
+                        .iter()
+                        .map(|piece| piece.mesh.count_vertices())
+                        .sum::<usize>();
+                    }
+                    (feet, shin_vertices)
+                };
+                let (native, native_shin) = draw(&base);
+                let mut equipment = Equipment::default();
+                equipment.select("plate-mail").unwrap();
+                let (plate, _) = draw(&base.clone().equipped(equipment));
+                assert_eq!(native, plate, "{model:?}: body armor does not own feet");
+                // Same underlying foot recipe and pigment, but ordinary
+                // feet must not retrieve the species' armored sabaton.
+                let mut generic = base.clone().dressed(Wardrobe::Commoner);
+                let native_figure = Figure::resolve(HumanoidBody::resolve(&base), &base);
+                generic.outfit = Some(native_figure.outfit);
+                let generic_figure = Figure::resolve(HumanoidBody::resolve(&generic), &generic);
+                assert_eq!(native_figure.boot, generic_figure.boot);
+                assert_eq!(native_figure.boots, generic_figure.boots);
+                assert_eq!(native_figure.shoes, generic_figure.shoes);
+                assert!(reaper::boots(&native_figure));
+                assert!(!reaper::boots(&generic_figure));
+                let (ordinary, _) = draw(&generic);
+                assert_ne!(native, ordinary, "{model:?}: distinct geometry must own a distinct key");
+                assert_eq!(draw(&base).0, native);
+                assert_eq!(draw(&generic).0, ordinary);
+                let mut equipment = Equipment::default();
+                equipment.select("plate-mail").unwrap();
+                equipment.select("riding-boots").unwrap();
+                let (equipped, _) = draw(&base.clone().equipped(equipment));
+                assert_ne!(native, equipped, "{model:?}: actual footwear replaces native sabaton");
+                let mut equipment = Equipment::default();
+                equipment.select("robe").unwrap();
+                let (robe, robe_shin) = draw(&base.clone().equipped(equipment));
+                assert_eq!(native, robe, "{model:?}: robe preserves independent foot");
+                assert!(robe_shin < native_shin, "{model:?}: decorative greave yields to robe");
+                let (restored, restored_shin) = draw(&base);
+                assert_eq!((native.clone(), native_shin), (restored, restored_shin));
+                let recolored = base.clone().liveried(Some(Livery {
+                    metal: Some(Metal::PolishedSteel),
+                    trim: Some(Rgb::hex(0x1664a8)),
+                    ..default()
+                }));
+                let (dyed, _) = draw(&recolored);
+                assert_ne!(native, dyed, "{model:?}: changed regalia finish owns a new foot mesh");
+                assert_eq!(draw(&base).0, native);
             }
         }
     }

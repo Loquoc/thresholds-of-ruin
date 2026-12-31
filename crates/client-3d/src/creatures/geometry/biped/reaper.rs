@@ -620,7 +620,7 @@ pub(super) fn attach(kit: &mut Kit, f: &Figure) {
                 );
             }
         }
-        if boots(f) {
+        if greaves(f) {
             kit.attach(
                 shin,
                 Transform::IDENTITY,
@@ -635,11 +635,16 @@ pub(super) fn boots(f: &Figure) -> bool {
     (native(&f.look)
         || (f.look.model == CreatureModel::DarkAngel && f.look.wardrobe == Wardrobe::Native))
         && f.look.equipment.feet.is_none()
-        && f.outfit.legs != Legs::Plate
 }
 
-pub(super) fn foot(p: &mut Parts, f: &Figure) {
-    sabaton(p, Finish::of(f), f.build)
+/// The body item owns articulated shin plate and a long robe owns the
+/// visible shin layer. Neither claims the independent foot slot.
+pub(super) fn greaves(f: &Figure) -> bool {
+    boots(f) && f.outfit.legs != Legs::Plate && f.outfit.robe.is_none()
+}
+
+pub(super) fn foot(p: &mut Parts, finish: Finish, build: f32) {
+    sabaton(p, finish, build)
 }
 
 #[test]

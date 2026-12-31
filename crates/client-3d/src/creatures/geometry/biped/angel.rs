@@ -81,7 +81,7 @@ pub(super) fn attach(kit: &mut Kit, f: &Figure, hips: Entity, _torso: Entity) {
                 );
             }
         }
-        if reaper::boots(f) {
+        if reaper::greaves(f) {
             kit.attach(
                 shin,
                 Transform::IDENTITY,
