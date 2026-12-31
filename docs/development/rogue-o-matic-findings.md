@@ -4597,3 +4597,6 @@ In two of those 14 games the first different decision was an exploration step th
 The [repeatable cell names](../reference/bot-client.md) that settle ties were counted over every picture the
 client received, including those it passed over while waiting for the player's turn. How many of those arrive depends on
 timing, so a cell glimpsed between two turns could shift every later name. Only pictures given to the policy count now.
+
+Each game was then played twice more with the corrected client. Both repeats matched in every action, tick and cell name
+for more than 10,000 decisions. The old client had also named cells differently in runs that happened to play out the same.
