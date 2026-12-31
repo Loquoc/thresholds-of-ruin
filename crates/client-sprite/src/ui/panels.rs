@@ -1651,13 +1651,14 @@ mod tests {
         v.visible = vec![door];
         v.hud.personal.conditions = vec![PersonalCondition {
             condition: ContentRef {
-                id: "rogue.bear_trap".into(),
-                name: "Bear trap".into(),
+                id: "fixture.jaws".into(),
+                name: "Held".into(),
             },
             phase: ConditionPhase::Protection,
             remaining_ticks: None,
             appearance: EffectAppearance::StatusIndicator,
             cue: EffectCue::Status,
+            bear_trap: false,
         }];
         assert!(matches!(
             controls::direction(&v, tor_protocol::Direction::East),
@@ -1668,6 +1669,7 @@ mod tests {
             .iter()
             .any(|r| r.name == "Struggle free"));
         v.hud.personal.conditions[0].phase = ConditionPhase::Active;
+        v.hud.personal.conditions[0].bear_trap = true;
         assert!(matches!(
             controls::direction(&v, tor_protocol::Direction::East),
             model::Cmd::Move(tor_protocol::Direction::East)

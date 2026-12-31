@@ -264,6 +264,7 @@ pub(crate) fn own_stats(stats: s::creatures::OwnStats) -> p::OwnStats {
                     s::conditions::ConditionPhase::Protection => p::ConditionPhase::Protection,
                 },
                 remaining_ticks: entry.remaining_ticks,
+                bear_trap: entry.bear_trap,
                 appearance: p::EffectAppearance::StatusIndicator,
                 cue: p::EffectCue::Status,
             })

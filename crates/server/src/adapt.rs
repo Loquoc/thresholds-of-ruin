@@ -1746,11 +1746,16 @@ fn combat_event_projection(
                 CombatProjection::Outcome => reason.map(strike_unavailable_reason),
             },
         },
-        E::Condition { id, name } => p::CombatEventView::Condition {
+        E::Condition {
+            id,
+            name,
+            bear_trap,
+        } => p::CombatEventView::Condition {
             condition: p::ContentRef {
                 id: id.to_string(),
                 name,
             },
+            bear_trap,
         },
         E::Interrupted { actor } => p::CombatEventView::Interrupted { actor: id(actor) },
         E::Died {

@@ -5125,6 +5125,7 @@ async fn initial_and_repeated_descriptions_distinguish_starving_from_active_fain
                 remaining_ticks: Some(17),
                 appearance: EffectAppearance::StatusIndicator,
                 cue: EffectCue::Status,
+                bear_trap: false,
             });
         }
         let mut link = Scripted::new(current, |request, _| {

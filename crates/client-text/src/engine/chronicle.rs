@@ -352,7 +352,7 @@ impl Chronicler {
                     }
                     CombatEventView::Interrupted { .. } => Beat::Interrupted,
                     CombatEventView::StrikeUnavailable { .. } => Beat::CombatDescription(line.text),
-                    CombatEventView::Condition { condition } => {
+                    CombatEventView::Condition { condition, .. } => {
                         Beat::Condition(condition.name.clone())
                     }
                     _ => Beat::EscapeHold(line.text),
@@ -576,7 +576,7 @@ impl Chronicler {
                         | CombatEventView::EscapeResolved { .. } => {
                             Beat::EscapeHold(tor_client_common::narration::combat_event(e, b, a))
                         }
-                        CombatEventView::Condition { ref condition } => {
+                        CombatEventView::Condition { ref condition, .. } => {
                             Beat::Condition(condition.name.clone())
                         }
                         CombatEventView::Interrupted { .. } => Beat::Interrupted,

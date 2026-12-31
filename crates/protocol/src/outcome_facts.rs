@@ -1238,7 +1238,7 @@ impl OutcomeFacts {
                     return Err(InvalidState::InvalidCombat);
                 }
                 OutcomeFact::Combat {
-                    event: CombatEventView::Condition { condition },
+                    event: CombatEventView::Condition { condition, .. },
                     ..
                 } if !condition.valid() => return Err(InvalidState::InvalidCombat),
                 OutcomeFact::OwnAction {

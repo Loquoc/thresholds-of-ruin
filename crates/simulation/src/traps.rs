@@ -225,6 +225,22 @@ impl Game {
             })
     }
 
+    /// Whether a bear trap holds this creature with this condition. The same
+    /// condition from another source is not a trap.
+    pub(crate) fn held_by_bear_trap(
+        &self,
+        id: ActorId,
+        condition: &crate::content_ids::ConditionId,
+    ) -> bool {
+        self.actors.get(&id).is_some_and(|actor| {
+            actor
+                .spatial_condition_anchors
+                .0
+                .iter()
+                .any(|anchor| anchor.condition == *condition)
+        })
+    }
+
     fn anchor_bear_trap_condition(
         &mut self,
         actor: ActorId,

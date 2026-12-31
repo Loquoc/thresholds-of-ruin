@@ -1300,6 +1300,7 @@ fn restored_hud_distinguishes_starving_and_fainting_without_color() {
                 remaining_ticks: Some(12),
                 appearance: EffectAppearance::StatusIndicator,
                 cue: EffectCue::Status,
+                bear_trap: false,
             });
         }
         observed.combat.as_mut().unwrap().own_stats = Some(stats);
@@ -1515,6 +1516,7 @@ fn changing_a_personal_condition_loss_or_healing_progress_reaches_the_character_
         remaining_ticks: Some(18),
         appearance: EffectAppearance::StatusIndicator,
         cue: EffectCue::Status,
+        bear_trap: false,
     });
     let affected = personal(&o);
     assert_eq!(affected.active_condition(), Some("Stillness"));

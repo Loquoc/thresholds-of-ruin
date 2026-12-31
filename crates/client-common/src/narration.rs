@@ -859,7 +859,7 @@ fn combat_event_with_names(
                 "You fail to escape the hold.".into()
             }
         }
-        CombatEventView::Condition { condition } => {
+        CombatEventView::Condition { condition, .. } => {
             format!("You are affected by {}.", condition.name)
         }
         CombatEventView::Interrupted { .. } => "Your attack was interrupted.".into(),

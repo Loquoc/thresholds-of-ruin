@@ -306,7 +306,8 @@ fn personal_condition_projection_never_transmits_private_causer_or_foreign_statu
     assert_eq!(conditions[0]["remaining_ticks"], "200");
     assert_eq!(conditions[0]["appearance"], "status_indicator");
     assert_eq!(conditions[0]["cue"], "status");
-    assert_eq!(conditions[0].as_object().unwrap().len(), 5);
+    assert_eq!(conditions[0]["bear_trap"], false);
+    assert_eq!(conditions[0].as_object().unwrap().len(), 6);
     for hidden in [
         "source",
         "qualification",

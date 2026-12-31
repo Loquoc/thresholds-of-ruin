@@ -459,6 +459,7 @@ fn concise_combat_keeps_special_effects_interruptions_and_actionable_feedback() 
         },
         CombatEventView::Condition {
             condition: tor_client_common::test_support::content("poisoned"),
+            bear_trap: false,
         },
         CombatEventView::Interrupted {
             actor: after.self_target,
@@ -487,6 +488,39 @@ fn concise_combat_keeps_special_effects_interruptions_and_actionable_feedback() 
         messages.text(),
         "You prepare to use Fear.  You used Fear on the ruin scout.  You are affected by Poisoned.  Your attack was interrupted.  You died.  Your preparation is paused until you act again.  The target is out of reach."
     );
+}
+
+#[test]
+fn a_disclosed_bear_trap_snaps_shut_whatever_its_condition_is_called() {
+    let before = basic_attack_view();
+    for (id, bear_trap, expected) in [
+        ("fixture.jaws", true, "A bear trap snaps shut on your leg."),
+        (
+            "rogue.bear_trap",
+            false,
+            "You recognize a bear trap.  You are affected by Held.",
+        ),
+    ] {
+        let mut after = before.clone();
+        after.tick += 1;
+        after.combat.as_mut().unwrap().events = vec![CombatEventView::Condition {
+            condition: tor_protocol::ContentRef {
+                id: id.into(),
+                name: "Held".into(),
+            },
+            bear_trap,
+        }];
+        let mut lines = vec![line(
+            Topic::TrapDiscovered(Some(tor_protocol::TrapFamily::BearTrap)),
+            "You recognize a bear trap.",
+        )];
+        lines.extend(tor_client_common::narration::observation_lines(
+            &before, &after, None,
+        ));
+        let mut messages = Messages::default();
+        messages.absorb_outcome(&lines, after.tick, None);
+        assert_eq!(messages.text(), expected, "{id}");
+    }
 }
 
 #[test]

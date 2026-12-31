@@ -59,6 +59,7 @@ fn fitted_status_prioritizes_disclosed_active_conditions_and_clears_ended_ones()
         appearance: EffectAppearance::StatusIndicator,
         cue: EffectCue::Status,
         remaining_ticks: Some(200),
+        bear_trap: false,
     };
     fn conditions(snapshot: &mut Snapshot) -> &mut Vec<PersonalCondition> {
         &mut Arc::make_mut(&mut snapshot.state)
@@ -2198,12 +2199,35 @@ fn streamed_updates_retain_intermediate_memory_and_snapshot_resets_selections() 
 #[test]
 fn configurable_bump_attacks_use_disclosed_hostility_only() {
     use tor_client_ascii::BumpAttacks;
-    for (mode, hostile, attacks) in [
-        (BumpAttacks::Hostile, true, true),
-        (BumpAttacks::Hostile, false, false),
-        (BumpAttacks::Any, false, true),
-        (BumpAttacks::Off, true, false),
+    // A disclosed bear trap turns the step into a struggle; the condition's own
+    // identity decides nothing.
+    for (mode, hostile, held, attacks) in [
+        (BumpAttacks::Hostile, true, None, true),
+        (BumpAttacks::Hostile, false, None, false),
+        (BumpAttacks::Any, false, None, true),
+        (BumpAttacks::Off, true, None, false),
+        (BumpAttacks::Any, true, Some(("fixture.jaws", true)), false),
+        (
+            BumpAttacks::Any,
+            true,
+            Some(("rogue.bear_trap", false)),
+            true,
+        ),
     ] {
+        let mut stats = tor_client_common::test_support::stats();
+        stats
+            .conditions
+            .extend(held.map(|(id, bear_trap)| PersonalCondition {
+                condition: ContentRef {
+                    id: id.into(),
+                    name: "Held".into(),
+                },
+                phase: ConditionPhase::Active,
+                appearance: EffectAppearance::StatusIndicator,
+                cue: EffectCue::Status,
+                remaining_ticks: None,
+                bear_trap,
+            }));
         let mut view = state().state().clone();
         view.observation.visible_actors.push(ActorView {
             airborne: false,
@@ -2219,7 +2243,7 @@ fn configurable_bump_attacks_use_disclosed_hostility_only() {
         view.observation.combat = Some(CombatView {
             public_plan: None,
             sequence: None,
-            own_stats: Some(tor_client_common::test_support::stats()),
+            own_stats: Some(stats),
             hp: 30,
             max_hp: 30,
             preparation_remaining: None,
@@ -2949,6 +2973,7 @@ fn personal_condition_rows_are_visible_readonly_and_distinguish_protection() {
             appearance: tor_protocol::EffectAppearance::StatusIndicator,
             cue: tor_protocol::EffectCue::Status,
             remaining_ticks: Some(200),
+            bear_trap: false,
         },
         PersonalCondition {
             condition: ContentRef {
@@ -2959,6 +2984,7 @@ fn personal_condition_rows_are_visible_readonly_and_distinguish_protection() {
             appearance: tor_protocol::EffectAppearance::StatusIndicator,
             cue: tor_protocol::EffectCue::Status,
             remaining_ticks: Some(400),
+            bear_trap: false,
         },
         PersonalCondition {
             condition: ContentRef {
@@ -2969,6 +2995,7 @@ fn personal_condition_rows_are_visible_readonly_and_distinguish_protection() {
             appearance: tor_protocol::EffectAppearance::StatusIndicator,
             cue: tor_protocol::EffectCue::Status,
             remaining_ticks: None,
+            bear_trap: false,
         },
     ];
     let mut app = App::default();
@@ -3559,6 +3586,7 @@ fn restored_hunger_warnings_fit_and_have_distinct_color_until_recovery() {
                 remaining_ticks: Some(12),
                 appearance: EffectAppearance::StatusIndicator,
                 cue: EffectCue::Status,
+                bear_trap: false,
             });
         }
         app.set_state(ClientState::from_snapshot(snap).unwrap());

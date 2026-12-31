@@ -810,16 +810,17 @@ fn capability_limits_are_explicit_bounded_and_required_in_welcome() {
 
 #[test]
 fn standalone_personal_condition_event_requires_only_licensed_content_facts() {
-    let raw = r#"{"type":"condition","condition":{"id":"fixture_faint","name":"Fixture Faint"}}"#;
+    let raw = r#"{"type":"condition","condition":{"id":"fixture_faint","name":"Fixture Faint"},"bear_trap":false}"#;
     let event: CombatEventView = serde_json::from_str(raw).unwrap();
     assert_eq!(
         serde_json::to_value(event).unwrap(),
         serde_json::from_str::<serde_json::Value>(raw).unwrap()
     );
     for forged in [
-        r#"{"type":"condition","condition":{"id":"fixture_faint","name":"Fixture Faint"},"source":"1"}"#,
-        r#"{"type":"condition","condition":{"id":"fixture_faint","name":"Fixture Faint"},"opponent":"1"}"#,
-        r#"{"type":"condition"}"#,
+        r#"{"type":"condition","condition":{"id":"fixture_faint","name":"Fixture Faint"},"bear_trap":false,"source":"1"}"#,
+        r#"{"type":"condition","condition":{"id":"fixture_faint","name":"Fixture Faint"},"bear_trap":false,"opponent":"1"}"#,
+        r#"{"type":"condition","bear_trap":false}"#,
+        r#"{"type":"condition","condition":{"id":"fixture_faint","name":"Fixture Faint"}}"#,
     ] {
         assert!(serde_json::from_str::<CombatEventView>(forged).is_err());
     }

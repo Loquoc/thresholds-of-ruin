@@ -231,7 +231,9 @@ impl StateView {
                         || match event {
                             crate::CombatEventView::Effect { .. } => !event.valid_effect(o.tick),
                             crate::CombatEventView::Ability { ability, .. } => !ability.valid(),
-                            crate::CombatEventView::Condition { condition } => !condition.valid(),
+                            crate::CombatEventView::Condition { condition, .. } => {
+                                !condition.valid()
+                            }
                             crate::CombatEventView::StrikeUnavailable {
                                 reason: Some(_), ..
                             } => true,

@@ -523,9 +523,12 @@ class DiscoveryProcesses(ProcessTestCase):
 
     def test_native_movement_struggles_free_of_a_bear_trap(self):
         data = fixture()
+        # No client may recognize a trap by the bundled Rogue condition's identity.
+        self.assertIn("rogue.bear_trap", data["rules"])
+        data["rules"] = data["rules"].replace("rogue.bear_trap", "fixture.jaws")
         data["regions"][0]["traps"] = [{
             "id": 1, "at": [2, 2, 0], "dc": 100, "avoidance_dc": 100,
-            "kind": {"kind": "bear_trap_escape", "condition": "rogue.bear_trap", "escape_dc": 0},
+            "kind": {"kind": "bear_trap_escape", "condition": "fixture.jaws", "escape_dc": 0},
         }]
         self.server(scenario=write_package(self, data, "bear-trap"), seed=42)
         window = self.launch("tor-client-ascii", ["--connect", self.address, "--report-frames"])
@@ -541,7 +544,7 @@ class DiscoveryProcesses(ProcessTestCase):
             return next(cell["key"] for cell in view["visible_cells"] if cell["position"] == view["position"])
 
         def held(frame):
-            return any(row["condition"]["id"] == "rogue.bear_trap" and row["phase"] == "active"
+            return any(row["condition"]["id"] == "fixture.jaws" and row["bear_trap"]
                        for row in observation(frame)["combat"]["own_stats"]["conditions"])
 
         trapped = step("right")

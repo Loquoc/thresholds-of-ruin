@@ -329,6 +329,7 @@ fn interruption_and_private_status_do_not_create_a_3d_contact() {
         CombatEventView::Interrupted { actor: target },
         CombatEventView::Condition {
             condition: content("rattled"),
+            bear_trap: false,
         },
     ] {
         observed.combat.as_mut().unwrap().events = vec![event];

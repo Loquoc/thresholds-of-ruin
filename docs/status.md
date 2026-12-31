@@ -36,7 +36,9 @@ with a default, the creature script hooks, faction `relations` and region
 actors' `pack`, `home` and `patrol`, generated creature `groups` and the
 `ctx:set_pack` effect. Protocol 98 sends
 [perceptions](reference/protocol.md#perceptions) as typed facts that clients put
-into words, including the sounds a character hears. The current ruleset adds an attack's attribute and skill rank to its
+into words, including the sounds a character hears. It also marks the condition a
+[bear trap holds a character with](reference/protocol.md#personal-condition-disclosure).
+The current ruleset adds an attack's attribute and skill rank to its
 [damage roll](reference/combat.md); finish format-115 games of
 the previous ruleset with its
 [last build](https://github.com/Loquoc/thresholds-of-ruin/blob/c46725ea6ddc483cfd5e1511e072c62e4faa1086/README.md#play-from-source).

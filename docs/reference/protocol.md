@@ -2075,7 +2075,11 @@ apply meals themselves.
 Personal `own_stats` requires `conditions`, an array bounded to 128 records, each
 with named `condition` (`id`, `name`), `phase` (`active` or `protection`),
 `appearance: "status_indicator"`, a coarse `cue`, and required nullable `remaining_ticks`: a decimal string from 1–1000000 for finite time, or
-JSON null for an active until-removed condition. Missing fields, finite zero,
+JSON null for an active until-removed condition. Required boolean `bear_trap` is
+true only while a bear trap holds the character with that active condition; a
+step then struggles in place. Clients use it instead of a condition's identity
+or name, which are scenario content. The same condition from any other source has
+`false`, and `true` on a protection rejects. Missing fields, finite zero,
 string `"null"` and null protection durations reject. Source actors, opponent qualifications,
 reservation owners, stacking internals and private preparation operands are absent.
 Only Timed lifecycle entries appear here. One-use conditions remain governed by
@@ -2101,7 +2105,9 @@ finite zero into permanence. Physical save framing and compiled region-input
 identity remain unchanged.
 
 A personally experienced standalone condition can also produce a combat event
-`{ "type": "condition", "condition": { "id": "rogue.faint", "name": "Fainted" } }`.
+`{ "type": "condition", "condition": { "id": "rogue.faint", "name": "Fainted" }, "bear_trap": false }`.
+`bear_trap` is true when a bear trap has just caught the recipient with that
+condition.
 This event has no ability or hidden causer identity. Its scope is the effect's own
 actor/recipient; it does not reveal another actor's private condition event.
 

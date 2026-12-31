@@ -314,13 +314,14 @@ fn a_step_while_caught_in_a_bear_trap_never_becomes_a_bump_attack() {
         let mut stats = tor_client_common::test_support::stats();
         stats.conditions.push(PersonalCondition {
             condition: ContentRef {
-                id: "rogue.bear_trap".into(),
-                name: "Bear trap".into(),
+                id: "fixture.jaws".into(),
+                name: "Held".into(),
             },
             phase,
             remaining_ticks: (phase == ConditionPhase::Protection).then_some(1),
             appearance: EffectAppearance::StatusIndicator,
             cue: EffectCue::Status,
+            bear_trap: phase == ConditionPhase::Active,
         });
         o.combat.as_mut().unwrap().own_stats = Some(stats);
         let state = ClientState::from_snapshot(trial).unwrap();

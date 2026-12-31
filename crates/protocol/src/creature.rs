@@ -461,6 +461,9 @@ pub struct PersonalCondition {
     /// absence ends presentation, including after reconnect or disclosure loss.
     #[serde(with = "crate::integers::optional_unsigned")]
     pub remaining_ticks: Option<u64>,
+    /// A bear trap holds the character with this active condition: a step
+    /// struggles in place. No condition name or identity implies this.
+    pub bear_trap: bool,
 }
 impl<'de> Deserialize<'de> for PersonalCondition {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -473,10 +476,12 @@ impl<'de> Deserialize<'de> for PersonalCondition {
             cue: crate::EffectCue,
             #[serde(with = "crate::integers::optional_unsigned")]
             remaining_ticks: Option<u64>,
+            bear_trap: bool,
         }
         let fields: Fields = crate::bounded::named_map(deserializer)?;
         if fields.appearance != crate::EffectAppearance::StatusIndicator
             || fields.cue != crate::EffectCue::Status
+            || (fields.bear_trap && fields.phase != crate::ConditionPhase::Active)
         {
             return Err(serde::de::Error::custom(
                 "invalid personal status presentation",
@@ -488,6 +493,7 @@ impl<'de> Deserialize<'de> for PersonalCondition {
             appearance: fields.appearance,
             cue: fields.cue,
             remaining_ticks: fields.remaining_ticks,
+            bear_trap: fields.bear_trap,
         })
     }
 }
@@ -496,6 +502,7 @@ impl PersonalCondition {
         self.condition.valid()
             && self.appearance == crate::EffectAppearance::StatusIndicator
             && self.cue == crate::EffectCue::Status
+            && (!self.bear_trap || self.phase == crate::ConditionPhase::Active)
             && self
                 .remaining_ticks
                 .map_or(self.phase == crate::ConditionPhase::Active, |remaining| {

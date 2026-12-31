@@ -2016,6 +2016,7 @@ impl Game {
                     Some(DisclosedCombatEvent::Condition {
                         id: id.clone(),
                         name: definition.name.clone(),
+                        bear_trap: self.held_by_bear_trap(observer, id),
                     })
                 }
                 CombatEvent::Resolved {
@@ -2204,6 +2205,7 @@ impl Game {
         Some(DisclosedCombatEvent::Condition {
             id: id.clone(),
             name: self.content.rules.condition(id)?.name.clone(),
+            bear_trap: false,
         })
     }
 

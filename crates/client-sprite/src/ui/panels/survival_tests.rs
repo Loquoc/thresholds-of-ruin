@@ -48,6 +48,7 @@ fn owner_conditions_healing_and_restoration_are_distinct_from_nearby_effects() {
             remaining_ticks,
             appearance: EffectAppearance::StatusIndicator,
             cue: EffectCue::Status,
+            bear_trap: false,
         });
     }
     let v = observed_view(o.clone());

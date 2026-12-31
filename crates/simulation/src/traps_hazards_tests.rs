@@ -856,6 +856,69 @@ fn a_persistent_bear_trap_springs_in_its_victims_history_whatever_its_condition_
 }
 
 #[test]
+fn only_a_condition_a_bear_trap_holds_with_is_disclosed_as_one() {
+    // (condition, bear_trap) as the victim's status and history disclose it.
+    let disclosed = |game: &Game, actor| {
+        let combat = game.observe(actor).unwrap().combat.unwrap();
+        let status: Vec<_> = combat
+            .own_stats
+            .unwrap()
+            .into_owned()
+            .conditions
+            .into_iter()
+            .map(|entry| (entry.condition.to_string(), entry.bear_trap))
+            .collect();
+        let history: Vec<_> = combat
+            .events
+            .into_iter()
+            .filter_map(|event| match event {
+                crate::combat::DisclosedCombatEvent::Condition { id, bear_trap, .. } => {
+                    Some((id.to_string(), bear_trap))
+                }
+                _ => None,
+            })
+            .collect();
+        (status, history)
+    };
+    let timed = (
+        "fixture_bear",
+        TrapKind::BearTrap {
+            condition: "fixture_bear".into(),
+            duration: 300,
+        },
+        crate::rules::Effect::ApplyCondition {
+            condition: condition("fixture_bear"),
+            duration: 300,
+        },
+    );
+    let persistent = (
+        "fixture_persistent_bear",
+        TrapKind::BearTrapEscape {
+            condition: "fixture_persistent_bear".into(),
+            escape_dc: 100,
+        },
+        crate::rules::Effect::ApplyPersistentCondition {
+            condition: condition("fixture_persistent_bear"),
+            cancels: None,
+        },
+    );
+    for (name, kind, same_effect) in [timed, persistent] {
+        let (mut trapped, actor) = fixture(vec![]);
+        place(&mut trapped, kind);
+        trapped
+            .act(actor, crate::Action::Move(Direction::East))
+            .unwrap();
+        let expected = vec![(name.to_string(), true)];
+        assert_eq!(disclosed(&trapped, actor), (expected.clone(), expected));
+        // The same condition without a trap restrains, but nothing snapped shut.
+        let (mut bound, actor) = fixture(vec![]);
+        bound.apply_effects(actor, &[same_effect]).unwrap();
+        let expected = vec![(name.to_string(), false)];
+        assert_eq!(disclosed(&bound, actor), (expected.clone(), expected));
+    }
+}
+
+#[test]
 fn bear_trap_uses_the_higher_escape_bonus_and_only_one_roll() {
     use crate::attributes::{Attribute, Skill};
 

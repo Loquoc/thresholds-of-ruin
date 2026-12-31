@@ -45,6 +45,9 @@ pub struct PersonalCondition {
     pub condition: crate::content_ids::ConditionId,
     pub phase: crate::conditions::ConditionPhase,
     pub remaining_ticks: Option<u64>,
+    /// A bear trap holds the creature with this condition, so a step struggles
+    /// in place. The creature state alone cannot tell; the game marks it.
+    pub bear_trap: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,6 +111,17 @@ impl PartialEq for OwnStatsFacts {
 impl Eq for OwnStatsFacts {}
 
 impl OwnStatsFacts {
+    /// Mark each condition that a bear trap holds the creature with.
+    pub(crate) fn mark_bear_traps(
+        &mut self,
+        held: impl Fn(&crate::content_ids::ConditionId) -> bool,
+    ) {
+        for entry in &mut self.dynamic.conditions {
+            entry.bear_trap =
+                entry.phase == crate::conditions::ConditionPhase::Active && held(&entry.condition);
+        }
+    }
+
     /// Read the rules already disclosed by the owned personal view.
     pub fn rules(&self) -> &Arc<Ruleset> {
         &self.rules
@@ -204,6 +218,7 @@ impl CreatureState {
                     condition: entry.condition.clone(),
                     phase: entry.phase,
                     remaining_ticks: entry.remaining,
+                    bear_trap: false,
                 })
                 .collect(),
             resources: Resource::ALL
