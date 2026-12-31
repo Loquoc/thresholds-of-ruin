@@ -1598,6 +1598,7 @@ fn two_trapdoors_naming_one_landing_both_drop_the_player() {
             trapdoor_facts(&mut game, actor),
             [
                 Perceived::TrapdoorOpened {
+                    beneath: true,
                     seen: true,
                     distorted: false
                 },

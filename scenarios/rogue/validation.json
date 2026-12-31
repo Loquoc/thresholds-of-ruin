@@ -1,23 +1,23 @@
 {
   "validator": "tor-scenario-53",
   "ruleset": "interactions-v75",
-  "ruleset_hash": "cc3a062f862244699399dc3bd9978fe263b984a3c272cc3f669bd16328bb0bbd",
+  "ruleset_hash": "4053d046d65e39b485fd9b8456895933d35a05e0f3de996ff2e7385a6a326ab5",
   "ruleset_dependencies": {
     "interactions-v75": "1e4bf2d593d49f00d5b6fc302a2e03d58b6aa4fe4fd926010fb035b90c055d75"
   },
-  "content_hash": "19d199bb39fa631b6dead292f81ae8cbde6e999b9e102102ddb4ed74730d02b7",
+  "content_hash": "2ac6f6b9fca2ada0807eb482a3a7e35ed04af837c8250e183600648299bcabda",
   "files": {
     "catalog/actors.toml": "c5f86072a2006e2a331d877110710db6fc57b1b8d73455390b49203ae5442967",
     "catalog/bodies.toml": "edaa352c2f252d83c17037609e3df6cc3c69809a2eae28b371c4dedd09b7eb9f",
     "catalog/creatures.toml": "450a01a8afd5e7adb4d12e24946da1ba971cde146c50dfb60d6b6d85d5eb8a40",
-    "catalog/items.toml": "ce26e2cbf66dc9486d4191cfd2785548f2ce594aca0825b035eb95f18c00062b",
+    "catalog/items.toml": "3c2b659a11120ed415e542c74f02f645dd1a14020b0ea889973b74f6d3d468c5",
     "index.json": "9bcdcd8e7340350480abf05c4edbe9b8a8ef04e77258d462167b598589354902",
-    "rules.toml": "d471d79e98e67e050daf38257461e2d68b8afb5888005ae69695fae6ee537e11",
+    "rules.toml": "6cbe7f9387acaf392c91cd0a546de294ca04eae97636da45fabb0fd0f3b3009a",
     "scenario.toml": "03fe6e9b4ac90a1697d7f922bf85466b9817b46f8b40bf84816e8d43efb3c133",
     "scripts/biomes.luau": "435cc297a1fabff046506dadc45e65cab15ef7ff1eb46aeb396d9c3cc5b67076",
     "scripts/outcome.luau": "5225e0891b07a3f30f6c5b7c043de901a73e37d62a2a87c7c173ef3b71f2b664"
   },
   "regions": 0,
-  "model_hash": "35f85390f35cc8c6f9e619cd42a918b15a8d1b17385bd7ef915755e417fe1757",
+  "model_hash": "110c7eebfe436df357017d2d40ffa3d65f49290d11b257f7e5a0ff001eaa3e73",
   "coverage": "all authored regions and character starts; descriptor structural bounds; deterministic sampled groups at seeds 0, 1, 42 under explicit work budget; no all-seed or winnability proof"
 }
