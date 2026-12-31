@@ -355,6 +355,8 @@ class IntentionProcesses(ProcessTestCase):
         admission, = queued["intentions"]
         self.assertEqual(admission["phase"], "queued")
         self.wizard_command(wizard, "teleport 2 1 3 2 0")
+        # The teleport also changes the bystander's picture; act on the new one.
+        self.request(first, {"type": "observe"})
         self.assertIsNone(self.act(first, {"type": "wait"})["error"])
         phase = self.frame(mover, lambda f: lifecycle(f, admission["intention"], "failed"))
         self.assertEqual(phase["intentions"], [])

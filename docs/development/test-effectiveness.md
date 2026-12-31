@@ -4694,3 +4694,13 @@ in ordinary turning without any attack on the original renderer. The
 walking handoff can change the timing of this exposure. This movement
 checkpoint is separable from garment fitting; it does not establish
 visual acceptance of that outfit, which needs a shared fitting review.
+
+### Combined December 31 branch
+
+Merging main into the typed-perception branch raised no conflict for a new
+server-written sentence about sliding off a creature, but it no longer compiled.
+It is now a typed fact, and the slide test checks who perceives it. One process
+run in 1,088 exposed a harness race, not a production defect: the
+[queued transfer test](../../scripts/test_intention_process.py) sent a bystander's
+wait before that client had received the picture changed by a wizard teleport.
+It now asks for the current picture first; its assertions are unchanged.
