@@ -45,7 +45,7 @@ Finish existing format-114 games with the
 
 For other older saves, see [earlier compatibility cutovers](compatibility-history.md).
 
-Independent compiled inputs are RulesInput **27**, ContentPackage **43** and
+Independent compiled inputs are RulesInput **28**, ContentPackage **44** and
 RegionInput **12**. Physical TORB/TORJ/TORR/TORH/TORP/TORS/TORC framing is **8**; rooms **2**,
 grid-rooms **1** and world-family **1** are unchanged. The arena run report is
 **`tor-arena-run-v7`**. Other guides link here instead of duplicating version lists.

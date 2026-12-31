@@ -1674,8 +1674,8 @@ impl Game {
         // Compare committed condition lifetimes. Time projections, repeated
         // extensions and ordinary returns to a lair produce no wake message.
         if outcome.state.alive()
-            && self.actors[&id].under_sleep_effect()
-            && !outcome.state.under_sleep_effect()
+            && self.actors[&id].under_sleep_effect(&self.content.rules)
+            && !outcome.state.under_sleep_effect(&self.content.rules)
         {
             self.perceive(id, crate::perceived::Perceived::WokeUp);
         }
@@ -1954,6 +1954,7 @@ mod tests {
         document.conditions.push(crate::rules::ConditionDef {
             detecting_monsters: false,
             hallucinating: false,
+            sleeping: false,
             id: crate::content_ids::ConditionId::new("borrowed_grant").unwrap(),
             family: crate::content_ids::ConditionFamilyId::new("borrowed_grant").unwrap(),
             lifecycle: crate::rules::ConditionLifecycle::Timed,

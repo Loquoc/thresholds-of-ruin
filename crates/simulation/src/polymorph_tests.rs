@@ -66,6 +66,7 @@ fn fixture_with_gender(
     rules.conditions.push(crate::rules::ConditionDef {
         detecting_monsters: false,
         hallucinating: false,
+        sleeping: false,
         id: crate::content_ids::ConditionId::new("body_tail_health").unwrap(),
         family: crate::content_ids::ConditionFamilyId::new("body_tail_health").unwrap(),
         lifecycle: crate::rules::ConditionLifecycle::Timed,

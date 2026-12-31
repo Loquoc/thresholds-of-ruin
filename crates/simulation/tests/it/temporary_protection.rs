@@ -32,6 +32,7 @@ fn ward(id: &str, amount: u32) -> ConditionDef {
     ConditionDef {
         detecting_monsters: false,
         hallucinating: false,
+        sleeping: false,
         id: ConditionId::new(id).unwrap(),
         family: ConditionFamilyId::new("test_ward").unwrap(),
         lifecycle: ConditionLifecycle::Timed,

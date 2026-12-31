@@ -349,6 +349,7 @@ fn pending_recovery_survives_repeated_growth_equipment_and_condition_folds_until
         document.conditions.push(ConditionDef {
             detecting_monsters: false,
             hallucinating: false,
+            sleeping: false,
             id: contextual_condition.clone(),
             family: crate::content_ids::ConditionFamilyId::new("pending_quiet_clock").unwrap(),
             lifecycle: ConditionLifecycle::Timed,
@@ -372,6 +373,7 @@ fn pending_recovery_survives_repeated_growth_equipment_and_condition_folds_until
         document.conditions.push(ConditionDef {
             detecting_monsters: false,
             hallucinating: false,
+            sleeping: false,
             id: condition.clone(),
             family: crate::content_ids::ConditionFamilyId::new("ordinary_clock_change").unwrap(),
             lifecycle: ConditionLifecycle::Timed,

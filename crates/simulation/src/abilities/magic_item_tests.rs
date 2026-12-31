@@ -280,6 +280,7 @@ fn levitation_drink_fixture() -> (Game, ItemId, crate::content_ids::ConditionId)
         document.conditions.push(crate::rules::ConditionDef {
             detecting_monsters: false,
             hallucinating: false,
+            sleeping: false,
             id: condition.clone(),
             family: crate::content_ids::ConditionFamilyId::new("fixture_hover").unwrap(),
             name: "Test hover".into(),

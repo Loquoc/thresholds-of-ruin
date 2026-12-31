@@ -61,6 +61,11 @@ fn fixture_with_resistance(modifiers: Vec<Modifier>, difficulty: i32) -> (Game, 
             "timing":{"kind":"until_removed"},"restrictions":["ordinary_movement","movement_abilities"],"preparation":"preserve"
         }),
         serde_json::json!({
+            "id":"fixture_persistent_glow","family":"fixture_persistent_glow","name":"Glowing","lifecycle":"timed",
+            "modifiers":[],"stacking":{"kind":"keep"},"source_scoped":false,"descriptors":[],"capacity":"reject",
+            "timing":{"kind":"until_removed"},"restrictions":[],"preparation":"preserve"
+        }),
+        serde_json::json!({
             "id":"fixture_blind","family":"fixture_blind","name":"Blind","lifecycle":"timed",
             "modifiers":[{"scope":"always","op":{"kind":"perception","value":{"kind":"sight","enabled":false}}}],
             "stacking":{"kind":"extend"},"source_scoped":false,"descriptors":[],"capacity":"reject",
@@ -808,6 +813,46 @@ fn persistent_bear_trap_has_paid_attempts_but_no_expiry_or_teleport_roll() {
             .conditions()
             .has_active(&persistent));
     }
+}
+
+#[test]
+fn a_persistent_bear_trap_springs_in_its_victims_history_whatever_its_condition_is_called() {
+    let (mut game, actor) = fixture(vec![]);
+    let sprung = |game: &Game| -> Vec<String> {
+        game.disclosed_event_history(actor)
+            .into_iter()
+            .filter_map(|event| match event {
+                crate::combat::DisclosedCombatEvent::Condition { id, .. } => Some(id.to_string()),
+                _ => None,
+            })
+            .collect()
+    };
+    // A lasting condition that doesn't hold its owner in place gives no cue.
+    game.apply_effects(
+        actor,
+        &[crate::rules::Effect::ApplyPersistentCondition {
+            condition: condition("fixture_persistent_glow"),
+            cancels: None,
+        }],
+    )
+    .unwrap();
+    assert!(game
+        .creature(actor)
+        .unwrap()
+        .conditions()
+        .has_active(&condition("fixture_persistent_glow")));
+    assert!(sprung(&game).is_empty());
+    place(
+        &mut game,
+        TrapKind::BearTrapEscape {
+            condition: "fixture_persistent_bear".into(),
+            escape_dc: 100,
+        },
+    );
+    game.act(actor, crate::Action::Move(Direction::East))
+        .unwrap();
+    assert!(game.bear_trap_struggle(actor));
+    assert_eq!(sprung(&game), ["fixture_persistent_bear"]);
 }
 
 #[test]

@@ -38,6 +38,7 @@ fn expiring_temporary_mana_cancels_completion_identically_with_moving_physics() 
     document.conditions.push(ConditionDef {
         detecting_monsters: false,
         hallucinating: false,
+        sleeping: false,
         id: borrowed.clone(),
         family: crate::content_ids::ConditionFamilyId::new(borrowed.as_str()).unwrap(),
         lifecycle: crate::rules::ConditionLifecycle::Timed,
@@ -530,6 +531,7 @@ fn target_health_expiry_interrupts_due_attack_during_moving_physics() {
     document.conditions.push(ConditionDef {
         detecting_monsters: false,
         hallucinating: false,
+        sleeping: false,
         id: id.clone(),
         family: crate::content_ids::ConditionFamilyId::new(id.as_str()).unwrap(),
         lifecycle: crate::rules::ConditionLifecycle::Timed,
@@ -646,6 +648,7 @@ fn health_condition_expiry_at_arena_deadline_has_elimination_precedence() {
     document.conditions.push(ConditionDef {
         detecting_monsters: false,
         hallucinating: false,
+        sleeping: false,
         id: id.clone(),
         family: crate::content_ids::ConditionFamilyId::new(id.as_str()).unwrap(),
         lifecycle: crate::rules::ConditionLifecycle::Timed,

@@ -3269,6 +3269,7 @@ enum NutritionConditionTrigger {
 #[serde(remote = "tor_simulation::rules::ConditionDef", deny_unknown_fields)]
 struct ConditionDefinition {
     hallucinating: bool,
+    sleeping: bool,
     detecting_monsters: bool,
     id: tor_simulation::content_ids::ConditionId,
     family: tor_simulation::content_ids::ConditionFamilyId,
@@ -4698,7 +4699,7 @@ struct RulesInput {
     #[serde(with = "mapped")]
     document: tor_simulation::rules::RulesetDocument,
 }
-const RULES_INPUT_FORMAT: u32 = 27;
+const RULES_INPUT_FORMAT: u32 = 28;
 pub(crate) fn encode_rules_document(
     document: &tor_simulation::rules::RulesetDocument,
 ) -> Result<String, crate::Failure> {
@@ -4798,7 +4799,7 @@ struct ContentPackage {
     #[serde(with = "mapped")]
     index: source::RegionIndex,
 }
-const CONTENT_PACKAGE_FORMAT: u32 = 43;
+const CONTENT_PACKAGE_FORMAT: u32 = 44;
 
 /// Independent payload versions participate in immutable artifact addresses.
 /// Even packages without authored regions must not reuse an older encoding.
@@ -5837,6 +5838,7 @@ mod condition_boundary_tests {
         json!({
             "id": "test.held",
             "hallucinating": false,
+            "sleeping": false,
             "detecting_monsters": false,
             "family": "test.hold",
             "lifecycle": "timed",
@@ -6161,6 +6163,7 @@ mod condition_boundary_tests {
             "restrictions",
             "preparation",
             "hallucinating",
+            "sleeping",
             "detecting_monsters",
         ] {
             let mut bad = good.clone();

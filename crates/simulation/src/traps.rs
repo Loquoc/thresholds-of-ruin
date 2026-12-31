@@ -165,7 +165,9 @@ pub fn trap_kind_valid(rules: &crate::rules::Ruleset, kind: &TrapKind) -> bool {
             _ => true,
         }
 }
-fn bear_condition_valid(
+/// Whether a bear trap may hold its victim with this condition. A `persistent`
+/// one lasts until the victim struggles free.
+pub(crate) fn bear_condition_valid(
     rules: &crate::rules::Ruleset,
     id: &crate::content_ids::ConditionId,
     persistent: bool,

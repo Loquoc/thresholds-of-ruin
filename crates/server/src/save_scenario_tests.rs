@@ -431,14 +431,14 @@ fn discovery_formats_match_independent_payload_boundaries() {
             super::CONTENT_PACKAGE_FORMAT,
             crate::arena_evaluation::FORMAT,
         ),
-        (116, 39, "interactions-v75", 27, 12, 43, "tor-arena-run-v7")
+        (116, 39, "interactions-v75", 28, 12, 44, "tor-arena-run-v7")
     );
 }
 
 #[test]
 fn discovery_formats_preserve_physical_envelopes() {
     assert_eq!(tor_protocol::PROTOCOL_VERSION, 98);
-    assert_eq!(super::RULES_INPUT_FORMAT, 27);
+    assert_eq!(super::RULES_INPUT_FORMAT, 28);
     assert_eq!(super::REGION_INPUT_FORMAT, 12);
     // Physical framing uses unified Frame Format 8 across base, journal, and region rows.
     let base = crate::storage::codec::encode_base(&serde_json::json!({})).unwrap();
