@@ -4513,3 +4513,14 @@ needs a repeat on fresh seeds before it is reported.
 
 Games do not end at any one floor. Over 600 games from these trials, 6% to 13% of the players that reached
 each of floors 1 to 9 died there, then mostly 10% to 20% down to floor 20.
+
+### Fighting a faster foe instead of stepping away
+
+At 8 Health or less beside a lone rattlesnake, bots that stepped away survived 21% of the time and bots that struck
+back 53%. A trial made the bot fight whenever a lone faster foe would get a blow at every step it could take. The two
+groups were not in equal positions, and the gap did not carry over. Over 480 pairs on seeds 108001 to 108120, 109001 to
+109120, 110001 to 110120 and 111001 to 111120 the mean deepest floor changed by +0.05 ± 0.03, with seven victories either
+way, and one of the four seed sets came out slightly lower. The rule was not kept.
+
+A known wand of drain life looked unused as well: five players died with one in the pack. At most seven of the 480
+games ever held one by name, so no rule was tried.
