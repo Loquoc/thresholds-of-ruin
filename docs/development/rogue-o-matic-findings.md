@@ -4615,9 +4615,13 @@ explore fully (15 and deeper), on the way back up, or when food runs short.
 | --- | --- | --- |
 | Known maps read | 3 | 33 |
 | Games ending with a known map unread | 29 | 4 |
-| Mean deepest floor (paired difference -0.02 ± 0.08) | 8.6 | 8.6 |
-| Victories | 2 | 4 |
+| Mean deepest floor (paired difference +0.04 ± 0.05) | 8.6 | 8.6 |
+| Victories | 4 | 4 |
 
-The bot left the floor alive after 32 of the 33 reads. Too few games hold a spare map for this to move the mean, and
-two more victories could be chance. The change stays because it corrects a mistake at no measurable cost. The earlier
-games came from the old client, whose [shifting cell names](#two-games-that-split-without-a-cause) also changed some routes.
+The bot left the floor alive after 32 of the 33 reads. The change altered 25 games: 11 went deeper, eight less deep
+and six ended on the same floor. That is too few to move the mean. It stays because it corrects a mistake at no
+measurable cost.
+
+The first comparison showed 99 changed games. Its baseline came from the old client, whose
+[shifting cell names](#two-games-that-split-without-a-cause) also change routes. Played again on the corrected client,
+74 of those 99 matched the new version exactly.
