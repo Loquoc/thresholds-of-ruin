@@ -71,14 +71,17 @@ fn scene(id: &str, name: &str, show_target: bool, disclose_target: bool) -> (App
         if show_target {
             game.actors.insert(target, target_entity);
         }
-        game.pending.push(Happening::Ability {
-            caster: Some(caster),
-            target: disclose_target.then_some(target),
-            id: id.into(),
-            name: name.into(),
-            outcome: AbilityOutcome::Applied,
-            strike: None,
-        });
+        game.pending.push(
+            Happening::Ability {
+                caster: Some(caster),
+                target: disclose_target.then_some(target),
+                id: id.into(),
+                name: name.into(),
+                outcome: AbilityOutcome::Applied,
+                strike: None,
+            }
+            .into(),
+        );
     }
     (app, caster_entity, target_entity)
 }
@@ -148,7 +151,7 @@ fn slow_gaze_reaches_the_player_before_the_torch_flashes() {
     app.world_mut()
         .resource_mut::<Game>()
         .pending
-        .push(Happening::Hurt(ActorTarget::from_digest([12; 32])));
+        .push(Happening::Hurt(ActorTarget::from_digest([12; 32])).into());
     app.init_resource::<Time>()
         .insert_resource(crate::playback::Pace(0.5))
         .add_systems(
@@ -183,7 +186,7 @@ fn a_disclosed_harm_witness_animates_at_the_effects_arrival() {
     app.world_mut()
         .resource_mut::<Game>()
         .pending
-        .push(Happening::Hurt(target));
+        .push(Happening::Hurt(target).into());
     app.update();
     assert!(app
         .world()
@@ -237,6 +240,7 @@ fn authoritative_geometry_renders_without_an_actor_or_a_hidden_gap_connector() {
     let (mut app, _, _) = scene("fixture", "Fixture", false, false);
     app.world_mut().resource_mut::<Game>().pending = vec![Happening::Effect {
         caster: None,
+        source: None,
         ability: None,
         tick: 1,
         timing: EffectTiming::Instant,
@@ -248,7 +252,8 @@ fn authoritative_geometry_renders_without_an_actor_or_a_hidden_gap_connector() {
             vec![Position { x: 0, y: 0, z: 0 }, Position { x: 1, y: 0, z: 0 }],
             vec![Position { x: 5, y: 0, z: 0 }, Position { x: 6, y: 0, z: 0 }],
         ],
-    }];
+    }
+    .into()];
     app.update();
     let mut bolts = app.world_mut().query::<&Bolt>();
     assert_eq!(
@@ -262,11 +267,10 @@ fn authoritative_geometry_renders_without_an_actor_or_a_hidden_gap_connector() {
 fn authoritative_target_effect_replaces_canned_visual_but_keeps_actor_motion() {
     use tor_protocol::{ContentRef, EffectAppearance, EffectCue, EffectDelivery, EffectTiming};
     let (mut app, caster_entity, _) = scene("spark_lance_fire", "Spark Lance", true, true);
-    app.world_mut()
-        .resource_mut::<Game>()
-        .pending
-        .push(Happening::Effect {
+    app.world_mut().resource_mut::<Game>().pending.push(
+        Happening::Effect {
             caster: Some(ActorTarget::from_digest([11; 32])),
+            source: None,
             ability: Some(ContentRef {
                 id: "spark_lance_fire".into(),
                 name: "Spark Lance".into(),
@@ -278,7 +282,9 @@ fn authoritative_target_effect_replaces_canned_visual_but_keeps_actor_motion() {
             delivery: EffectDelivery::Target,
             cue: EffectCue::Fire,
             segments: vec![vec![Position { x: 1, y: 0, z: 0 }]],
-        });
+        }
+        .into(),
+    );
     app.update();
     assert!(app
         .world()
@@ -320,23 +326,27 @@ fn a_death_waits_for_the_disclosed_flight_that_caused_it() {
         let mut game = app.world_mut().resource_mut::<Game>();
         game.actors.insert(caster, caster_entity);
         game.actors.insert(kestrel, kestrel_entity);
-        game.pending.push(Happening::Effect {
-            caster: Some(caster),
-            ability: Some(tor_protocol::ContentRef {
-                id: "fire_bolt".into(),
-                name: "Fire bolt".into(),
-            }),
-            tick: 10,
-            timing: tor_protocol::EffectTiming::Instant,
-            presentation: tor_protocol::EffectPresentation::neutral(
-                tor_protocol::EffectAppearance::Bolt,
-            ),
-            object_model: None,
-            delivery: tor_protocol::EffectDelivery::Ray,
-            cue: tor_protocol::EffectCue::Fire,
-            segments: vec![(0..=4).map(|x| Position { x, y: 0, z: 0 }).collect()],
-        });
-        game.pending.push(Happening::Died(kestrel));
+        game.pending.push(
+            Happening::Effect {
+                caster: Some(caster),
+                source: None,
+                ability: Some(tor_protocol::ContentRef {
+                    id: "fire_bolt".into(),
+                    name: "Fire bolt".into(),
+                }),
+                tick: 10,
+                timing: tor_protocol::EffectTiming::Instant,
+                presentation: tor_protocol::EffectPresentation::neutral(
+                    tor_protocol::EffectAppearance::Bolt,
+                ),
+                object_model: None,
+                delivery: tor_protocol::EffectDelivery::Ray,
+                cue: tor_protocol::EffectCue::Fire,
+                segments: vec![(0..=4).map(|x| Position { x, y: 0, z: 0 }).collect()],
+            }
+            .into(),
+        );
+        game.pending.push(Happening::Died(kestrel).into());
     }
     app.update();
     let travel = 4.0 / MISSILE_CELLS_PER_SECOND as f32;
@@ -354,7 +364,7 @@ fn a_death_waits_for_the_disclosed_flight_that_caused_it() {
     app.world_mut()
         .resource_mut::<Game>()
         .pending
-        .push(Happening::Hurt(kestrel));
+        .push(Happening::Hurt(kestrel).into());
     app.update();
     let hurt = app
         .world()
@@ -380,6 +390,7 @@ fn an_attributed_lethal_hit_does_not_wait_for_a_later_crossing() {
         }
         let bolt = |caster, ability, cells: std::ops::RangeInclusive<i32>| Happening::Effect {
             caster,
+            source: None,
             ability,
             tick: 10,
             timing: EffectTiming::Instant,
@@ -391,22 +402,25 @@ fn an_attributed_lethal_hit_does_not_wait_for_a_later_crossing() {
         };
         let mut game = app.world_mut().resource_mut::<Game>();
         let applied = std::mem::take(&mut game.pending).pop().unwrap();
-        game.pending.push(bolt(
-            Some(caster),
-            Some(ContentRef {
-                id: ability.into(),
-                name: "Spark Lance".into(),
-            }),
-            0..=4,
-        ));
+        game.pending.push(
+            bolt(
+                Some(caster),
+                Some(ContentRef {
+                    id: ability.into(),
+                    name: "Spark Lance".into(),
+                }),
+                0..=4,
+            )
+            .into(),
+        );
         // An unrelated projectile crosses the same cell later.
-        game.pending.push(bolt(None, None, -12..=5));
+        game.pending.push(bolt(None, None, -12..=5).into());
         if attributed {
             game.pending.push(applied);
         }
         // As in scene ingestion, observed harm follows the disclosed combat events.
-        game.pending.push(Happening::Died(victim));
-        game.pending.push(Happening::Hurt(victim));
+        game.pending.push(Happening::Died(victim).into());
+        game.pending.push(Happening::Hurt(victim).into());
         app.update();
 
         let world = app.world_mut();
@@ -475,19 +489,23 @@ fn disclosed_bolt_and_griffin_reaction_stay_aligned_across_a_long_frame() {
         let mut game = app.world_mut().resource_mut::<Game>();
         game.actors.insert(caster, caster_entity);
         game.actors.insert(target, griffin);
-        game.pending.push(Happening::Effect {
-            caster: Some(caster),
-            ability: None,
-            tick: 10,
-            timing: EffectTiming::Instant,
-            presentation: EffectPresentation::neutral(EffectAppearance::Bolt),
-            object_model: None,
-            delivery: EffectDelivery::Ray,
-            cue: EffectCue::Fire,
-            segments: vec![(0..=4).map(|x| Position { x, y: 0, z: 0 }).collect()],
-        });
-        game.pending.push(Happening::Hurt(target));
-        game.pending.push(Happening::Died(target));
+        game.pending.push(
+            Happening::Effect {
+                caster: Some(caster),
+                source: None,
+                ability: None,
+                tick: 10,
+                timing: EffectTiming::Instant,
+                presentation: EffectPresentation::neutral(EffectAppearance::Bolt),
+                object_model: None,
+                delivery: EffectDelivery::Ray,
+                cue: EffectCue::Fire,
+                segments: vec![(0..=4).map(|x| Position { x, y: 0, z: 0 }).collect()],
+            }
+            .into(),
+        );
+        game.pending.push(Happening::Hurt(target).into());
+        game.pending.push(Happening::Died(target).into());
         let motion = Move::for_ability("rogue.fear", None);
         app.world_mut().get_mut::<Anim>(griffin).unwrap().action = Some((motion, 0.28));
         let update = |app: &mut App, ms| {
@@ -590,20 +608,24 @@ fn flytrap_bite_stays_live_until_a_lethal_bolt_reaches_it() {
         let mut game = app.world_mut().resource_mut::<Game>();
         game.actors.insert(caster, caster_entity);
         game.actors.insert(target, plant);
-        game.pending.push(Happening::Effect {
-            caster: Some(caster),
-            ability: None,
-            tick: 10,
-            timing: EffectTiming::Instant,
-            presentation: EffectPresentation::neutral(EffectAppearance::Bolt),
-            object_model: None,
-            delivery: EffectDelivery::Ray,
-            cue: EffectCue::Fire,
-            segments: vec![(0..=cells).map(|x| Position { x, y: 0, z: 0 }).collect()],
-        });
-        game.pending.push(Happening::Hurt(target));
+        game.pending.push(
+            Happening::Effect {
+                caster: Some(caster),
+                source: None,
+                ability: None,
+                tick: 10,
+                timing: EffectTiming::Instant,
+                presentation: EffectPresentation::neutral(EffectAppearance::Bolt),
+                object_model: None,
+                delivery: EffectDelivery::Ray,
+                cue: EffectCue::Fire,
+                segments: vec![(0..=cells).map(|x| Position { x, y: 0, z: 0 }).collect()],
+            }
+            .into(),
+        );
+        game.pending.push(Happening::Hurt(target).into());
         if lethal {
-            game.pending.push(Happening::Died(target));
+            game.pending.push(Happening::Died(target).into());
         }
         let mut anim = app.world_mut().get_mut::<Anim>(plant).unwrap();
         anim.quiet = true;
@@ -683,7 +705,7 @@ fn rattling_blow_lands_one_contact_ring_at_the_end_of_the_windup() {
     app.world_mut()
         .resource_mut::<Game>()
         .pending
-        .push(Happening::Hurt(ActorTarget::from_digest([12; 32])));
+        .push(Happening::Hurt(ActorTarget::from_digest([12; 32])).into());
     app.update();
     let world = app.world_mut();
     assert_eq!(
@@ -704,7 +726,7 @@ fn rattling_blow_does_not_stage_contact_on_a_miss_or_at_an_undisclosed_target() 
         let (mut app, caster, target) = scene("rattling_blow", "Rattling Blow", true, disclose);
         if disclose {
             let mut game = app.world_mut().resource_mut::<Game>();
-            let Happening::Ability { outcome, .. } = &mut game.pending[0] else {
+            let Happening::Ability { outcome, .. } = &mut game.pending[0].fact else {
                 panic!("expected technique");
             };
             *outcome = AbilityOutcome::Miss;
@@ -741,27 +763,31 @@ fn a_disclosed_single_cell_bolt_fragment_waits_for_contact() {
         app.insert_resource(Time::<()>::default());
         let mut game = app.world_mut().resource_mut::<Game>();
         let applied = game.pending.pop().unwrap();
-        game.pending.push(Happening::Effect {
-            caster: linked.then_some(caster),
-            ability: linked.then(|| ContentRef {
-                id: ability.into(),
-                name: "Spark Lance".into(),
-            }),
-            tick: 1,
-            timing: EffectTiming::Instant,
-            presentation: tor_protocol::EffectPresentation::neutral(EffectAppearance::Bolt),
-            object_model: None,
-            delivery: EffectDelivery::Ray,
-            cue: EffectCue::Fire,
-            segments: fragments
-                .into_iter()
-                .map(|run| run.map(|x| Position { x, y: 0, z: 0 }).collect())
-                .collect(),
-        });
+        game.pending.push(
+            Happening::Effect {
+                caster: linked.then_some(caster),
+                source: None,
+                ability: linked.then(|| ContentRef {
+                    id: ability.into(),
+                    name: "Spark Lance".into(),
+                }),
+                tick: 1,
+                timing: EffectTiming::Instant,
+                presentation: tor_protocol::EffectPresentation::neutral(EffectAppearance::Bolt),
+                object_model: None,
+                delivery: EffectDelivery::Ray,
+                cue: EffectCue::Fire,
+                segments: fragments
+                    .into_iter()
+                    .map(|run| run.map(|x| Position { x, y: 0, z: 0 }).collect())
+                    .collect(),
+            }
+            .into(),
+        );
         if linked {
             game.pending.push(applied);
         }
-        game.pending.push(Happening::Hurt(target));
+        game.pending.push(Happening::Hurt(target).into());
         app.update();
 
         let motion = Move::for_ability(ability, None);
@@ -834,20 +860,24 @@ fn a_linked_target_flash_waits_for_cast_contact() {
         app.insert_resource(Time::<()>::default());
         let mut game = app.world_mut().resource_mut::<Game>();
         let applied = game.pending.pop().unwrap();
-        game.pending.push(Happening::Effect {
-            caster: linked.then_some(caster),
-            ability: linked.then(|| ContentRef {
-                id: ability.into(),
-                name: "Spark Lance".into(),
-            }),
-            tick: 1,
-            timing: EffectTiming::Instant,
-            presentation: tor_protocol::EffectPresentation::neutral(form),
-            object_model: None,
-            delivery: EffectDelivery::Target,
-            cue: EffectCue::Neutral,
-            segments: vec![vec![Position { x: 1, y: 0, z: 0 }]],
-        });
+        game.pending.push(
+            Happening::Effect {
+                caster: linked.then_some(caster),
+                source: None,
+                ability: linked.then(|| ContentRef {
+                    id: ability.into(),
+                    name: "Spark Lance".into(),
+                }),
+                tick: 1,
+                timing: EffectTiming::Instant,
+                presentation: tor_protocol::EffectPresentation::neutral(form),
+                object_model: None,
+                delivery: EffectDelivery::Target,
+                cue: EffectCue::Neutral,
+                segments: vec![vec![Position { x: 1, y: 0, z: 0 }]],
+            }
+            .into(),
+        );
         if linked {
             // The service publishes the target effect before the resolved
             // ability; the scene appends observed harm after outcome events.
@@ -869,7 +899,7 @@ fn a_linked_target_flash_waits_for_cast_contact() {
             game.pending.extend(
                 tor_client_3d_model::observed_harm(&before, &after)
                     .into_iter()
-                    .map(Happening::Hurt),
+                    .map(|id| Happening::Hurt(id).into()),
             );
         }
         app.update();
@@ -902,5 +932,94 @@ fn a_linked_target_flash_waits_for_cast_contact() {
             }
             assert_eq!(world.query::<&Bolt>().iter(world).count(), 0);
         }
+    }
+}
+
+#[test]
+fn committed_projectile_owns_one_body_cue_and_the_flight_clock() {
+    use tor_client_3d_model::ItemModel;
+    use tor_protocol::{
+        ContentRef, EffectAppearance, EffectCue, EffectDelivery, EffectPresentation, EffectTiming,
+    };
+    for (linked, changed_grip) in [(false, false), (true, false), (false, true)] {
+        let (mut app, caster_entity, target_entity) =
+            scene("rogue.launch", "Launch", linked, linked);
+        let caster = ActorTarget::from_digest([11; 32]);
+        let origin = Position { x: 0, y: 0, z: 0 };
+        let impact = Position { x: 1, y: 0, z: 0 };
+        for (entity, x) in [(caster_entity, 0.0), (target_entity, 1.0)] {
+            let mut body = app.world_mut().get_mut::<ActorBody>(entity).unwrap();
+            body.goal = Vec3::new(x, -0.5, 0.0);
+            if entity == caster_entity {
+                body.wearing.weapons[0] = Some(ItemModel::Shortbow);
+            }
+        }
+        let mut fact = Happening::Effect {
+            caster: Some(caster),
+            source: None,
+            ability: Some(ContentRef {
+                id: "rogue.launch".into(),
+                name: "Launch".into(),
+            }),
+            tick: 10,
+            timing: EffectTiming::Instant,
+            presentation: EffectPresentation::neutral(EffectAppearance::Missile),
+            object_model: Some(ItemModel::Arrow),
+            delivery: EffectDelivery::Projectile,
+            cue: EffectCue::Physical,
+            segments: vec![vec![origin, impact]],
+        };
+        let release = {
+            let mut game = app.world_mut().resource_mut::<Game>();
+            let view = game.view.as_mut().unwrap();
+            view.actors[0].wearing.weapons[0] = Some(ItemModel::Shortbow);
+            if let Happening::Effect { source, .. } = &mut fact {
+                *source = tor_client_3d_model::EffectSource::from_picture(
+                    Some(caster),
+                    origin,
+                    &view.actors,
+                );
+            }
+            crate::presentation::release_for(&fact, IVec3::ZERO).unwrap()
+        };
+        if changed_grip {
+            app.world_mut()
+                .get_mut::<ActorBody>(caster_entity)
+                .unwrap()
+                .wearing
+                .weapons[0] = Some(ItemModel::Mace);
+        }
+        {
+            let mut game = app.world_mut().resource_mut::<Game>();
+            let ability = game.pending.pop().unwrap();
+            game.pending.push(crate::presentation::Event {
+                fact,
+                release: Some(release),
+            });
+            if linked {
+                game.pending.push(ability);
+            }
+        }
+        app.update();
+        let anim = app.world().get::<Anim>(caster_entity).unwrap();
+        if changed_grip {
+            assert!(
+                anim.action.is_none(),
+                "changed launcher must not be animated"
+            );
+        } else {
+            assert_eq!(anim.action, Some((release.motion, 0.0)));
+            assert_eq!(anim.target_yaw, Some(std::f32::consts::FRAC_PI_2));
+        }
+        let world = app.world_mut();
+        assert_eq!(world.query::<&Bolt>().iter(world).count(), 1);
+        let mut game = world.resource_mut::<Game>();
+        assert!((game.playback.until_struck(caster) - release.lead()).abs() < 1e-6);
+        if linked {
+            let target = ActorTarget::from_digest([12; 32]);
+            let expected = release.lead() + (1.0 / MISSILE_CELLS_PER_SECOND) as f32;
+            assert!((game.playback.until_struck(target) - expected).abs() < 1e-6);
+        }
+        assert!(!game.playback.drained());
     }
 }

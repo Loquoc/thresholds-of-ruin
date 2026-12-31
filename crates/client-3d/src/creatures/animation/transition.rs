@@ -79,6 +79,40 @@ pub(super) fn apply(
     }
 }
 
+const LOWER: [J; 8] = [
+    J::Lift,
+    J::Hips,
+    J::LegL,
+    J::ShinL,
+    J::FootL,
+    J::LegR,
+    J::ShinR,
+    J::FootR,
+];
+
+/// Read the actual published lower-body pose, in its previous facing frame.
+pub(super) fn presented_biped_pose(
+    rig: &Rig,
+    yaw: f32,
+    joints: &Query<&mut Transform, Without<Rig>>,
+) -> Option<Pose> {
+    let mut old = Pose::new();
+    for joint in LOWER {
+        let transform = rig.joint(joint).and_then(|id| joints.get(id).ok())?;
+        let i = joint as usize;
+        if joint == J::Lift {
+            // Undo the facing and scale applied by present_pose.
+            let inverse = Quat::from_rotation_y(-yaw);
+            old.rot[i] = inverse * transform.rotation;
+            old.off[i] = inverse * transform.translation / rig.scale;
+        } else {
+            old.rot[i] = transform.rotation;
+            old.off[i] = transform.translation - rig.rest[i];
+        }
+    }
+    Some(old)
+}
+
 /// A grounded interruption may withdraw a full step. Blend the pelvis and
 /// ankle targets together so the stationary foot stays planted. Walking keeps
 /// ownership of its world-space contacts.
@@ -92,32 +126,9 @@ fn release_step(
     let [Some(left), Some(right), ..] = walk_legs(rig, anim) else {
         return;
     };
-    const LOWER: [J; 8] = [
-        J::Lift,
-        J::Hips,
-        J::LegL,
-        J::ShinL,
-        J::FootL,
-        J::LegR,
-        J::ShinR,
-        J::FootR,
-    ];
-    let mut old = Pose::new();
-    for joint in LOWER {
-        let Some(transform) = rig.joint(joint).and_then(|id| joints.get(id).ok()) else {
-            return;
-        };
-        let i = joint as usize;
-        if joint == J::Lift {
-            // Undo the facing and scale applied by present_pose.
-            let inverse = Quat::from_rotation_y(-anim.yaw);
-            old.rot[i] = inverse * transform.rotation;
-            old.off[i] = inverse * transform.translation / rig.scale;
-        } else {
-            old.rot[i] = transform.rotation;
-            old.off[i] = transform.translation - rig.rest[i];
-        }
-    }
+    let Some(old) = presented_biped_pose(rig, anim.yaw, joints) else {
+        return;
+    };
     let contacts = [left, right].map(|leg| {
         let from = posed_ankle(&old, rig, leg);
         let to = posed_ankle(pose, rig, leg);

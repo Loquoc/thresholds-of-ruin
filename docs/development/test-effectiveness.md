@@ -4560,7 +4560,7 @@ match the direct result within 20 micrometres. Local captures cover
 Salamander, Human and Bile Demon forearm coverings; no runtime contact
 query was added to these fitted material recipes.
 
-### Fitted issued headwear with lateral-horn apertures
+### Fitted headwear with lateral-horn apertures
 
 Issued hats and helmets previously removed permanent lateral horns
 rather than fitting around them. Headwear now reserves two convex
@@ -4572,5 +4572,125 @@ outside each reserved volume. The [clipping oracle](../../crates/client-3d/src/p
 independently verifies area, winding and interpolated corner
 attributes after subtracting an enclosed rectangle. This is a
 local, construction-time opening, with no per-frame collision or
-remeshing. Legacy native helmets and decorative wardrobe hats remain
-separate from this issued-headwear change.
+remeshing.
+
+Legacy helmets and wardrobe hats now use the same scoped opening,
+rather than removing permanent anatomy. The [attachment-scope
+witness](../../crates/client-3d/src/props.rs) verifies the original
+material prefixes and the local clipping area under a rotated,
+nonuniformly scaled transform. The [composed wardrobe
+witness](../../crates/client-3d/src/creatures/geometry/head.rs) preserves
+the actual lateral horn vertices for every eligible wardrobe and
+legacy helmet, across the resolved Horned Reaper and Bile Demon body
+presentations and builds. Bile Demons resolve a single authored body;
+the test does not pretend that an unsupported preview is another
+body. Local matched rest and strike views retain the permanent
+silhouette while keeping the recognizable hat, crown or helmet.
+Curved horns benefit from sectional rather than whole-horn
+clearance. The [section witness](../../crates/client-3d/src/creatures/geometry/dungeon_parts.rs)
+covers actual horn and root surfaces across resolved bodies, with
+each section contained in the former coarse envelope. Both sleeve
+support and horn clearance now use the same exact strip vertices
+(original vertices and edge/plane crossings). The [strip
+oracle](../../crates/client-3d/src/props.rs) checks a triangle which
+has no corners inside the strip. Local comparisons show the curved
+Bile Demon horn's helmet opening no longer unnecessarily exposes the
+upper side of the head, and brim trim retains more of its authored
+shape. Isolated construction measurements show a modest extra cost
+for tighter-fitting headwear; neither path adds per-frame work.
+
+### Physical missile release and source-picture ownership
+
+The [tutorial network witnesses](../../crates/client-3d/src/net/projectile_tests.rs)
+use the actual server and the window's ready boundary to exercise both
+cell and directional shots. A shot with no combat victim still carries
+its authoritative missile effect, so it owns a release cue without a
+matching ability event. The visual source is bound once to the effect's
+own disclosed picture, not reconstructed from a later frame. The folded
+picture regression caught a newer crossbow replacing the original bow
+in the first candidate. The [projection witness](../../crates/client-3d/model/tests/it/combat.rs)
+checks stable origin keys, missing and reappearing cells, and the original
+resolved grip identity; a surviving visible fragment cannot acquire a
+source from a different picture. No server or protocol change is needed.
+
+The [reaction witness](../../crates/client-3d/src/creatures/reaction_tests.rs)
+checks one cue for paired and unpaired releases, unchanged flight timing
+when equipment changes before playback, and input reservation through
+flight even without a target. The [attached-prop pose witness](../../crates/client-3d/src/creatures/rogue_tests.rs)
+checks six resolved bodies with either grip and both launcher models.
+Local matched front and angled captures retain secondary held weapons
+and the ordinary resting silhouette while adding readable release cues.
+No projectile, launcher, path connection, or direction is inferred from
+undisclosed geometry. The poses do not simulate a moving bowstring.
+
+### Grounded action entry retains the solved contact
+
+The [posed-foot witness](../../crates/client-3d/src/creatures/strike_entry_tests.rs)
+measures the actual rendered ankle and sole across a walking-to-attack cue.
+The first red result found 18 excessive early displacements across six
+biped styles, while the previously supported Human and Hobgoblin controls
+remained within the same bound. In particular, Orc's worst normalized
+first-40-ms shift fell from 0.270 to 0.026 metres, Troll's from 0.221 to
+0.021 and Zombie's from 0.284 to 0.027. The snapshot is the solved support
+of the actual grounded rig, not a predicted pose keyed to a creature name
+or preselected attack. The compatible physical action owns admission and
+its ordinary authored destination; the carried support releases before
+impact. Nonphysical cues, jump, projectile release and stale/replaced
+rigs retain their separate lifecycles.
+
+A residual Orc case was the swing clock crossing its phase boundary while
+the real ankle remained virtually at its world anchor. The physical-anchor
+witness retains support in that case; during braking the stored starting
+point may be airborne, so the existing settling progress and order remain
+authoritative. The original synthetic admission fixture now advances the
+walk phase after seeding the contact and verifies the actual swing ankle
+has left the anchor; its original support and stale-cue assertions remain.
+Ground-bird and four-foot meshes use the same handoff admission, with
+separate authored destinations and the actual terminal sockets. The
+additional tests exercise other physical attacks and braking across five
+body types rather than adding a species-specific exception.
+
+A same-script local review compared 156 front and side frame pairs across
+12 models, including existing Human, Hobgoblin, Emu and Aquator controls.
+At the sampled walking-to-attack entry, Orc's previously stationary foot
+moved 75.4→11.1 mm by the next 66.7 ms, Troll's two feet
+176.1→25.8 and 263.5→38.7 mm, and Zombie's two feet
+59.4→8.7 and 301.0→125.9 mm. The later foot positions at the sampled
+post-transfer strike and resting frames were unchanged across all 12.
+The local CPU pose timings for three matched scripts increased by
+1.1–3.0 microseconds per rig step; these are scene-specific timings, not
+frame-rate measurements. The improvement retains the original silhouette,
+authored attack and later stance rather than holding the feet indefinitely.
+All 483 selected native checks, including the 13 focused entry tests, and
+the exact renderer build passed.
+
+### Grounded attack recovery returns ownership to ordinary travel
+
+The [posed-foot recovery witness](../../crates/client-3d/src/creatures/strike_entry_tests.rs)
+exercises walking, a physical attack, and resumed travel before or at
+expiry, including a change of travel direction. The initial regression
+found 13 excessive shifts across eight actual biped rigs. Preserve the
+last published ankle positions and start a complete swing from the actual
+free or trailing foot, rather than resuming the pre-attack gait clock.
+Ordinary travel owns support while the upper-body attack finishes; a
+stationary recovery retains the authored step. First touchdown, rapid
+turns, braking, cancellation and zero-time pose refresh have independent
+controls. The worst normalized overlap displacement fell from 0.340 to
+0.066 metres. Fast-turn speed and displacement-change bounds also compare
+against matched ordinary walking, rather than demanding an attack
+recovery be less mobile than the same unencumbered gait.
+
+Local inspection of 178 matched moving frame pairs and stationary/cancel
+controls found the Dark Elf turning expiry's planted foot shift fell
+from 227 mm to effectively zero. Sampled pre-overlap, stationary and
+cancel joint positions were unchanged. Pose CPU timings in five matched
+scenes varied in both directions, not a measured frame-rate gain. All
+484 selected native checks (including 11 focused recovery tests), strict
+Clippy, documentation, CI registry and the exact renderer passed.
+
+A separate layered Maiden skirt and apron comparison improved foot
+continuity but exposed an existing hip/knee fabric breakthrough, confirmed
+in ordinary turning without any attack on the original renderer. The
+walking handoff can change the timing of this exposure. This movement
+checkpoint is separable from garment fitting; it does not establish
+visual acceptance of that outfit, which needs a shared fitting review.

@@ -11900,3 +11900,80 @@ fn asymmetric_cape_sweep_clears_the_distal_wings() {
     .equipped(gear);
     assert_eq!(winged_cloak_contacts(look)[1], 0);
 }
+
+#[test]
+fn projectile_launch_pose_carries_the_actual_prop_clear_of_the_head() {
+    use crate::ItemModel::{Crossbow, Shortbow};
+    for model in [
+        CreatureModel::Human,
+        CreatureModel::DarkElf,
+        CreatureModel::Centaur,
+    ] {
+        for woman in [false, true] {
+            for side in GripSide::ALL {
+                for item in [Shortbow, Crossbow] {
+                    let mut items = [None; 2];
+                    items[side.index()] = Some(item);
+                    let look = Look::preview_adjusted(model, 42, |v| {
+                        v.woman = woman;
+                        v.build = 1;
+                    })
+                    .with_grip_occupancy(items.map(|item| item.is_some()));
+                    let (mut app, root) = animate_look(look, 3, |_| Vec3::ZERO);
+                    app.add_systems(PostUpdate, crate::scene::prefer_disclosed_weapon);
+                    let mut materials = Assets::<StandardMaterial>::default();
+                    let mut library =
+                        PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+                    let prop = attach_test_items(&mut app, root, &mut library, items)[0];
+                    {
+                        let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+                        anim.quiet = true;
+                        anim.yaw = 0.0;
+                        anim.target_yaw = Some(0.0);
+                    }
+                    app.update();
+                    let motion = Move::Projectile(ProjectileMotion::Launch(side, item));
+                    let frame = |world: &World, mut at| {
+                        let mut frame = Affine3A::IDENTITY;
+                        while at != root {
+                            frame = world.get::<Transform>(at).unwrap().compute_affine() * frame;
+                            at = world.get::<ChildOf>(at).unwrap().parent();
+                        }
+                        frame
+                    };
+                    let rest = frame(app.world(), prop);
+                    let phase = motion.impact();
+                    app.world_mut().get_mut::<Anim>(root).unwrap().action =
+                        Some((motion, phase - 0.016 / motion.duration()));
+                    app.update();
+                    let world = app.world();
+                    let actual = frame(world, prop);
+                    assert!(
+                        Vec3::from(actual.translation).distance(Vec3::from(rest.translation))
+                            > 0.07,
+                        "{model:?}/{woman}/{side:?}/{item:?}: no release motion"
+                    );
+                    let forward = actual.transform_vector3(Vec3::X).normalize();
+                    assert!(forward.z > 0.65,
+                        "{model:?}/{woman}/{side:?}/{item:?}: prop not facing the visible flight {forward:?}");
+                    let head = world.get::<Rig>(root).unwrap().joint(J::Head).unwrap();
+                    let head_faces = posed_contact_triangles(world, root, head);
+                    let prop_faces = posed_contact_triangles(world, root, prop);
+                    assert!(
+                        !posed_surfaces_cross(&prop_faces, &head_faces),
+                        "{model:?}/{woman}/{side:?}/{item:?}: held surface crosses the head"
+                    );
+                    app.world_mut().get_mut::<Anim>(root).unwrap().action =
+                        Some((motion, 0.995 - 0.016 / motion.duration()));
+                    app.update();
+                    let recovered = frame(app.world(), prop);
+                    assert!(
+                        Vec3::from(recovered.translation).distance(Vec3::from(rest.translation))
+                            < 0.10,
+                        "{model:?}/{woman}/{side:?}/{item:?}: no carry recovery"
+                    );
+                }
+            }
+        }
+    }
+}

@@ -63,8 +63,8 @@ pub use interaction::{
 pub use inventory::{InventoryBrowser, InventoryFilter, MAX_INVENTORY_SEARCH};
 pub use map::{map_destinations, MapDestination, MapSelection};
 pub use observation::{
-    happenings, observed_harm, outcome_happenings, view, Ability, Activity, Actor, Carried,
-    GroundItem, Happening, HudFacts, ResourcePool, Terrain, View,
+    body_anchor, happenings, observed_harm, outcome_happenings, view, Ability, Activity, Actor,
+    Carried, EffectSource, GroundItem, Happening, HudFacts, ResourcePool, Terrain, View,
 };
 pub use personal::{PersonalAction, PersonalStatus};
 pub use swap::{PendingSwap, SwapStep};

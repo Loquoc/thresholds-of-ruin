@@ -560,6 +560,7 @@ fn picture_event(connection: &Connection, message: &ServerMessage) -> Option<Eve
                 .extend(tor_client_3d_model::outcome_happenings(
                     facts,
                     &picture.visible,
+                    &picture.actors,
                 ));
             for event in &mut picture.events {
                 if let Happening::Effect {

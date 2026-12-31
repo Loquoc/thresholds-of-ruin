@@ -416,7 +416,7 @@ pub fn stage(
     let hand = caster + Vec3::Y * height * 0.7 + toward * 0.35;
     match action {
         // A theft cue does not reveal the actual object, nor add a strike flash.
-        Move::Gesture | Move::Filch => return None,
+        Move::Gesture | Move::Filch | Move::Projectile(_) => return None,
         Move::Guard(accent) => {
             ward(commands, library, meshes, caster, accent);
             return None;
@@ -1303,6 +1303,7 @@ mod authoritative_tests {
                 .pending
                 .push(Happening::Effect {
                     caster: None,
+                    source: None,
                     ability: None,
                     tick: 4,
                     timing: EffectTiming::Instant,
@@ -1314,7 +1315,7 @@ mod authoritative_tests {
                         Position { x: 0, y: 0, z: 0 },
                         Position { x: 1, y: 0, z: 0 },
                     ]],
-                });
+                }.into());
             app.update();
             assert_eq!(
                 app.world_mut().query::<&Bolt>().iter(app.world()).count(),
@@ -1342,6 +1343,7 @@ mod authoritative_tests {
             .pending
             .push(Happening::Effect {
                 caster: None,
+                source: None,
                 ability: None,
                 tick: 4,
                 timing: EffectTiming::Instant,
@@ -1357,7 +1359,7 @@ mod authoritative_tests {
                     ],
                     vec![Position { x: 8, y: 0, z: 0 }, Position { x: 8, y: 1, z: 0 }],
                 ],
-            });
+            }.into());
         app.update();
         let mut query = app.world_mut().query::<&Bolt>();
         let bolts: Vec<_> = query.iter(app.world()).collect();
@@ -1393,6 +1395,7 @@ mod authoritative_tests {
             .pending
             .push(Happening::Effect {
                 caster: None,
+                source: None,
                 ability: None,
                 tick: 4,
                 timing: EffectTiming::Instant,
@@ -1404,7 +1407,7 @@ mod authoritative_tests {
                     .iter()
                     .map(|&(x, y)| Position { x, y, z: 0 })
                     .collect()],
-            });
+            }.into());
         app.update();
         let mut query = app.world_mut().query::<&Bolt>();
         let bolts: Vec<_> = query.iter(app.world()).collect();

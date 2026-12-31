@@ -1,6 +1,6 @@
 //! Strict offline scene descriptions. No runtime or filesystem effects in validation.
 use crate::creatures::{
-    Anim, DeathMotion, Equipment, Look, Move, Variant, WalkingCarriage, Wardrobe,
+    self, Anim, DeathMotion, Equipment, Look, Move, Variant, WalkingCarriage, Wardrobe,
 };
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -301,6 +301,19 @@ pub(super) fn action(name: &str) -> Result<Option<Move>, String> {
         "heavy" => Some(Move::Heavy),
         "focus" => Some(Move::Focus),
         "gesture" => Some(Move::Gesture),
+        "launch-right-bow" => Some(Move::Projectile(creatures::ProjectileMotion::Launch(
+            creatures::GripSide::Right,
+            ItemModel::Shortbow,
+        ))),
+        "launch-left-bow" => Some(Move::Projectile(creatures::ProjectileMotion::Launch(
+            creatures::GripSide::Left,
+            ItemModel::Shortbow,
+        ))),
+        "launch-right-crossbow" => Some(Move::Projectile(creatures::ProjectileMotion::Launch(
+            creatures::GripSide::Right,
+            ItemModel::Crossbow,
+        ))),
+        "toss" => Some(Move::Projectile(creatures::ProjectileMotion::Toss)),
         _ => Some(
             Move::for_known_ability(name, None)
                 .ok_or_else(|| format!("unsupported action {name}"))?,

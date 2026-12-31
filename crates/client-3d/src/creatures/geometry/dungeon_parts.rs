@@ -1099,10 +1099,25 @@ fn bile_horn(p: &mut Parts, side: f32) {
     );
 }
 
-/// Fit the paired apertures to the same actual horn and root surfaces that
-/// the head emits, not the wearer's nominal species or guessed dimensions.
-pub(super) fn lateral_horn_apertures(l: &Look, head: &Parts) -> [Vec<(V, f32)>; 2] {
-    [-1.0, 1.0].map(|side| {
+/// Fit openings to the actual horn and root surfaces at the wearer's mesh
+/// detail. A curved tip must not inflate the hole at the skull: split each
+/// horn along its outward span, then conservatively bound the clipped surface
+/// in each strip. The overlapping clearance leaves no uncovered seam.
+pub(super) fn lateral_horn_apertures(l: &Look, head: &Parts) -> Vec<Vec<(V, f32)>> {
+    lateral_horn_aperture_sections::<2>(l, head)
+}
+
+pub(super) fn lateral_horn_aperture_sections<const SECTIONS: usize>(
+    l: &Look,
+    head: &Parts,
+) -> Vec<Vec<(V, f32)>> {
+    assert!(SECTIONS > 0);
+    let normals: Vec<_> = (-1..=1)
+        .flat_map(|x| (-1..=1).flat_map(move |y| (-1..=1).map(move |z| (x, y, z))))
+        .filter_map(|(x, y, z)| V::new(x as f32, y as f32, z as f32).try_normalize())
+        .collect();
+    let mut apertures = Vec::with_capacity(2 * SECTIONS);
+    for side in [-1.0, 1.0] {
         let mut support = Parts {
             chitin: head.chitin.empty_like(),
             skin: head.skin.empty_like(),
@@ -1114,30 +1129,113 @@ pub(super) fn lateral_horn_apertures(l: &Look, head: &Parts) -> [Vec<(V, f32)>; 
             BileDemon => bile_horn(&mut support, side),
             _ => return Vec::new(),
         }
-        let points: Vec<_> = support
+        let triangles: Vec<_> = support
             .chitin
             .surface_triangles()
             .chain(support.skin.surface_triangles())
-            .flatten()
             .collect();
-        let mut planes = Vec::with_capacity(26);
-        for x in -1..=1 {
-            for y in -1..=1 {
-                for z in -1..=1 {
-                    let Some(normal) = V::new(x as f32, y as f32, z as f32).try_normalize() else {
-                        continue;
-                    };
-                    let offset = points
+        let outward = |point: V| side * point.x;
+        let (low, high) = triangles
+            .iter()
+            .flatten()
+            .copied()
+            .map(outward)
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), x| {
+                (lo.min(x), hi.max(x))
+            });
+        let boundary = |section| {
+            if section == SECTIONS {
+                high
+            } else {
+                low + (high - low) * section as f32 / SECTIONS as f32
+            }
+        };
+        for section in 0..SECTIONS {
+            let mut offsets = [f32::NEG_INFINITY; 26];
+            for &triangle in &triangles {
+                crate::props::for_each_strip_vertex(
+                    triangle,
+                    outward,
+                    boundary(section),
+                    boundary(section + 1),
+                    |point| {
+                        for (offset, normal) in offsets.iter_mut().zip(&normals) {
+                            *offset = offset.max(normal.dot(point));
+                        }
+                    },
+                );
+            }
+            // Some shapes could occupy disconnected spans. An empty strip
+            // has no reservation; never manufacture a non-finite plane.
+            if offsets[0].is_finite() {
+                apertures.push(
+                    normals
                         .iter()
-                        .map(|p| normal.dot(*p))
-                        .fold(f32::NEG_INFINITY, f32::max)
-                        + 0.006;
-                    planes.push((normal, offset));
+                        .copied()
+                        .zip(offsets.map(|offset| offset + 0.006))
+                        .collect(),
+                );
+            }
+        }
+    }
+    apertures
+}
+
+#[test]
+fn sectioned_horn_apertures_cover_actual_root_and_surface() {
+    for model in [HornedReaper, BileDemon] {
+        for woman in [false, true] {
+            for build in 0..3 {
+                let look = Look::preview_adjusted(model, 42, |v| {
+                    v.woman = woman;
+                    v.build = build;
+                });
+                if look.woman() != woman {
+                    continue;
+                }
+                let detail = Parts::creature(None);
+                let apertures = lateral_horn_apertures(&look, &detail);
+                let coarse = lateral_horn_aperture_sections::<1>(&look, &detail);
+                assert_eq!(apertures.len(), 4);
+                for (side, pair) in [-1., 1.].into_iter().zip(apertures.as_chunks::<2>().0) {
+                    let mut horn = Parts::creature(None);
+                    match model {
+                        HornedReaper => reaper_horn(&mut horn, &look, side),
+                        BileDemon => bile_horn(&mut horn, side),
+                        _ => unreachable!(),
+                    }
+                    // Sample actual triangle interiors, including the root
+                    // skin, on both sides of the section boundary.
+                    for [a, b, c] in horn
+                        .chitin
+                        .surface_triangles()
+                        .chain(horn.skin.surface_triangles())
+                    {
+                        for i in 0..=8 {
+                            for j in 0..=8 - i {
+                                let point =
+                                    a + (b - a) * (i as f32 / 8.) + (c - a) * (j as f32 / 8.);
+                                assert!(pair.iter().any(|aperture| aperture
+                                    .iter()
+                                    .all(|(n, d)| n.dot(point) <= *d + 1e-5)));
+                            }
+                        }
+                    }
+                }
+                for (section, full) in apertures
+                    .iter()
+                    .zip(coarse.iter().flat_map(|aperture| [aperture, aperture]))
+                {
+                    // The new reservation is contained in the older one:
+                    // only previously overcut headwear may be restored.
+                    for ((n, d), (full_n, full_d)) in section.iter().zip(full) {
+                        assert_eq!(n, full_n);
+                        assert!(*d <= *full_d + 1e-6);
+                    }
                 }
             }
         }
-        planes
-    })
+    }
 }
 
 /// Species facial geometry is separate from crown and ear coverage. An
@@ -1335,8 +1433,8 @@ pub(super) fn head(p: &mut Parts, l: &Look, wear: Headwear) -> bool {
         }
         match l.model {
             HornedReaper if uncovered => reaper_crown(p, l, s),
-            HornedReaper if matches!(wear, Headwear::Equipment(_)) => reaper_horn(p, l, s),
-            BileDemon if uncovered || matches!(wear, Headwear::Equipment(_)) => bile_horn(p, s),
+            HornedReaper => reaper_horn(p, l, s),
+            BileDemon => bile_horn(p, s),
             Skeleton => oval(
                 &mut p.matte,
                 v(0.051, 0.15, 0.106),
