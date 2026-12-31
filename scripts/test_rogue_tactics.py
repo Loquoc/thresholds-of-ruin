@@ -450,6 +450,34 @@ class FootworkPolicyTests(unittest.TestCase):
                 with patch.object(player, "outrun", return_value=None):
                     self.assertEqual(player.choose(turn)[1] == "escape_pursuit", reads)
 
+    def test_a_flyer_in_reach_is_planned_for_from_the_square_beneath_it(self):
+        room = [tile(x, y) for x in range(-3, 4) for y in range(-3, 4)]
+        air = [dict(cell, position=dict(cell["position"], z=level),
+                    key=f"{cell['position']['x']},{cell['position']['y']},{level}")
+               for cell in room for level in (1, 2)]
+        for name, position, expected in (("beside the player", (1, 0, 1), {"1,0"}),
+                                         ("on the ground", (1, 0, 0), {"1,0"}),
+                                         ("straight overhead", (0, 0, 1), {f"{x},{y}" for x in (-1, 0, 1)
+                                                                           for y in (-1, 0, 1) if x or y}),
+                                         ("on another floor", (1, 0, 5), None)):
+            with self.subTest(name):
+                player = self.player(depth=3)
+                kestrel = dict(creature("kestrel", 0), position=dict(zip("xyz", position)))
+                turn = seen(room + air, [kestrel], combat={"hp": 20, "max_hp": 20})
+                player.observe(turn)
+                fight = player.engagement(turn)
+                if expected is None:
+                    self.assertIsNone(fight)
+                else:
+                    self.assertIn(fight.squares[0][0], expected)
+        with self.subTest("above a staircase"):
+            stairs = [dict(cell, stairs_up=cell["key"] == "1,0") for cell in room]
+            player = self.player(depth=3)
+            kestrel = dict(creature("kestrel", 0), position={"x": 1, "y": 0, "z": 1})
+            turn = seen(stairs + air, [kestrel], combat={"hp": 20, "max_hp": 20})
+            player.observe(turn)
+            self.assertIsNone(player.engagement(turn))
+
     def test_a_known_healing_potion_is_drunk_before_a_planned_fight_can_kill(self):
         # Average damage makes each of these fights look affordable. Two more bad exchanges would end the first.
         hall = [tile(x, 0) for x in range(-6, 7)]

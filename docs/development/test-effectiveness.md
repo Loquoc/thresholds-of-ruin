@@ -3992,6 +3992,10 @@ Tests covered drinking outside a planned fight, and replaced the check for a nea
 noticed that it was always false. A count of the healing potions left at death exposed the first, and the new test for it
 exposed the second. The new regressions use the real check for both items.
 
+A twenty-eighth [stopped fight planning whenever a flying monster was near](rogue-o-matic-findings.md#flying-monsters-that-stopped-fight-planning).
+Every footwork fixture put its foes on the floor. Logging why no plan could be made exposed it. The new regression covers a
+flyer beside the player, one directly overhead, one on another floor and one above a staircase.
+
 While fixing the scare-monster ward, two existing simulation tests caught faults in the first drafts before any
 game was played. `a_pass_without_a_settled_record_reads_the_owner_index_and_every_owner` failed because the new
 check read the whole item table, and `warm_contact_endpoints_reuse_source_geometry_but_resolve_live_target`

@@ -4547,4 +4547,28 @@ follows:
 | Already standing in a narrow square | 15 |
 | Worth moving | 8 |
 
-The rule was not kept. The turns with no fight plan are a separate fault, still under study.
+The rule was not kept. Many of the turns with no fight plan came from [flying monsters](#flying-monsters-that-stopped-fight-planning).
+
+### Flying monsters that stopped fight planning
+
+The footwork planner needs the floor square of every monster near the player. It looked only at floor level, so a bat,
+kestrel or griffin in the air had none, and one of them was enough to abandon the plan for the whole fight, including
+monsters on the ground. The older rules then often ran from monsters much faster than the player. Flyers were the last
+foe in 66 of the 473 baseline deaths.
+
+A flyer at most two levels up now counts as standing on the open floor beneath it, or on a square beside the player when it
+is directly overhead. A creature above a staircase is on another floor and is still left out. The same 480 seeds gave:
+
+| Measure | Before | After |
+| --- | --- | --- |
+| Mean deepest floor (paired difference -0.16 ± 0.28) | 8.7 | 8.5 |
+| Victories | 7 | 2 |
+| Deaths by floor 3 | 123 | 125 |
+| Games reaching floor 12 | 131 | 134 |
+| Deaths with a flyer as the last foe | 66 | 51 |
+| Kestrel encounters that ended in death | 56 of 2,788 | 47 of 2,766 |
+| Bat encounters that ended in death | 22 of 3,621 | 19 of 3,632 |
+| Griffin encounters that ended in death | 15 of 257 | 15 of 266 |
+
+There is no measurable effect on depth. The fall in victories is within chance for counts this small, but it is not
+evidence of a gain either. Nothing in the encounters with flyers got worse, so the change stays as a correction of a plain fault.

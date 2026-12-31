@@ -170,10 +170,25 @@ class FoeClocks:
 
 def ground_square(turn: Turn, foe: Creature) -> str | None:
     """The foe's mapped square, or None for a body this planner cannot follow."""
-    squares = {cell.key for cell in turn.cells_of(foe) if cell.offset[2] == 0}
+    squares = {cell.key for cell in turn.cells_of(foe) if cell.offset[2] == 0} or square_below(turn, foe)
     return squares.pop() if len(squares) == 1 else None
 
 
+def square_below(turn: Turn, foe: Creature) -> set[str]:
+    """The floor square under a flyer that is low enough to come down and strike."""
+    squares = set()
+    for x, y, z in foe.cells:
+        if not 0 < z <= FLYING_REACH:
+            continue
+        column = [turn.cell_at((x, y, level)) for level in range(z + 1)]
+        # A foe on the stairs overhead is on another floor.
+        if all(cell is not None and not cell.wall for cell in column) and not column[0].stairs_up:
+            squares.add(column[0].key)
+    return squares
+
+
+# Bats and birds hover this many levels above the floor at most when they mean to strike.
+FLYING_REACH = 2
 # A waking or wandering foe leaves its square well within this time.
 ROOTED_TICKS = 1500
 # A foe found on one square again after this long is not coming, even if the player never went near it.

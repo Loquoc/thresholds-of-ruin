@@ -895,7 +895,11 @@ class Adventurer:
         squares, opponents = [], []
         attacks = []
         for foe, square in located[:4]:
-            if square is None or square == turn.cell.key:
+            if square == turn.cell.key:
+                # A flyer straight overhead strikes from there, as it would from any square beside the player.
+                taken = {key for _, key in located} | {key for key, _ in squares}
+                square = min((key for key in memory.passages(turn.cell.key) if key not in taken), default=None)
+            if square is None:
                 return None
             attacks.append(self.opponents.attacks_to_kill(foe, hit_chance, depth=self.depth))
             squares.append((square, self.foe_clocks.ready_in(foe, turn.tick)))
