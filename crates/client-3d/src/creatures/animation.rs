@@ -957,7 +957,7 @@ fn present_pose(
     let mut pose = pose(rig, anim, fun, dt, supported, moving);
     transition::apply(anim, moving, rig, &mut pose, elapsed, joints);
     if dt > 0.0 {
-        let braking = rig.style == Style::Hobgoblin && anim.contacts.settle.is_some();
+        let braking = anim.contacts.settle.is_some();
         anim.contacts.strike_entry = if supported && (moving || braking) {
             strike_entry_from_walk(&pose, rig, anim)
         } else {
@@ -1420,7 +1420,7 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
         Plan::Bird => {
             bird_pose(&mut p, s, w, breath, m, t, !world_walk, bird_plant);
             if let Some(transfer) = a.strike_entry {
-                beast_strike_entry_contacts(&mut p, rig, a, transfer.seed, t);
+                beast_strike_entry_contacts(&mut p, rig, a, transfer, t);
             }
         }
         Plan::Quadruped | Plan::Centaur => {
@@ -1438,7 +1438,7 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
                 a.hands(rig),
             );
             if let Some(transfer) = a.strike_entry {
-                beast_strike_entry_contacts(&mut p, rig, a, transfer.seed, t);
+                beast_strike_entry_contacts(&mut p, rig, a, transfer, t);
             }
         }
         Plan::Rooted => {
@@ -1843,22 +1843,25 @@ fn strike_entry_release(elapsed: f32, planted: bool) -> f32 {
     ease((elapsed - start) / (end - start))
 }
 
-fn strike_entry_action(rig: &Rig) -> Option<Move> {
-    match (rig.plan, rig.style) {
-        (Plan::Biped, Style::Hero | Style::Hobgoblin) | (Plan::Bird, Style::Emu) => {
-            Some(Move::Strike)
+fn strike_entry_support(rig: &Rig) -> Option<StrikeEntrySupport> {
+    let two_feet = [J::FootL, J::FootR]
+        .into_iter()
+        .all(|foot| rig.joint(foot).is_some());
+    match rig.plan {
+        Plan::Biped if !rig.style.trailing_ghost() && two_feet => Some(StrikeEntrySupport::Biped),
+        Plan::Bird if !rig.style.flies() && two_feet => Some(StrikeEntrySupport::Bird),
+        Plan::Quadruped | Plan::Centaur if four_foot_support(rig) => {
+            Some(StrikeEntrySupport::FourFoot)
         }
-        (Plan::Quadruped, Style::Aquator) => Some(Move::Touch(Accent::Amber)),
         _ => None,
     }
 }
 
 fn strike_entry_from_walk(p: &Pose, rig: &Rig, a: &Anim) -> Option<StrikeEntry> {
-    let action = strike_entry_action(rig)?;
+    let support = strike_entry_support(rig)?;
     let settle = a.contacts.settle;
     if a.action.is_some()
         || a.contacts.blend != 1.0
-        || (settle.is_some() && rig.style != Style::Hobgoblin)
         || a.hurt.is_some_and(|t| t >= 0.)
         || a.dodge.is_some_and(|t| t >= 0.)
         || a.fallen > 0.0
@@ -1870,27 +1873,39 @@ fn strike_entry_from_walk(p: &Pose, rig: &Rig, a: &Anim) -> Option<StrikeEntry> 
         return None;
     }
     let legs = walk_legs(rig, a);
+    let count = legs.iter().flatten().count();
     let facing = Quat::from_rotation_y(a.yaw);
     let snapshot = |i: usize| {
         let (leg, contact) = (legs[i]?, a.contacts.feet[i]?);
         let chain = sole_parent(p, leg.body, leg.thigh, leg.shin);
-        let planted = settle.map_or_else(
+        let ankle = a.last + facing * posed_ankle(p, rig, leg) * rig.scale;
+        // The swing clock can cross its boundary before the rendered ankle
+        // has actually left its world contact. Treat that still-supported
+        // pose like the planted handoff, rather than yanking it into the
+        // quicker swing release. Account for the millimetre-scale IK margin.
+        const ANCHOR_TOLERANCE: f32 = 0.005;
+        // During braking the stored world point may itself be an airborne
+        // settling start, not a ground anchor. Its order and progress own
+        // the handoff instead of this walking-only contact witness.
+        let at_anchor = settle.is_none()
+            && ankle.distance_squared(contact.world) <= (ANCHOR_TOLERANCE * rig.scale).powi(2);
+        let planted = at_anchor || settle.map_or_else(
             || contact.phase.rem_euclid(1.0) < leg.stance,
             |elapsed| {
                 // When braking, a foot has either landed or is still waiting
                 // for its turn to settle. The last walking phase is stale.
-                contact.settled || settle_progress(contact, elapsed, 2) <= 0.0
+                contact.settled || settle_progress(contact, elapsed, count) <= 0.0
             },
         );
         Some(StrikeEntryFoot {
             // Save the actual presented swing pose, not its last ground anchor.
-            ankle: a.last + facing * posed_ankle(p, rig, leg) * rig.scale,
+            ankle,
             sole: facing * chain * p.rot[leg.foot as usize],
             planted,
         })
     };
     let feet = [snapshot(0)?, snapshot(1)?];
-    let rear_feet = if rig.plan == Plan::Quadruped {
+    let rear_feet = if support == StrikeEntrySupport::FourFoot {
         Some([snapshot(2)?, snapshot(3)?])
     } else {
         None
@@ -1902,7 +1917,7 @@ fn strike_entry_from_walk(p: &Pose, rig: &Rig, a: &Anim) -> Option<StrikeEntry> 
             rig: lift,
             time: a.time,
             root: a.last,
-            action,
+            support,
             feet,
             rear_feet,
         })
@@ -1910,12 +1925,13 @@ fn strike_entry_from_walk(p: &Pose, rig: &Rig, a: &Anim) -> Option<StrikeEntry> 
 
 fn valid_strike_entry(rig: &Rig, a: &Anim, phase: f32) -> bool {
     a.strike_entry.is_some_and(|transfer| {
-        let elapsed = phase * transfer.seed.action.duration();
+        let elapsed = phase * transfer.action.duration();
         let since_cue = a.time - transfer.cue_time;
         let moved = a.last - transfer.seed.root;
         (0.0..STRIKE_ENTRY_RELEASE_SECS).contains(&elapsed)
-            && a.action.is_some_and(|(action, _)| action == transfer.seed.action)
-            && strike_entry_action(rig) == Some(transfer.seed.action)
+            && a.action.is_some_and(|(action, _)| action == transfer.action)
+            && strike_entry_support(rig) == Some(transfer.seed.support)
+            && transfer.action.uses_ground_contact_handoff()
             && rig.joint(J::Lift) == Some(transfer.seed.rig)
             // The cue may be applied after this presentation step. The
             // phase owns easing; the clock only rejects a pinned stale cue.
@@ -1967,10 +1983,17 @@ fn strike_entry_contacts(
     }
 }
 
-/// Ground-bird pecks and Aquator corrosion both keep their authored local
-/// action contacts. Only their starting positions come from the solved walk.
-fn beast_strike_entry_contacts(p: &mut Pose, rig: &Rig, a: &Anim, seed: StrikeEntry, phase: f32) {
-    let elapsed = phase * seed.action.duration();
+/// Grounded birds and four-foot bodies retain their authored action contacts.
+/// Only their starting positions come from the solved walk.
+fn beast_strike_entry_contacts(
+    p: &mut Pose,
+    rig: &Rig,
+    a: &Anim,
+    transfer: StrikeEntryTransfer,
+    phase: f32,
+) {
+    let seed = transfer.seed;
+    let elapsed = phase * transfer.action.duration();
     let facing = Quat::from_rotation_y(a.yaw).inverse();
     let feet = seed
         .feet
@@ -2654,7 +2677,7 @@ fn grounded_action(p: &mut Pose, rig: &Rig, a: &Anim, m: Move, t: f32) {
     }
     // This path solves the grounded action's leg contacts. Cues that
     // preserve the standing or fading-walk pose return above instead.
-    p.posed_leg_support |= weight > 0.0 || (m == Move::Strike && a.strike_entry.is_some());
+    p.posed_leg_support |= weight > 0.0 || a.strike_entry.is_some();
     let walking = biped_walk_contacts(rig, a);
     if matches!(m, Move::Step | Move::Mend) {
         let (mut planned, foot_angle) = if m == Move::Mend {
@@ -2705,7 +2728,7 @@ fn grounded_action(p: &mut Pose, rig: &Rig, a: &Anim, m: Move, t: f32) {
         let side = rig.rest[leg as usize].x.signum();
         planned[lead] += Vec3::new(side * 0.016 * advance, clearance * pickup, stride * advance);
     }
-    if let Some(transfer) = a.strike_entry.filter(|_| m == Move::Strike) {
+    if let Some(transfer) = a.strike_entry {
         strike_entry_contacts(p, rig, a, transfer.seed, &planned, t * m.duration());
         return;
     }
@@ -5640,14 +5663,24 @@ mod support_tests {
         for (phase, planted_index) in [(0.3, 0), (0.8, 1)] {
             anim.contacts = WalkContacts::default();
             anim.action = None;
-            anim.walk = phase * TAU / biped_gait(rig.style).cadence;
+            let cadence = biped_gait(rig.style).cadence;
+            // Seed the contact at an earlier phase, then advance into the
+            // swing. Setting the final phase before seeding leaves both
+            // actual ankles at their anchors despite the synthetic clock.
+            anim.walk = (phase - 0.18) * TAU / cadence;
             for _ in 0..8 {
                 let _ = pose(&rig, &mut anim, 0.0, 0.02, true, true);
             }
+            anim.walk = phase * TAU / cadence;
             let walk = pose(&rig, &mut anim, 0.0, 0.02, true, true);
             let seed = strike_entry_from_walk(&walk, &rig, &anim).expect("qualified walk");
+            let swing = 1 - planted_index;
+            assert!(
+                seed.feet[swing].ankle.distance(anim.contacts.feet[swing].unwrap().world) / rig.scale > 0.005,
+                "the fixture must actually move the swinging ankle off its anchor"
+            );
             assert!(seed.feet[planted_index].planted);
-            assert!(!seed.feet[1 - planted_index].planted);
+            assert!(!seed.feet[swing].planted);
             let legs = walk_legs(&rig, &anim);
             for (i, leg) in legs.iter().take(2).enumerate() {
                 let leg = leg.unwrap();

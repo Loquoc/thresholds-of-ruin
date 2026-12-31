@@ -4397,3 +4397,44 @@ Local matched front and angled captures retain secondary held weapons
 and the ordinary resting silhouette while adding readable release cues.
 No projectile, launcher, path connection, or direction is inferred from
 undisclosed geometry. The poses do not simulate a moving bowstring.
+
+### Grounded action entry retains the solved contact
+
+The [posed-foot witness](../../crates/client-3d/src/creatures/strike_entry_tests.rs)
+measures the actual rendered ankle and sole across a walking-to-attack cue.
+The first red result found 18 excessive early displacements across six
+biped styles, while the previously supported Human and Hobgoblin controls
+remained within the same bound. In particular, Orc's worst normalized
+first-40-ms shift fell from 0.270 to 0.026 metres, Troll's from 0.221 to
+0.021 and Zombie's from 0.284 to 0.027. The snapshot is the solved support
+of the actual grounded rig, not a predicted pose keyed to a creature name
+or preselected attack. The compatible physical action owns admission and
+its ordinary authored destination; the carried support releases before
+impact. Nonphysical cues, jump, projectile release and stale/replaced
+rigs retain their separate lifecycles.
+
+A residual Orc case was the swing clock crossing its phase boundary while
+the real ankle remained virtually at its world anchor. The physical-anchor
+witness retains support in that case; during braking the stored starting
+point may be airborne, so the existing settling progress and order remain
+authoritative. The original synthetic admission fixture now advances the
+walk phase after seeding the contact and verifies the actual swing ankle
+has left the anchor; its original support and stale-cue assertions remain.
+Ground-bird and four-foot meshes use the same handoff admission, with
+separate authored destinations and the actual terminal sockets. The
+additional tests exercise other physical attacks and braking across five
+body types rather than adding a species-specific exception.
+
+A same-script local review compared 156 front and side frame pairs across
+12 models, including existing Human, Hobgoblin, Emu and Aquator controls.
+At the sampled walking-to-attack entry, Orc's previously stationary foot
+moved 75.4→11.1 mm by the next 66.7 ms, Troll's two feet
+176.1→25.8 and 263.5→38.7 mm, and Zombie's two feet
+59.4→8.7 and 301.0→125.9 mm. The later foot positions at the sampled
+post-transfer strike and resting frames were unchanged across all 12.
+The local CPU pose timings for three matched scripts increased by
+1.1–3.0 microseconds per rig step; these are scene-specific timings, not
+frame-rate measurements. The improvement retains the original silhouette,
+authored attack and later stance rather than holding the feet indefinitely.
+All 483 selected native checks, including the 13 focused entry tests, and
+the exact renderer build passed.

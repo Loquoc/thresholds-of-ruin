@@ -1906,6 +1906,24 @@ impl Move {
         }
     }
 
+    fn uses_ground_contact_handoff(self) -> bool {
+        // All these use the shared grounded action or authored beast contact
+        // path. Gestures, spells, guards, jumps and projectile cues own their
+        // separate support contracts and must not borrow this transfer.
+        matches!(
+            self,
+            Move::Strike
+                | Move::Thrust
+                | Move::Bash
+                | Move::Shove
+                | Move::Heavy
+                | Move::Hook
+                | Move::Touch(_)
+                | Move::Bite(_)
+                | Move::Combo(_)
+        )
+    }
+
     /// Upper-body cues share the physical hand frame across body plans.
     /// Each cue owns only the grips permitted by its presentation.
     fn uses_hand_cue(self) -> bool {
@@ -1992,12 +2010,21 @@ struct StrikeEntryFoot {
     planted: bool,
 }
 
+/// A real grounded rig can pass its presented feet to a compatible action.
+/// This is independent of the eventual ability and independent of species.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StrikeEntrySupport {
+    Biped,
+    Bird,
+    FourFoot,
+}
+
 #[derive(Clone, Copy)]
 struct StrikeEntry {
     rig: Entity,
     time: f32,
     root: Vec3,
-    action: Move,
+    support: StrikeEntrySupport,
     feet: [StrikeEntryFoot; 2],
     rear_feet: Option<[StrikeEntryFoot; 2]>,
 }
@@ -2005,15 +2032,20 @@ struct StrikeEntry {
 #[derive(Clone, Copy)]
 struct StrikeEntryTransfer {
     seed: StrikeEntry,
+    action: Move,
     cue_time: f32,
 }
 
 impl StrikeEntryTransfer {
-    fn admit(seed: StrikeEntry, cue_time: f32) -> Option<Self> {
+    fn admit(seed: StrikeEntry, action: Move, cue_time: f32) -> Option<Self> {
         const MAX_SEED_AGE_SECS: f32 = 0.08;
-        (0.0..=MAX_SEED_AGE_SECS)
-            .contains(&(cue_time - seed.time))
-            .then_some(Self { seed, cue_time })
+        (action.uses_ground_contact_handoff()
+            && (0.0..=MAX_SEED_AGE_SECS).contains(&(cue_time - seed.time)))
+        .then_some(Self {
+            seed,
+            action,
+            cue_time,
+        })
     }
 }
 
@@ -2304,8 +2336,7 @@ impl Anim {
             self.contacts
                 .strike_entry
                 .take()
-                .filter(|seed| seed.action == action)
-                .and_then(|seed| StrikeEntryTransfer::admit(seed, self.time))
+                .and_then(|seed| StrikeEntryTransfer::admit(seed, action, self.time))
         } else {
             None
         };
