@@ -1012,7 +1012,7 @@ pub(super) fn hair(p: &mut Parts, l: &Look, with_fall: bool) {
 /// The scalp component is distinct from an exposed rear bun. The latter has
 /// its own attachment and must not be squeezed into the covered crown volume.
 pub(super) fn covered_hair(p: &mut Parts, l: &Look, with_fall: bool) {
-    hair_envelope::emit(p, l, |p| authored_covered_hair(p, l, with_fall));
+    hair_envelope::emit_cached(p, l, |p| authored_covered_hair(p, l, with_fall));
 }
 
 pub(super) fn authored_covered_hair(p: &mut Parts, l: &Look, with_fall: bool) {

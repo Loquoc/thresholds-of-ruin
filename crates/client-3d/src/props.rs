@@ -2490,6 +2490,20 @@ fn next_thread_ring(rings: &[Vec<(Vec3, Vec3)>], first: usize, radius: f32) -> u
     first + 1
 }
 
+/// A fitted vertex and the inverse-transpose local derivative that maps
+/// its authored normals. Central differences retain the original fitting
+/// convention, including for maps that are not globally affine.
+fn fitted_sample(at: Vec3, fit: &impl Fn(Vec3) -> Vec3) -> (Vec3, Mat3) {
+    let h = 0.0001;
+    let derivative = |axis| (fit(at + axis * h) - fit(at - axis * h)) / (2.0 * h);
+    let jacobian = Mat3::from_cols(
+        derivative(Vec3::X),
+        derivative(Vec3::Y),
+        derivative(Vec3::Z),
+    );
+    (fit(at), jacobian.inverse().transpose())
+}
+
 /// Triangles with artist-authored sRGB per-vertex colour.
 /// Convert to Bevy's linear PBR colour space only when uploading the mesh.
 pub(crate) struct Builder {
@@ -2755,40 +2769,41 @@ impl Builder {
     /// Append recipe-local triangles through a smooth fitting map, preserving
     /// authored smooth normals and this builder's enclosing attachment frame.
     pub(crate) fn absorb_fitted(&mut self, other: Builder, fit: impl Fn(Vec3) -> Vec3) {
-        for (positions, (normals, (colors, shades))) in
-            other.positions.as_chunks::<3>().0.iter().zip(
-                other.normals.as_chunks::<3>().0.iter().zip(
-                    other
-                        .colors
-                        .as_chunks::<3>()
-                        .0
-                        .iter()
-                        .zip(other.shades.as_chunks::<3>().0),
-                ),
-            )
-        {
-            let positions = positions.map(Vec3::from_array);
-            let normals = std::array::from_fn(|i| {
-                let at = positions[i];
-                let h = 0.0001;
-                let derivative = |axis| (fit(at + axis * h) - fit(at - axis * h)) / (2.0 * h);
-                let jacobian = Mat3::from_cols(
-                    derivative(Vec3::X),
-                    derivative(Vec3::Y),
-                    derivative(Vec3::Z),
-                );
-                (jacobian.inverse().transpose() * Vec3::from_array(normals[i])).normalize()
-            });
-            self.tri_smooth_shaded(
-                positions.map(&fit),
-                normals,
-                colors.map(|c| Vec3::new(c[0], c[1], c[2])),
-                *shades,
-            );
-            let end = self.colors.len();
-            for (i, color) in colors.iter().enumerate() {
-                self.colors[end - 3 + i][3] = color[3];
-            }
+        self.absorb_fit_samples(other, |at| fitted_sample(at, &fit));
+    }
+
+    /// Use the same fit for all corners at an exactly shared position. A
+    /// nonlinear map may be expensive; only its point and normal transform
+    /// are cached, never the corner normal, pigment or shading.
+    pub(crate) fn absorb_fitted_cached(&mut self, other: Builder, fit: impl Fn(Vec3) -> Vec3) {
+        let mut samples: MeshMap<[u32; 3], (Vec3, Mat3)> = MeshMap::default();
+        self.absorb_fit_samples(other, |at| {
+            *samples
+                .entry(at.to_array().map(f32::to_bits))
+                .or_insert_with(|| fitted_sample(at, &fit))
+        });
+    }
+
+    fn absorb_fit_samples(
+        &mut self,
+        other: Builder,
+        mut sample: impl FnMut(Vec3) -> (Vec3, Mat3),
+    ) {
+        let frame = self.xf;
+        let normal_frame = frame.matrix3.inverse().transpose();
+        let count = other.positions.len() / 3 * 3;
+        self.positions.reserve(count);
+        self.normals.reserve(count);
+        self.colors.reserve(count);
+        self.shades.reserve(count);
+        for i in 0..count {
+            let (position, normal_fit) = sample(Vec3::from_array(other.positions[i]));
+            let normal = (normal_fit * Vec3::from_array(other.normals[i])).normalize();
+            self.positions.push(frame.transform_point3(position).to_array());
+            self.normals
+                .push((normal_frame * normal).normalize_or(Vec3::Y).to_array());
+            self.colors.push(other.colors[i]);
+            self.shades.push(other.shades[i]);
         }
         self.smooth |= other.smooth;
     }
@@ -3626,7 +3641,7 @@ mod scoped_opacity_tests {
 }
 
 #[cfg(test)]
-mod fitted_builder_contract_tests {
+pub(crate) mod fitted_builder_contract_tests {
     use super::*;
 
     #[test]
@@ -3672,6 +3687,119 @@ mod fitted_builder_contract_tests {
             unselected.refine_for_fit(0.01, |_| false).positions,
             expected
         );
+    }
+
+    // Independent reference path: the pre-optimization triangle append.
+    pub(crate) fn fitted_append_reference(target: &mut Builder, source: Builder, fit: impl Fn(Vec3) -> Vec3) {
+        for i in (0..source.positions.len()).step_by(3) {
+            let positions = std::array::from_fn(|k| Vec3::from_array(source.positions[i + k]));
+            let normals = std::array::from_fn(|k| {
+                let at = positions[k];
+                let h = 0.0001;
+                let derivative = |axis| (fit(at + axis * h) - fit(at - axis * h)) / (2.0 * h);
+                let jacobian = Mat3::from_cols(
+                    derivative(Vec3::X),
+                    derivative(Vec3::Y),
+                    derivative(Vec3::Z),
+                );
+                (jacobian.inverse().transpose() * Vec3::from_array(source.normals[i + k]))
+                    .normalize()
+            });
+            target.tri_smooth_shaded(
+                positions.map(&fit),
+                normals,
+                std::array::from_fn(|k| Vec4::from_array(source.colors[i + k]).truncate()),
+                std::array::from_fn(|k| source.shades[i + k]),
+            );
+            let end = target.colors.len();
+            for k in 0..3 {
+                target.colors[end - 3 + k][3] = source.colors[i + k][3];
+            }
+        }
+        target.smooth |= source.smooth;
+    }
+
+    fn fit_fixture() -> Builder {
+        let mut source = Builder::default();
+        source.with_opacity(0.43, |b| {
+            b.blob(Vec3::Y * 0.1, Vec3::new(0.29, 0.41, 0.17), 18, 0.0, Vec3::X);
+            b.torus(Vec3::Y * 0.1, Vec3::Y, 0.30, 0.025, 64, 8, Vec3::Z);
+        });
+        for (i, shade) in source.shades.iter_mut().enumerate() {
+            *shade = 0.2 + 0.8 * (i % 17) as f32 / 16.0;
+        }
+        source
+    }
+
+    fn fit_target() -> Builder {
+        let mut target = Builder::default();
+        target.tri([Vec3::ZERO, Vec3::X, Vec3::Y], Vec3::ONE);
+        target.xf = Affine3A::from_scale_rotation_translation(
+            Vec3::new(1.1, 0.8, 1.3),
+            Quat::from_rotation_y(0.44),
+            Vec3::new(0.3, 0.6, -0.2),
+        );
+        target
+    }
+
+    fn nonlinear_fit(at: Vec3) -> Vec3 {
+        let a = at.x.atan2(at.z);
+        let radius = Vec2::new(at.x, at.z).length();
+        let change = 0.12 * (a.cos() * at.y.sin() + at.y * at.y).abs();
+        at + Vec3::new(a.sin(), 0.0, a.cos()) * change * radius
+    }
+
+    #[test]
+    fn fitted_corner_samples_match_reference_even_with_different_normals() {
+        for cached in [false, true] {
+            let mut reference = fit_target();
+            fitted_append_reference(&mut reference, fit_fixture(), nonlinear_fit);
+            let mut fitted = fit_target();
+            if cached {
+                fitted.absorb_fitted_cached(fit_fixture(), nonlinear_fit);
+            } else {
+                fitted.absorb_fitted(fit_fixture(), nonlinear_fit);
+            }
+            assert_eq!(fitted.positions, reference.positions);
+            assert_eq!(fitted.normals, reference.normals);
+            assert_eq!(fitted.colors, reference.colors);
+            assert_eq!(fitted.shades, reference.shades);
+            assert_eq!(fitted.smooth, reference.smooth);
+        }
+    }
+
+    #[test]
+    #[ignore = "manual model-construction benchmark"]
+    fn compare_fitted_corner_construction() {
+        for nonlinear in [false, true] {
+            let fit = |p: Vec3| {
+                if nonlinear {
+                    nonlinear_fit(p)
+                } else {
+                    p * Vec3::new(1.2, 0.8, 1.4)
+                }
+            };
+            let mut times = [Vec::new(), Vec::new(), Vec::new()];
+            for rep in 0..9 {
+                for offset in 0..3 {
+                    let mode = (rep + offset) % 3;
+                    let source = fit_fixture();
+                    let mut target = fit_target();
+                    let started = std::time::Instant::now();
+                    match mode {
+                        0 => fitted_append_reference(&mut target, source, fit),
+                        1 => target.absorb_fitted(source, fit),
+                        _ => target.absorb_fitted_cached(source, fit),
+                    }
+                    times[mode].push(started.elapsed().as_micros());
+                    std::hint::black_box(target);
+                }
+            }
+            for (name, values) in ["reference", "direct", "cached"].into_iter().zip(&mut times) {
+                values.sort_unstable();
+                println!("nonlinear={nonlinear} mode={name} median_us={} range={values:?}", values[4]);
+            }
+        }
     }
 
     #[test]
