@@ -4537,3 +4537,40 @@ relative to the previous garment fix (rather than the initial
 These are not frame-rate measurements.
 All 348 selected native checks, strict Clippy, documentation, CI
 registry and the exact renderer passed.
+
+### Apron support includes the separate center insert
+
+The [actual apron turn witness](../../crates/client-3d/src/creatures/apron.rs)
+measures the rendered retained skirt against the apron back faces over
+walking, striking and restarting travel at a right angle. All three
+Sylvan Duelist builds initially rejected 18–21 contact fits and showed
+213–214 mm of retained cloth breakthrough. Diagnostics separated body
+and retained garment demands: no direct contact at the waist pins, but
+the omitted center insert required over 216 mm of displacement below
+the waist. That request propagated to a pinned node and the solver
+correctly rejected it, reverting the entire apron to its baseline.
+
+The static lower-layer sampler now visits the resolved shell **and**
+independently emitted center insert through the same cloth geometry
+path used by stacked skirt fitting. The caller still owns its own
+projection, trim reserve and sample density. No change to runtime
+contact constraints, pinned vertices, shape budget or per-frame work
+is needed.
+
+Eleven actual compositions cover all three builds of Sylvan Duelist,
+Royal Princess and Royal Bride and Maiden/Pirate controls. All eleven
+have zero rejected contacts and at least 4 mm clearance in the sampled
+overlapping retained cloth; authored pin-local positions stay exact.
+The three Sylvan overlap sample counts remain unchanged. Local review
+of 196 matched front/side views and 40 additional close profile/front
+views (including a retained-center mummy-wrapping composition) shows
+the apron now remains visible outside the Sylvan skirt through turns.
+Ordinary control silhouettes, royal trims, veil and wrapping tails
+remain recognizable. The existing offset of the independently attached
+apron waistband from the torso bib is still visible in profile and is
+a separate attachment problem, not resolved by this support change.
+Scene-specific CPU timings varied by outfit; no frame-rate improvement
+is claimed.
+
+All 349 selected native checks, strict Clippy, documentation, CI
+registry and the exact renderer passed.

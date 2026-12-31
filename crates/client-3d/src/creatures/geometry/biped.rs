@@ -2200,17 +2200,11 @@ fn skirts(kit: &mut Kit, figure: &Figure, hips: Entity) -> Vec<garment_details::
         } else {
             0.0
         };
-        for row in 0..=surface.rows() {
-            for column in 0..=64 {
-                let mut point = surface.mesh_point(
-                    row as f32 / surface.rows() as f32,
-                    column as f32 * TAU / 64.0,
-                    false,
-                ) * skirt_scale;
-                point.z += trim;
-                lower_support.push(point);
-            }
-        }
+        surface.visit_outer_samples(skirt.center_panel, 1, |point, _| {
+            let mut point = point * skirt_scale;
+            point.z += trim;
+            lower_support.push(point);
+        });
     }
     if let Some(robe) = outfit.robe {
         lower_support.extend(super::robe::neutral_outer_envelope(robe.fold_seed, body));

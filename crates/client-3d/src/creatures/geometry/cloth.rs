@@ -643,6 +643,39 @@ impl ClothSurface {
         })
     }
 
+    /// Visit every resolved outer cloth piece, including an independent
+    /// closed center insert. Callers choose their sampling density and
+    /// how to reserve trim thickness in their own projection frame.
+    pub(super) fn visit_outer_samples(
+        &self,
+        center_panel: Option<f32>,
+        subdivisions: usize,
+        mut visit: impl FnMut(Vec3, Vec3),
+    ) {
+        let rows = self.rows() * subdivisions;
+        let sides = 64 * subdivisions;
+        let panel_columns = royal_parts::CENTER_PANEL_COLUMNS * subdivisions;
+        for row in 0..=rows {
+            let t = row as f32 / rows as f32;
+            for side in 0..=sides {
+                let angle = side as f32 * TAU / sides as f32;
+                visit(
+                    self.mesh_point(t, angle, false),
+                    Vec3::new(angle.sin(), 0.0, angle.cos()),
+                );
+            }
+            if let Some(width) = center_panel {
+                for column in 0..=panel_columns {
+                    let across = column as f32 * 2.0 / panel_columns as f32 - 1.0;
+                    visit(
+                        royal_parts::panel_mesh_point(self, t, across, width),
+                        Vec3::Z,
+                    );
+                }
+            }
+        }
+    }
+
     /// An articulated metal panel should span the relief of the material
     /// under it, rather than copying individual cloth folds. Spread each
     /// required lift to its nearby grid cells, then average the expanded
@@ -801,29 +834,12 @@ impl ClothSurface {
                 }
             }
         };
-        for row in 0..=under.rows() * 2 {
-            let t = row as f32 / (under.rows() * 2) as f32;
-            for side in 0..=128 {
-                let angle = side as f32 * TAU / 128.0;
-                let mut point = under.mesh_point(t, angle, false);
-                if under_trim {
-                    point += Vec3::new(angle.sin(), 0.0, angle.cos()) * 0.002;
-                }
-                support(point);
+        under.visit_outer_samples(under_center_panel, 2, |mut point, outward| {
+            if under_trim {
+                point += outward * 0.002;
             }
-            // A paired skirt has a separate front panel across its opening.
-            // The split shell alone cannot describe this emitted support.
-            if let Some(width) = under_center_panel {
-                for column in 0..=royal_parts::CENTER_PANEL_COLUMNS * 2 {
-                    let across = column as f32 / royal_parts::CENTER_PANEL_COLUMNS as f32 - 1.0;
-                    let mut point = royal_parts::panel_mesh_point(&under, t, across, width);
-                    if under_trim {
-                        point += Vec3::Z * 0.002;
-                    }
-                    support(point);
-                }
-            }
-        }
+            support(point);
+        });
         // The front's duplicate grid columns are one sewn edge until a slit
         // actually opens. Asymmetric support must not separate that edge.
         for row in 0..=rows {
