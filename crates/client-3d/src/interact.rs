@@ -271,7 +271,15 @@ pub fn setup(
 }
 
 /// Find the floor cell under the mouse and read what is there.
+///
+/// A finger only points while it touches. Between touches the last answer
+/// stands until the scene changes, instead of testing every model each frame.
+#[allow(clippy::too_many_arguments)]
 pub fn hover(
+    touch: Option<Res<crate::hud::TouchControls>>,
+    mouse: Option<Res<ButtonInput<MouseButton>>>,
+    mut floor: Local<crate::picking::FloorCache>,
+    mut resolved: Local<Option<(u64, bool)>>,
     window: Query<&Window, With<PrimaryWindow>>,
     camera: Query<(&Camera, &GlobalTransform), crate::portrait::ExplorationCamera>,
     ui: crate::chrome::UiPointer,
@@ -280,6 +288,17 @@ pub fn hover(
     models: crate::picking::Models,
     picker: Option<Res<crate::pile_picker::PilePicker>>,
 ) {
+    let lifted = touch.is_some()
+        && mouse.is_some_and(|mouse| {
+            let left = MouseButton::Left;
+            !mouse.pressed(left) && !mouse.just_pressed(left) && !mouse.just_released(left)
+        });
+    let state = (game.view_serial, game.aiming.is_some());
+    if lifted && *resolved == Some(state) && !picker.as_ref().is_some_and(|p| p.captures()) {
+        hover.over_ui = ui.over();
+        return;
+    }
+    *resolved = Some(state);
     *hover = Hover::default();
     hover.over_ui = ui.over();
     if picker.is_some_and(|p| p.captures()) {
@@ -297,7 +316,8 @@ pub fn hover(
         return;
     };
     // Match the scene's permanent omission of overhead terrain.
-    let Some(focus) = models.select(ray, view, game.offset, false) else {
+    let floor = floor.at(game.view_serial, view, game.offset);
+    let Some(focus) = models.select(ray, view, floor) else {
         return;
     };
     let Some(local) = focus.position(view) else {
@@ -359,9 +379,11 @@ pub fn show_hover(
             Some(cell) if selection.0 == accent => {
                 transform.translation = stand(cell) + Vec3::Y * 0.02;
                 transform.scale = Vec3::new(pulse, 1.0, pulse);
-                *visibility = Visibility::Visible;
+                visibility.set_if_neq(Visibility::Visible);
             }
-            _ => *visibility = Visibility::Hidden,
+            _ => {
+                visibility.set_if_neq(Visibility::Hidden);
+            }
         }
     }
 
@@ -404,11 +426,11 @@ pub fn show_hover(
                 let world_cell = crate::ivec(step.position) + game.offset;
                 transform.translation = stand(world_cell) + Vec3::Y * 0.025;
                 transform.scale = Vec3::new(0.72, 1.0, 0.72);
-                *visibility = Visibility::Visible;
+                visibility.set_if_neq(Visibility::Visible);
                 continue;
             }
         }
-        *visibility = Visibility::Hidden;
+        visibility.set_if_neq(Visibility::Hidden);
     }
 
     let Ok((mut node, mut visibility)) = tooltip.single_mut() else {
@@ -419,10 +441,9 @@ pub fn show_hover(
     let size = window.map_or(Vec2::ZERO, |w| w.size());
     match (shown, cursor) {
         (Some(_), Some(cursor)) => {
-            if touch.is_some() && game.aiming.is_some() {
+            let (left, top) = if touch.is_some() && game.aiming.is_some() {
                 // On tablet aim mode, pin tooltip near top-center away from the fingertip.
-                node.left = Val::Px((size.x * 0.5 - 140.0).max(8.0));
-                node.top = Val::Px(64.0);
+                ((size.x * 0.5 - 140.0).max(8.0), 64.0)
             } else {
                 let left = if cursor.x + 350.0 > size.x {
                     cursor.x - 340.0
@@ -434,10 +455,15 @@ pub fn show_hover(
                 } else {
                     cursor.y + 14.0
                 };
-                node.left = Val::Px(left.max(4.0));
-                node.top = Val::Px(top.max(4.0));
+                (left.max(4.0), top.max(4.0))
+            };
+            // Writing the same place or words again would lay the text out again.
+            let (left, top) = (Val::Px(left), Val::Px(top));
+            if node.left != left || node.top != top {
+                node.left = left;
+                node.top = top;
             }
-            *visibility = Visibility::Visible;
+            visibility.set_if_neq(Visibility::Visible);
             let aim_hint = if let Some(aim) = &game.aiming {
                 let band = ray_cells
                     .last()
@@ -459,18 +485,21 @@ pub fn show_hover(
                 None
             };
             for (line, mut text) in &mut labels {
-                match line {
-                    TooltipLine::Title => text.0.clone_from(&hover.title),
-                    TooltipLine::Hint => {
-                        text.0 = aim_hint.clone().unwrap_or_else(|| {
-                            hover.intent.as_ref().map_or("", Intent::hint).into()
-                        });
-                    }
-                    TooltipLine::Body => text.0.clone_from(&hover.description),
+                let words = match line {
+                    TooltipLine::Title => hover.title.as_str(),
+                    TooltipLine::Hint => aim_hint
+                        .as_deref()
+                        .unwrap_or_else(|| hover.intent.as_ref().map_or("", Intent::hint)),
+                    TooltipLine::Body => hover.description.as_str(),
+                };
+                if text.0 != words {
+                    words.clone_into(&mut text.0);
                 }
             }
         }
-        _ => *visibility = Visibility::Hidden,
+        _ => {
+            visibility.set_if_neq(Visibility::Hidden);
+        }
     }
 }
 
@@ -576,6 +605,7 @@ pub fn click(
         }
     }
     *pursuit = Pursuit::default();
+    game.queued = None;
     match &hover.intent {
         Some(Intent::Fetch(item)) => pursuit.goal = Some(Goal::Take(*item)),
         Some(Intent::Charge(actor)) => {
@@ -861,6 +891,8 @@ pub fn keys(
             }
             dock.pending_auto_fire = None;
         }
+        // Calling something off also calls off what has not been sent yet.
+        game.queued = None;
         if game.projectile.is_some() {
             game.aiming = None;
             send(

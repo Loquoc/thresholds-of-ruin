@@ -15,18 +15,32 @@ pub(super) fn fitted_cloth_value(bust: &Bust, at: Vec3, normal: Vec3) -> f32 {
     1.0 + front * (0.09 * crown - 0.27 * under) - waist * (0.07 + 0.22 * side)
 }
 
+/// Color a bound panel on its owning surface. A narrow, continuous
+/// transition across each edge avoids stair steps on the sampled mesh
+/// without another layer, more triangles, or an animated attachment.
+fn bound_panel(base: Vec3, welt: Vec3, panel: Vec3, edge: f32, width: f32, blend: f32) -> Vec3 {
+    let enter = ease((edge + width + blend) / (2.0 * blend));
+    let leave = ease((edge + blend) / (2.0 * blend));
+    base.lerp(welt, enter).lerp(panel, leave)
+}
+
 // Color the existing fitted surface so the facing follows skinning and
 // stays flush under straps. Leave a dark welt along the lower edge.
 pub(super) fn vest_yoke(leather: Vec3, at: Vec3, build: f32) -> Vec3 {
-    let rise = if at.z > 0.0 { 0.68 } else { 0.24 };
+    // Join the deep front cut to the shallow back arc around the sides.
+    let facing = ease(0.5 + at.z / (0.08 * build));
+    let rise = 0.24 + (0.68 - 0.24) * facing;
     let edge = at.y - (0.27 + rise * at.x.abs() / build);
-    if edge >= 0.0 {
-        Vec3::new(0.085, 0.51, 0.48)
-    } else if edge > -0.019 {
-        leather * 0.55
-    } else {
-        leather
-    }
+    // The fitted shell is sampled on a 7.5mm grid. Blend across roughly
+    // one cell on either side; retain the darker core of the sewn welt.
+    bound_panel(
+        leather,
+        leather * 0.55,
+        Vec3::new(0.085, 0.51, 0.48),
+        edge,
+        0.019,
+        0.0075,
+    )
 }
 
 // The patch runs up toward the existing stitched tear. A frayed edge
@@ -67,6 +81,30 @@ fn wrap_facing_follows_the_wearer_to_the_waist_without_coloring_the_back() {
             assert_eq!(cut.wrap_facing(at - Vec3::Z * 0.2, shoulders), 0.);
             assert_eq!(cut.wrap_facing(at + Vec3::X * 0.12, shoulders), 0.);
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn fitted_vest_welt_has_continuous_pigment_at_its_seams() {
+    for build in [0.8, 1.0, 1.2] {
+        for z in [-0.13, 0.13] {
+            for x in [0.0, 0.07, 0.12] {
+                let rise = if z > 0.0 { 0.68 } else { 0.24 };
+                let threshold = 0.27 + rise * x;
+                for edge in [threshold - 0.019, threshold] {
+                    let paint = |y| vest_yoke(LEATHER, Vec3::new(x * build, y, z), build);
+                    assert!(
+                        paint(edge - 0.0001).distance(paint(edge + 0.0001)) < 0.025,
+                        "discontinuous panel boundary: build={build} z={z} x={x} edge={edge}"
+                    );
+                }
+            }
+        }
+        // The front cut and rear shallow arc must meet on the side rather
+        // than jumping between two disconnected pigment recipes.
+        let side = |z| vest_yoke(LEATHER, Vec3::new(0.12 * build, 0.33, z), build);
+        assert!(side(-0.0001).distance(side(0.0001)) < 0.025);
     }
 }
 
@@ -600,22 +638,46 @@ impl ClothSurface {
     /// Sample the emitted triangles, not the analytic curve between vertices.
     /// Concave folds can put a triangle outside that curve.
     pub(super) fn mesh_point(&self, t: f32, angle: f32, inner: bool) -> Vec3 {
-        let row = t.clamp(0.0, 1.0) * self.rows() as f32;
-        let low = (row.floor() as usize).min(self.rows() - 1);
-        let v = row - low as f32;
-        let column = (angle / TAU).clamp(0.0, 1.0) * 64.0;
-        let left = (column.floor() as usize).min(63);
-        let u = column - left as f32;
-        let at = |r, c| self.point(r as f32 / self.rows() as f32, c as f32 * TAU / 64.0, inner);
-        let a = at(low, left);
-        let b = at(low, left + 1);
-        let c = at(low + 1, left + 1);
-        let d = at(low + 1, left);
-        if u >= v {
-            a * (1.0 - u) + b * (u - v) + c * v
-        } else {
-            a * (1.0 - v) + c * u + d * (v - u)
+        sample_cloth_mesh(self.rows(), 64, t, angle / TAU, |r, c| {
+            self.point(r as f32 / self.rows() as f32, c as f32 * TAU / 64.0, inner)
+        })
+    }
+
+    /// An articulated metal panel should span the relief of the material
+    /// under it, rather than copying individual cloth folds. Spread each
+    /// required lift to its nearby grid cells, then average the expanded
+    /// support. Every sample in that average contains the original lift,
+    /// so this is a smooth conservative envelope, never a clearance loss.
+    /// The fixed waist row continues to own its exact attachment.
+    pub(super) fn span_underlayer_relief(&mut self) {
+        let Some(fit) = &self.fit else { return };
+        let rows = fit.rows;
+        let neighbors = |row: usize, col: usize| {
+            (row.saturating_sub(1)..=(row + 1).min(rows)).flat_map(move |r| {
+                (col.saturating_sub(2)..=(col + 2).min(64)).map(move |c| r * 65 + c)
+            })
+        };
+        let expanded: Vec<_> = (0..=rows)
+            .flat_map(|row| {
+                (0..=64).map(move |col| neighbors(row, col).map(|i| fit.lift[i]).fold(0., f32::max))
+            })
+            .collect();
+        let mut lift = fit.lift.clone();
+        for row in 1..=rows {
+            for col in 0..=64 {
+                let (sum, count) = neighbors(row, col)
+                    .fold((0., 0), |(sum, count), i| (sum + expanded[i], count + 1));
+                let index = row * 65 + col;
+                lift[index] = lift[index].max(sum / count as f32);
+            }
+            let t = row as f32 / rows as f32;
+            if self.point(t, 0., true).distance(self.point(t, TAU, true)) < 1e-6 {
+                let common = lift[row * 65].max(lift[row * 65 + 64]);
+                lift[row * 65] = common;
+                lift[row * 65 + 64] = common;
+            }
         }
+        self.fit = Some(std::sync::Arc::new(ClothFit { lift, rows }));
     }
 
     /// Fit an upright lower layer in the outer garment's coordinates. Each
@@ -626,6 +688,7 @@ impl ClothSurface {
         under: Self,
         under_to_self: Affine3A,
         under_trim: bool,
+        under_center_panel: Option<f32>,
     ) -> Self {
         let rows = self.rows();
         let mut fit = ClothFit {
@@ -676,6 +739,68 @@ impl ClothSurface {
         // Sample between the lower mesh's emitted rows/columns too. The
         // margin covers triangle chords and the raised trim's radial extent.
         const GAP: f32 = 0.005;
+        let mut support = |point: Vec3| {
+            let point = under_to_self.transform_point3(point);
+            let radius = point.xz().length() + GAP;
+            let direction = point.x.atan2(point.z);
+            // Use the union of actual cell bounds, not nominal row
+            // height: shaped hems and seams can overlap adjacent rows.
+            let cells_at_height = row_heights
+                .iter()
+                .zip(cells.as_chunks::<64>().0)
+                .filter(|&(&(low, high), _)| !(point.y < low - GAP || point.y > high + GAP))
+                .flat_map(|(_, row)| row);
+            for &(center, low_y, high_y, low_angle, high_angle, corners) in cells_at_height {
+                if point.y < low_y - GAP || point.y > high_y + GAP {
+                    continue;
+                }
+                let angle = delta(direction, center);
+                if angle < low_angle - 0.015 || angle > high_angle + 0.015 {
+                    continue;
+                }
+                // Compare at the support's actual height and direction.
+                // Using every corner's radius at once turns a sloping quad
+                // into its widest enclosing cylinder and creates shelves.
+                let y = point.y.clamp(low_y + 1e-6, high_y - 1e-6);
+                let origin = Vec3::Y * y;
+                let ray = Vec3::new(direction.sin(), 0.0, direction.cos());
+                let vertices = corners.map(|(_, p)| p);
+                let mut hit = None;
+                for indices in [[0, 1, 3], [0, 3, 2]] {
+                    let [a, b, c] = indices.map(|i| vertices[i]);
+                    let e1 = b - a;
+                    let e2 = c - a;
+                    let h = ray.cross(e2);
+                    let determinant = e1.dot(h);
+                    if determinant.abs() < 1e-9 {
+                        continue;
+                    }
+                    let delta = origin - a;
+                    let u = delta.dot(h) / determinant;
+                    let q = delta.cross(e1);
+                    let v = ray.dot(q) / determinant;
+                    let reach = e2.dot(q) / determinant;
+                    if u >= -1e-5 && v >= -1e-5 && u + v <= 1.00001 && reach > 0.0 {
+                        hit = Some(reach);
+                    }
+                }
+                // Neighbouring support inside the clearance margin can
+                // lie just outside the triangle. Extend its edge profile
+                // conservatively instead of dropping that support.
+                let inner_radius = hit.unwrap_or_else(|| {
+                    let u =
+                        ((angle - low_angle) / (high_angle - low_angle).max(1e-6)).clamp(0.0, 1.0);
+                    let top = vertices[0].lerp(vertices[1], u);
+                    let bottom = vertices[2].lerp(vertices[3], u);
+                    let v = ((top.y - y) / (top.y - bottom.y).max(1e-6)).clamp(0.0, 1.0);
+                    top.xz().length() + (bottom.xz().length() - top.xz().length()) * v
+                });
+                let lift = (radius - inner_radius).max(0.0);
+                for (index, _) in corners {
+                    fit.lift[index] = fit.lift[index].max(lift);
+                }
+            }
+        };
         for row in 0..=under.rows() * 2 {
             let t = row as f32 / (under.rows() * 2) as f32;
             for side in 0..=128 {
@@ -684,65 +809,18 @@ impl ClothSurface {
                 if under_trim {
                     point += Vec3::new(angle.sin(), 0.0, angle.cos()) * 0.002;
                 }
-                let point = under_to_self.transform_point3(point);
-                let radius = point.xz().length() + GAP;
-                let direction = point.x.atan2(point.z);
-                // Use the union of actual cell bounds, not nominal row
-                // height: shaped hems and seams can overlap adjacent rows.
-                let cells_at_height = row_heights
-                    .iter()
-                    .zip(cells.as_chunks::<64>().0)
-                    .filter(|&(&(low, high), _)| !(point.y < low - GAP || point.y > high + GAP))
-                    .flat_map(|(_, row)| row);
-                for &(center, low_y, high_y, low_angle, high_angle, corners) in cells_at_height {
-                    if point.y < low_y - GAP || point.y > high_y + GAP {
-                        continue;
+                support(point);
+            }
+            // A paired skirt has a separate front panel across its opening.
+            // The split shell alone cannot describe this emitted support.
+            if let Some(width) = under_center_panel {
+                for column in 0..=royal_parts::CENTER_PANEL_COLUMNS * 2 {
+                    let across = column as f32 / royal_parts::CENTER_PANEL_COLUMNS as f32 - 1.0;
+                    let mut point = royal_parts::panel_mesh_point(&under, t, across, width);
+                    if under_trim {
+                        point += Vec3::Z * 0.002;
                     }
-                    let angle = delta(direction, center);
-                    if angle < low_angle - 0.015 || angle > high_angle + 0.015 {
-                        continue;
-                    }
-                    // Compare at the support's actual height and direction.
-                    // Using every corner's radius at once turns a sloping quad
-                    // into its widest enclosing cylinder and creates shelves.
-                    let y = point.y.clamp(low_y + 1e-6, high_y - 1e-6);
-                    let origin = Vec3::Y * y;
-                    let ray = Vec3::new(direction.sin(), 0.0, direction.cos());
-                    let vertices = corners.map(|(_, p)| p);
-                    let mut hit = None;
-                    for indices in [[0, 1, 3], [0, 3, 2]] {
-                        let [a, b, c] = indices.map(|i| vertices[i]);
-                        let e1 = b - a;
-                        let e2 = c - a;
-                        let h = ray.cross(e2);
-                        let determinant = e1.dot(h);
-                        if determinant.abs() < 1e-9 {
-                            continue;
-                        }
-                        let delta = origin - a;
-                        let u = delta.dot(h) / determinant;
-                        let q = delta.cross(e1);
-                        let v = ray.dot(q) / determinant;
-                        let reach = e2.dot(q) / determinant;
-                        if u >= -1e-5 && v >= -1e-5 && u + v <= 1.00001 && reach > 0.0 {
-                            hit = Some(reach);
-                        }
-                    }
-                    // Neighbouring support inside the clearance margin can
-                    // lie just outside the triangle. Extend its edge profile
-                    // conservatively instead of dropping that support.
-                    let inner_radius = hit.unwrap_or_else(|| {
-                        let u = ((angle - low_angle) / (high_angle - low_angle).max(1e-6))
-                            .clamp(0.0, 1.0);
-                        let top = vertices[0].lerp(vertices[1], u);
-                        let bottom = vertices[2].lerp(vertices[3], u);
-                        let v = ((top.y - y) / (top.y - bottom.y).max(1e-6)).clamp(0.0, 1.0);
-                        top.xz().length() + (bottom.xz().length() - top.xz().length()) * v
-                    });
-                    let lift = (radius - inner_radius).max(0.0);
-                    for (index, _) in corners {
-                        fit.lift[index] = fit.lift[index].max(lift);
-                    }
+                    support(point);
                 }
             }
         }
@@ -771,6 +849,55 @@ impl ClothSurface {
         self.fit = Some(std::sync::Arc::new(fit));
         self
     }
+}
+
+/// Interpolate the actual two triangles emitted by a cloth grid cell.
+pub(super) fn sample_cloth_mesh(
+    rows: usize,
+    columns: usize,
+    t: f32,
+    across: f32,
+    at: impl Fn(usize, usize) -> Vec3,
+) -> Vec3 {
+    let row = t.clamp(0.0, 1.0) * rows as f32;
+    let low = (row.floor() as usize).min(rows - 1);
+    let v = row - low as f32;
+    let column = across.clamp(0.0, 1.0) * columns as f32;
+    let left = (column.floor() as usize).min(columns - 1);
+    let u = column - left as f32;
+    let [a, b, c, d] = [
+        at(low, left),
+        at(low, left + 1),
+        at(low + 1, left + 1),
+        at(low + 1, left),
+    ];
+    if u >= v {
+        a * (1.0 - u) + b * (u - v) + c * v
+    } else {
+        a * (1.0 - v) + c * u + d * (v - u)
+    }
+}
+
+#[test]
+fn stiffened_panel_support_keeps_the_pin_and_never_reduces_clearance() {
+    let mut panel = ClothSurface::new(
+        SkirtCut::straight(Vec2::splat(0.15), Vec2::splat(0.25)),
+        0.2,
+        0,
+        0.1,
+        42,
+    );
+    let rows = panel.rows();
+    let mut lift = vec![0.; (rows + 1) * 65];
+    lift[4 * 65 + 32] = 0.025;
+    let original = lift.clone();
+    panel.fit = Some(std::sync::Arc::new(ClothFit { lift, rows }));
+    panel.span_underlayer_relief();
+    let lift = &panel.fit.as_ref().unwrap().lift;
+    assert_eq!(&lift[..65], &original[..65]);
+    assert!(lift.iter().zip(&original).all(|(a, b)| a >= b));
+    assert!(lift[4 * 65 + 31] > 0. && lift[3 * 65 + 32] > 0.);
+    assert!(lift.iter().all(|&v| v <= 0.025 + 1e-6));
 }
 
 /// One articulated plate: a band from `top` down to `bottom` (heights along a
@@ -920,33 +1047,37 @@ pub(in crate::creatures) fn bikini_cover(body: HumanoidBody, at: Vec3) -> Option
 
 /// Draft a continuous band. Use each side's actual support dimensions for
 /// the upper curve and a common fold for the back and the bottom binding.
-pub(super) fn study_edges(bust: &Bust, model: CreatureModel, x: f32, front: f32) -> (f32, f32) {
+pub(super) fn bikini_band_edges(
+    bust: &Bust,
+    cut: outfit::BikiniBand,
+    x: f32,
+    front: f32,
+) -> (f32, f32) {
     let (c, r) = bust.mass(if x < 0. { -1. } else { 1. }, 0.);
-    let (rise, dip, depth) = match model {
-        CreatureModel::Giant => (0.74, 1.18, 0.022),
-        CreatureModel::Goblin => (0.95, 0.71, 0.013),
-        CreatureModel::HornedReaper => (0.82, 1.14, 0.019),
-        _ => (0.75, 0.48, 0.016),
-    };
+    let outfit::BikiniBand {
+        rise,
+        dip,
+        lower_drop: depth,
+        back_rise,
+    } = cut;
     let u = x.abs() / c.x.abs();
     let plunge = (1. - u).max(0.).powi(2);
     let outer = ((x.abs() - c.x.abs()) / r.x).max(0.);
     let peak = (c.y + r.y * (rise - dip * plunge - 0.39 * (outer - 0.32).powi(2)))
         .clamp(bust.fold + 0.041, 0.46);
     let low = bust.fold - depth + 0.009 * front * u.min(1.);
-    let back = bust.fold
-        + if model == CreatureModel::Goblin {
-            0.055
-        } else {
-            0.041
-        };
+    let back = bust.fold + back_rise;
     (low, back + (peak - back) * front)
 }
 
-pub(super) fn study_binding(body: HumanoidBody, model: CreatureModel, at: Vec3) -> Option<f32> {
+pub(super) fn bikini_band_coverage(
+    body: HumanoidBody,
+    cut: outfit::BikiniBand,
+    at: Vec3,
+) -> Option<f32> {
     let bust = body.bust?;
     let front = ((at.z + 0.018) / 0.094).clamp(0., 1.);
-    let (bottom, top) = study_edges(&bust, model, at.x, front);
+    let (bottom, top) = bikini_band_edges(&bust, cut, at.x, front);
     let margin = (at.y - bottom).min(top - at.y);
     (margin >= 0.).then_some(1. - margin * 17.)
 }
@@ -1292,6 +1423,20 @@ pub(in crate::creatures) fn skirt_cut(
     trousered: bool,
     cutaway: bool,
 ) -> SkirtCut {
+    skirt_cut_over_cuisses(body, flare, length, trousered, cutaway, &[])
+}
+
+/// The cut follows the same fitted plate bands that the limb emitter uses.
+/// Their elliptical rings include the underlying sculpt and padding; no
+/// additional arbitrary garment width is needed when the leg is unarmored.
+pub(super) fn skirt_cut_over_cuisses(
+    body: HumanoidBody,
+    flare: f32,
+    length: f32,
+    trousered: bool,
+    cutaway: bool,
+    cuisses: &[Lame],
+) -> SkirtCut {
     use super::anatomy::{HIP_SCALE, LIMB_SCALE};
     let b = body.build;
     let thigh = body.thigh;
@@ -1303,7 +1448,7 @@ pub(in crate::creatures) fn skirt_cut(
     let form = limb_form(thigh);
     let surface = |y: f32| -> Vec<Vec2> {
         let along = y - root.y;
-        (0..24)
+        let mut points: Vec<_> = (0..24)
             .filter_map(|k| {
                 let a = k as f32 / 24.0 * TAU;
                 let out = Vec3::new(a.cos(), 0.0, a.sin());
@@ -1313,7 +1458,22 @@ pub(in crate::creatures) fn skirt_cut(
                     Vec2::new(root.x + worn.x, worn.z)
                 })
             })
-            .collect()
+            .collect();
+        for band in cuisses
+            .iter()
+            .filter(|band| along >= band.bottom && along <= band.top)
+        {
+            let t = ((band.top - along) / (band.top - band.bottom)).clamp(0., 1.);
+            let radius = band.radius_top + (band.radius_bottom - band.radius_top) * t;
+            points.extend((0..24).map(|k| {
+                let a = k as f32 / 24.0 * TAU;
+                let out = Vec2::new(a.cos(), a.sin());
+                let worn = out * Vec2::new(radius * LIMB_SCALE.x, radius * 0.96 * LIMB_SCALE.z)
+                    + out * CLEARANCE;
+                Vec2::new(root.x + worn.x, worn.y)
+            }));
+        }
+        points
     };
     // Room for the thigh mesh's surface-net step and the cloth's own
     // thickness, so neither surface's facets meet the other's.
@@ -1352,6 +1512,12 @@ pub(in crate::creatures) fn skirt_cut(
     let rings: Vec<(f32, Vec<Vec2>)> = (0..)
         .map(|k| -0.02 * k as f32)
         .take_while(|&y| y > -length)
+        .chain(
+            cuisses
+                .iter()
+                .flat_map(|band| [root.y + band.top, root.y + band.bottom])
+                .filter(|&y| y <= 0. && y >= -length),
+        )
         .map(|y| {
             let mut points = surface(y);
             // A cutaway's fronts part around the legs.

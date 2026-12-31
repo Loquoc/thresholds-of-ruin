@@ -92,6 +92,65 @@ fn granted_abilities_are_listed_without_the_basic_attack() {
 }
 
 #[test]
+fn projected_actor_choices_match_the_command_check_for_each_relationship() {
+    for relationship in [
+        None,
+        Some((false, true)),
+        Some((false, false)),
+        Some((true, false)),
+    ] {
+        let mut snapshot = state().reset_snapshot().unwrap();
+        let o = &mut std::sync::Arc::make_mut(&mut snapshot.state).observation;
+        let own = o.self_target;
+        let other = o.visible_actors[0].id;
+        let combat = o.combat.as_mut().unwrap();
+        if let Some((allied, hostile)) = relationship {
+            combat.actors.push(CombatActorView {
+                actor: other,
+                allied,
+                hostile,
+                injury: Injury::Healthy,
+            });
+        }
+        combat
+            .own_stats
+            .as_mut()
+            .unwrap()
+            .abilities
+            .push(AbilityView {
+                target_kind: AbilityTargetKind::SelfOrAlly,
+                reach: AbilityReach::SelfOrAlly {
+                    range: AbilityAllyRange::Touch,
+                },
+                ..test_support::ability("bind_wounds")
+            });
+        let current = ClientState::from_snapshot(snapshot).unwrap();
+        let projected = view(&current, &Palette::default());
+        let aid = projected
+            .abilities
+            .iter()
+            .find(|a| a.id == "bind_wounds")
+            .unwrap();
+        assert!(aid.accepts_actor(own));
+        assert_eq!(
+            aid.accepts_actor(other),
+            relationship == Some((true, false))
+        );
+        for a in &projected.abilities {
+            for who in [own, other, ActorTarget::from_digest([99; 32])] {
+                let command = Cmd::Ability(a.id.clone(), AbilityTarget::Actor(who));
+                assert_eq!(
+                    a.accepts_actor(who),
+                    action(&current, command).is_ok(),
+                    "{} for {who:?} with {relationship:?}",
+                    a.id
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn abilities_are_aimed_as_their_target_kind_requires() {
     let state = state();
     let foe = ActorTarget::from_digest([2; 32]);
@@ -151,6 +210,130 @@ fn abilities_are_aimed_as_their_target_kind_requires() {
     ] {
         assert!(action(&state, refused).is_err());
     }
+}
+
+#[test]
+fn explicit_sources_use_disclosed_touch_for_both_actor_and_directional_skills() {
+    let mut snapshot = state().reset_snapshot().unwrap();
+    let o = &mut std::sync::Arc::make_mut(&mut snapshot.state).observation;
+    let own = o.self_target;
+    let mut torch = test_support::portable_light_observation(false)
+        .inventory
+        .remove(0);
+    let item = torch.id;
+    torch.known_supply = Some(SupplyView {
+        id: "fuel".into(),
+        name: "Fuel".into(),
+    });
+    o.ground_items.push(GroundItemView {
+        item: torch,
+        presentation: None,
+        position: Position { x: 0, y: 1, z: 0 },
+        reachable: false,
+        supply_reachable: true,
+    });
+    let abilities = &mut o
+        .combat
+        .as_mut()
+        .unwrap()
+        .own_stats
+        .as_mut()
+        .unwrap()
+        .abilities;
+    for a in abilities
+        .iter_mut()
+        .filter(|a| matches!(a.id.as_str(), "heal_self" | "frost_ray" | "lunge" | "arrow"))
+    {
+        a.supply_costs.push(AbilitySupplyCost {
+            supply: "fuel".into(),
+            name: "Fuel".into(),
+            quantity: 1,
+            access: SupplyAccess::CarriedOrGroundTouch,
+        });
+    }
+    let current = ClientState::from_snapshot(snapshot).unwrap();
+    let projected = view(&current, &Palette::default());
+    let heal = projected
+        .abilities
+        .iter()
+        .find(|a| a.id == "heal_self")
+        .unwrap();
+    assert_eq!(heal.name, "Heal Self");
+    assert_eq!(heal.supplies.len(), 1);
+    assert_eq!(heal.supplies[0].item, item);
+    assert!(!heal.supplies[0].carried && !projected.items[0].reachable);
+    let target = AbilityTarget::Actor(own);
+    let east = AbilityTarget::Direction(Direction::East);
+    let towards_self = AbilityAim::ActorTarget { target: own };
+    for (id, aim, expected) in [
+        ("heal_self", target, towards_self),
+        (
+            "frost_ray",
+            east,
+            AbilityAim::DirectionalRay {
+                direction: Direction::East,
+            },
+        ),
+        (
+            "lunge",
+            east,
+            AbilityAim::SelfStep {
+                direction: Direction::East,
+            },
+        ),
+    ] {
+        // The existing automatic route remains available to all clients.
+        assert_eq!(
+            action(&current, Cmd::Ability(id.into(), aim)),
+            Ok(used(id, expected))
+        );
+        assert_eq!(
+            action(
+                &current,
+                Cmd::AbilityWithSupplies(id.into(), aim, vec![item])
+            ),
+            Ok(Action::UseAbility {
+                id: id.into(),
+                invocation: AbilityInvocation {
+                    aim: expected,
+                    weapon: WeaponSelection::Default
+                },
+                supplies: SupplySelection::Explicit {
+                    items: vec![SelectedSupply {
+                        cost_ordinal: 0,
+                        item
+                    }]
+                },
+            })
+        );
+    }
+    let exact = || Cmd::AbilityWithSupplies("heal_self".into(), target, vec![item]);
+    let mut stale = current.reply_context();
+    stale.input.readiness_revision += 1;
+    assert!(request_from(&current, &stale, exact()).is_err());
+    for invalid in [
+        Cmd::AbilityWithSupplies("heal_self".into(), target, vec![]),
+        Cmd::AbilityWithSupplies("heal_self".into(), target, vec![item, item]),
+        Cmd::AbilityWithSupplies(
+            "heal_self".into(),
+            AbilityTarget::Actor(ActorTarget::from_digest([2; 32])),
+            vec![item],
+        ),
+        Cmd::AbilityWithSupplies("arrow".into(), east, vec![item]),
+    ] {
+        assert!(action(&current, invalid).is_err());
+    }
+    let mut changed = current.reset_snapshot().unwrap();
+    std::sync::Arc::make_mut(&mut changed.state)
+        .observation
+        .ground_items[0]
+        .supply_reachable = false;
+    let changed = ClientState::from_snapshot(changed).unwrap();
+    assert!(action(&changed, exact()).is_err());
+    assert!(view(&changed, &Palette::default())
+        .abilities
+        .iter()
+        .all(|a| a.supplies.is_empty()));
 }
 
 #[test]

@@ -672,6 +672,15 @@ pub(super) fn attach_test_props(
     library: &mut PropLibrary,
     occupied: [bool; 2],
 ) -> Vec<Entity> {
+    attach_test_items(app, root, library, occupied.map(|held| held.then_some(crate::ItemModel::Dagger)))
+}
+
+pub(super) fn attach_test_items(
+    app: &mut App,
+    root: Entity,
+    library: &mut PropLibrary,
+    items: [Option<crate::ItemModel>; 2],
+) -> Vec<Entity> {
     app.world_mut()
         .resource_scope(|world, mut meshes: Mut<Assets<Mesh>>| {
             let hands = GripSide::ALL
@@ -680,22 +689,141 @@ pub(super) fn attach_test_props(
             let mut commands = Commands::new(&mut queue, world);
             let props = GripSide::ALL
                 .into_iter()
-                .filter(|side| occupied[side.index()])
-                .map(|side| {
-                    crate::scene::spawn_held_item(
+                .filter_map(|side| {
+                    let item = items[side.index()]?;
+                    Some(crate::scene::spawn_held_item(
                         &mut commands,
                         library,
                         &mut meshes,
                         hands[side.index()],
                         side,
-                        crate::ItemModel::Dagger,
+                        item,
                         tor_client_3d_model::ItemSurface::Neutral,
-                    )
+                    ))
                 })
                 .collect();
             queue.apply(world);
             props
         })
+}
+
+/// Read-the-Rhythm is a visual observation, not a weapon swing. Ordinary
+/// gestures likewise must not bring an occupied grip through the face.
+#[test]
+fn focus_and_gesture_respect_actual_attached_grips() {
+    use crate::ItemModel::{LongSword, Staff, Wand};
+
+    for model in [
+        CreatureModel::RedMage,
+        CreatureModel::DarkElf,
+        CreatureModel::Human,
+        CreatureModel::Vampire,
+    ] {
+        for woman in [false, true] {
+            for (items, shield) in [
+                ([Some(Staff), None], false),
+                ([None, Some(Wand)], false),
+                ([Some(Wand), Some(LongSword)], false),
+                ([None, None], false),
+                ([None, None], true),
+                ([Some(Staff), None], true),
+            ] {
+                let occupied = items.map(|item| item.is_some());
+                let blocked = [occupied[0], occupied[1] || shield];
+                let mut look = Look::preview_adjusted(model, 42, |v| {
+                    v.woman = woman;
+                    v.build = 1;
+                })
+                .with_grip_occupancy(occupied);
+                if shield {
+                    look = look.equipped(Equipment {
+                        shield: Some(tor_protocol::livery::Livery::ROYAL),
+                        ..default()
+                    });
+                }
+                let (mut app, root) = animate_look(look, 3, |_| Vec3::ZERO);
+                let mut materials = Assets::<StandardMaterial>::default();
+                let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+                attach_test_items(&mut app, root, &mut library, items);
+                app.world_mut().get_mut::<Anim>(root).unwrap().quiet = true;
+                app.update();
+                let rotations = |world: &World| {
+                    let rig = world.get::<Rig>(root).unwrap();
+                    let rotation = |j| {
+                        world
+                            .get::<Transform>(rig.joint(j).unwrap())
+                            .unwrap()
+                            .rotation
+                    };
+                    (
+                        GripSide::ALL.map(|side| side.arm_chain().map(rotation)),
+                        rotation(J::Head),
+                        rotation(J::Torso),
+                    )
+                };
+                let frame = |world: &World, joint| {
+                    let rig = world.get::<Rig>(root).unwrap();
+                    let mut at = rig.joint(joint).unwrap();
+                    let mut frame = Affine3A::IDENTITY;
+                    while at != root {
+                        frame = world.get::<Transform>(at).unwrap().compute_affine() * frame;
+                        at = world.get::<ChildOf>(at).unwrap().parent();
+                    }
+                    frame
+                };
+                let resting = rotations(app.world());
+                for cue in [Move::Focus, Move::Gesture] {
+                    for phase in [0.12, 0.5, 0.92, 0.995] {
+                        app.world_mut().get_mut::<Anim>(root).unwrap().action =
+                            Some((cue, phase - 0.016 / cue.duration()));
+                        app.update();
+                        let world = app.world();
+                        let actual = rotations(world);
+                        assert_eq!(world.get::<Anim>(root).unwrap().held_props, occupied);
+                        for side in GripSide::ALL {
+                            let i = side.index();
+                            if blocked[i] {
+                                for (a, b) in actual.0[i].into_iter().zip(resting.0[i]) {
+                                    assert!(a.angle_between(b) < 0.08,
+                                        "{model:?} {woman} {blocked:?} {cue:?} {phase}: occupied {side:?} grip left its carry");
+                                }
+                            } else if phase == 0.5 && i == usize::from(blocked[0]) {
+                                assert!(
+                                    actual.0[i][0].angle_between(resting.0[i][0]) > 0.45,
+                                    "{model:?} {cue:?} {blocked:?}: missing free-lead gesture"
+                                );
+                                if cue == Move::Focus {
+                                    let wrist = frame(world, J::Head).inverse()
+                                        * frame(world, side.joint());
+                                    assert!(wrist.translation.y < 0.055,
+                                        "{model:?} {woman} {side:?}: observation hand covers eye level {:?}", wrist.translation);
+                                }
+                            }
+                        }
+                        if phase == 0.5 && blocked == [true, true] {
+                            assert!(
+                                actual.1.angle_between(resting.1) > 0.07
+                                    || actual.2.angle_between(resting.2) > 0.07,
+                                "both occupied must still show a visible cue"
+                            );
+                        }
+                        if phase == 0.995 {
+                            for i in 0..2 {
+                                for (a, b) in actual.0[i].into_iter().zip(resting.0[i]) {
+                                    assert!(
+                                        a.angle_between(b) < 0.08,
+                                        "{model:?} {cue:?}: unrecovered {blocked:?}"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    app.world_mut().get_mut::<Anim>(root).unwrap().action = None;
+                    app.update();
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -969,6 +1097,60 @@ fn dead_fliers_settle_on_their_body_not_a_wingtip() {
                     floor >= -0.035,
                     "{model:?} seed {seed} frame {frame} buries a body part: lowest part={floor:.3}"
                 );
+            }
+        }
+    }
+}
+
+#[test]
+fn dead_fliers_relax_both_wingtips_toward_the_floor() {
+    for model in [CreatureModel::Kestrel, CreatureModel::Bat] {
+        for seed in [2.0, 7.0] {
+            for motion in [
+                DeathMotion::Collapse,
+                DeathMotion::Stagger,
+                DeathMotion::Dramatic,
+            ] {
+                let (mut app, root) = animate_look(Look::of(model, 42), 2, |_| Vec3::ZERO);
+                let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+                anim.seed = seed;
+                anim.death_motion = motion;
+                anim.dead = Some(1.0);
+                app.update();
+                let world = app.world();
+                let rig = world.get::<Rig>(root).unwrap();
+                let meshes = world.resource::<Assets<Mesh>>();
+                for tip in [J::WingTipL, J::WingTipR] {
+                    let joint = rig.joint(tip).unwrap();
+                    let mut parent = joint;
+                    let mut frame = Affine3A::IDENTITY;
+                    while parent != root {
+                        frame = world.get::<Transform>(parent).unwrap().compute_affine() * frame;
+                        parent = world.get::<ChildOf>(parent).unwrap().parent();
+                    }
+                    let mut stack = vec![(joint, frame)];
+                    let mut highest = f32::NEG_INFINITY;
+                    let mut lowest = f32::INFINITY;
+                    while let Some((node, at)) = stack.pop() {
+                        if let Some(mesh) = world.get::<Mesh3d>(node).and_then(|m| meshes.get(&m.0))
+                        {
+                            for y in posed_mesh_heights(world, root, node, at, mesh) {
+                                highest = highest.max(y / rig.scale);
+                                lowest = lowest.min(y / rig.scale);
+                            }
+                        }
+                        if let Some(children) = world.get::<Children>(node) {
+                            for child in children.iter() {
+                                let local = world.get::<Transform>(child).unwrap().compute_affine();
+                                stack.push((child, at * local));
+                            }
+                        }
+                    }
+                    assert!(
+                        lowest.is_finite() && lowest >= -0.035 && highest <= 0.24,
+                        "{model:?} {motion:?} seed {seed} {tip:?}: resting wingtip [{lowest:.3}, {highest:.3}]"
+                    );
+                }
             }
         }
     }
@@ -3382,7 +3564,8 @@ fn replacement_tunics_do_not_inherit_native_torso_ornaments() {
     );
 }
 
-const TORSO_COSTUME_MODELS: [CreatureModel; 7] = [
+const TORSO_COSTUME_MODELS: [CreatureModel; 8] = [
+    CreatureModel::Fairy,
     CreatureModel::Orc,
     CreatureModel::Troll,
     CreatureModel::Leprechaun,
@@ -3495,6 +3678,7 @@ fn torso_costume_witness(model: CreatureModel, woman: bool) -> (Look, Vec3, f32,
         }
         CreatureModel::Leprechaun => (GILT, 0.1, 0.34), // Waistcoat buttons.
         CreatureModel::Nymph => (look.trim, 0.07, 0.13), // Leaf-bodice pin.
+        CreatureModel::Fairy => (look.trim, 0.10, 0.275), // Sewn vine scrolls.
         CreatureModel::Medusa => (look.trim, 0.035, 0.11), // Gilt waist disc.
         CreatureModel::Phantom => (LEATHER * 0.7, 0.025, 0.065), // Knotted sash.
         CreatureModel::Wraith => (look.trim, 0.025, 0.065), // Knotted sash.
@@ -6098,6 +6282,311 @@ fn assert_native_claw_attachment(model: CreatureModel, joints: &[J]) {
     }
 }
 #[test]
+fn spiked_bracers_follow_outfit_ownership_and_release_the_glove_slot() {
+    use outfit::{ForearmBindings, LeatherBindingCut};
+    use tor_protocol::livery::{Livery, Rgb};
+
+    let bile = Look::of(CreatureModel::BileDemon, 42);
+    let native = outfit::Outfit::native(&bile);
+    assert!(matches!(
+        native.details.forearm_bindings,
+        Some(ForearmBindings::Leather { cut: LeatherBindingCut::SpikedBracer, .. })
+    ));
+    let binding = ForearmBindings::Leather {
+        cut: LeatherBindingCut::SpikedBracer,
+        leather: Vec3::new(0.27, 0.18, 0.10),
+        metal: Vec3::Y,
+    };
+    let blue = Rgb::hex(0x0000dd);
+    let dye = Livery { primary: Some(blue), secondary: Some(blue), leather: Some(blue), ..default() };
+    let has_pigment = |samples: &[(Vec3, Vec3)], pigment: Vec3| {
+        samples.iter().filter(|(_, c)| c.normalize_or_zero().distance(pigment) < 0.001).count()
+    };
+    for model in [CreatureModel::BileDemon, CreatureModel::Human] {
+        for woman in [false, true] {
+            let mut wearer = Look::preview_adjusted(model, 42, |v| v.woman = woman);
+            let mut recipe = outfit::Outfit::native(&wearer);
+            // Transfer to a physically exposed forearm, not underneath the
+            // ordinary Human's default sleeve or another independent cuff.
+            recipe.arms = outfit::Arms::Bare;
+            recipe.cuffs = None;
+            recipe.robe = None;
+            recipe.trimmings.bracelets = None;
+            recipe.details.forearm_bindings = Some(binding);
+            wearer.outfit = Some(recipe);
+            let (world, rig, _, meshes) = spawn_one(&wearer);
+            for kind in super::geometry::equipment_gloves::GloveAppearance::ALL {
+                let mut gear = outfit::Equipment::default();
+                gear.select_finished(kind.name(), Some(dye)).unwrap();
+                let covered = wearer.clone().equipped(gear);
+                assert!(outfit::Outfit::worn(&covered).details.forearm_bindings.is_none());
+                let (worn_world, worn_rig, _, worn_meshes) = spawn_one(&covered);
+                let restored = covered.equipped(outfit::Equipment::default());
+                let (restored_world, restored_rig, _, restored_meshes) = spawn_one(&restored);
+                for (fore, hand) in [(J::ForeL, J::HandL), (J::ForeR, J::HandR)] {
+                    let baseline = joint_surface_samples_in(&world, &rig, &meshes, fore, true);
+                    let equipped = joint_surface_samples_in(&worn_world, &worn_rig, &worn_meshes, fore, true);
+                    let after = joint_surface_samples_in(&restored_world, &restored_rig, &restored_meshes, fore, true);
+                    assert_eq!(rig.rest[hand as usize], worn_rig.rest[hand as usize]);
+                    assert!(has_pigment(&baseline, Vec3::Y) > 40, "missing native or transferred bracer: {model:?}/{woman}/{fore:?}");
+                    assert_eq!(has_pigment(&equipped, Vec3::Y), 0, "concealed bracer: {model:?}/{woman}/{fore:?}");
+                    assert!(has_pigment(&equipped, Vec3::Z) > 300, "missing glove cuff: {model:?}/{woman}/{kind:?}/{fore:?}");
+                    assert_eq!(surface_signature(after), surface_signature(baseline));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn bile_demon_robe_and_plate_keep_distinct_fitted_arm_layers() {
+    use outfit::{Equipment, ForearmBindings, LeatherBindingCut};
+    use tor_protocol::livery::{Livery, Metal, Rgb};
+
+    let blue = Rgb::hex(0x0000dd);
+    let robe = Livery {
+        primary: Some(blue),
+        trim: Some(Rgb::hex(0xdd0000)),
+        ..default()
+    };
+    let plate = Livery { metal: Some(Metal::Bronze), ..default() };
+    let color = super::geometry::insignia::metal(Metal::Bronze);
+    let linear = Color::srgb(color.x, color.y, color.z).to_linear();
+    let bronze = Vec3::new(linear.red, linear.green, linear.blue).normalize();
+    let pigment_count = |samples: &[(Vec3, Vec3)], pigment: Vec3| {
+        samples.iter().filter(|(_, color)| {
+            color.normalize_or_zero().distance(pigment) < 0.001
+        }).count()
+    };
+    for woman in [false, true] {
+        let mut wearer = Look::preview_adjusted(CreatureModel::BileDemon, 42, |l| {
+            l.woman = woman;
+        });
+        let mut recipe = outfit::Outfit::native(&wearer);
+        recipe.details.forearm_bindings = Some(ForearmBindings::Leather {
+            cut: LeatherBindingCut::SpikedBracer,
+            leather: Vec3::new(0.27, 0.18, 0.10),
+            metal: Vec3::Y,
+        });
+        wearer.outfit = Some(recipe);
+        let mut robes = Equipment::default();
+        robes.select_finished("robe", Some(robe)).unwrap();
+        robes.select_finished("plate-mail", Some(plate)).unwrap();
+        let layered = wearer.clone().equipped(robes);
+        let mut armor = Equipment::default();
+        armor.select_finished("plate-mail", Some(plate)).unwrap();
+        let armored = layered.clone().equipped(armor);
+        let restored = armored.clone().equipped(Equipment::default());
+        let (native_world, native_rig, _, native_meshes) = spawn_one(&wearer);
+        let (robe_world, robe_rig, _, robe_meshes) = spawn_one(&layered);
+        let (plate_world, plate_rig, _, plate_meshes) = spawn_one(&armored);
+        let (back_world, back_rig, _, back_meshes) = spawn_one(&restored);
+        for joint in [J::ArmL, J::ArmR, J::ForeL, J::ForeR] {
+            let native = joint_surface_samples_in(&native_world, &native_rig, &native_meshes, joint, true);
+            let robe = joint_surface_samples_in(&robe_world, &robe_rig, &robe_meshes, joint, true);
+            let plate = joint_surface_samples_in(&plate_world, &plate_rig, &plate_meshes, joint, true);
+            let back = joint_surface_samples_in(&back_world, &back_rig, &back_meshes, joint, true);
+            assert!(pigment_count(&robe, Vec3::Z) > 1000, "missing fitted robe: {woman}/{joint:?}");
+            assert!(pigment_count(&robe, bronze) > 100, "missing retained plate: {woman}/{joint:?}");
+            assert!(pigment_count(&plate, bronze) > 100, "missing visible plate: {woman}/{joint:?}");
+            assert_eq!(pigment_count(&plate, Vec3::Z), 0);
+            assert_eq!(pigment_count(&robe, Vec3::Y), 0);
+            assert_eq!(pigment_count(&plate, Vec3::Y), 0);
+            if matches!(joint, J::ForeL | J::ForeR) {
+                assert!(pigment_count(&native, Vec3::Y) > 40);
+                assert!(pigment_count(&robe, Vec3::X) > 100, "missing lined cuff trim");
+            }
+            assert_eq!(surface_signature(native), surface_signature(back));
+        }
+    }
+}
+
+#[test]
+fn bile_demon_wrapping_replaces_decorative_bracers_with_actual_windings() {
+    use outfit::{Equipment, ForearmBindings, LeatherBindingCut};
+    use tor_protocol::livery::{Livery, Rgb};
+
+    let mut wearer = Look::preview_adjusted(CreatureModel::BileDemon, 42, |l| l.woman = true);
+    let mut recipe = outfit::Outfit::native(&wearer);
+    recipe.details.forearm_bindings = Some(ForearmBindings::Leather {
+        cut: LeatherBindingCut::SpikedBracer,
+        leather: Vec3::new(0.27, 0.18, 0.10),
+        metal: Vec3::Y,
+    });
+    wearer.outfit = Some(recipe);
+    let dye = Livery { primary: Some(Rgb::hex(0x3366ff)), ..default() };
+    let mut gear = Equipment::default();
+    gear.select_finished("mummy-wrapping", Some(dye)).unwrap();
+    let wrapped = wearer.clone().equipped(gear);
+    let restored = wrapped.clone().equipped(Equipment::default());
+    let (native_world, native_rig, _, native_meshes) = spawn_one(&wearer);
+    let (wrap_world, wrap_rig, _, wrap_meshes) = spawn_one(&wrapped);
+    let (back_world, back_rig, _, back_meshes) = spawn_one(&restored);
+    let cloth = outfit::outerwear::OuterwearAppearance::MummyWrapping.recipe_dyed(Some(dye)).cloth;
+    let band_colors: Vec<_> = (0..4).map(|band| {
+        let c = cloth * (0.78 + 0.07 * band as f32);
+        let linear = Color::srgb(c.x, c.y, c.z).to_linear();
+        Vec3::new(linear.red, linear.green, linear.blue).normalize()
+    }).collect();
+    for joint in [J::ArmL, J::ArmR, J::ForeL, J::ForeR] {
+        let native = joint_surface_samples_in(&native_world, &native_rig, &native_meshes, joint, true);
+        let wrap = joint_surface_samples_in(&wrap_world, &wrap_rig, &wrap_meshes, joint, true);
+        let back = joint_surface_samples_in(&back_world, &back_rig, &back_meshes, joint, true);
+        // Mesh upload shares identical vertices; check each authored band
+        // pigment independently rather than requiring triangle-stream counts.
+        for (band, pigment) in band_colors.iter().enumerate() {
+            let count = wrap.iter().filter(|(_, c)|
+                c.normalize_or_zero().distance(*pigment) < 0.001
+            ).count();
+            assert!(count >= 48, "missing winding {band}: {joint:?}, {count} vertices");
+            eprintln!("winding {joint:?}/{band}: {count} distinct vertices");
+        }
+        assert!(!wrap.iter().any(|(_, c)| c.normalize_or_zero().distance(Vec3::Y) < 0.001));
+        assert_eq!(surface_signature(native), surface_signature(back));
+    }
+}
+
+#[test]
+fn salamander_arm_material_and_outer_covering_follow_equipped_layers() {
+    use outfit::Equipment;
+    use tor_protocol::livery::{Livery, Metal, Rgb};
+
+    let robe = Livery {
+        primary: Some(Rgb::hex(0x0000dd)),
+        trim: Some(Rgb::hex(0xdd0000)),
+        ..default()
+    };
+    let plate = Livery { metal: Some(Metal::Bronze), ..default() };
+    let wrap = Livery { primary: Some(Rgb::hex(0x3366ff)), ..default() };
+    let pigment = |color: Vec3| {
+        let linear = Color::srgb(color.x, color.y, color.z).to_linear();
+        Vec3::new(linear.red, linear.green, linear.blue).normalize()
+    };
+    let bronze = pigment(super::geometry::insignia::metal(Metal::Bronze));
+    let cloth = outfit::outerwear::OuterwearAppearance::MummyWrapping
+        .recipe_dyed(Some(wrap))
+        .cloth;
+    let winding_colors: Vec<_> = (0..4)
+        .map(|band| pigment(cloth * (0.78 + 0.07 * band as f32)))
+        .collect();
+    let count = |samples: &[(Vec3, Vec3)], color: Vec3| {
+        samples.iter().filter(|(_, c)| c.normalize_or_zero().distance(color) < 0.001).count()
+    };
+    for (woman, build) in [(false, 0), (true, 2)] {
+        let wearer = Look::preview_adjusted(CreatureModel::Salamander, 42, |v| {
+            v.woman = woman;
+            v.build = build;
+        });
+        let (native_world, native_rig, _, native_meshes) = spawn_one(&wearer);
+        let mut armor = Equipment::default();
+        armor.select_finished("plate-mail", Some(plate)).unwrap();
+        let armored = wearer.clone().equipped(armor);
+        armor.select_finished("robe", Some(robe)).unwrap();
+        let layered = wearer.clone().equipped(armor);
+        let mut wraps = Equipment::default();
+        wraps.select_finished("mummy-wrapping", Some(wrap)).unwrap();
+        let wrapped = wearer.clone().equipped(wraps);
+        let restored = wrapped.clone().equipped(Equipment::default());
+        let (plate_world, plate_rig, _, plate_meshes) = spawn_one(&armored);
+        let (robe_world, robe_rig, _, robe_meshes) = spawn_one(&layered);
+        let (wrap_world, wrap_rig, _, wrap_meshes) = spawn_one(&wrapped);
+        let (restored_world, restored_rig, _, restored_meshes) = spawn_one(&restored);
+        for joint in [J::ArmL, J::ArmR, J::ForeL, J::ForeR] {
+            let native = joint_surface_samples_in(&native_world, &native_rig, &native_meshes, joint, true);
+            let plate = joint_surface_samples_in(&plate_world, &plate_rig, &plate_meshes, joint, true);
+            let robe = joint_surface_samples_in(&robe_world, &robe_rig, &robe_meshes, joint, true);
+            let wraps = joint_surface_samples_in(&wrap_world, &wrap_rig, &wrap_meshes, joint, true);
+            let back = joint_surface_samples_in(&restored_world, &restored_rig, &restored_meshes, joint, true);
+            assert!(count(&plate, bronze) > 100, "missing plate {woman}/{joint:?}");
+            assert!(count(&robe, bronze) > 100, "missing retained armour {woman}/{joint:?}");
+            assert!(count(&robe, Vec3::Z) > 1000, "missing robe {woman}/{joint:?}");
+            assert_eq!(count(&plate, Vec3::Z), 0);
+            if matches!(joint, J::ForeL | J::ForeR) {
+                assert!(count(&robe, Vec3::X) > 100, "missing lined cuff trim");
+            }
+            for &winding in &winding_colors {
+                assert!(count(&wraps, winding) >= 48, "missing winding {woman}/{joint:?}");
+            }
+            assert_eq!(surface_signature(native), surface_signature(back));
+            assert_eq!(native_rig.rest[joint as usize], robe_rig.rest[joint as usize]);
+        }
+    }
+}
+
+#[test]
+fn salamander_worn_gloves_keep_their_cuffs_on_the_actual_forearm() {
+    use super::geometry::equipment_gloves::GloveAppearance;
+    for woman in [false, true] {
+        for build in [0, 2] {
+            let native = Look::preview_adjusted(CreatureModel::Salamander, 42, |v| {
+                v.woman = woman;
+                v.build = build;
+            });
+            let (native_world, native_rig, _, native_meshes) = spawn_one(&native);
+            // A pure channel identifies both the outer cloth and darker
+            // lining without depending on sRGB conversion or baked shading.
+            let blue = tor_protocol::livery::Rgb::hex(0x0000dd);
+            let dye = tor_protocol::livery::Livery {
+                primary: Some(blue),
+                secondary: Some(blue),
+                leather: Some(blue),
+                ..default()
+            };
+
+            for kind in GloveAppearance::ALL {
+                let mut gear = outfit::Equipment::default();
+                gear.select_finished(kind.name(), Some(dye)).unwrap();
+                let look = native.clone().equipped(gear);
+                let (world, rig, _, meshes) = spawn_one(&look);
+                for (forearm, hand) in [(J::ForeL, J::HandL), (J::ForeR, J::HandR)] {
+                    let wrist = rig.rest[hand as usize];
+                    assert_eq!(wrist, native_rig.rest[hand as usize]);
+                    let axis = -wrist.normalize();
+                    let is_cuff =
+                        |pigment: Vec3| pigment.normalize_or_zero().distance(Vec3::Z) < 0.001;
+                    let baseline = joint_surface_samples_in(
+                        &native_world,
+                        &native_rig,
+                        &native_meshes,
+                        forearm,
+                        true,
+                    );
+                    assert!(!baseline.iter().any(|(_, pigment)| is_cuff(*pigment)));
+                    let samples = joint_surface_samples_in(&world, &rig, &meshes, forearm, true);
+                    let count = samples.len();
+                    assert!(count > baseline.len() + 1000, "missing cuff surface");
+                    let cuff: Vec<_> = samples
+                        .into_iter()
+                        .filter(|(_, pigment)| is_cuff(*pigment))
+                        .map(|(pos, _)| pos)
+                        .collect();
+                    assert!(
+                        cuff.len() > 300,
+                        "{kind:?}/{woman}/{build}/{forearm:?}: {} of {count} (native {})",
+                        cuff.len(),
+                        baseline.len()
+                    );
+                    // Rigid parts are artistically widened at attachment, while
+                    // the hand socket retains its authored position. Compare
+                    // the cuff's axial reach in the actual recipe frame.
+                    let proportion = super::anatomy::storybook_part(rig.plan, forearm);
+                    let (low, high) = cuff
+                        .iter()
+                        .map(|p| (*p / proportion - wrist).dot(axis))
+                        .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), y| {
+                            (lo.min(y), hi.max(y))
+                        });
+                    assert!(
+                        low > -0.005 && low < 0.04 && high > 0.045 && high < 0.15,
+                        "{kind:?}/{woman}/{build}/{forearm:?}: {low}..{high}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn low_shoes_do_not_create_boot_shafts_on_fitted_legs() {
     let shoe_color = Vec3::new(0.03, 0.08, 0.7);
     let tag = |color: Vec3| {
@@ -6169,6 +6658,7 @@ fn low_shoes_do_not_create_boot_shafts_on_fitted_legs() {
                     let original = surface_signature(joint_surface_samples(&wearer, J::ShinL));
                     let mut booted = wearer.clone();
                     booted.outfit.as_mut().unwrap().feet = outfit::Feet::Boots(outfit::Boots {
+                        material: outfit::BootMaterial::Soft,
                         color: outfit::Pigment::Fixed(shoe_color),
                         tall: false,
                         heel: woman,
@@ -6244,9 +6734,81 @@ fn armored_wardrobe_keeps_low_shoes_separate_from_leg_armor() {
     }
 }
 
+/// Separate a marked fitting from its actual underlying joint triangles.
+fn colored_joint_triangles(
+    world: &World,
+    rig: &Rig,
+    meshes: &Assets<Mesh>,
+    joint: J,
+    tag: Vec3,
+) -> (Vec<[Vec3; 3]>, Vec<[Vec3; 3]>) {
+    use bevy::mesh::VertexAttributeValues;
+    let mut bands = Vec::new();
+    let mut support = Vec::new();
+    for child in world
+        .get::<Children>(rig.joint(joint).unwrap())
+        .unwrap()
+        .iter()
+    {
+        let Some(mesh) = world.get::<Mesh3d>(child).and_then(|m| meshes.get(&m.0)) else {
+            continue;
+        };
+        let Some(VertexAttributeValues::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("positions");
+        };
+        let Some(VertexAttributeValues::Float32x4(colors)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+        else {
+            panic!("colors");
+        };
+        let frame = world.get::<Transform>(child).unwrap().compute_affine();
+        let indices: Vec<_> = mesh.indices().unwrap().iter().collect();
+        for ids in indices.as_chunks::<3>().0 {
+            let tri = ids.map(|i| frame.transform_point3(Vec3::from(pos[i])));
+            let is_band = ids.iter().all(|i| {
+                Vec3::new(colors[*i][0], colors[*i][1], colors[*i][2])
+                    .normalize()
+                    .distance(tag)
+                    < 0.001
+            });
+            if is_band {
+                bands.push(tri);
+            } else {
+                support.push(tri);
+            }
+        }
+    }
+    (bands, support)
+}
+
+/// Radius of the outermost emitted supporting triangle on a horizontal ray.
+fn supporting_radius(support: &[[Vec3; 3]], at: Vec3) -> Option<f32> {
+    let origin = Vec3::Y * at.y;
+    let ray = at.xz().normalize();
+    let ray = Vec3::new(ray.x, 0.0, ray.y);
+    support
+        .iter()
+        .filter_map(|tri| {
+            let a = tri[0];
+            let e1 = tri[1] - a;
+            let e2 = tri[2] - a;
+            let h = ray.cross(e2);
+            let det = e1.dot(h);
+            if det.abs() < 1e-9 {
+                return None;
+            }
+            let s = origin - a;
+            let u = s.dot(h) / det;
+            let q = s.cross(e1);
+            let v = ray.dot(q) / det;
+            let t = e2.dot(q) / det;
+            (u >= -1e-5 && v >= -1e-5 && u + v <= 1.00001 && t >= 0.0).then_some(t)
+        })
+        .reduce(f32::max)
+}
+
 #[test]
 fn sandal_bands_follow_actual_calf_and_leg_armor() {
-    use bevy::mesh::VertexAttributeValues;
     let color = Vec3::new(0.03, 0.08, 0.7);
     let c = Color::srgb(color.x, color.y, color.z).to_linear();
     let tag = Vec3::new(c.red, c.green, c.blue).normalize();
@@ -6276,76 +6838,14 @@ fn sandal_bands_follow_actual_calf_and_leg_armor() {
                     }
                     let (world, rig, _, meshes) = spawn_one(&look);
                     for joint in [J::ShinL, J::ShinR] {
-                        let mut bands = Vec::new();
-                        let mut support = Vec::new();
-                        for child in world
-                            .get::<Children>(rig.joint(joint).unwrap())
-                            .unwrap()
-                            .iter()
-                        {
-                            let Some(mesh) =
-                                world.get::<Mesh3d>(child).and_then(|m| meshes.get(&m.0))
-                            else {
-                                continue;
-                            };
-                            let Some(VertexAttributeValues::Float32x3(pos)) =
-                                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
-                            else {
-                                panic!("positions");
-                            };
-                            let Some(VertexAttributeValues::Float32x4(colors)) =
-                                mesh.attribute(Mesh::ATTRIBUTE_COLOR)
-                            else {
-                                panic!("colors");
-                            };
-                            let frame = world.get::<Transform>(child).unwrap().compute_affine();
-                            let indices: Vec<_> = mesh.indices().unwrap().iter().collect();
-                            for ids in indices.as_chunks::<3>().0 {
-                                let tri = ids.map(|i| frame.transform_point3(Vec3::from(pos[i])));
-                                let is_band = ids.iter().all(|i| {
-                                    Vec3::new(colors[*i][0], colors[*i][1], colors[*i][2])
-                                        .normalize()
-                                        .distance(tag)
-                                        < 0.001
-                                });
-                                if is_band {
-                                    bands.push(tri);
-                                } else {
-                                    support.push(tri);
-                                }
-                            }
-                        }
+                        let (bands, support) =
+                            colored_joint_triangles(&world, &rig, &meshes, joint, tag);
                         assert!(
                             bands.len() >= 300 && support.len() > 100,
                             "positive complete geometry"
                         );
                         // Independently intersect the emitted supporting mesh, including
                         // the actual calf contour and any retained leg-armor surfaces.
-                        let radius = |at: Vec3| -> Option<f32> {
-                            let origin = Vec3::Y * at.y;
-                            let ray = at.xz().normalize();
-                            let ray = Vec3::new(ray.x, 0.0, ray.y);
-                            support
-                                .iter()
-                                .filter_map(|tri| {
-                                    let a = tri[0];
-                                    let e1 = tri[1] - a;
-                                    let e2 = tri[2] - a;
-                                    let h = ray.cross(e2);
-                                    let det = e1.dot(h);
-                                    if det.abs() < 1e-9 {
-                                        return None;
-                                    }
-                                    let s = origin - a;
-                                    let u = s.dot(h) / det;
-                                    let q = s.cross(e1);
-                                    let v = ray.dot(q) / det;
-                                    let t = e2.dot(q) / det;
-                                    (u >= -1e-5 && v >= -1e-5 && u + v <= 1.00001 && t >= 0.0)
-                                        .then_some(t)
-                                })
-                                .reduce(f32::max)
-                        };
                         let mut intervals = Vec::new();
                         let mut minimum = f32::INFINITY;
                         let mut maximum = f32::NEG_INFINITY;
@@ -6368,7 +6868,7 @@ fn sandal_bands_follow_actual_calf_and_leg_armor() {
                                     at.y > -0.4,
                                     "strap stays above the separately articulated shoe"
                                 );
-                                let r=radius(at).unwrap_or_else(|| panic!("band has no calf support at {at:?}: {model:?}/{woman}/{build}/{plate}/{joint:?}"));
+                                let r=supporting_radius(&support, at).unwrap_or_else(|| panic!("band has no calf support at {at:?}: {model:?}/{woman}/{build}/{plate}/{joint:?}"));
                                 let gap = at.xz().length() - r;
                                 minimum = minimum.min(gap);
                                 maximum = maximum.max(gap);
@@ -6406,6 +6906,1180 @@ fn sandal_bands_follow_actual_calf_and_leg_armor() {
             }
         }
     }
+}
+
+#[test]
+fn bare_feet_have_one_continuous_skin_and_keep_the_contact_envelope() {
+    let c = Color::srgb(BONE.x, BONE.y, BONE.z).to_linear();
+    let bone = Vec3::new(c.red, c.green, c.blue).normalize();
+    let mut failures = Vec::new();
+    for model in [
+        CreatureModel::Nymph,
+        CreatureModel::Troll,
+        CreatureModel::Human,
+    ] {
+        for woman in [false, true] {
+            for build in 0..3 {
+                let mut look = Look::preview_adjusted(model, 42, |v| {
+                    v.woman = woman;
+                    v.build = build;
+                });
+                let mut recipe = outfit::Outfit::native(&look);
+                if model == CreatureModel::Human {
+                    recipe.feet = outfit::Feet::Bare(outfit::Pigment::Skin(1.0));
+                }
+                look.outfit = Some(recipe);
+                let body = anatomy::HumanoidBody::resolve(&look);
+                let (world, rig, _, meshes) = spawn_one(&look);
+                for joint in [J::FootL, J::FootR] {
+                    let (claws, skin) = colored_joint_triangles(&world, &rig, &meshes, joint, bone);
+                    assert!(
+                        (100..=700).contains(&skin.len()),
+                        "positive bounded skin triangle count: {}",
+                        skin.len()
+                    );
+                    if model == CreatureModel::Troll {
+                        assert!(!claws.is_empty(), "retain exposed toe claws");
+                    } else {
+                        assert!(claws.is_empty(), "no invented claws");
+                    }
+                    let scale = anatomy::storybook_part(Plan::Biped, joint);
+                    let mut low = Vec3::splat(f32::INFINITY);
+                    let mut high = Vec3::splat(f32::NEG_INFINITY);
+                    for (center, radii) in body.feet {
+                        low = low.min((center - radii) * scale);
+                        high = high.max((center + radii) * scale);
+                    }
+                    let (actual_lo, actual_hi) = skin.iter().flatten().copied().fold(
+                        (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
+                        |(lo, hi), at| (lo.min(at), hi.max(at)),
+                    );
+                    // The neutral pose and cloth support use this authored envelope.
+                    let envelope = (actual_lo - low).abs().max((actual_hi - high).abs());
+                    let skin = visual_contact::PosedTriangles::new(
+                        std::sync::Arc::new(skin),
+                        bevy::math::Affine3A::IDENTITY,
+                    );
+                    let components = skin.closed_component_count();
+                    if components != 1
+                        || skin.closed_components().iter().any(Option::is_none)
+                        || envelope.max_element() > 0.009
+                        || envelope.y > 0.006
+                    {
+                        failures.push(format!(
+                            "{model:?}/{woman}/{build}/{joint:?}: {components} closed, envelope {envelope:?}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "one continuous foot skin within the existing envelope: {failures:?}"
+    );
+}
+
+#[derive(Default)]
+struct MarkedJointLayers {
+    primary: Vec<[Vec3; 3]>,
+    secondary: Vec<[Vec3; 3]>,
+    support: Vec<[Vec3; 3]>,
+}
+
+/// Gather rigid ornaments and retained support in their owning joint frame.
+/// Exclude other articulated joints and drapes. Pure test livery channels label
+/// the actual attached surfaces, including nested rigid accessories.
+fn marked_joint_layers(
+    world: &World,
+    rig: &Rig,
+    meshes: &Assets<Mesh>,
+    joint: J,
+) -> MarkedJointLayers {
+    use bevy::{math::Affine3A, mesh::VertexAttributeValues};
+    fn visit(
+        world: &World,
+        meshes: &Assets<Mesh>,
+        entity: Entity,
+        frame: Affine3A,
+        skip: &[Entity],
+        layers: &mut MarkedJointLayers,
+    ) {
+        if skip.contains(&entity) {
+            return;
+        }
+        let frame = frame * world.get::<Transform>(entity).unwrap().compute_affine();
+        if let Some(mesh) = world.get::<Mesh3d>(entity).and_then(|m| meshes.get(&m.0)) {
+            let Some(VertexAttributeValues::Float32x3(pos)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("positions")
+            };
+            let Some(VertexAttributeValues::Float32x4(colors)) =
+                mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+            else {
+                panic!("colors")
+            };
+            let indices: Vec<_> = mesh.indices().unwrap().iter().collect();
+            for ids in indices.as_chunks::<3>().0 {
+                let triangle = ids.map(|i| frame.transform_point3(Vec3::from(pos[i])));
+                let is_color = |channel| {
+                    ids.iter().all(|i| {
+                        let c = Vec3::new(colors[*i][0], colors[*i][1], colors[*i][2]).normalize();
+                        c.distance(channel) < 0.001
+                    })
+                };
+                if is_color(Vec3::Z) {
+                    layers.primary.push(triangle);
+                } else if is_color(Vec3::X) {
+                    layers.secondary.push(triangle);
+                } else {
+                    layers.support.push(triangle);
+                }
+            }
+        }
+        if let Some(children) = world.get::<Children>(entity) {
+            for child in children.iter() {
+                visit(world, meshes, child, frame, skip, layers);
+            }
+        }
+    }
+    let owner = rig.joint(joint).unwrap();
+    let skip: Vec<_> = rig
+        .joints
+        .iter()
+        .flatten()
+        .copied()
+        .filter(|&entity| entity != owner)
+        .chain(rig.drapes.iter().map(|(entity, _)| *entity))
+        .collect();
+    let mut layers = MarkedJointLayers::default();
+    for child in world.get::<Children>(owner).unwrap().iter() {
+        visit(world, meshes, child, Affine3A::IDENTITY, &skip, &mut layers);
+    }
+    layers
+}
+
+#[test]
+fn native_studded_calf_wraps_follow_the_retained_shin() {
+    use tor_protocol::livery::{Livery, Rgb};
+    let colors = Livery {
+        leather: Some(Rgb::hex(0x0000ff)),
+        trim: Some(Rgb::hex(0xff0000)),
+        ..Default::default()
+    };
+    let mut failures = Vec::new();
+    for woman in [false, true] {
+        for build in 0..3 {
+            let look = Look::preview_adjusted(CreatureModel::Goblin, 42, |v| {
+                v.woman = woman;
+                v.build = build;
+            })
+            .liveried(Some(colors));
+            let (world, rig, _, meshes) = spawn_one(&look);
+            for shin in [J::ShinL, J::ShinR] {
+                let MarkedJointLayers {
+                    primary: wrap,
+                    secondary: studs,
+                    support,
+                } = marked_joint_layers(&world, &rig, &meshes, shin);
+                assert!(
+                    wrap.len() > 100 && studs.len() > 100 && support.len() > 100,
+                    "positive wrap, stud and calf geometry: {woman}/{build}/{shin:?}: {} {} {}",
+                    wrap.len(),
+                    studs.len(),
+                    support.len()
+                );
+                let mut min = f32::INFINITY;
+                let mut max = f32::NEG_INFINITY;
+                for height in [-0.205, -0.235, -0.265, -0.295, -0.325, -0.355] {
+                    for angle in 0..32 {
+                        let t = angle as f32 * std::f32::consts::TAU / 32.0;
+                        let ray = Vec3::new(t.sin(), height, t.cos());
+                        let outer = supporting_radius(&wrap, ray).expect("complete wrap shell");
+                        let skin =
+                            supporting_radius(&support, ray).expect("actual supporting calf");
+                        min = min.min(outer - skin);
+                        max = max.max(outer - skin);
+                    }
+                }
+                println!("wrap contact {woman}/{build}/{shin:?}: {min:.4}..{max:.4}");
+                if min < -0.001 || max > 0.035 {
+                    failures.push(format!("{woman}/{build}/{shin:?}: {min:.4}..{max:.4}"));
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "studded wrap must fit the actual calf: {failures:?}"
+    );
+}
+
+#[test]
+fn studded_calf_wraps_are_wearer_independent_and_own_only_the_calf_slot() {
+    use outfit::{BodyItem, CalfBindings, Feet, Legs, Pigment};
+    use tor_protocol::livery::{Livery, Rgb};
+    let livery = Livery {
+        leather: Some(Rgb::hex(0x0000ff)),
+        trim: Some(Rgb::hex(0xff0000)),
+        ..Default::default()
+    };
+    for (model, woman) in [(CreatureModel::Goblin, true), (CreatureModel::Human, false)] {
+        let mut look =
+            Look::preview_adjusted(model, 42, |v| v.woman = woman).liveried(Some(livery));
+        let mut recipe = outfit::Outfit::native(&look);
+        if model == CreatureModel::Goblin {
+            assert!(matches!(
+                recipe.trimmings.calf_bindings,
+                Some(CalfBindings::StuddedWrap { .. })
+            ));
+        }
+        recipe.trimmings.calf_bindings = Some(CalfBindings::StuddedWrap {
+            leather: Vec3::Z,
+            metal: Vec3::X,
+        });
+        recipe.feet = Feet::Bare(Pigment::Skin(1.0));
+        recipe.legs = Legs::Bare(Pigment::Skin(1.0));
+        look.outfit = Some(recipe);
+        let mut stripped_recipe = recipe;
+        stripped_recipe.trimmings.calf_bindings = None;
+        let mut boots = Equipment::default();
+        boots.select("boots").unwrap();
+        for gear in [
+            Equipment::default(),
+            Equipment {
+                body: Some(BodyItem::SteelBreastplate),
+                ..default()
+            },
+            Equipment {
+                body: Some(BodyItem::SplintMail),
+                ..default()
+            },
+            Equipment {
+                body: Some(BodyItem::BandedMail),
+                ..default()
+            },
+            Equipment {
+                body: Some(BodyItem::PlateMail),
+                ..default()
+            },
+            boots,
+        ] {
+            let dressed = look.clone().equipped(gear);
+            let covered = gear.feet.is_some() || gear.body.is_some_and(BodyItem::articulated_limbs);
+            assert_eq!(
+                outfit::Outfit::worn(&dressed)
+                    .trimmings
+                    .calf_bindings
+                    .is_none(),
+                covered
+            );
+            let mut stripped = dressed.clone();
+            stripped.outfit = Some(stripped_recipe);
+            let (world, rig, _, meshes) = spawn_one(&dressed);
+            let (bare_world, bare_rig, _, bare_meshes) = spawn_one(&stripped);
+            for shin in [J::ShinL, J::ShinR] {
+                let a = marked_joint_layers(&world, &rig, &meshes, shin);
+                let b = marked_joint_layers(&bare_world, &bare_rig, &bare_meshes, shin);
+                if covered {
+                    assert_eq!(
+                        a.primary, b.primary,
+                        "leg armor or footwear covers calf leather"
+                    );
+                    assert_eq!(
+                        a.secondary, b.secondary,
+                        "leg armor or footwear covers studs"
+                    );
+                    assert_eq!(
+                        a.support, b.support,
+                        "covering gear surface remains identical"
+                    );
+                } else {
+                    assert!(
+                        a.primary.len() > 100 && a.secondary.len() > 100,
+                        "native or transferred wrap stays with bare calf under torso equipment"
+                    );
+                    assert!(
+                        b.primary.is_empty() && b.secondary.is_empty(),
+                        "removing trimmings removes both layers"
+                    );
+                    assert_eq!(a.support, b.support, "retained skin is unchanged");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn native_ranger_cross_straps_are_owned_by_the_torso_recipe() {
+    use geometry::test_support::triangle_distance;
+    use outfit::TorsoOrnament;
+    use std::collections::HashSet;
+    use tor_protocol::livery::{Livery, Rgb};
+    let colors = Livery {
+        leather: Some(Rgb::hex(0x0000ff)),
+        trim: Some(Rgb::hex(0xff0000)),
+        ..Default::default()
+    };
+    let mut failures = Vec::new();
+    for (model, woman, build) in [CreatureModel::Goblin, CreatureModel::DarkElf]
+        .into_iter()
+        .flat_map(|model| (0..3).map(move |build| (model, true, build)))
+        .chain([
+            (CreatureModel::Human, true, 1),
+            (CreatureModel::Human, false, 1),
+        ])
+    {
+        let mut look = Look::preview_adjusted(model, 42, |v| {
+            v.woman = woman;
+            v.build = build;
+        })
+        .liveried(Some(colors));
+        let mut recipe = outfit::Outfit::native(&look);
+        if model == CreatureModel::Human {
+            // Transfer a complete donor outfit, rather than adding a
+            // second harness over the Human's existing baldric. On the
+            // flat-chested recipient, use the same accessory on a plain tunic.
+            let donor = Look::preview_adjusted(CreatureModel::DarkElf, 42, |v| {
+                v.woman = true;
+                v.build = build;
+            });
+            let donor = outfit::Outfit::native(&donor);
+            recipe = if woman {
+                donor
+            } else {
+                outfit::Outfit {
+                    torso_ornament: donor.torso_ornament,
+                    ..outfit::Outfit::base(&look)
+                }
+            };
+            look.outfit = Some(recipe);
+        }
+        assert!(matches!(
+            recipe.torso_ornament,
+            Some(TorsoOrnament::CrossStraps { .. })
+        ));
+        let mut removed = look.clone();
+        let stripped = outfit::Outfit {
+            torso_ornament: None,
+            ..recipe
+        };
+        removed.outfit = Some(stripped);
+        let (world, rig, _, meshes) = spawn_one(&look);
+        let (bare_world, bare_rig, _, bare_meshes) = spawn_one(&removed);
+        let a = marked_joint_layers(&world, &rig, &meshes, J::Torso);
+        let b = marked_joint_layers(&bare_world, &bare_rig, &bare_meshes, J::Torso);
+        // The dye also marks unrelated native trim. Subtract the otherwise
+        // identical outfit so only the new leather and ring surfaces remain.
+        let key = |tri: &[Vec3; 3]| tri.map(|v| v.to_array().map(f32::to_bits));
+        let baseline: HashSet<_> = b.primary.iter().map(key).collect();
+        let straps: Vec<_> = a
+            .primary
+            .iter()
+            .filter(|tri| !baseline.contains(&key(tri)))
+            .collect();
+        let baseline_metal: HashSet<_> = b.secondary.iter().map(key).collect();
+        let rings: Vec<_> = a
+            .secondary
+            .iter()
+            .filter(|tri| !baseline_metal.contains(&key(tri)))
+            .collect();
+        assert!(
+            straps.len() > 100 && rings.len() >= 200,
+            "{model:?}/{woman}/{build}: both leather and ring surfaces"
+        );
+        let support: Vec<_> = b
+            .support
+            .iter()
+            .chain(&b.primary)
+            .chain(&b.secondary)
+            .copied()
+            .collect();
+        // Index the retained mesh by height. Radial intersections detect
+        // burial, while closest-triangle distance measures true clearance:
+        // an oblique horizontal ray exaggerates gaps on rounded shoulders.
+        let bucket = |height: f32| ((height * 20.0).floor() as i32 + 10).clamp(0, 39) as usize;
+        let mut by_height = vec![Vec::new(); 40];
+        for tri in support {
+            let low = tri.iter().map(|v| v.y).fold(f32::INFINITY, f32::min);
+            let high = tri.iter().map(|v| v.y).fold(f32::NEG_INFINITY, f32::max);
+            for bin in &mut by_height[bucket(low)..=bucket(high)] {
+                bin.push(tri);
+            }
+        }
+        let mut seen = HashSet::new();
+        let mut minimum = f32::INFINITY;
+        let mut maximum = 0.0_f32;
+        let mut radial_samples = 0;
+        let mut samples = 0;
+        for at in straps
+            .iter()
+            .flat_map(|tri| [tri[0], tri[1], tri[2], (tri[0] + tri[1] + tri[2]) / 3.0])
+            .filter(|v| v.y > 0.20 && v.y < 0.47)
+        {
+            if !seen.insert(at.to_array().map(f32::to_bits)) {
+                continue;
+            }
+            if let Some(r) = supporting_radius(&by_height[bucket(at.y)], at) {
+                minimum = minimum.min(at.xz().length() - r);
+                radial_samples += 1;
+            }
+            let distance = by_height[bucket(at.y - 0.04)..=bucket(at.y + 0.04)]
+                .iter()
+                .flatten()
+                .map(|&tri| triangle_distance(at, tri))
+                .fold(f32::INFINITY, f32::min);
+            maximum = maximum.max(distance);
+            samples += 1;
+        }
+        println!(
+            "ranger harness {model:?}/{woman}/{build}: {} leather, {} metal triangles; radial min {minimum:.4}, closest max {maximum:.4} ({radial_samples}/{samples} samples)",
+            straps.len(), rings.len(),
+        );
+        // The crossed binding's designed surface is 22 mm high before
+        // storybook proportions. Allow a few mm for meshing and curvature.
+        if radial_samples < 500 || samples < 500 || minimum < -0.005 || maximum > 0.030 {
+            failures.push(format!("{model:?}/{woman}/{build}: {minimum:.4}..{maximum:.4}"));
+        }
+        // Gear composition must suppress the same typed accessory on a
+        // native model or a recipient. Restoring gear restores the recipe.
+        for item in ["t-shirt", "breastplate", "plate-mail"] {
+            let mut gear = Equipment::default();
+            gear.select(item).unwrap();
+            let dressed = look.clone().equipped(gear);
+            assert!(
+                outfit::Outfit::worn(&dressed).torso_ornament.is_none(),
+                "{model:?}/{item}"
+            );
+            assert_eq!(
+                outfit::Outfit::worn(&dressed),
+                outfit::Outfit::worn(&removed.clone().equipped(gear))
+            );
+        }
+        assert!(matches!(
+            outfit::Outfit::worn(&look).torso_ornament,
+            Some(TorsoOrnament::CrossStraps { .. })
+        ));
+    }
+    assert!(
+        failures.is_empty(),
+        "harness must follow retained torso: {failures:?}"
+    );
+}
+
+fn drape_triangle_count(look: &Look, length: f32) -> usize {
+    let (world, rig, _, meshes) = spawn_one(look);
+    rig.drapes
+        .iter()
+        .filter(|(_, kind)| *kind == Drape::Skirt(length))
+        .flat_map(|(entity, _)| world.get::<Children>(*entity).unwrap().iter())
+        .filter_map(|entity| world.get::<Mesh3d>(entity))
+        .map(|mesh| {
+            let mesh = meshes.get(&mesh.0).unwrap();
+            mesh.indices().map_or(mesh.count_vertices(), |i| i.len()) / 3
+        })
+        .sum()
+}
+
+#[test]
+fn ragged_hide_tails_follow_the_outfit() {
+    use outfit::Outfit;
+    let tail_count = |look: &Look| drape_triangle_count(look, 0.36);
+    let native = Look::preview_adjusted(CreatureModel::Goblin, 42, |v| {
+        v.woman = true;
+        v.build = 1;
+    });
+    let recipe = Outfit::native(&native);
+    let expected = tail_count(&native);
+    assert_eq!(expected, 2 * 24 * 6 * 2, "native two hanging panels");
+    let mut explicit = native.clone().dressed(Wardrobe::Adventurer);
+    explicit.outfit = Some(recipe);
+    let mut plain = native.clone();
+    plain.outfit = Some(Outfit::base(&plain));
+    let mut recipient = Look::preview_adjusted(CreatureModel::Human, 42, |v| {
+        v.woman = true;
+        v.build = 1;
+    });
+    recipient.outfit = Some(recipe);
+    let explicit_count = tail_count(&explicit);
+    let plain_count = tail_count(&plain);
+    let recipient_count = tail_count(&recipient);
+    println!(
+        "ragged tails native {expected}, explicit {explicit_count}, plain {plain_count}, recipient {recipient_count}"
+    );
+    assert_eq!(explicit_count, expected, "same outfit, same drape");
+    assert_eq!(plain_count, 0, "plain recipe must not inherit the tails");
+    // Fitting changes the number of welded vertices across body shapes;
+    // the two authored panels keep their exact triangle topology.
+    assert_eq!(
+        recipient_count, expected,
+        "the tails travel with the recipe"
+    );
+    let mut no_skirt = native.clone();
+    let mut tails_only = recipe;
+    tails_only.skirt = None;
+    no_skirt.outfit = Some(tails_only);
+    assert_eq!(
+        tail_count(&no_skirt),
+        expected,
+        "separate belt panels do not need a skirt"
+    );
+    let mut no_belt = native.clone();
+    tails_only.belt = false;
+    no_belt.outfit = Some(tails_only);
+    assert_eq!(tail_count(&no_belt), 0, "the tails need their belt");
+    assert!(Outfit::worn(&no_belt).details.hip.is_none());
+
+    // An apron occupies the front. Keep the independently visible back tail.
+    let mut apron = Equipment::default();
+    apron.select("apron").unwrap();
+    let covered = native.clone().equipped(apron);
+    assert_eq!(tail_count(&covered), expected / 2);
+    assert!(matches!(
+        Outfit::worn(&covered).details.hip,
+        Some(outfit::HipDecoration::HideTails {
+            sides: outfit::BeltPanelSides::Rear,
+            ..
+        })
+    ));
+    let (world, rig, _, meshes) = spawn_one(&covered);
+    let &(panel, _) = rig
+        .drapes
+        .iter()
+        .find(|(_, k)| *k == Drape::Skirt(0.36))
+        .unwrap();
+    assert!(points_under(&world, &meshes, panel).iter().all(|p| p.z < 0.));
+    assert_eq!(tail_count(&covered.equipped(Equipment::default())), expected);
+
+    for (name, retained) in [
+        ("t-shirt", true),
+        ("breastplate", false),
+        ("plate-mail", false),
+    ] {
+        let mut gear = Equipment::default();
+        gear.select(name).unwrap();
+        assert_eq!(
+            tail_count(&native.clone().equipped(gear)) > 0,
+            retained,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn miner_apron_and_badge_follow_the_outfit() {
+    use outfit::Outfit;
+    let apron_count = |look: &Look| drape_triangle_count(look, 0.335);
+    let native = Look::preview_adjusted(CreatureModel::Imp, 42, |v| {
+        v.woman = true;
+        v.build = 1;
+    });
+    let recipe = Outfit::native(&native);
+    let expected = apron_count(&native);
+    assert_eq!(expected, 2400, "both cloth faces and the badge");
+    let mut explicit = native.clone().dressed(Wardrobe::Adventurer);
+    explicit.outfit = Some(recipe);
+    let mut plain = native.clone();
+    plain.outfit = Some(Outfit::base(&plain));
+    let mut recipient = Look::preview_adjusted(CreatureModel::Human, 42, |v| {
+        v.woman = true;
+        v.build = 1;
+    });
+    recipient.outfit = Some(recipe);
+    let explicit_count = apron_count(&explicit);
+    let plain_count = apron_count(&plain);
+    let recipient_count = apron_count(&recipient);
+    println!(
+        "miner apron native {expected}, explicit {explicit_count}, plain {plain_count}, recipient {recipient_count}"
+    );
+    assert_eq!(explicit_count, expected, "same outfit, same apron");
+    assert_eq!(
+        plain_count, 0,
+        "plain recipe must not inherit apron or badge"
+    );
+    assert_eq!(recipient_count, expected, "apron and badge travel together");
+    let mut no_skirt = native.clone();
+    let mut apron_only = recipe;
+    apron_only.skirt = None;
+    no_skirt.outfit = Some(apron_only);
+    assert_eq!(apron_count(&no_skirt), expected);
+    let mut no_belt = native.clone();
+    apron_only.belt = false;
+    no_belt.outfit = Some(apron_only);
+    assert_eq!(apron_count(&no_belt), 0);
+    assert!(Outfit::worn(&no_belt).details.hip.is_none());
+    for (name, retained) in [
+        ("t-shirt", true),
+        ("cloak", true),
+        ("apron", false),
+        ("breastplate", false),
+        ("plate-mail", false),
+    ] {
+        let mut gear = Equipment::default();
+        gear.select(name).unwrap();
+        assert_eq!(
+            apron_count(&native.clone().equipped(gear)) > 0,
+            retained,
+            "{name}"
+        );
+    }
+}
+
+fn fitted_belt_panel_roots_touch_worn_belt(
+    source: CreatureModel,
+    length: f32,
+    sides: &[f32],
+    expected: outfit::HipDecoration,
+) {
+    use geometry::test_support::triangle_distance;
+    use tor_protocol::livery::{Livery, Rgb};
+    let livery = Livery {
+        primary: Some(Rgb::hex(0x00ff00)),
+        leather: Some(Rgb::hex(0x0000ff)),
+        trim: Some(Rgb::hex(0xff0000)),
+        ..Default::default()
+    };
+    let donor = Look::preview_adjusted(source, 42, |v| v.woman = true);
+    let donor = outfit::Outfit::native(&donor);
+    for (model, woman, build) in [true, false]
+        .into_iter()
+        .flat_map(|woman| (0..3).map(move |build| (source, woman, build)))
+        .chain([(CreatureModel::Human, true, 1)])
+    {
+        let mut look = Look::preview_adjusted(model, 42, |v| {
+            v.woman = woman;
+            v.build = build;
+        })
+        .liveried(Some(livery));
+        if model == CreatureModel::Human {
+            look.outfit = Some(donor);
+        }
+        let (world, rig, _, meshes) = spawn_one(&look);
+        let &(entity, _) = rig
+            .drapes
+            .iter()
+            .find(|(_, kind)| *kind == Drape::Skirt(length))
+            .expect("recipe emits belt panel");
+        let points = points_under(&world, &meshes, entity);
+        let top = points.iter().map(|p| p.y).fold(f32::NEG_INFINITY, f32::max);
+        let hips = marked_joint_layers(&world, &rig, &meshes, J::Hips);
+        let torso = marked_joint_layers(&world, &rig, &meshes, J::Torso);
+        let torso_frame = world
+            .get::<Transform>(rig.joint(J::Torso).unwrap())
+            .unwrap()
+            .compute_affine();
+        let belt: Vec<_> = hips
+            .primary
+            .into_iter()
+            .chain(
+                torso
+                    .primary
+                    .into_iter()
+                    .map(|t| t.map(|v| torso_frame.transform_point3(v))),
+            )
+            .filter(|t| {
+                let y = (t[0].y + t[1].y + t[2].y) / 3.;
+                y > 0.025 && y < 0.12
+            })
+            .collect();
+        assert!(!belt.is_empty(), "actual belt triangles");
+        assert_eq!(outfit::Outfit::worn(&look).details.hip, Some(expected));
+        if matches!(expected, outfit::HipDecoration::PickApron { .. }) {
+            use bevy::mesh::VertexAttributeValues;
+            let mut counts = [0; 2];
+            for child in world.get::<Children>(entity).unwrap().iter() {
+                let Some(mesh) = world.get::<Mesh3d>(child).and_then(|m| meshes.get(&m.0)) else {
+                    continue;
+                };
+                let Some(VertexAttributeValues::Float32x4(colors)) =
+                    mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+                else {
+                    panic!("apron pigment");
+                };
+                for c in colors {
+                    let color = Vec3::new(c[0], c[1], c[2]).normalize_or_zero();
+                    counts[0] += usize::from(color.distance(Vec3::Z) < 0.001);
+                    counts[1] += usize::from(color.distance(Vec3::X) < 0.001);
+                }
+            }
+            assert!(
+                counts.iter().all(|&n| n > 100),
+                "cloth and badge pigment: {counts:?}"
+            );
+        }
+        for &side in sides {
+            let roots: Vec<_> = points
+                .iter()
+                .copied()
+                .filter(|p| p.y > top - 0.0001 && p.z * side > 0.)
+                .collect();
+            assert!(roots.len() >= 24);
+            let max = roots
+                .iter()
+                .map(|&p| {
+                    belt.iter()
+                        .map(|&tri| triangle_distance(p, tri))
+                        .fold(f32::INFINITY, f32::min)
+                })
+                .fold(0_f32, f32::max);
+            println!(
+                "belt panel roots {source:?}/{model:?}/{woman}/{build}/{side}: max gap {max:.4}, {} vertices",
+                roots.len()
+            );
+            assert!(max < 0.018, "the entire root follows the worn belt");
+        }
+    }
+}
+
+#[test]
+fn ragged_hide_tail_roots_touch_their_worn_belt() {
+    fitted_belt_panel_roots_touch_worn_belt(
+        CreatureModel::Goblin,
+        0.36,
+        &[-1., 1.],
+        outfit::HipDecoration::HideTails {
+            cloth: Vec3::Y,
+            sides: outfit::BeltPanelSides::Both,
+        },
+    );
+}
+
+#[test]
+fn miner_apron_roots_touch_their_worn_belt() {
+    fitted_belt_panel_roots_touch_worn_belt(
+        CreatureModel::Imp,
+        0.335,
+        &[1.],
+        outfit::HipDecoration::PickApron {
+            hide: Vec3::Z,
+            ink: Vec3::X,
+        },
+    );
+}
+
+#[test]
+fn miner_pack_belongs_to_the_outfit_not_the_creature() {
+    use outfit::Outfit;
+    use tor_protocol::livery::{Livery, Rgb};
+    let livery = Livery {
+        leather: Some(Rgb::hex(0x0000ff)),
+        trim: Some(Rgb::hex(0xff0000)),
+        ..Default::default()
+    };
+    let native = Look::preview_adjusted(CreatureModel::Imp, 42, |v| {
+        v.woman = true;
+        v.build = 1;
+    })
+    .liveried(Some(livery));
+    let recipe = Outfit::native(&native);
+    let mut explicit = native.clone().dressed(Wardrobe::Adventurer);
+    explicit.outfit = Some(recipe);
+    let mut plain = native.clone();
+    let plain_recipe = Outfit::base(&plain);
+    plain.outfit = Some(plain_recipe);
+    let mut alternate = plain.clone().dressed(Wardrobe::Adventurer);
+    alternate.outfit = Some(plain_recipe);
+    let actual = |look: &Look| {
+        let (world, rig, _, meshes) = spawn_one(look);
+        marked_joint_layers(&world, &rig, &meshes, J::Torso)
+    };
+    let a = actual(&native);
+    let b = actual(&explicit);
+    let c = actual(&plain);
+    let d = actual(&alternate);
+    println!(
+        "miner pack leather triangles native {}, explicit {}, plain {}, alternate {}",
+        a.primary.len(),
+        b.primary.len(),
+        c.primary.len(),
+        d.primary.len()
+    );
+    assert_eq!(
+        a.primary.len(),
+        b.primary.len(),
+        "same outfit retains the pack"
+    );
+    assert_eq!(
+        c.primary.len(),
+        d.primary.len(),
+        "plain recipe must not inherit the pack"
+    );
+    assert_eq!(a.primary, b.primary, "same outfit emits the same leather");
+    assert!(
+        a.secondary == b.secondary,
+        "same outfit emits the same hardware ({} vs {} triangles)",
+        a.secondary.len(),
+        b.secondary.len()
+    );
+    assert_eq!(c.primary, d.primary, "plain recipe has no native pack");
+    assert_eq!(
+        c.secondary, d.secondary,
+        "plain recipe has no native hardware"
+    );
+}
+
+#[test]
+fn miner_pack_transfers_and_respects_the_back_slot() {
+    use geometry::test_support::front_ray_depth;
+    use outfit::{BackAccessory, Outfit};
+    use std::collections::HashSet;
+    use tor_protocol::livery::{Livery, Rgb};
+    let livery = Livery {
+        leather: Some(Rgb::hex(0x0000ff)),
+        trim: Some(Rgb::hex(0xff0000)),
+        ..Default::default()
+    };
+    let donor = Look::preview_adjusted(CreatureModel::Imp, 42, |v| v.woman = true);
+    let recipe = Outfit::native(&donor);
+    let geometry = |look: &Look| {
+        let (world, rig, _, meshes) = spawn_one(look);
+        marked_joint_layers(&world, &rig, &meshes, J::Torso)
+    };
+    for (model, woman, build) in [false, true]
+        .into_iter()
+        .flat_map(|woman| (0..3).map(move |build| (CreatureModel::Imp, woman, build)))
+        .chain([(CreatureModel::Human, true, 1)])
+    {
+        let mut look = Look::preview_adjusted(model, 42, |v| {
+            v.woman = woman;
+            v.build = build;
+        })
+        .liveried(Some(livery));
+        let recipe = if model == CreatureModel::Imp {
+            Outfit::native(&look)
+        } else {
+            look.outfit = Some(recipe);
+            recipe
+        };
+        assert!(matches!(
+            recipe.details.back_accessory,
+            Some(BackAccessory::MinerSack { .. })
+        ));
+        let mut stripped = look.clone();
+        let mut base = recipe;
+        base.details.back_accessory = None;
+        stripped.outfit = Some(base);
+
+        let a = geometry(&look);
+        let b = geometry(&stripped);
+        let key = |tri: &[Vec3; 3]| tri.map(|v| v.to_array().map(f32::to_bits));
+        let old: HashSet<_> = b.primary.iter().map(key).collect();
+        let pack: Vec<_> = a
+            .primary
+            .iter()
+            .filter(|t| !old.contains(&key(t)))
+            .collect();
+        assert!(
+            pack.len() > 1000 && a.secondary.len() > b.secondary.len(),
+            "pack and metal"
+        );
+        // Measure actual emitted surfaces, not a tessellation vertex or
+        // the fitting sculpt. Each part of the central back-pad footprint
+        // must seat against the retained torso and keep a visible bag.
+        let mut max_separation = 0.0_f32;
+        let mut max_hidden_overlap = 0.0_f32;
+        let mut max_body_overlap = 0.0_f32;
+        for x in [-0.045, 0., 0.045] {
+            for y in [0.16, 0.255, 0.35] {
+                let at = Vec2::new(x, y);
+                let depth = |t| front_ray_depth(t, at);
+                let support = b
+                    .support
+                    .iter()
+                    .chain(&b.primary)
+                    .chain(&b.secondary)
+                    .filter_map(|&t| depth(t))
+                    .min_by(f32::total_cmp)
+                    .expect("torso back ray");
+                let hits: Vec<_> = pack
+                    .iter()
+                    .filter_map(|t| depth(**t))
+                    .filter(|z| *z < 0.)
+                    .collect();
+                let inner = hits
+                    .iter()
+                    .copied()
+                    .max_by(f32::total_cmp)
+                    .expect("bag inner ray");
+                let outer = hits
+                    .iter()
+                    .copied()
+                    .min_by(f32::total_cmp)
+                    .expect("bag outer ray");
+                // Positive separation is an air gap. A negative result
+                // reflects the deliberately compressed back pad, which also
+                // encloses any retained strap or low-profile trim beneath it.
+                max_separation = max_separation.max(support - inner);
+                max_hidden_overlap = max_hidden_overlap.max(inner - support);
+                let body_back = b
+                    .support
+                    .iter()
+                    .filter_map(|&t| depth(t))
+                    .filter(|z| *z < 0.)
+                    .min_by(f32::total_cmp)
+                    .unwrap_or(support);
+                max_body_overlap = max_body_overlap.max(inner - body_back);
+                assert!(outer < support - 0.07, "the pack retains visible depth");
+            }
+        }
+        println!(
+            "miner pack {model:?}/{woman}/{build}: {} new leather triangles, separation {max_separation:.4}, hidden overlap {max_hidden_overlap:.4}, body overlap {max_body_overlap:.4}",
+            pack.len()
+        );
+        assert!(
+            max_separation < 0.020,
+            "the pack must not float behind the retained back"
+        );
+        // The fitted inner pad is 9 mm thick in recipe coordinates. The
+        // finite mesh approximation may add a little contact depth, but
+        // the underlying torso may not be buried in the rigid accessory.
+        assert!(
+            max_body_overlap < 0.025,
+            "the back pad must not bury the torso"
+        );
+
+        for (name, retained) in [
+            ("t-shirt", true),
+            ("breastplate", true),
+            ("cloak", false),
+            ("apron", false),
+        ] {
+            let mut gear = Equipment::default();
+            gear.select(name).unwrap();
+            let geared = look.clone().equipped(gear);
+            assert_eq!(
+                Outfit::worn(&geared).details.back_accessory.is_some(),
+                retained
+            );
+            if !retained {
+                let hidden = geometry(&geared);
+                let without = geometry(&stripped.clone().equipped(gear));
+                assert_eq!(hidden.primary, without.primary, "{model:?}/{name}");
+                assert_eq!(hidden.secondary, without.secondary, "{model:?}/{name}");
+            }
+            assert_eq!(
+                Outfit::worn(&geared.equipped(Equipment::default()))
+                    .details
+                    .back_accessory,
+                Outfit::worn(&look).details.back_accessory
+            );
+        }
+    }
+}
+
+#[test]
+fn native_rear_belt_hardware_belongs_to_the_outfit() {
+    use geometry::test_support::triangle_distance;
+    use outfit::{Outfit, RearBeltAccessory};
+    use std::collections::HashSet;
+    use tor_protocol::livery::{Livery, Rgb};
+    let livery = Livery {
+        leather: Some(Rgb::hex(0x0000ff)),
+        trim: Some(Rgb::hex(0xff0000)),
+        ..Default::default()
+    };
+    let donor = Look::preview_adjusted(CreatureModel::DarkElf, 42, |v| v.woman = true);
+    let donor = Outfit::native(&donor);
+    let mut plain = Look::preview_adjusted(CreatureModel::DarkElf, 42, |v| {
+        v.woman = true;
+        v.build = 1;
+    })
+    .liveried(Some(livery));
+    let plain_recipe = Outfit::base(&plain);
+    plain.outfit = Some(plain_recipe);
+    let mut explicit = plain.clone().dressed(Wardrobe::Adventurer);
+    explicit.outfit = Some(plain_recipe);
+    let (world, rig, _, meshes) = spawn_one(&plain);
+    let (other_world, other_rig, _, other_meshes) = spawn_one(&explicit);
+    let layers = marked_joint_layers(&world, &rig, &meshes, J::Hips);
+    let other = marked_joint_layers(&other_world, &other_rig, &other_meshes, J::Hips);
+    // The sewn leg openings also use trim dye. Compare the exact plain
+    // recipe through both provenance paths rather than assuming no red mesh.
+    println!(
+        "plain native leather/metal {}/{}, same recipe non-native {}/{}",
+        layers.primary.len(),
+        layers.secondary.len(),
+        other.primary.len(),
+        other.secondary.len()
+    );
+    assert_eq!(
+        layers.primary, other.primary,
+        "plain recipe must not inherit native belt case"
+    );
+    assert_eq!(
+        layers.secondary, other.secondary,
+        "plain recipe must not inherit case hardware"
+    );
+    for (model, woman, build) in [true, false]
+        .into_iter()
+        .flat_map(|woman| (0..3).map(move |build| (CreatureModel::DarkElf, woman, build)))
+        .chain([(CreatureModel::Human, true, 1)])
+    {
+        let mut look = Look::preview_adjusted(model, 42, |v| {
+            v.woman = woman;
+            v.build = build;
+        })
+        .liveried(Some(livery));
+        let recipe = if model == CreatureModel::Human {
+            look.outfit = Some(donor);
+            donor
+        } else {
+            Outfit::native(&look)
+        };
+        assert!(matches!(
+            recipe.details.rear_belt,
+            Some(RearBeltAccessory::BoltCase { .. })
+        ));
+        let mut removed = look.clone();
+        let mut stripped = recipe;
+        stripped.details.rear_belt = None;
+        removed.outfit = Some(stripped);
+        let (world, rig, _, meshes) = spawn_one(&look);
+        let (plain_world, plain_rig, _, plain_meshes) = spawn_one(&removed);
+        let a = marked_joint_layers(&world, &rig, &meshes, J::Hips);
+        let b = marked_joint_layers(&plain_world, &plain_rig, &plain_meshes, J::Hips);
+        let key = |tri: &[Vec3; 3]| tri.map(|v| v.to_array().map(f32::to_bits));
+        let old_leather: HashSet<_> = b.primary.iter().map(key).collect();
+        let old_metal: HashSet<_> = b.secondary.iter().map(key).collect();
+        let case: Vec<_> = a
+            .primary
+            .iter()
+            .filter(|t| !old_leather.contains(&key(t)))
+            .collect();
+        let bands: Vec<_> = a
+            .secondary
+            .iter()
+            .filter(|t| !old_metal.contains(&key(t)))
+            .collect();
+        assert!(
+            case.len() > 100 && bands.len() > 100,
+            "{model:?}/{woman}/{build}: case and bands"
+        );
+        // The belt may be part of the torso rather than the hips. Convert
+        // its actual emitted leather triangles to the same hips frame.
+        let torso = marked_joint_layers(&plain_world, &plain_rig, &plain_meshes, J::Torso);
+        let torso_frame = plain_world
+            .get::<Transform>(plain_rig.joint(J::Torso).unwrap())
+            .unwrap()
+            .compute_affine();
+        let belt: Vec<_> = b
+            .primary
+            .iter()
+            .copied()
+            .chain(
+                torso
+                    .primary
+                    .into_iter()
+                    .map(|tri| tri.map(|v| torso_frame.transform_point3(v))),
+            )
+            .filter(|tri| {
+                let at = (tri[0] + tri[1] + tri[2]) / 3.0;
+                at.y > 0.025 && at.y < 0.12 && at.x > 0.03 && at.z < 0.0
+            })
+            .collect();
+        assert!(!belt.is_empty(), "retained waist band");
+        let contact = case
+            .iter()
+            .flat_map(|tri| tri.iter().copied())
+            .filter(|p| p.y > 0.04 && p.y < 0.12)
+            .flat_map(|at| belt.iter().map(move |&tri| triangle_distance(at, tri)))
+            .fold(f32::INFINITY, f32::min);
+        println!(
+            "rear belt {model:?}/{woman}/{build}: leather {}, metal {}, anchor gap {contact:.4}",
+            case.len(),
+            bands.len()
+        );
+        assert!(
+            contact < 0.018,
+            "hanger needs to meet retained belt: {contact:.4}"
+        );
+        for (item, covered) in [
+            ("t-shirt", false),
+            ("breastplate", true),
+            ("plate-mail", true),
+            ("cloak", true),
+        ] {
+            let mut gear = Equipment::default();
+            gear.select(item).unwrap();
+            let dressed = look.clone().equipped(gear);
+            let composed = Outfit::worn(&dressed);
+            assert_eq!(composed.details.rear_belt.is_none(), covered, "{item}");
+            if covered {
+                assert_eq!(composed, Outfit::worn(&removed.clone().equipped(gear)));
+            }
+        }
+        assert_eq!(
+            Outfit::worn(&look).details.rear_belt,
+            recipe
+                .details
+                .rear_belt
+                .map(|_| RearBeltAccessory::BoltCase {
+                    leather: Vec3::Z,
+                    metal: Vec3::X
+                })
+        );
+    }
+}
+
+#[test]
+fn native_calf_bindings_are_flat_fitted_leather_straps() {
+    let color = Vec3::new(0.03, 0.08, 0.7);
+    let c = Color::srgb(color.x, color.y, color.z).to_linear();
+    let tag = Vec3::new(c.red, c.green, c.blue).normalize();
+    let mut failures = Vec::new();
+    for model in [CreatureModel::Nymph, CreatureModel::Troll] {
+        for woman in [false, true] {
+            for build in 0..3 {
+                let mut look = Look::preview_adjusted(model, 42, |v| {
+                    v.woman = woman;
+                    v.build = build;
+                });
+                let mut recipe = outfit::Outfit::native(&look);
+                assert!(recipe.trimmings.calf_bindings.is_some());
+                recipe.trimmings.calf_bindings =
+                    Some(outfit::CalfBindings::Bands { leather: color });
+                look.outfit = Some(recipe);
+                let (world, rig, _, meshes) = spawn_one(&look);
+                for joint in [J::ShinL, J::ShinR] {
+                    let (bands, support) =
+                        colored_joint_triangles(&world, &rig, &meshes, joint, tag);
+                    assert!(
+                        bands.len() >= 200 && support.len() > 100,
+                        "positive binding geometry"
+                    );
+                    let mut min = f32::INFINITY;
+                    let mut max = f32::NEG_INFINITY;
+                    for tri in bands {
+                        for at in [
+                            tri[0],
+                            tri[1],
+                            tri[2],
+                            (tri[0] + tri[1]) * 0.5,
+                            (tri[1] + tri[2]) * 0.5,
+                            (tri[2] + tri[0]) * 0.5,
+                            (tri[0] + tri[1] + tri[2]) / 3.0,
+                        ] {
+                            let gap = at.xz().length()
+                                - supporting_radius(&support, at)
+                                    .expect("binding must have actual calf support");
+                            min = min.min(gap);
+                            max = max.max(gap);
+                        }
+                    }
+                    if min < -0.0005 || max > 0.018 {
+                        failures.push(format!(
+                            "{model:?}/{woman}/{build}/{joint:?} {min:.4}..{max:.4}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "leather straps should sit close to the calf: {failures:?}"
+    );
 }
 
 #[test]
@@ -6447,7 +8121,8 @@ fn calf_bindings_transfer_recolor_and_respect_footwear() {
                 );
                 let mut recipe = outfit::Outfit::native(&look);
                 recipe.trimmings = outfit::Trimmings::NONE;
-                recipe.trimmings.calf_bindings = Some(color);
+                recipe.trimmings.calf_bindings =
+                    Some(outfit::CalfBindings::Bands { leather: color });
                 recipe.legs = if bare_leg {
                     outfit::Legs::Bare(outfit::Pigment::Skin(1.0))
                 } else {
@@ -6459,23 +8134,29 @@ fn calf_bindings_transfer_recolor_and_respect_footwear() {
                 look.outfit = Some(recipe);
                 let (world, rig, _, meshes) = spawn_one(&look);
                 for joint in [J::ShinL, J::ShinR] {
-                    let calf = joint_surface_samples_in(&world, &rig, &meshes, joint, false);
-                    assert!(calf.len() > 100, "positive supporting calf");
-                    let bands: Vec<_> = calf
-                        .iter()
-                        .filter(|(_, c)| c.normalize().distance(tag) < 0.001)
-                        .collect();
+                    let (bands, support) =
+                        colored_joint_triangles(&world, &rig, &meshes, joint, tag);
+                    assert!(support.len() > 100, "positive supporting calf");
                     if covered {
                         assert!(bands.is_empty(), "boots own the calf coverage");
                     } else {
-                        assert!(
-                            bands.len() >= 200,
-                            "explicit bindings transfer to human calf and retain their own pigment"
+                        // Count complete emitted surfaces, not deduplicated
+                        // mesh vertices: a thinner band shares more normals.
+                        // Two 16-sided, four-section bands have 128 triangles
+                        // each regardless of the final vertex sharing.
+                        assert_eq!(
+                            bands.len(),
+                            256,
+                            "both complete bindings transfer and retain their own pigment"
                         );
                         for height in [-0.3_f32, -0.36] {
-                            assert!(
-                                bands.iter().any(|(p, _)| (p.y - height).abs() < 0.011),
-                                "both binding stations retained"
+                            assert_eq!(
+                                bands
+                                    .iter()
+                                    .filter(|tri| tri.iter().all(|p| (p.y - height).abs() < 0.011))
+                                    .count(),
+                                128,
+                                "each binding station retains its complete surface"
                             );
                         }
                     }
@@ -7759,6 +9440,183 @@ fn fallen_winged_beasts_rest_their_heads_on_the_floor() {
 }
 
 #[test]
+fn small_beast_heads_clear_the_floor_on_both_fallen_flanks() {
+    let mut failures = Vec::new();
+    for model in [CreatureModel::Hellhound, CreatureModel::DragonWhelp] {
+        for build in 0..3 {
+            for seed in [2.0, 7.0] {
+                let look = Look::preview_adjusted(model, 42, |v| v.build = build);
+                let (mut app, root) = animate_look(look, 2, |_| Vec3::ZERO);
+                let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+                anim.seed = seed;
+                anim.dead = Some(1.0);
+                app.update();
+                let world = app.world();
+                let rig = world.get::<Rig>(root).unwrap();
+                let meshes = world.resource::<Assets<Mesh>>();
+                let lowest = |chain: &[J]| {
+                    let joint = rig.joint(*chain.last().unwrap()).unwrap();
+                    let points = points_under(world, meshes, joint);
+                    assert!(!points.is_empty());
+                    let frame = chain.iter().fold(Affine3A::IDENTITY, |at, &j| {
+                        at * world
+                            .get::<Transform>(rig.joint(j).unwrap())
+                            .unwrap()
+                            .compute_affine()
+                    });
+                    points
+                        .into_iter()
+                        .map(|p| frame.transform_point3(p).y / rig.scale)
+                        .fold(f32::INFINITY, f32::min)
+                };
+                let heads = if model == CreatureModel::Hellhound {
+                    [
+                        lowest(&[J::Lift, J::Body, J::Head]),
+                        lowest(&[J::Lift, J::Body, J::SecondHead]),
+                    ]
+                } else {
+                    [lowest(&[J::Lift, J::Body, J::Neck, J::Head]), f32::INFINITY]
+                };
+                let floor = heads[0].min(heads[1]);
+                println!("{model:?} build={build} seed={seed}: head minima={heads:?}");
+                if !(-0.035..=0.055).contains(&floor) {
+                    failures.push(format!(
+                        "{model:?} build={build} seed={seed}: head minima={heads:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn rigid_ground_support_survives_cached_spawns_and_standins() {
+    for (model, expected_count) in [
+        (CreatureModel::Hellhound, 4),
+        (CreatureModel::DragonWhelp, 2),
+        (CreatureModel::MagicEye, 10),
+        (CreatureModel::Tentacle, 0),
+    ] {
+        let look = Look::of(model, 42);
+        let (mut world, cold, mut library, mut meshes) = spawn_one(&look);
+        let root = world.spawn(Transform::default()).id();
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let warm = spawn(
+            &mut Commands::new(&mut queue, &world),
+            &mut library,
+            &mut meshes,
+            root,
+            &look,
+        );
+        queue.apply(&mut world);
+        let standin = warm.clone_standin(|entity| entity);
+        assert_eq!(cold.ground_support.len(), expected_count);
+        for other in [&warm, &standin] {
+            assert_eq!(cold.ground_support.len(), other.ground_support.len());
+            for (expected, actual) in cold.ground_support.iter().zip(&other.ground_support) {
+                assert_eq!(expected.joint, actual.joint);
+                assert_eq!(expected.points, actual.points);
+                assert!(!actual.points.is_empty() && actual.points.len() <= 98);
+            }
+        }
+    }
+}
+
+#[test]
+fn small_beast_heads_follow_continuous_death_and_get_up() {
+    for model in [CreatureModel::Hellhound, CreatureModel::DragonWhelp] {
+        for seed in [2.0, 7.0] {
+            for motion in [
+                DeathMotion::Collapse,
+                DeathMotion::Stagger,
+                DeathMotion::Dramatic,
+            ] {
+                let (mut app, root) = animate_look(Look::of(model, 42), 2, |_| Vec3::ZERO);
+                let chains: &[&[J]] = if model == CreatureModel::Hellhound {
+                    &[
+                        &[J::Lift, J::Body, J::Head],
+                        &[J::Lift, J::Body, J::SecondHead],
+                    ]
+                } else {
+                    &[&[J::Lift, J::Body, J::Neck, J::Head]]
+                };
+                let sample = |app: &App| {
+                    let world = app.world();
+                    let rig = world.get::<Rig>(root).unwrap();
+                    chains
+                        .iter()
+                        .map(|chain| {
+                            let frame = chain.iter().fold(Affine3A::IDENTITY, |at, &j| {
+                                at * world
+                                    .get::<Transform>(rig.joint(j).unwrap())
+                                    .unwrap()
+                                    .compute_affine()
+                            });
+                            let points = points_under(
+                                world,
+                                world.resource::<Assets<Mesh>>(),
+                                rig.joint(*chain.last().unwrap()).unwrap(),
+                            );
+                            let floor = points
+                                .into_iter()
+                                .map(|p| frame.transform_point3(p).y / rig.scale)
+                                .fold(f32::INFINITY, f32::min);
+                            (Vec3::from(frame.translation) / rig.scale, floor)
+                        })
+                        .collect::<Vec<_>>()
+                };
+                let mut previous = sample(&app);
+                let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+                anim.seed = seed;
+                anim.preview_death(motion);
+                let mut worst_floor = f32::INFINITY;
+                let mut max_step: f32 = 0.0;
+                for _ in 0..240 {
+                    app.update();
+                    let current = sample(&app);
+                    let fall = app.world().get::<Anim>(root).unwrap().death_fall();
+                    for ((at, floor), (prior, _)) in current.iter().zip(&previous) {
+                        assert!(at.is_finite() && floor.is_finite());
+                        max_step = max_step.max(at.distance(*prior));
+                        if fall >= 0.80 {
+                            worst_floor = worst_floor.min(*floor);
+                        }
+                    }
+                    previous = current;
+                    if fall == 1.0 {
+                        break;
+                    }
+                }
+                println!("{model:?} {seed} {motion:?}: late floor {worst_floor:.4}, max step {max_step:.4}");
+                assert!(
+                    worst_floor >= -0.035,
+                    "{model:?} {motion:?} {seed} late contact {worst_floor}"
+                );
+                assert!(
+                    max_step < 0.12,
+                    "{model:?} {motion:?} {seed} head snapped {max_step}"
+                );
+                // Revival uses residual fall, not a separate abrupt head pose.
+                app.world_mut().get_mut::<Anim>(root).unwrap().dead = None;
+                for _ in 0..160 {
+                    app.update();
+                    let current = sample(&app);
+                    for ((at, _), (prior, _)) in current.iter().zip(&previous) {
+                        assert!(at.distance(*prior) < 0.12, "{model:?} revival head snapped");
+                    }
+                    previous = current;
+                    if app.world().get::<Anim>(root).unwrap().death_fall() == 0.0 {
+                        break;
+                    }
+                }
+                assert_eq!(app.world().get::<Anim>(root).unwrap().death_fall(), 0.0);
+            }
+        }
+    }
+}
+
+#[test]
 fn long_beast_tails_settle_without_piercing_the_floor() {
     use bevy::mesh::VertexAttributeValues;
 
@@ -8010,6 +9868,151 @@ fn equipped_drain_keeps_the_occupied_hand_below_the_neck() {
 }
 
 #[test]
+fn drain_action_keeps_attached_weapons_clear_of_the_head() {
+    use super::skirt_contact_tests::crossing;
+    use crate::ItemModel::{LongSword, Mace};
+
+    let mut failures = Vec::new();
+    for model in [
+        CreatureModel::Zombie,
+        CreatureModel::Vampire,
+        CreatureModel::Wraith,
+    ] {
+        for woman in [false, true] {
+            for build in 0..3 {
+                for items in [
+                    [Some(LongSword), None],
+                    [None, Some(LongSword)],
+                    [Some(LongSword), Some(Mace)],
+                ] {
+                    let occupied = items.map(|item| item.is_some());
+                    let look = Look::preview_adjusted(model, 42, |v| {
+                        v.woman = woman;
+                        v.build = build;
+                    })
+                    .with_grip_occupancy(occupied);
+                    let (mut app, root) = animate_look(look, 12, |_| Vec3::ZERO);
+                    let mut materials = Assets::<StandardMaterial>::default();
+                    let mut library =
+                        PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+                    let props = attach_test_items(&mut app, root, &mut library, items);
+                    app.world_mut().get_mut::<Anim>(root).unwrap().quiet = true;
+                    app.update();
+                    for phase in [0.0, Move::Drain.impact(), 0.62, 0.72, 0.83, 0.995] {
+                        app.world_mut().get_mut::<Anim>(root).unwrap().action = (phase > 0.0)
+                            .then_some((Move::Drain, phase - 0.016 / Move::Drain.duration()));
+                        app.update();
+                        let world = app.world();
+                        let rig = world.get::<Rig>(root).unwrap();
+                        let frame = |joint| {
+                            let mut e = rig.joint(joint).unwrap();
+                            let mut frame = Affine3A::IDENTITY;
+                            while e != root {
+                                frame = world.get::<Transform>(e).unwrap().compute_affine() * frame;
+                                e = world.get::<ChildOf>(e).unwrap().parent();
+                            }
+                            frame
+                        };
+                        let torso = frame(J::Torso).inverse();
+                        let head = torso.transform_point3(frame(J::Head).translation.into());
+                        let face =
+                            posed_contact_triangles(world, root, rig.joint(J::Head).unwrap());
+                        for (side, &prop) in GripSide::ALL
+                            .into_iter()
+                            .filter(|s| occupied[s.index()])
+                            .zip(&props)
+                        {
+                            let wrist =
+                                torso.transform_point3(frame(side.joint()).translation.into());
+                            let faces = posed_contact_triangles(world, root, prop);
+                            let crossings = faces
+                                .iter()
+                                .map(|&a| {
+                                    face.iter().filter(|&&b| crossing(a, b).is_some()).count()
+                                })
+                                .sum::<usize>();
+                            let gap = head.y - wrist.y;
+                            eprintln!(
+                                "{model:?}/{woman}/{build} {occupied:?} {side:?} phase {phase:.3}: wrist/head gap {gap:.3}, {crossings} actual prop crossings"
+                            );
+                            if phase > 0.0 && (gap < 0.10 || crossings > 0) {
+                                failures.push((
+                                    model, woman, build, occupied, side, phase, gap, crossings,
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+/// A corpse should not retain the reaching arms of a standing undead.
+#[test]
+fn settled_biped_corpses_relax_reaching_arms_toward_the_ground() {
+    let mut failures = Vec::new();
+    for woman in [false, true] {
+        for build in 0..3 {
+            for seed in [2.0, 7.0] {
+                let look = Look::preview_adjusted(CreatureModel::Zombie, 42, |v| {
+                    v.woman = woman;
+                    v.build = build;
+                });
+                let (mut app, root) = animate_look(look, 2, |_| Vec3::ZERO);
+                for motion in [
+                    DeathMotion::Collapse,
+                    DeathMotion::Stagger,
+                    DeathMotion::Dramatic,
+                ] {
+                    {
+                        let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+                        anim.seed = seed;
+                        anim.death_motion = motion;
+                        anim.dead = Some(1.0);
+                        anim.quiet = true;
+                    }
+                    app.update();
+                    let world = app.world();
+                    let rig = world.get::<Rig>(root).unwrap();
+                    for side in GripSide::ALL {
+                        let hand = rig.joint(side.joint()).unwrap();
+                        let mut e = hand;
+                        let mut frame = Affine3A::IDENTITY;
+                        while e != root {
+                            frame = world.get::<Transform>(e).unwrap().compute_affine() * frame;
+                            e = world.get::<ChildOf>(e).unwrap().parent();
+                        }
+                        let wrist = frame.translation.y / rig.scale;
+                        // The live client clears held props on death. Check
+                        // the actual bare or clothed hand mesh, not an item.
+                        let faces = posed_contact_triangles(world, root, hand);
+                        let low = faces
+                            .iter()
+                            .flatten()
+                            .map(|p| p.y / rig.scale)
+                            .fold(f32::INFINITY, f32::min);
+                        let high = faces
+                            .iter()
+                            .flatten()
+                            .map(|p| p.y / rig.scale)
+                            .fold(f32::NEG_INFINITY, f32::max);
+                        eprintln!(
+                            "{woman}/{build}/{seed}/{motion:?}/{side:?}: wrist {wrist:.3}, hand mesh [{low:.3}, {high:.3}]"
+                        );
+                        if wrist > 0.25 || high > 0.30 || low < -0.10 {
+                            failures.push((woman, build, seed, motion, side, wrist, low, high));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "unrelaxed corpse arms: {failures:?}");
+}
+
+#[test]
 fn jabberwock_holds_its_snarl_until_the_claw_rake() {
     let (mut app, root) = animate_look(Look::of(CreatureModel::Jabberwock, 42), 12, |_| Vec3::ZERO);
     // Isolate the action from the independent idle jaw fidget.
@@ -8146,6 +10149,129 @@ fn death_families_play_distinct_motions_and_keep_their_settled_pose() {
                 difference(&settled, &end) < 0.004,
                 "{model:?}: variant changed settled pose"
             );
+        }
+    }
+}
+
+#[test]
+fn rider_hand_cues_respect_visible_native_and_disclosed_grips() {
+    use crate::ItemModel::{Mace, Spear, Staff, Wand};
+
+    for woman in [false, true] {
+        for items in [
+            [None, Some(Staff)],
+            [None, Some(Spear)],
+            [None, None],
+            [Some(Spear), None],
+            [Some(Spear), Some(Staff)],
+            [Some(Mace), Some(Wand)],
+        ] {
+            let occupied = items.map(|item| item.is_some());
+            let look = Look::preview_adjusted(CreatureModel::Centaur, 42, |v| {
+                v.woman = woman;
+                v.build = 1;
+            })
+            .with_grip_occupancy(occupied);
+            let (mut app, root) = animate_look(look, 3, |_| Vec3::ZERO);
+            app.add_systems(PostUpdate, crate::scene::prefer_disclosed_weapon);
+            let mut materials = Assets::<StandardMaterial>::default();
+            let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+            attach_test_items(&mut app, root, &mut library, items);
+            {
+                let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+                anim.quiet = true;
+                anim.yaw = 0.;
+            }
+            app.update();
+            let sample = |world: &World| {
+                let rig = world.get::<Rig>(root).unwrap();
+                let rotation = |j| {
+                    world
+                        .get::<Transform>(rig.joint(j).unwrap())
+                        .unwrap()
+                        .rotation
+                };
+                let cosmetic = rig.joint(J::CentaurSpear).unwrap();
+                assert_eq!(
+                    world.get::<Visibility>(cosmetic) == Some(&Visibility::Hidden),
+                    occupied[0]
+                );
+                assert_eq!(
+                    world.get::<Anim>(root).unwrap().held_props,
+                    occupied,
+                    "authored prop must not become disclosed equipment"
+                );
+                (
+                    GripSide::ALL.map(|side| side.arm_chain().map(rotation)),
+                    rotation(J::CentaurSpear),
+                    rotation(J::Torso),
+                    rotation(J::Head),
+                )
+            };
+            let rest = sample(app.world());
+            for motion in [
+                Move::Focus,
+                Move::Gesture,
+                Move::Cast(Accent::Ember),
+                Move::Hex,
+                Move::Gaze,
+                Move::Filch,
+            ] {
+                for phase in [0.15, motion.impact(), 0.92, 0.995] {
+                    app.world_mut().get_mut::<Anim>(root).unwrap().action =
+                        Some((motion, phase - 0.016 / motion.duration()));
+                    app.update();
+                    let world = app.world();
+                    let actual = sample(world);
+                    for (a, b) in actual.0[0].into_iter().zip(rest.0[0]) {
+                        assert!(a.angle_between(b) < 0.06,
+                            "{woman} {items:?} {motion:?} {phase}: native or equipped right prop left its carry");
+                    }
+                    assert!(
+                        actual.1.angle_between(rest.1) < 1e-5,
+                        "{motion:?}: spell/gesture incorrectly aimed the native spear"
+                    );
+                    if occupied[1] {
+                        // The wrist may counterrotate a left pole to keep its
+                        // shaft upright; upper and forearm stay in carriage.
+                        for i in [0, 1] {
+                            assert!(actual.0[1][i].angle_between(rest.0[1][i]) < 0.06,
+                                "{woman} {items:?} {motion:?} {phase}: held left prop left its carry");
+                        }
+                        if phase == motion.impact() {
+                            assert!(
+                                actual.2.angle_between(rest.2) > 0.04
+                                    || actual.3.angle_between(rest.3) > 0.04,
+                                "occupied rider still shows the upper-body cue"
+                            );
+                        }
+                    } else if phase == motion.impact() {
+                        assert!(
+                            actual.0[1][0].angle_between(rest.0[1][0]) > 0.3,
+                            "{woman} {motion:?}: free left arm must perform the cue"
+                        );
+                    }
+                    let rig = world.get::<Rig>(root).unwrap();
+                    assert!(
+                        !world
+                            .get::<Anim>(root)
+                            .unwrap()
+                            .free_grip(rig, GripSide::Right),
+                        "the visually occupied native grip is not free for acting"
+                    );
+                }
+                app.world_mut().get_mut::<Anim>(root).unwrap().action = None;
+                app.update();
+            }
+            // Keep ordinary spear aiming on the same contact beat.
+            app.world_mut().get_mut::<Anim>(root).unwrap().action = Some((
+                Move::Strike,
+                Move::Strike.impact() - 0.016 / Move::Strike.duration(),
+            ));
+            app.update();
+            let contact = sample(app.world());
+            assert!(contact.1.angle_between(rest.1) > 0.2);
+            assert!(contact.0[0][0].angle_between(rest.0[0][0]) > 0.3);
         }
     }
 }
@@ -8647,4 +10773,1130 @@ fn signature_touches_finish_their_reach_until_a_delayed_lethal_hit() {
         premature.is_empty(),
         "touch folded before impact: {premature:?}"
     );
+}
+
+/// Transform actual emitted limb/wing triangles into one actor-local frame.
+fn posed_contact_triangles(world: &World, root: Entity, joint: Entity) -> Vec<[Vec3; 3]> {
+    use bevy::mesh::VertexAttributeValues;
+    let mut frame = Affine3A::IDENTITY;
+    let mut at = joint;
+    while at != root {
+        frame = world.get::<Transform>(at).unwrap().compute_affine() * frame;
+        at = world.get::<ChildOf>(at).unwrap().parent();
+    }
+    let meshes = world.resource::<Assets<Mesh>>();
+    let mut out = Vec::new();
+    let mut stack = vec![(joint, frame)];
+    while let Some((entity, transform)) = stack.pop() {
+        if let Some(mesh) = world.get::<Mesh3d>(entity).and_then(|m| meshes.get(&m.0)) {
+            let Some(VertexAttributeValues::Float32x3(points)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("contact witness position format");
+            };
+            let indices: Vec<usize> = mesh
+                .indices()
+                .map(|indices| indices.iter().collect())
+                .unwrap_or_else(|| (0..points.len()).collect());
+            out.extend(
+                indices
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|ix| ix.map(|i| transform.transform_point3(Vec3::from_array(points[i])))),
+            );
+        }
+        if let Some(children) = world.get::<Children>(entity) {
+            for child in children.iter() {
+                let local = world.get::<Transform>(child).unwrap().compute_affine();
+                stack.push((child, transform * local));
+            }
+        }
+    }
+    assert!(
+        !out.is_empty(),
+        "contact witness must include emitted geometry"
+    );
+    out
+}
+
+fn contact_segment_crosses(a: Vec3, b: Vec3, triangle: [Vec3; 3]) -> bool {
+    let dir = b - a;
+    let e1 = triangle[1] - triangle[0];
+    let e2 = triangle[2] - triangle[0];
+    let p = dir.cross(e2);
+    let det = e1.dot(p);
+    if det.abs() < 1e-12 {
+        return false;
+    }
+    let s = a - triangle[0];
+    let u = s.dot(p) / det;
+    let q = s.cross(e1);
+    let v = dir.dot(q) / det;
+    let t = e2.dot(q) / det;
+    let e = 1e-5;
+    u >= -e && v >= -e && u + v <= 1. + e && t >= e && t <= 1. - e
+}
+
+fn posed_surfaces_cross(a: &[[Vec3; 3]], b: &[[Vec3; 3]]) -> bool {
+    let bounds = |t: [Vec3; 3]| (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]));
+    let b: Vec<_> = b.iter().map(|&t| (t, bounds(t))).collect();
+    a.iter().any(|&a| {
+        let (lo, hi) = bounds(a);
+        b.iter().any(|&(b, (min, max))| {
+            lo.cmple(max).all()
+                && min.cmple(hi).all()
+                && (0..3).any(|i| {
+                    contact_segment_crosses(a[i], a[(i + 1) % 3], b)
+                        || contact_segment_crosses(b[i], b[(i + 1) % 3], a)
+                })
+        })
+    })
+}
+
+#[test]
+fn dungeon_fairy_flight_and_landing_keep_hindwings_clear_of_arms() {
+    for (woman, build, armor) in [
+        (true, 0, false),
+        (true, 1, false),
+        (true, 2, false),
+        (true, 2, true),
+        (false, 1, false),
+        (false, 2, true),
+    ] {
+        let mut look = Look::preview_adjusted(CreatureModel::Fairy, 42, |v| {
+            v.woman = woman;
+            v.build = build;
+        });
+        if armor {
+            let mut gear = Equipment::default();
+            gear.select("plate-mail").unwrap();
+            look = look.equipped(gear);
+        }
+        let (mut app, root) = animate_look(look, 12, |_| Vec3::ZERO);
+        {
+            let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+            anim.set_flight(true, false);
+            anim.advance_flight(1., 0., false);
+        }
+        let crosses = |world: &World| {
+            let rig = world.get::<Rig>(root).unwrap();
+            [(J::ArmL, J::WingTipL), (J::ArmR, J::WingTipR)]
+                .into_iter()
+                .any(|(arm, wing)| {
+                    let arms = posed_contact_triangles(world, root, rig.joint(arm).unwrap());
+                    let wings = posed_contact_triangles(world, root, rig.joint(wing).unwrap());
+                    posed_surfaces_cross(&arms, &wings)
+                })
+        };
+        let mut flight_crossings = 0;
+        for _ in 0..48 {
+            app.update();
+            flight_crossings += usize::from(crosses(app.world()));
+        }
+        app.world_mut()
+            .get_mut::<Anim>(root)
+            .unwrap()
+            .set_flight(false, false);
+        let mut landing_crossings = 0;
+        for frame in 0..26 {
+            app.update();
+            if crosses(app.world()) {
+                landing_crossings += 1;
+                let anim = app.world().get::<Anim>(root).unwrap();
+                eprintln!(
+                    "Fairy landing contact: woman={woman} build={build} armor={armor} frame={frame} flight={} time={}",
+                    anim.flight, anim.time
+                );
+            }
+        }
+        assert_eq!(
+            flight_crossings, 0,
+            "woman {woman} build {build} armor {armor}: intersecting flight samples"
+        );
+        assert_eq!(
+            landing_crossings, 0,
+            "woman {woman} build {build} armor {armor}: intersecting landing samples"
+        );
+    }
+}
+
+#[test]
+fn dungeon_platform_poles_clear_the_real_rear_body_and_keep_grip_roles() {
+    // Actual disclosed weapon roots, not cosmetic or preview signature props.
+    // The central straight shaft portions come from the ground prop recipes.
+    let mut failed = Vec::new();
+    for model in [CreatureModel::Drider, CreatureModel::Centaur] {
+        for (woman, build) in [(true, 0), (true, 1), (true, 2), (false, 1)] {
+            for kind in [crate::ItemModel::Spear, crate::ItemModel::Staff] {
+                for side in GripSide::ALL {
+                    let look = Look::preview_adjusted(model, 42, |v| {
+                        v.woman = woman;
+                        v.build = build;
+                    });
+                    let (mut app, root) = animate_look(look, 8, |_| Vec3::ZERO);
+                    let mut materials = Assets::<StandardMaterial>::default();
+                    let mut library =
+                        PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+                    let prop =
+                        app.world_mut()
+                            .resource_scope(|world, mut meshes: Mut<Assets<Mesh>>| {
+                                let grip =
+                                    world.get::<Rig>(root).unwrap().joint(side.joint()).unwrap();
+                                let mut queue = bevy::ecs::world::CommandQueue::default();
+                                let mut commands = Commands::new(&mut queue, world);
+                                let prop = crate::scene::spawn_held_item(
+                                    &mut commands,
+                                    &mut library,
+                                    &mut meshes,
+                                    grip,
+                                    side,
+                                    kind,
+                                    tor_client_3d_model::ItemSurface::Neutral,
+                                );
+                                queue.apply(world);
+                                prop
+                            });
+                    let travel = Move::for_ability("basic_melee", None);
+                    let sample = |app: &App| {
+                        let world = app.world();
+                        let rig = world.get::<Rig>(root).unwrap();
+                        let body = rig.joint(J::Body).unwrap();
+                        let mut rear = Vec::new();
+                        for child in world.get::<Children>(body).unwrap().iter() {
+                            if world.get::<Mesh3d>(child).is_some() {
+                                rear.extend(posed_contact_triangles(world, root, child));
+                            }
+                        }
+                        assert!(!rear.is_empty(), "rear platform needs actual mesh");
+                        let mut frame = Affine3A::IDENTITY;
+                        let mut at = prop;
+                        while at != root {
+                            frame = world.get::<Transform>(at).unwrap().compute_affine() * frame;
+                            at = world.get::<ChildOf>(at).unwrap().parent();
+                        }
+                        let [a, b] =
+                            [-0.65, 0.43].map(|x| frame.transform_point3(Vec3::new(x, 0.035, 0.)));
+                        let crosses = rear.iter().any(|&t| contact_segment_crosses(a, b, t));
+                        (crosses, (b - a).normalize(), a.y.min(b.y), a, b)
+                    };
+                    let mut crossings = 0;
+                    for i in 0..28 {
+                        {
+                            let mut a = app.world_mut().get_mut::<Anim>(root).unwrap();
+                            if i == 8 {
+                                a.action = Some((travel, 0.1));
+                            }
+                            a.quiet = false;
+                        }
+                        app.update();
+                        let (crosses, axis, floor, butt, tip) = sample(&app);
+                        if crosses {
+                            if crossings == 0 {
+                                let anim = app.world().get::<Anim>(root).unwrap();
+                                eprintln!(
+                                    "{model:?}/{woman}/{build}/{kind:?}/{side:?} first contact frame {i}: axis={axis:?} butt={butt:?} tip={tip:?} floor={floor:.3} action={:?} signature={:?}",
+                                    anim.action, anim.signature_grips
+                                );
+                            }
+                            crossings += 1;
+                        }
+                    }
+                    if crossings != 0 || sample(&app).2 <= 0.15 {
+                        failed.push((model, woman, build, kind, side, crossings, sample(&app).2));
+                    }
+                    let anim = app.world().get::<Anim>(root).unwrap();
+                    assert!(
+                        anim.held_props[side.index()],
+                        "must observe actual held prop"
+                    );
+                    if model == CreatureModel::Drider || side == GripSide::Left {
+                        assert!(
+                            anim.signature_grips[side.index()],
+                            "pole carry must own the real socket"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    assert!(failed.is_empty(), "shaft clearance failures: {failed:?}");
+}
+
+#[test]
+fn dungeon_drider_pole_carriage_follows_the_disclosed_striking_hand() {
+    use crate::ItemModel::{LongSword, Spear, Staff};
+    for items in [[Spear, LongSword], [LongSword, Staff], [Spear, Staff]] {
+        for striker in GripSide::ALL {
+            let (mut app, root) = animate_look(
+                Look::preview_adjusted(CreatureModel::Drider, 42, |v| {
+                    v.woman = true;
+                    v.build = 2;
+                }),
+                8,
+                |_| Vec3::ZERO,
+            );
+            let mut materials = Assets::<StandardMaterial>::default();
+            let mut library = PropLibrary::new(crate::props::PropMaterials::new(&mut materials));
+            let props = app
+                .world_mut()
+                .resource_scope(|world, mut meshes: Mut<Assets<Mesh>>| {
+                    let hands = GripSide::ALL
+                        .map(|side| world.get::<Rig>(root).unwrap().joint(side.joint()).unwrap());
+                    let mut queue = bevy::ecs::world::CommandQueue::default();
+                    let mut commands = Commands::new(&mut queue, world);
+                    let props = GripSide::ALL.map(|side| {
+                        crate::scene::spawn_held_item(
+                            &mut commands,
+                            &mut library,
+                            &mut meshes,
+                            hands[side.index()],
+                            side,
+                            items[side.index()],
+                            tor_client_3d_model::ItemSurface::Neutral,
+                        )
+                    });
+                    queue.apply(world);
+                    props
+                });
+            let action = Move::Combo(striker == GripSide::Left);
+            let poles = items.map(|item| matches!(item, Spear | Staff));
+            {
+                let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+                anim.quiet = true;
+                anim.yaw = 0.;
+                anim.action = Some((action, 0.));
+            }
+            let mut witnessed = false;
+            for _ in 0..48 {
+                app.update();
+                let world = app.world();
+                let anim = world.get::<Anim>(root).unwrap();
+                assert_eq!(anim.held_props, [true, true]);
+                assert_eq!(anim.signature_grips, poles);
+                let Some((_, phase)) = anim.action else { break };
+                let rig = world.get::<Rig>(root).unwrap();
+                let body = rig.joint(J::Body).unwrap();
+                let rear: Vec<_> = world
+                    .get::<Children>(body)
+                    .unwrap()
+                    .iter()
+                    .filter(|&child| world.get::<Mesh3d>(child).is_some())
+                    .flat_map(|child| posed_contact_triangles(world, root, child))
+                    .collect();
+                assert!(!rear.is_empty());
+                for side in GripSide::ALL {
+                    if !poles[side.index()] {
+                        continue;
+                    }
+                    let mut frame = Affine3A::IDENTITY;
+                    let mut at = props[side.index()];
+                    while at != root {
+                        frame = world.get::<Transform>(at).unwrap().compute_affine() * frame;
+                        at = world.get::<ChildOf>(at).unwrap().parent();
+                    }
+                    let [butt, tip] =
+                        [-0.65, 0.43].map(|x| frame.transform_point3(Vec3::new(x, 0.035, 0.)));
+                    assert!(
+                        !rear
+                            .iter()
+                            .any(|&tri| contact_segment_crosses(butt, tip, tri)),
+                        "{items:?} {striker:?} {side:?}: phase {phase} crosses rear body"
+                    );
+                    if (phase - action.impact()).abs() < 0.035 {
+                        let axis = (tip - butt).normalize();
+                        if side == striker {
+                            assert!(
+                                axis.z > 0.65,
+                                "{items:?} {striker:?}: active pole not leading {axis:?}"
+                            );
+                        } else {
+                            assert!(
+                                axis.y > 0.85,
+                                "{items:?} {striker:?}: passive pole not upright {axis:?}"
+                            );
+                        }
+                        witnessed = true;
+                    }
+                }
+            }
+            assert!(witnessed, "must sample impact for {items:?}/{striker:?}");
+        }
+    }
+}
+
+#[test]
+fn medusa_shoulder_discs_seat_on_emitted_upper_arm_support() {
+    // The attachment has a separate child root. Compare the actual emitted
+    // scaled arm and its metal detail in the same joint frame.
+    for woman in [false, true] {
+        for build in 0..3 {
+            let native = Look::preview_adjusted(CreatureModel::Medusa, 42, |v| {
+                v.woman = woman;
+                v.build = build;
+            });
+            for shirt in [false, true] {
+                let mut look = native.clone();
+                if shirt {
+                    look.equipment.select("t-shirt").unwrap();
+                }
+                let (app, root) = animate_look(look.clone(), 0, |_| Vec3::ZERO);
+                let world = app.world();
+                let rig = world.get::<Rig>(root).unwrap();
+                let b = anatomy::HumanoidBody::resolve(&look).build;
+                for (arm_joint, fore_joint, side) in
+                    [(J::ArmL, J::ForeL, 1.), (J::ArmR, J::ForeR, -1.)]
+                {
+                    let arm = rig.joint(arm_joint).unwrap();
+                    let fore = rig.joint(fore_joint).unwrap();
+                    let children = world.get::<Children>(arm).unwrap();
+                    let mut surface = Vec::new();
+                    let mut attachments = Vec::new();
+                    for child in children.iter() {
+                        if world.get::<Mesh3d>(child).is_some() {
+                            surface.extend(posed_contact_triangles(world, arm, child));
+                        } else if child != fore
+                            && world.get::<Children>(child).is_some_and(|desc| {
+                                desc.iter().any(|c| world.get::<Mesh3d>(c).is_some())
+                            })
+                        {
+                            attachments.push(child);
+                        }
+                    }
+                    assert!(!surface.is_empty(), "actual upper arm support");
+                    // Native Medusa has exactly one separate shoulder disc.
+                    assert_eq!(attachments.len(), 1, "{woman}/{build}/shirt={shirt}/{side}");
+                    let disc = posed_contact_triangles(world, arm, attachments[0]);
+                    let points: Vec<_> = disc.into_iter().flatten().collect();
+                    let normal = Vec3::new(side * 0.6, 0.8, 0.).normalize();
+                    let upper = surface
+                        .iter()
+                        .flatten()
+                        .map(|v| v.dot(normal))
+                        .max_by(f32::total_cmp)
+                        .unwrap();
+                    let lo = points
+                        .iter()
+                        .map(|v| v.dot(normal))
+                        .min_by(f32::total_cmp)
+                        .unwrap();
+                    let hi = points
+                        .iter()
+                        .map(|v| v.dot(normal))
+                        .max_by(f32::total_cmp)
+                        .unwrap();
+                    assert!(
+                        lo < upper && hi > upper + 0.008 * b,
+                        "{woman}/{build}/{shirt}/{side}: disc needs support contact and visible crown"
+                    );
+
+                    // The side-facing and inner-facing portions of the disc
+                    // must tilt away from a flat cap sitting on the joint.
+                    let min = points
+                        .iter()
+                        .min_by(|a, b| (side * a.x).total_cmp(&(side * b.x)))
+                        .unwrap();
+                    let max = points
+                        .iter()
+                        .max_by(|a, b| (side * a.x).total_cmp(&(side * b.x)))
+                        .unwrap();
+                    assert!(
+                        min.y - max.y > 0.018 * b,
+                        "{woman}/{build}/{shirt}/{side}: disc doesn't follow the deltoid"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn ranger_mesh_budget_receipt() {
+    for model in [CreatureModel::Goblin, CreatureModel::DarkElf] {
+        for woman in [true, false] {
+            for build in 0..3 {
+                for garment in ["native", "t-shirt", "plate-mail", "hooded-cloak"] {
+                    let mut look = Look::preview_adjusted(model, 42, |v| {
+                        v.woman = woman;
+                        v.build = build;
+                    });
+                    if garment != "native" {
+                        let mut gear = Equipment::default();
+                        gear.select(garment).unwrap();
+                        look = look.equipped(gear);
+                    }
+                    let (mut world, rig, _, meshes) = spawn_one(&look);
+                    let all_ids: Vec<_> = world
+                        .query_filtered::<Entity, With<Mesh3d>>()
+                        .iter(&world)
+                        .collect();
+                    let sum = |ids: &[Entity]| {
+                        let mut result = [0usize; 3];
+                        for id in ids {
+                            if let Some(mesh) = world.get::<Mesh3d>(*id) {
+                                let mesh = meshes.get(&mesh.0).unwrap();
+                                result[0] += mesh.count_vertices();
+                                result[1] +=
+                                    mesh.indices().map_or(mesh.count_vertices(), |i| i.len());
+                                result[2] += 1;
+                            }
+                        }
+                        result
+                    };
+                    let fore = [J::ForeL, J::ForeR]
+                        .into_iter()
+                        .zip([J::HandL, J::HandR])
+                        .flat_map(|(joint, hand)| {
+                            let hand = rig.joint(hand).unwrap();
+                            let mut ids = vec![rig.joint(joint).unwrap()];
+                            let mut next = 0;
+                            while next < ids.len() {
+                                if let Some(children) = world.get::<Children>(ids[next]) {
+                                    ids.extend(children.iter().filter(|child| *child != hand));
+                                }
+                                next += 1;
+                            }
+                            ids
+                        })
+                        .collect::<Vec<_>>();
+                    let arms = sum(&fore);
+                    let all = sum(&all_ids);
+                    println!("ranger_budget {model:?} {woman} {build} {garment} fore={arms:?} full={all:?}");
+                    // A fitted binding shares the two forearm material groups
+                    // rather than adding standalone meshes on each arm.
+                    let max_parts = if matches!(garment, "native" | "hooded-cloak") { 4 } else { 2 };
+                    assert!(arms[2] > 0 && arms[2] <= max_parts && all[2] > arms[2],
+                        "{model:?}/{woman}/{build}/{garment}: forearm part budget {arms:?}");
+                    assert!(arms[1] < 52_000,
+                        "{model:?}/{woman}/{build}/{garment}: forearm index budget {arms:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn magic_eye_surface_clears_the_floor_during_motion_and_death() {
+    let mut failures = Vec::new();
+    for build in 0..3 {
+        for seed in [2., 7.] {
+            let look = Look::preview_adjusted(CreatureModel::MagicEye, 42, |v| v.build = build);
+            let (mut app, root) = animate_look(look, 2, |_| Vec3::ZERO);
+            app.world_mut().get_mut::<Anim>(root).unwrap().seed = seed;
+            let lowest = |world: &World| {
+                let rig = world.get::<Rig>(root).unwrap();
+                let points = points_under(world, world.resource::<Assets<Mesh>>(), root);
+                assert!(!points.is_empty());
+                points
+                    .into_iter()
+                    .map(|p| p.y / rig.scale)
+                    .fold(f32::INFINITY, f32::min)
+            };
+            let mut travel_min = f32::INFINITY;
+            for step in 0..48 {
+                app.world_mut()
+                    .get_mut::<Transform>(root)
+                    .unwrap()
+                    .translation
+                    .z = step as f32 * 0.025;
+                app.update();
+                travel_min = travel_min.min(lowest(app.world()));
+            }
+            let mut idle_min = f32::INFINITY;
+            for _ in 0..48 {
+                app.update();
+                idle_min = idle_min.min(lowest(app.world()));
+            }
+            let mut attack_min = f32::INFINITY;
+            for motion in [Move::Strike, Move::Gaze] {
+                app.world_mut().get_mut::<Anim>(root).unwrap().action = Some((motion, 0.0));
+                for _ in 0..80 {
+                    app.update();
+                    attack_min = attack_min.min(lowest(app.world()));
+                }
+            }
+            app.world_mut()
+                .get_mut::<Anim>(root)
+                .unwrap()
+                .set_flight(true, false);
+            let mut flight_min = f32::INFINITY;
+            for _ in 0..48 {
+                app.update();
+                flight_min = flight_min.min(lowest(app.world()));
+            }
+            assert!(lowest(app.world()) > 0.05, "airborne eye retains clearance");
+            app.world_mut()
+                .get_mut::<Anim>(root)
+                .unwrap()
+                .set_flight(false, false);
+            for _ in 0..30 {
+                app.update();
+                flight_min = flight_min.min(lowest(app.world()));
+            }
+            let core_at = |world: &World| {
+                let rig = world.get::<Rig>(root).unwrap();
+                world
+                    .get::<Transform>(rig.joint(J::Core).unwrap())
+                    .unwrap()
+                    .translation
+            };
+            let mut death_min = f32::INFINITY;
+            let mut max_step = 0.0f32;
+            for motion in [
+                DeathMotion::Collapse,
+                DeathMotion::Stagger,
+                DeathMotion::Dramatic,
+            ] {
+                let mut previous = core_at(app.world());
+                app.world_mut()
+                    .get_mut::<Anim>(root)
+                    .unwrap()
+                    .preview_death(motion);
+                for _ in 0..240 {
+                    app.update();
+                    let at = core_at(app.world());
+                    max_step = max_step.max(at.distance(previous));
+                    previous = at;
+                    death_min = death_min.min(lowest(app.world()));
+                    if app.world().get::<Anim>(root).unwrap().death_fall() == 1.0 {
+                        break;
+                    }
+                }
+                assert_eq!(app.world().get::<Anim>(root).unwrap().death_fall(), 1.0);
+                let settled = lowest(app.world());
+                assert!(settled <= 0.055, "corpse must contact the floor: {settled}");
+                // The mass itself must settle, not stay propped up on one
+                // rigid extended stalk like a standing creature.
+                let world = app.world();
+                let rig = world.get::<Rig>(root).unwrap();
+                let meshes = world.resource::<Assets<Mesh>>();
+                let core = rig.joint(J::Core).unwrap();
+                let lift = rig.joint(J::Lift).unwrap();
+                let core_frame = world.get::<Transform>(lift).unwrap().compute_affine()
+                    * world.get::<Transform>(core).unwrap().compute_affine();
+                let mut core_floor = f32::INFINITY;
+                for child in world.get::<Children>(core).unwrap().iter() {
+                    if world.get::<Mesh3d>(child).is_none() {
+                        continue;
+                    }
+                    let at = core_frame * world.get::<Transform>(child).unwrap().compute_affine();
+                    for vertex in points_under(world, meshes, child) {
+                        core_floor = core_floor.min(at.transform_point3(vertex).y / rig.scale);
+                    }
+                }
+                assert!(core_floor.is_finite());
+                assert!(core_floor <= 0.085, "corpse remains perched: {core_floor}");
+
+                app.world_mut().get_mut::<Anim>(root).unwrap().dead = None;
+                for _ in 0..160 {
+                    app.update();
+                    let at = core_at(app.world());
+                    max_step = max_step.max(at.distance(previous));
+                    previous = at;
+                    death_min = death_min.min(lowest(app.world()));
+                    if app.world().get::<Anim>(root).unwrap().death_fall() == 0.0 {
+                        break;
+                    }
+                }
+            }
+            println!("Eye build={build} seed={seed}: travel={travel_min:.3} idle={idle_min:.3} attack={attack_min:.3} flight={flight_min:.3} death={death_min:.3} step={max_step:.3}");
+            if travel_min
+                .min(idle_min)
+                .min(attack_min)
+                .min(flight_min)
+                .min(death_min)
+                < -0.035
+                || max_step > 0.12
+            {
+                failures.push(format!("Eye build={build} seed={seed}: travel={travel_min:.3} idle={idle_min:.3} attack={attack_min:.3} flight={flight_min:.3} death={death_min:.3} step={max_step:.3}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Sample rendered rigid surfaces in the actor's local floor frame.
+fn swarm_surface_floors(world: &World, root: Entity) -> [f32; 4] {
+    use bevy::mesh::VertexAttributeValues;
+    let rig = world.get::<Rig>(root).unwrap();
+    let meshes = world.resource::<Assets<Mesh>>();
+    let body = rig.joint(J::Body).unwrap();
+    let head = rig.joint(J::Head).unwrap();
+    let tail = rig.joint(J::Tail);
+    let mut floors = [f32::INFINITY; 4];
+    let mut stack = vec![(root, Affine3A::IDENTITY, root)];
+    while let Some((node, at, parent)) = stack.pop() {
+        if let Some(mesh) = world.get::<Mesh3d>(node).and_then(|m| meshes.get(&m.0)) {
+            let Some(VertexAttributeValues::Float32x3(vertices)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("corpse mesh positions");
+            };
+            let normal = Vec3::new(
+                at.matrix3.x_axis.y,
+                at.matrix3.y_axis.y,
+                at.matrix3.z_axis.y,
+            );
+            let lowest = vertices
+                .iter()
+                .map(|&v| (at.translation.y + Vec3::from(v).dot(normal)) / rig.scale)
+                .fold(f32::INFINITY, f32::min);
+            floors[0] = floors[0].min(lowest);
+            if parent == body {
+                floors[1] = floors[1].min(lowest);
+            } else if parent == head {
+                floors[2] = floors[2].min(lowest);
+            } else if Some(parent) == tail {
+                floors[3] = floors[3].min(lowest);
+            }
+        }
+        if let Some(children) = world.get::<Children>(node) {
+            for child in children.iter() {
+                let local = world.get::<Transform>(child).unwrap().compute_affine();
+                stack.push((child, at * local, node));
+            }
+        }
+    }
+    floors
+}
+
+#[test]
+fn rigid_arthropods_acquire_ground_support_through_their_fall() {
+    let mut failures = Vec::new();
+    for model in [
+        CreatureModel::Spider,
+        CreatureModel::Beetle,
+        CreatureModel::Fly,
+        CreatureModel::Firefly,
+    ] {
+        for woman in [false, true] {
+            for build in 0..3 {
+                let look = Look::preview_adjusted(model, 42, |v| {
+                    v.woman = woman;
+                    v.build = build;
+                });
+                let (mut app, root) = animate_look(look, 2, |_| Vec3::ZERO);
+                // Support samples follow the emitted rigid hierarchy, with no
+                // unsampled intermediate parent silently treated as identity.
+                {
+                    let rig = app.world().get::<Rig>(root).unwrap();
+                    let mut emitted = [false; JOINTS];
+                    emitted[J::Lift as usize] = true;
+                    for part in &rig.ground_support {
+                        assert!(part.parent.is_some_and(|j| emitted[j]));
+                        assert!(!part.points.is_empty());
+                        emitted[part.joint as usize] = true;
+                    }
+                    assert!(emitted[J::Body as usize] && emitted[J::Head as usize]);
+                }
+                for seed in [2.0, 7.0] {
+                    for motion in [
+                        DeathMotion::Collapse,
+                        DeathMotion::Stagger,
+                        DeathMotion::Dramatic,
+                    ] {
+                        let body_frame = |world: &World| {
+                            let rig = world.get::<Rig>(root).unwrap();
+                            let lift = world.get::<Transform>(rig.joint(J::Lift).unwrap()).unwrap();
+                            let body = world.get::<Transform>(rig.joint(J::Body).unwrap()).unwrap();
+                            (
+                                lift.translation / rig.scale + lift.rotation * body.translation,
+                                lift.rotation * body.rotation,
+                            )
+                        };
+                        {
+                            let mut a = app.world_mut().get_mut::<Anim>(root).unwrap();
+                            a.seed = seed;
+                            a.quiet = true;
+                            a.preview_death(motion);
+                        }
+                        let mut previous = body_frame(app.world());
+                        let mut max_step = 0.0_f32;
+                        let mut max_turn = 0.0_f32;
+                        let mut minimum = f32::INFINITY;
+                        let mut peak = f32::NEG_INFINITY;
+                        for _ in 0..240 {
+                            app.update();
+                            let world = app.world();
+                            let progress = world.get::<Anim>(root).unwrap().death_fall();
+                            let frame = body_frame(world);
+                            max_step = max_step.max(frame.0.distance(previous.0));
+                            max_turn = max_turn.max(frame.1.angle_between(previous.1));
+                            previous = frame;
+                            let floor = swarm_surface_floors(world, root)[0];
+                            if progress >= 0.12 {
+                                minimum = minimum.min(floor);
+                                peak = peak.max(floor);
+                            }
+                            if progress == 1.0 {
+                                break;
+                            }
+                        }
+                        let [floor, body, head, tail] = swarm_surface_floors(app.world(), root);
+                        let core = body.min(tail);
+                        assert!(app.world().get::<Anim>(root).unwrap().death_fall() == 1.0);
+                        // Ground contact, not empty box corners or an antenna
+                        // holding the core high above the floor.
+                        if !(-0.025..=0.035).contains(&floor) || core > 0.15 || minimum < -0.035 {
+                            failures.push(format!("{model:?}/{woman}/{build}/{seed}/{motion:?}: floor {floor:.3} core {core:.3} minimum {minimum:.3}"));
+                        }
+                        app.world_mut().get_mut::<Anim>(root).unwrap().dead = None;
+                        for _ in 0..180 {
+                            app.update();
+                            let world = app.world();
+                            let frame = body_frame(world);
+                            max_step = max_step.max(frame.0.distance(previous.0));
+                            max_turn = max_turn.max(frame.1.angle_between(previous.1));
+                            previous = frame;
+                            if world.get::<Anim>(root).unwrap().death_fall() == 0.0 {
+                                break;
+                            }
+                        }
+                        eprintln!(
+                            "{model:?}/{woman}/{build}/{seed}/{motion:?}: floor {floor:.3} body {body:.3} head {head:.3} tail {tail:.3} minimum {minimum:.3} peak {peak:.3} step {max_step:.3} turn {max_turn:.3}"
+                        );
+                        // Retain bounded motion through the contact correction
+                        // and its reverse on revival (16 ms native updates).
+                        if max_step > 0.13 || max_turn > 0.40 {
+                            failures.push(format!("{model:?}/{woman}/{build}/{seed}/{motion:?}: discontinuity step {max_step:.3}, turn {max_turn:.3}"));
+                        }
+                        assert_eq!(app.world().get::<Anim>(root).unwrap().death_fall(), 0.0);
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+/// The lower arthropod platform and the humanoid torso are both part of the
+/// articulated corpse. Sample rigid and skinned geometry in the same frame.
+fn drider_surface_floors(world: &World, root: Entity) -> [f32; 3] {
+    let rig = world.get::<Rig>(root).unwrap();
+    let meshes = world.resource::<Assets<Mesh>>();
+    let body = rig.joint(J::Body).unwrap();
+    let head = rig.joint(J::Head).unwrap();
+    let mut floors = [f32::INFINITY; 3];
+    let mut stack = vec![(root, Affine3A::IDENTITY, root)];
+    while let Some((node, at, parent)) = stack.pop() {
+        if let Some(mesh) = world.get::<Mesh3d>(node).and_then(|m| meshes.get(&m.0)) {
+            let low = posed_mesh_heights(world, root, node, at, mesh)
+                .into_iter()
+                .map(|y| y / rig.scale)
+                .fold(f32::INFINITY, f32::min);
+            floors[0] = floors[0].min(low);
+            if parent == body {
+                floors[1] = floors[1].min(low);
+            } else if parent == head {
+                floors[2] = floors[2].min(low);
+            }
+        }
+        if let Some(children) = world.get::<Children>(node) {
+            for child in children.iter() {
+                let local = world.get::<Transform>(child).unwrap().compute_affine();
+                stack.push((child, at * local, node));
+            }
+        }
+    }
+    floors
+}
+
+#[test]
+fn drider_corpse_keeps_rear_platform_above_ground() {
+    let mut failures = Vec::new();
+    for woman in [false, true] {
+        for build in 0..3 {
+            let look = Look::preview_adjusted(CreatureModel::Drider, 42, |v| {
+                v.woman = woman;
+                v.build = build;
+            });
+            let (mut app, root) = animate_look(look, 2, |_| Vec3::ZERO);
+            {
+                let rig = app.world().get::<Rig>(root).unwrap();
+                let mut emitted = [false; JOINTS];
+                emitted[J::Lift as usize] = true;
+                for part in &rig.ground_support {
+                    assert!(
+                        part.parent.is_some_and(|j| emitted[j]),
+                        "unresolved parent for {:?}",
+                        part.joint
+                    );
+                    emitted[part.joint as usize] = true;
+                }
+                assert!(
+                    emitted[J::Hips as usize]
+                        && emitted[J::Body as usize]
+                        && emitted[J::Head as usize]
+                );
+            }
+            let rig_frame = |world: &World, j: J| {
+                let rig = world.get::<Rig>(root).unwrap();
+                let mut node = rig.joint(j).unwrap();
+                let mut frame = Affine3A::IDENTITY;
+                while node != root {
+                    frame = world.get::<Transform>(node).unwrap().compute_affine() * frame;
+                    node = world.get::<ChildOf>(node).unwrap().parent();
+                }
+                Vec3::from(frame.translation) / rig.scale
+            };
+            let frame = |world: &World| [rig_frame(world, J::Body), rig_frame(world, J::Head)];
+            let limb_rotations = |world: &World| {
+                let rig = world.get::<Rig>(root).unwrap();
+                dungeon::LEGS
+                    .iter()
+                    .flat_map(|&(hip, knee)| [hip, knee])
+                    .chain(GripSide::ALL.into_iter().flat_map(|side| side.arm_chain()))
+                    .filter_map(|j| rig.joint(j))
+                    .map(|joint| world.get::<Transform>(joint).unwrap().rotation)
+                    .collect::<Vec<_>>()
+            };
+            for seed in [2.0, 7.0] {
+                for motion in [
+                    DeathMotion::Collapse,
+                    DeathMotion::Stagger,
+                    DeathMotion::Dramatic,
+                ] {
+                    {
+                        let mut a = app.world_mut().get_mut::<Anim>(root).unwrap();
+                        a.seed = seed;
+                        a.quiet = true;
+                    }
+                    app.update();
+                    let mut previous = frame(app.world());
+                    let mut previous_limbs = limb_rotations(app.world());
+                    app.world_mut()
+                        .get_mut::<Anim>(root)
+                        .unwrap()
+                        .preview_death(motion);
+                    let mut min = f32::INFINITY;
+                    let mut max_step = [0.0_f32; 2];
+                    let mut max_turn = 0.0_f32;
+                    for i in 0..240 {
+                        app.update();
+                        let world = app.world();
+                        let progress = world.get::<Anim>(root).unwrap().death_fall();
+                        let at = frame(world);
+                        for j in 0..2 {
+                            max_step[j] = max_step[j].max(at[j].distance(previous[j]));
+                        }
+                        previous = at;
+                        let limbs = limb_rotations(world);
+                        for (&now, &before) in limbs.iter().zip(&previous_limbs) {
+                            max_turn = max_turn.max(now.angle_between(before));
+                        }
+                        previous_limbs = limbs;
+                        if progress >= 0.12 && (i % 8 == 0 || progress == 1.0) {
+                            min = min.min(drider_surface_floors(world, root)[0]);
+                        }
+                        if progress == 1.0 {
+                            break;
+                        }
+                    }
+                    assert_eq!(app.world().get::<Anim>(root).unwrap().death_fall(), 1.0);
+                    let floors = drider_surface_floors(app.world(), root);
+                    if !(-0.08..=0.05).contains(&floors[0])
+                        || floors[1] > 0.15
+                        || floors[2] > 0.30
+                        || min < -0.08
+                    {
+                        failures.push((woman, build, seed, motion, floors, min));
+                    }
+                    // The pose must also reverse without stretching the
+                    // articulated waist or jumping from one support to another.
+                    app.world_mut().get_mut::<Anim>(root).unwrap().dead = None;
+                    for _ in 0..180 {
+                        app.update();
+                        let world = app.world();
+                        let at = frame(world);
+                        for j in 0..2 {
+                            max_step[j] = max_step[j].max(at[j].distance(previous[j]));
+                        }
+                        previous = at;
+                        let limbs = limb_rotations(world);
+                        for (&now, &before) in limbs.iter().zip(&previous_limbs) {
+                            max_turn = max_turn.max(now.angle_between(before));
+                        }
+                        previous_limbs = limbs;
+                        if world.get::<Anim>(root).unwrap().death_fall() == 0.0 {
+                            break;
+                        }
+                    }
+                    assert_eq!(app.world().get::<Anim>(root).unwrap().death_fall(), 0.0);
+                    assert!(
+                        max_step[0] <= 0.065 && max_step[1] <= 0.10 && max_turn <= 0.55,
+                        "discontinuous Drider fall {woman}/{build}/{seed}/{motion:?}: step {max_step:?}, limb turn {max_turn:.3}"
+                    );
+                    eprintln!(
+                        "{woman}/{build}/{seed}/{motion:?} all {:.3} body {:.3} head {:.3} min {min:.3} step {max_step:?} turn {max_turn:.3}",
+                        floors[0], floors[1], floors[2]
+                    );
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "rear platform or humanoid torso cannot rest: {failures:?}"
+    );
+}
+
+/// Actual cloak and wing triangles in actor-local space. The near-seat
+/// zone is reported separately because the feathers and garment share
+/// attachment space; the exposed distal surface must never cut through
+/// the free cape. Fairy's thin membrane mount permits a stricter witness.
+fn winged_cloak_contacts(look: Look) -> [usize; 2] {
+    let model = look.model;
+    let (mut app, root) = animate_look(look, 3, |_| Vec3::ZERO);
+    {
+        let mut a = app.world_mut().get_mut::<Anim>(root).unwrap();
+        a.set_flight(true, false);
+        a.advance_flight(1., 0., false);
+    }
+    let mut counts = [0; 2];
+    for _ in 0..4 {
+        for _ in 0..6 {
+            app.update();
+        }
+        let world = app.world();
+        let rig = world.get::<Rig>(root).unwrap();
+        let meshes = world.resource::<Assets<Mesh>>();
+        let frame = |mut node: Entity| {
+            let mut at = Affine3A::IDENTITY;
+            while node != root {
+                at = world.get::<Transform>(node).unwrap().compute_affine() * at;
+                node = world.get::<ChildOf>(node).unwrap().parent();
+            }
+            at
+        };
+        let cloth: Vec<_> = if let Some(cape) = rig.high_back.as_ref() {
+            let points = posed_cloak_vertices(
+                world,
+                rig,
+                meshes,
+                world.get::<Transform>(cape.pivot).unwrap().rotation,
+            );
+            let torso = frame(rig.joint(J::Torso).unwrap());
+            let mesh = meshes
+                .get(&world.get::<Mesh3d>(cape.pivot).unwrap().0)
+                .unwrap();
+            let indices: Vec<_> = mesh.indices().unwrap().iter().collect();
+            indices
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|tri| tri.map(|i| torso.transform_point3(points[i])))
+                .collect()
+        } else {
+            rig.cloaks
+                .iter()
+                .flat_map(|cape| posed_contact_triangles(world, root, cape.entity))
+                .collect()
+        };
+        assert!(!cloth.is_empty(), "equipped cloak");
+        for j in [J::WingL, J::WingR, J::WingTipL, J::WingTipR] {
+            let joint = rig.joint(j).unwrap();
+            // A nested primary is included by the root traversal;
+            // independent sibling hindwings need their own traversal.
+            if matches!(j, J::WingTipL | J::WingTipR)
+                && [J::WingL, J::WingR].into_iter().any(|wing| {
+                    world.get::<ChildOf>(joint).unwrap().parent() == rig.joint(wing).unwrap()
+                })
+            {
+                continue;
+            }
+            let mount = Vec3::from(frame(joint).translation);
+            let wings: Vec<_> = posed_contact_triangles(world, root, joint)
+                .into_iter()
+                .filter(|tri| tri.iter().all(|p| p.distance(mount) > 0.10 * rig.scale))
+                .collect();
+            assert!(!wings.is_empty(), "missing wing {model:?}/{j:?}");
+            counts[0] += usize::from(posed_surfaces_cross(&cloth, &wings));
+            let far: Vec<_> = wings
+                .into_iter()
+                .filter(|tri| tri.iter().all(|p| p.distance(mount) > 0.22 * rig.scale))
+                .collect();
+            counts[1] += usize::from(posed_surfaces_cross(&cloth, &far));
+        }
+    }
+    counts
+}
+
+#[test]
+fn winged_biped_cloaks_clear_the_exposed_wings() {
+    let mut failures = Vec::new();
+    for model in [CreatureModel::Fairy, CreatureModel::DarkAngel] {
+        for woman in [false, true] {
+            for build in [0, 2] {
+                for plate in [false, true] {
+                    let mut gear = Equipment::default();
+                    gear.select("cloak").unwrap();
+                    if plate {
+                        gear.select("plate-mail").unwrap();
+                    }
+                    let look = Look::preview_adjusted(model, 42, |v| {
+                        v.woman = woman;
+                        v.build = build;
+                    })
+                    .equipped(gear);
+                    let counts = winged_cloak_contacts(look);
+                    eprintln!(
+                        "{model:?}/{woman}/{build}/plate={plate}: {counts:?} near/distal contacts"
+                    );
+                    if counts[1] != 0 || (model == CreatureModel::Fairy && counts[0] != 0) {
+                        failures.push((model, woman, build, plate, counts));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "cape crosses exposed wings: {failures:?}"
+    );
+}
+
+#[test]
+fn winged_biped_styled_back_panels_clear_distal_wings() {
+    let mut failures = Vec::new();
+    for model in [CreatureModel::Fairy, CreatureModel::DarkAngel] {
+        for (woman, build) in [(false, 0), (true, 2)] {
+            for style in ["hooded-cloak", "opera-cloak"] {
+                for plate in [false, true] {
+                    let mut gear = Equipment::default();
+                    gear.select(style).unwrap();
+                    if plate {
+                        gear.select("plate-mail").unwrap();
+                    }
+                    let look = Look::preview_adjusted(model, 42, |v| {
+                        v.woman = woman;
+                        v.build = build;
+                    })
+                    .equipped(gear);
+                    let counts = winged_cloak_contacts(look);
+                    eprintln!(
+                        "{model:?}/{woman}/{build}/{style}/plate={plate}: {counts:?} near/distal contacts"
+                    );
+                    if counts[1] != 0 {
+                        failures.push((model, woman, build, style, plate, counts));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "styled cape crosses distal wings: {failures:?}"
+    );
+}
+
+#[test]
+fn asymmetric_cape_sweep_clears_the_distal_wings() {
+    let mut gear = Equipment::default();
+    gear.select("tattered-cape").unwrap();
+    let look = Look::preview_adjusted(CreatureModel::DarkAngel, 42, |v| {
+        v.woman = true;
+        v.build = 2;
+    })
+    .equipped(gear);
+    assert_eq!(winged_cloak_contacts(look)[1], 0);
 }

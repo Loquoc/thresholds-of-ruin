@@ -2,47 +2,7 @@
 use super::*;
 use bevy::prelude::Vec3 as V;
 
-const IVORY: V = V::new(1., 0.873, 0.634);
-
-/// Vein and hem follow the same bowed blade, even at the curling tip.
-fn blade(p: &mut Parts, root: V, delta: V, across: V, width: f32, color: V, trim: V) {
-    let normal = delta.cross(across).normalize_or(V::Z);
-    let at = |i: usize, u: f32| {
-        let t = i as f32 / 10.;
-        let fullness = (PI * t).sin().max(0.).powf(0.7);
-        root + delta * t
-            + across * width * (u * (0.014 + fullness) + 0.25 * t * t)
-            + normal * width * ((0.62 - 0.23 * u.abs()) * fullness - 0.23 * t * t)
-    };
-    for i in 0..10 {
-        let mid = at(i, 0.);
-        let next = at(i + 1, 0.);
-        for s in [-1., 1.] {
-            let q = [mid, at(i, s), at(i + 1, s), next];
-            let tint = color * (0.88 + 0.094 * s + 0.016 * i as f32);
-            p.satin.quad_out(q, mid - normal, tint);
-            p.satin.quad_out(q, mid + normal, tint * 0.83);
-        }
-        p.gold.prism(mid, next, 0.0031, 0.0026, 4, trim * 0.83, 0.);
-    }
-}
-fn blossom(p: &mut Parts, at: V, r: f32, trim: V) {
-    for i in 0..5 {
-        let a = TAU * i as f32 / 5.;
-        let d = V::new(a.sin(), a.cos(), 0.);
-        blade(
-            p,
-            at,
-            d * r + V::Z * r * 0.31,
-            d.cross(V::Z),
-            r * 0.345,
-            IVORY,
-            IVORY,
-        );
-    }
-    p.gold
-        .blob(at + V::Z * r * 0.28, V::splat(r * 0.32), 4, 0., trim);
-}
+use super::super::foliage_parts::{blade, blossom, IVORY};
 
 fn train(p: &mut Parts, f: &Figure, leaf: V, trim: V) {
     let hips = f.body.pelvis_radii();
@@ -96,29 +56,11 @@ fn train(p: &mut Parts, f: &Figure, leaf: V, trim: V) {
     );
 }
 
-pub(super) fn attach(kit: &mut Kit, f: &Figure, hips: Entity, torso: Entity, head: Entity) {
+pub(super) fn attach(kit: &mut Kit, f: &Figure, hips: Entity) {
     let gear = &f.look.equipment;
     let dye = f.look.livery.unwrap_or_default();
     let leaf = dye.primary.map_or(f.look.cloth, insignia::rgb);
     let trim = dye.trim.map_or(f.look.trim, insignia::rgb);
-    if gear.head.is_none() {
-        kit.attach(head, Transform::IDENTITY, "bloom", |p| {
-            let seat = V::new(0.111, 0.244, 0.043);
-            for i in 0..5 {
-                let a = i as f32 * 0.62;
-                blade(
-                    p,
-                    seat,
-                    V::new(a.cos() * 0.091, a.sin() * 0.118, -0.081),
-                    V::new(-a.sin(), a.cos(), 0.),
-                    0.032,
-                    leaf,
-                    trim,
-                );
-            }
-            blossom(p, seat + V::Z * 0.032, 0.054, trim);
-        });
-    }
     if gear.body.is_some() {
         return;
     }
@@ -130,117 +72,6 @@ pub(super) fn attach(kit: &mut Kit, f: &Figure, hips: Entity, torso: Entity, hea
             "petal-train",
             |p| train(p, f, leaf, trim),
         );
-    }
-    if gear.shirt.is_some() {
-        return;
-    }
-    kit.attach(torso, Transform::IDENTITY, "vine-scrolls", |p| {
-        let support = f.body_support();
-        for s in [-1., 1.] {
-            let path: Vec<_> = (0..=20)
-                .map(|i| {
-                    let t = i as f32 / 20.;
-                    (
-                        Vec2::new(
-                            s * f.build * (0.024 + 0.098 * t + 0.018 * (TAU * t).sin()),
-                            0.036 + t * 0.269,
-                        ),
-                        0.006,
-                    )
-                })
-                .collect();
-            fitted_ribbon(&mut p.gold, &support, &path, true, 0.006, trim);
-            if !f.fem {
-                let at = |i: usize, t: f32| {
-                    let a = 0.49 + i as f32 * 0.223;
-                    V::new(
-                        s * a.sin() * (0.1 + 0.062 * t),
-                        0.47 + t * (0.105 + 0.039 * a.sin()),
-                        a.cos() * (0.082 + 0.037 * t),
-                    )
-                };
-                for i in 0..12 {
-                    let q = [at(i, 0.), at(i, 1.), at(i + 1, 1.), at(i + 1, 0.)];
-                    p.matte.quad_out(q, V::Y * 0.51, leaf * 0.62);
-                    p.matte.quad_out(q, V::Y * 0.71, leaf * 0.77);
-                    p.gold
-                        .prism(at(i, 1.), at(i + 1, 1.), 0.006, 0.006, 5, trim, 0.);
-                }
-            }
-        }
-    });
-    for (side, arm, fore) in [(1., J::ArmL, J::ForeL), (-1., J::ArmR, J::ForeR)] {
-        let upper = kit.rig.joint(arm).expect("fairy arm");
-        if f.fem {
-            kit.attach(
-                upper,
-                Transform::IDENTITY,
-                &format!("gossamer{side}"),
-                |p| {
-                    arm_drape::emit(
-                        p,
-                        crate::creatures::outfit::Sleeve {
-                            color: IVORY,
-                            cut: SleeveCut::Draped,
-                            puff: false,
-                            puff_lining: None,
-                            sheer: true,
-                            flare: None,
-                        },
-                        side,
-                        f.build,
-                        f.arm_len,
-                        f.body.profile.muscle,
-                        trim,
-                    );
-                },
-            );
-        } else {
-            kit.attach(
-                upper,
-                Transform::IDENTITY,
-                &format!("leaf-cap{side}"),
-                |p| {
-                    for i in 0..6 {
-                        let a = i as f32 * 0.58;
-                        let d = V::new(side * a.sin(), 0., a.cos());
-                        blade(
-                            p,
-                            V::new(-side * 0.047, 0.077, 0.),
-                            d * 0.143 - V::Y * 0.142,
-                            d.cross(V::Y),
-                            0.057,
-                            leaf * (0.78 + 0.24 * a.sin()),
-                            trim,
-                        );
-                    }
-                    blossom(p, V::new(0., 0.037, 0.103), 0.046, trim);
-                },
-            );
-        }
-        if gear.hands.is_none() {
-            let elbow = kit.rig.joint(fore).expect("fairy forearm");
-            kit.attach(
-                elbow,
-                Transform::IDENTITY,
-                &format!("vine-cuff{side}"),
-                |p| {
-                    for i in 0..3 {
-                        let a = i as f32 * 0.86;
-                        let d = V::new(a.sin() * side, 0., a.cos());
-                        blade(
-                            p,
-                            d * 0.049 - V::Y * 0.277,
-                            d * 0.049 + V::Y * (0.168 + 0.071 * a.sin()),
-                            d.cross(V::Y),
-                            0.034,
-                            leaf * 0.66,
-                            trim,
-                        );
-                    }
-                },
-            );
-        }
     }
 }
 
@@ -258,4 +89,311 @@ fn dungeon_fairy_train_has_a_long_back_and_a_clear_front() {
             .all(|v| v.is_finite() && (v.y > -0.31 || v.z < 0.)));
         assert_eq!(matches!(f.outfit.feet, Feet::Shoes(_)), woman);
     }
+}
+
+#[test]
+fn dungeon_fairy_vine_scrolls_fit_the_rendered_torso_proportion() {
+    use crate::creatures::{
+        geometry::test_support::triangle_distance,
+        rogue_tests::{points_under, spawn_one},
+    };
+    let mut misses = Vec::new();
+    for woman in [true, false] {
+        for build in 0..3 {
+            let look = Look::preview_adjusted(CreatureModel::Fairy, 42, |v| {
+                v.woman = woman;
+                v.build = build;
+            });
+            let body = HumanoidBody::resolve(&look);
+            let figure = Figure::resolve(body, &look);
+            let mut surface = Parts::default();
+            super::torso_parts(&mut surface, &figure);
+            let scale = storybook_part(Plan::Biped, J::Torso);
+            let (world, rig, library, meshes) = spawn_one(&look);
+            let torso = rig.joint(J::Torso).unwrap();
+            // Sample the emitted embroidery below the upper opening and
+            // above the belt rather than re-fitting it to the completed torso.
+            let expected: std::collections::HashSet<_> = surface
+                .gold
+                .surface_triangles()
+                .flatten()
+                .filter(|v| v.y > 0.065 && v.y < 0.32 && v.z > 0.0)
+                .map(|v| v.to_array().map(f32::to_bits))
+                .collect();
+            let mut visited = std::collections::HashSet::new();
+            let mut clear = 0;
+            let mut buried = 0;
+            let mut detached = 0;
+            let mut min = f32::INFINITY;
+            let mut max_distance = 0.0f32;
+            // The embroidery now belongs directly to the actual torso mesh,
+            // sharing its proportional transform and soft skinning.
+            for child in world.get::<Children>(torso).unwrap().iter() {
+                if !world
+                    .get::<MeshMaterial3d<StandardMaterial>>(child)
+                    .is_some_and(|m| &m.0 == library.materials.gold())
+                {
+                    continue;
+                }
+                let to_torso = world.get::<Transform>(child).unwrap().compute_affine();
+                for point in points_under(&world, &meshes, child) {
+                    let key = point.to_array().map(f32::to_bits);
+                    if !expected.contains(&key) || !visited.insert(key) {
+                        continue;
+                    }
+                    let v = to_torso.transform_point3(point) / scale;
+                    let front = surface
+                        .matte
+                        .outer_surface(v.with_z(0.0), V::Z)
+                        .expect("vine path is over visible torso geometry");
+                    let gap = v.z - front.z;
+                    min = min.min(gap);
+                    // Signed front depth checks penetration. For attachment
+                    // distance the front ray is only an upper bound: on a
+                    // steep seam, its hit lies farther away than the nearest
+                    // surface. Use the actual nearest triangle if necessary.
+                    let distance = if gap > 0.022 {
+                        surface
+                            .matte
+                            .surface_triangles()
+                            .map(|tri| triangle_distance(v, tri))
+                            .fold(f32::INFINITY, f32::min)
+                    } else {
+                        gap.abs()
+                    };
+                    max_distance = max_distance.max(distance);
+                    if gap < -0.002 {
+                        buried += 1;
+                    } else if distance >= 0.022 {
+                        detached += 1;
+                    } else {
+                        clear += 1;
+                    }
+                }
+            }
+            assert!(
+                expected.len() >= 1000,
+                "two substantial fitted vine ribbons"
+            );
+            assert_eq!(
+                visited.len(),
+                expected.len(),
+                "actual torso owns the vine geometry"
+            );
+            if buried > 0 || detached > 0 {
+                misses.push((woman, build, clear, buried, detached, min, max_distance));
+            }
+        }
+    }
+    assert!(
+        misses.is_empty(),
+        "vine geometry outside wearer fit budget: {misses:?}"
+    );
+}
+
+/// The same inner embroidery is not re-fit to a later apron, robe or cape.
+/// Read the emitted torso geometry, not the fitting helper's own prediction.
+#[test]
+fn fairy_vines_remain_on_the_inner_garment_when_outerwear_changes() {
+    use std::collections::HashSet;
+    let emitted = |look: &Look| {
+        let figure = Figure::resolve(HumanoidBody::resolve(look), look);
+        let mut parts = Parts::default();
+        super::torso_parts(&mut parts, &figure);
+        parts
+            .gold
+            .surface_triangles()
+            .flatten()
+            // Mid-torso band excludes neck fittings, belt and fasteners.
+            .filter(|at| at.y > 0.10 && at.y < 0.275 && at.z > 0.0)
+            .map(|at| at.to_array().map(f32::to_bits))
+            .collect::<HashSet<_>>()
+    };
+    let mut missed = Vec::new();
+    for woman in [false, true] {
+        for build in 0..3 {
+            let native = Look::preview_adjusted(CreatureModel::Fairy, 42, |v| {
+                v.woman = woman;
+                v.build = build;
+            });
+            let original = emitted(&native);
+            assert!(original.len() > 200, "substantial gold vine geometry");
+            for equipment in ["robe", "apron", "cloak"] {
+                let mut layered = native.clone();
+                layered.equipment.select(equipment).unwrap();
+                let actual = emitted(&layered);
+                let missing = original.difference(&actual).count();
+                if missing > 0 {
+                    missed.push((woman, build, equipment, missing, original.len()));
+                }
+            }
+        }
+    }
+    assert!(
+        missed.is_empty(),
+        "inner embroidery moved onto an equipped layer: {missed:?}"
+    );
+}
+
+/// The court collar occupies the neck layer, distinct from the front sewing:
+/// the robe's cowl replaces it, whereas an uncovered torso retains it.
+#[test]
+fn fairy_court_collar_yields_to_the_robe_cowl_but_not_open_layers() {
+    use std::collections::HashSet;
+    let collar_rim = |look: &Look| {
+        let figure = Figure::resolve(HumanoidBody::resolve(look), look);
+        let mut parts = Parts::default();
+        super::torso_parts(&mut parts, &figure);
+        parts
+            .gold
+            .surface_triangles()
+            .flatten()
+            .filter(|at| at.y > 0.56 && at.y < 0.64 && at.x.abs() < 0.18)
+            .map(|at| at.to_array().map(f32::to_bits))
+            .collect::<HashSet<_>>()
+    };
+    for build in 0..3 {
+        let native = Look::preview_adjusted(CreatureModel::Fairy, 42, |v| {
+            v.woman = false;
+            v.build = build;
+        });
+        let mut transferred = Look::preview_adjusted(CreatureModel::Human, 42, |v| {
+            v.woman = false;
+            v.build = build;
+        })
+        .dressed(Wardrobe::Commoner);
+        transferred.outfit.as_mut().unwrap().torso_ornament = Outfit::worn(&native).torso_ornament;
+        for look in [native, transferred] {
+            let expected = collar_rim(&look);
+            assert!(
+                expected.len() > 40,
+                "the garment carries its upper bound rim"
+            );
+            for (equipment, covered) in [
+                (&["robe"][..], true),
+                (&["robe", "fedora"][..], true),
+                (&["apron"][..], false),
+                (&["cloak"][..], false),
+            ] {
+                let mut layered = look.clone();
+                for item in equipment {
+                    layered.equipment.select(item).unwrap();
+                }
+                let actual = collar_rim(&layered);
+                let retained = expected.intersection(&actual).count();
+                assert_eq!(
+                    retained,
+                    if covered { 0 } else { expected.len() },
+                    "{equipment:?}, build {build}: neck layer must not move or duplicate the inner collar"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn fairy_vines_keep_garment_ownership_and_independent_dyes() {
+    use tor_protocol::livery::Livery;
+    for woman in [false, true] {
+        let native = Look::preview_adjusted(CreatureModel::Fairy, 42, |v| {
+            v.woman = woman;
+        });
+        for dye in [Livery::ROYAL, Livery::ARGENT] {
+            let look = native.clone().liveried(Some(dye));
+            let expected = Some(TorsoOrnament::VineScrolls {
+                thread: dye.trim.map_or(look.trim, insignia::rgb),
+                court_collar: (!woman).then_some(dye.primary.map_or(look.cloth, insignia::rgb)),
+            });
+            assert_eq!(Outfit::worn(&look).torso_ornament, expected);
+            for name in ["robe", "apron", "cloak", "t-shirt", "breastplate"] {
+                let mut layered = look.clone();
+                layered.equipment.select(name).unwrap();
+                assert_eq!(
+                    Outfit::worn(&layered).torso_ornament,
+                    if matches!(name, "t-shirt" | "breastplate") {
+                        None
+                    } else {
+                        expected
+                    },
+                    "{name}"
+                );
+                assert_eq!(
+                    Outfit::worn(&layered.equipped(Equipment::default())).torso_ornament,
+                    expected
+                );
+            }
+        }
+    }
+}
+
+/// The recipe's lower edge is sewn to the torso even on a recipient with
+/// different shoulder proportions. Measure only the actual added collar
+/// vertices against the retained torso, not the idealized upper rim.
+#[test]
+fn court_collar_lower_seam_meets_its_recipient_torso() {
+    use std::collections::HashSet;
+    let mut fails = Vec::new();
+    for model in [CreatureModel::Fairy, CreatureModel::Human] {
+        for build in 0..3 {
+            let native = Look::preview_adjusted(CreatureModel::Fairy, 42, |v| {
+                v.woman = false;
+                v.build = build;
+            });
+            let recipe = Outfit::worn(&native).torso_ornament;
+            let mut look = if model == CreatureModel::Fairy {
+                native
+            } else {
+                Look::preview_adjusted(model, 42, |v| {
+                    v.woman = false;
+                    v.build = build;
+                })
+                .dressed(Wardrobe::Commoner)
+            };
+            let mut outfit = Outfit::worn(&look);
+            outfit.torso_ornament = recipe;
+            look.outfit = Some(outfit);
+            let figure = Figure::resolve(HumanoidBody::resolve(&look), &look);
+            let mut parts = Parts::default();
+            super::torso_parts(&mut parts, &figure);
+
+            let mut unadorned = look.clone();
+            let Some(TorsoOrnament::VineScrolls { thread, .. }) = recipe else {
+                panic!("the outfit must carry scrolls and collar");
+            };
+            unadorned.outfit.as_mut().unwrap().torso_ornament = Some(TorsoOrnament::VineScrolls {
+                thread,
+                court_collar: None,
+            });
+            let bare_figure = Figure::resolve(HumanoidBody::resolve(&unadorned), &unadorned);
+            let mut bare = Parts::default();
+            super::torso_parts(&mut bare, &bare_figure);
+            let points = |part: &Parts| {
+                part.matte
+                    .surface_triangles()
+                    .flatten()
+                    .map(|at| at.to_array().map(f32::to_bits))
+                    .collect::<HashSet<_>>()
+            };
+            let support = bare_figure.body_support();
+            let added = points(&parts);
+            let underlying = points(&bare);
+            let roots: Vec<_> = added
+                .difference(&underlying)
+                .map(|at| Vec3::from_array(at.map(f32::from_bits)))
+                .filter(|at| (at.y - 0.47).abs() < 0.0001)
+                .collect();
+            assert!(roots.len() >= 20, "{model:?}/{build}: actual collar seam");
+            let outward = roots
+                .iter()
+                .map(|at| support.distance(*at))
+                .fold(f32::NEG_INFINITY, f32::max);
+            if outward > 0.012 {
+                fails.push((model, build, roots.len(), outward));
+            }
+        }
+    }
+    assert!(
+        fails.is_empty(),
+        "collar root floats beyond its torso: {fails:?}"
+    );
 }

@@ -43,6 +43,45 @@ impl Cylinder {
             distance_scale: 1.0,
         }
     }
+    /// Far intersection of a ray with this finite local-space cylinder.
+    /// Used by surrounding cloth to clear the composed, posed silhouette.
+    fn ray_exit(&self, point: Vec3, ray: Vec3) -> f32 {
+        let point = point - self.center;
+        let height = point.dot(self.direction);
+        let along = ray.dot(self.direction);
+        let radial = point - self.direction * height;
+        let heading = ray - self.direction * along;
+        let a = heading.length_squared();
+        let b = radial.dot(heading);
+        let c = radial.length_squared() - self.radius.powi(2);
+        let mut lo = 0.0_f32;
+        let mut hi = f32::INFINITY;
+        if a > 1e-12 {
+            let disc = b * b - a * c;
+            if disc < 0.0 {
+                return 0.0;
+            }
+            let root = disc.sqrt();
+            lo = lo.max((-b - root) / a);
+            hi = hi.min((-b + root) / a);
+        } else if c > 0.0 {
+            return 0.0;
+        }
+        if along.abs() > 1e-6 {
+            let bottom = (-self.half_length - height) / along;
+            let top = (self.half_length - height) / along;
+            lo = lo.max(bottom.min(top));
+            hi = hi.min(bottom.max(top));
+        } else if height.abs() > self.half_length {
+            return 0.0;
+        }
+        if hi >= lo && hi.is_finite() {
+            hi.max(0.0)
+        } else {
+            0.0
+        }
+    }
+
     #[cfg(test)]
     pub fn distance(&self, p: Vec3) -> f32 {
         let p = self.to_local.transform_point3(p);
@@ -260,6 +299,10 @@ impl Part {
             }),
         }
     }
+    pub(super) fn compact_cylinders(&self) -> Vec<Cylinder> {
+        self.cylinders.clone()
+    }
+
     #[cfg(test)]
     pub(super) fn retained_triangle_count(&self) -> usize {
         self.triangles.len()
@@ -343,6 +386,115 @@ fn profile(triangles: &[[Vec3; 3]]) -> Vec<Cylinder> {
             ))
         })
         .collect()
+}
+
+/// The immutable joint-local profiles are shared by all dependent cloth
+/// panels. Only the two inverse joint frames vary with the pose.
+pub(super) type LimbProfiles = [Vec<Cylinder>; 2];
+
+pub(super) fn shin_clearance(point: Vec3, profiles: &LimbProfiles, frames: [Affine3A; 2]) -> Vec3 {
+    let outward = point.with_y(0.0).normalize_or_zero();
+    if outward == Vec3::ZERO {
+        return point;
+    }
+    let depth = limb_exit(point, outward, profiles, frames);
+    if depth > 0.0 {
+        point + outward * (depth + 0.004)
+    } else {
+        point
+    }
+}
+
+/// Outward distance to the composed limb envelope in the current pose.
+pub(super) fn limb_exit(
+    point: Vec3,
+    outward: Vec3,
+    profiles: &LimbProfiles,
+    frames: [Affine3A; 2],
+) -> f32 {
+    let mut depth = 0.0_f32;
+    for (profile, frame) in profiles.iter().zip(frames) {
+        let local = frame.transform_point3(point);
+        let ray = frame.transform_vector3(outward);
+        for section in profile {
+            depth = depth.max(section.ray_exit(local, ray));
+        }
+    }
+    depth
+}
+
+/// Repeated forward rays share a joint frame and conservative projected
+/// bounds. The cylindrical narrow phase is identical to `limb_exit`.
+pub(super) struct ForwardProfile<'a> {
+    limbs: [ForwardLimb<'a>; 2],
+}
+
+struct ForwardLimb<'a> {
+    frame: Affine3A,
+    direction: Vec3,
+    sections: Vec<ForwardSection<'a>>,
+}
+
+struct ForwardSection<'a> {
+    cylinder: &'a Cylinder,
+    low: Vec3,
+    high: Vec3,
+}
+
+impl<'a> ForwardProfile<'a> {
+    pub fn new(profiles: &'a LimbProfiles, frames: [Affine3A; 2]) -> Self {
+        Self {
+            limbs: std::array::from_fn(|i| {
+                let frame = frames[i];
+                let pose = frame.inverse();
+                let sections = profiles[i]
+                    .iter()
+                    .map(|cylinder| {
+                        let center = pose.transform_point3(cylinder.center);
+                        let extent =
+                            Vec3::from(pose.matrix3.abs() * Vec3A::from(cylinder.half_extent));
+                        // Round outwards, including the error from inverting
+                        // the local query transform. Boundary rays reach the
+                        // same narrow phase as uncropped contact.
+                        let pad = Vec3::splat(
+                            (center.abs().max_element() + extent.max_element() + 1.0)
+                                * (64.0 * f32::EPSILON),
+                        );
+                        ForwardSection {
+                            cylinder,
+                            low: center - extent - pad,
+                            high: center + extent + pad,
+                        }
+                    })
+                    .collect();
+                ForwardLimb {
+                    frame,
+                    direction: frame.transform_vector3(Vec3::Z),
+                    sections,
+                }
+            }),
+        }
+    }
+
+    pub fn exit(&self, point: Vec3) -> f32 {
+        let mut depth = 0.0_f32;
+        for limb in &self.limbs {
+            let mut local = None;
+            for section in &limb.sections {
+                if point.x < section.low.x
+                    || point.x > section.high.x
+                    || point.y < section.low.y
+                    || point.y > section.high.y
+                    || point.z > section.high.z
+                {
+                    continue;
+                }
+                let local = *local.get_or_insert_with(|| limb.frame.transform_point3(point));
+                depth = depth.max(section.cylinder.ray_exit(local, limb.direction));
+            }
+        }
+        depth
+    }
 }
 
 pub(super) fn posed(parts: &[Part], frame: impl Fn(J) -> Option<Affine3A>) -> Vec<Cylinder> {
@@ -517,6 +669,32 @@ impl std::ops::Deref for Scene {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn finite_cylinder_ray_exit_in_local_space() {
+        use super::*;
+        let cylinder = Cylinder::new(
+            Vec3::new(0.02, -0.4, 0.03),
+            Vec3::new(0.02, -0.2, 0.03),
+            0.08,
+        );
+        let from = Vec3::new(0.02, -0.3, -0.1);
+        assert!((cylinder.ray_exit(from, Vec3::Z) - 0.21).abs() < 1e-5);
+        assert_eq!(cylinder.ray_exit(from.with_y(-0.12), Vec3::Z), 0.0);
+        assert_eq!(cylinder.ray_exit(from.with_x(0.15), Vec3::Z), 0.0);
+        let below = Vec3::new(0.02, -0.5, 0.03);
+        assert!((cylinder.ray_exit(below, Vec3::Y) - 0.3).abs() < 1e-5);
+        // The same profile remains correct under the actual shin rotation.
+        let pose = Affine3A::from_rotation_translation(
+            Quat::from_rotation_y(0.4) * Quat::from_rotation_x(0.3),
+            Vec3::new(0.1, -0.35, 0.15),
+        );
+        let local = pose.inverse().transform_point3(pose.transform_point3(from));
+        let direction = pose
+            .inverse()
+            .transform_vector3(pose.transform_vector3(Vec3::Z));
+        assert!((cylinder.ray_exit(local, direction) - 0.21).abs() < 1e-5);
+    }
+
     use super::*;
     fn topology_sphere() -> Vec<[Vec3; 3]> {
         let rings = 8;
@@ -969,6 +1147,50 @@ mod tests {
         let all = posed(&parts, |_| Some(Affine3A::IDENTITY));
         assert_eq!(all.len(), 3);
         assert_eq!(all, posed(&parts, |_| Some(Affine3A::IDENTITY)));
+    }
+
+    #[test]
+    fn forward_profile_matches_uncropped_limb_queries() {
+        let profiles: LimbProfiles = std::array::from_fn(|side| {
+            (0..6)
+                .map(|i| {
+                    let y = -0.06 * i as f32;
+                    Cylinder::new(
+                        Vec3::new(0.006 * side as f32, y - 0.04, -0.01),
+                        Vec3::new(-0.004, y + 0.04, 0.01),
+                        0.10 - 0.009 * i as f32,
+                    )
+                })
+                .collect()
+        });
+        let mut positive = 0;
+        let mut empty = 0;
+        for bend in [-0.9_f32, -0.5, -0.02, 0.0, 0.5, 1.1] {
+            let frames = std::array::from_fn(|i| {
+                Affine3A::from_rotation_translation(
+                    Quat::from_rotation_x(bend * if i == 0 { 1.0 } else { -0.8 }),
+                    Vec3::new(if i == 0 { 0.1 } else { -0.1 }, -0.02, 0.02),
+                )
+                .inverse()
+            });
+            let profile = ForwardProfile::new(&profiles, frames);
+            for x in -20..=20 {
+                for y in -18..=6 {
+                    for z in [-0.03, 0.04, 0.13, 0.27] {
+                        let point = Vec3::new(x as f32 * 0.01, y as f32 * 0.01, z);
+                        let exact = limb_exit(point, Vec3::Z, &profiles, frames);
+                        assert_eq!(
+                            profile.exit(point).to_bits(),
+                            exact.to_bits(),
+                            "{bend} {point:?}"
+                        );
+                        positive += usize::from(exact > 0.0);
+                        empty += usize::from(exact == 0.0);
+                    }
+                }
+            }
+        }
+        assert!(positive > 100 && empty > 100);
     }
 
     #[test]

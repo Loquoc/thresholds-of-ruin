@@ -285,6 +285,7 @@ fn pointed_ear(p: &mut Parts, look: &Look, side: f32, tip: Vec3, width: f32) {
             half_width: width,
             depth: width * 0.42,
             thickness: 0.010,
+            back_fullness: 0.0,
         }
         .emit_compact(&mut p.matte, color, color * Vec3::new(0.91, 0.67, 0.61));
         return;
@@ -445,16 +446,26 @@ const TOPKNOT_SCALP_RADII: Vec3 = Vec3::new(0.104, 0.093, 0.109);
 const TOPKNOT_TIE: Vec3 = Vec3::new(0.0, 0.31, -0.08);
 const TOPKNOT_TIE_RADII: Vec3 = Vec3::new(0.04, 0.035, 0.04);
 
-fn authored_topknot_crown(p: &mut Parts, l: &Look, style: TopknotStyle) {
-    let c = hair_color(l);
-    // Close-cropped stubble over the crown and sides.
-    p.matte.blob(
+/// Shaved hair has a soft transition into exposed skin, rather than a
+/// uniform cap with an abrupt hairline over the forehead and temples.
+fn topknot_scalp_pigment(skin: Vec3, hair: Vec3, radial: Vec3) -> Vec3 {
+    let stubble = hair.lerp(skin, 0.55);
+    skin.lerp(stubble, pigment_edge(radial.y, 0.20, 0.45))
+}
+
+fn topknot_scalp(b: &mut Builder, skin: Vec3, hair: Vec3) {
+    b.blob_painted(
         TOPKNOT_SCALP_CENTER,
         TOPKNOT_SCALP_RADII,
         2,
         0.0,
-        c.lerp(l.skin, 0.55),
+        &|radial, _| topknot_scalp_pigment(skin, hair, radial),
     );
+}
+
+fn authored_topknot_crown(p: &mut Parts, l: &Look, style: TopknotStyle) {
+    let c = hair_color(l);
+    topknot_scalp(&mut p.matte, l.skin, c);
     topknot_crest(&mut p.matte, c, style);
     p.matte.blob(TOPKNOT_TIE, TOPKNOT_TIE_RADII, 1, 0.0, c);
     p.matte.torus(
@@ -960,6 +971,179 @@ mod medusa_scalp_tests {
         }
     }
 
+    fn crown_contacts(bare: &Look, worn: &Look, case: &str, failures: &mut Vec<String>) {
+        use crate::creatures::skirt_contact_tests::{crossing, spawn_fixture, triangles};
+        use std::collections::HashSet;
+        let key = |tri: [Vec3; 3]| tri.map(|p| (p * 100_000.0).round().as_ivec3().to_array());
+        let (mut naked_world, naked_root) = spawn_fixture(bare, 42);
+        let (mut world, root) = spawn_fixture(worn, 42);
+        let mut naked_schedule = crate::review_script::animation_schedule();
+        let mut schedule = crate::review_script::animation_schedule();
+        for tick in 0..=14 {
+            for (world, root, schedule) in [
+                (&mut naked_world, naked_root, &mut naked_schedule),
+                (&mut world, root, &mut schedule),
+            ] {
+                world.resource_mut::<Time>().advance_by(if tick == 0 {
+                    std::time::Duration::ZERO
+                } else {
+                    std::time::Duration::from_millis(50)
+                });
+                if tick == 6 {
+                    world.get_mut::<Anim>(root).unwrap().act(Move::Gaze);
+                }
+                schedule.run(world);
+            }
+            if ![2, 14].contains(&tick) {
+                continue;
+            }
+            let faces = |world: &World, root, include_crown: bool| {
+                let rig = world.get::<Rig>(root).unwrap();
+                let head = rig.joint(J::Head).unwrap();
+                let inverse = world
+                    .get::<GlobalTransform>(head)
+                    .unwrap()
+                    .affine()
+                    .inverse();
+                if include_crown {
+                    assert_eq!(
+                        rig.segments.len(),
+                        11,
+                        "permanent serpents cannot be hidden"
+                    );
+                    rig.segments
+                        .iter()
+                        .flat_map(|&e| triangles(world, e, inverse))
+                        .collect::<Vec<_>>()
+                } else {
+                    triangles(world, head, inverse)
+                }
+            };
+            let naked: HashSet<_> = faces(&naked_world, naked_root, false)
+                .into_iter()
+                .map(key)
+                .collect();
+            let headgear: Vec<_> = faces(&world, root, false)
+                .into_iter()
+                .filter(|f| !naked.contains(&key(*f)))
+                .collect();
+            assert!(headgear.len() > 100, "headwear must still render");
+            let crown = faces(&world, root, true);
+            let naked_crown = faces(&naked_world, naked_root, true);
+            assert_eq!(crown.len(), naked_crown.len(), "unchanged serpent topology");
+            assert!(
+                crown
+                    .iter()
+                    .zip(naked_crown)
+                    .all(|(a, b)| a.iter().zip(b).all(|(a, b)| a.distance_squared(b) < 1e-8)),
+                "permanent anatomy motion changed"
+            );
+            let intersections = headgear
+                .iter()
+                .map(|a| crown.iter().filter(|b| crossing(*a, **b).is_some()).count())
+                .sum::<usize>();
+            eprintln!(
+                "{case}/{tick}: {intersections} actual intersections, {} added faces",
+                headgear.len()
+            );
+            if intersections != 0 {
+                failures.push(format!("{case}/{tick}: {intersections}"));
+            }
+        }
+    }
+
+    #[test]
+    fn worn_headgear_clears_the_actual_permanent_serpent_crown() {
+        let mut failures = Vec::new();
+        for woman in [false, true] {
+            for build in 0..3 {
+                let bare = Look::with_choice(
+                    CreatureModel::Medusa,
+                    42,
+                    Some(Variant {
+                        woman,
+                        build,
+                        ..default()
+                    }),
+                );
+                for item in [
+                    "helm",
+                    "visored-helmet",
+                    "plumed-helmet",
+                    "fedora",
+                    "leather-hat",
+                    "iron-skull-cap",
+                    "hard-hat",
+                    "conical-hat",
+                    "dented-pot",
+                    "crystal-helmet",
+                    "etched-helmet",
+                    "crested-helmet",
+                ] {
+                    let mut equipment = Equipment::default();
+                    equipment.select(item).unwrap();
+                    let worn = bare.clone().equipped(equipment);
+                    crown_contacts(
+                        &bare,
+                        &worn,
+                        &format!("{woman}/{build}/{item}"),
+                        &mut failures,
+                    );
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn wardrobe_headwear_clears_the_actual_permanent_serpent_crown() {
+        let mut failures = Vec::new();
+        for woman in [false, true] {
+            for build in 0..3 {
+                for wardrobe in Wardrobe::ALL {
+                    if wardrobe.recipe_for(woman) != wardrobe {
+                        continue;
+                    }
+                    let worn = Look::with_choice(
+                        CreatureModel::Medusa,
+                        42,
+                        Some(Variant {
+                            woman,
+                            build,
+                            ..default()
+                        }),
+                    )
+                    .dressed(wardrobe);
+                    if !matches!(
+                        Outfit::worn(&worn).head,
+                        Headwear::Tricorn { .. }
+                            | Headwear::WitchHat { .. }
+                            | Headwear::WingedHelm { .. }
+                            | Headwear::Crown { .. }
+                            | Headwear::Circlet { .. }
+                            | Headwear::Diadem { .. }
+                            | Headwear::Wreath(_)
+                            | Headwear::LeafCrown(_)
+                            | Headwear::FlowerSprig { .. }
+                            | Headwear::FoldedCap(_)
+                            | Headwear::Veiled { .. }
+                    ) {
+                        continue;
+                    }
+                    let mut bare = worn.clone();
+                    bare.outfit.as_mut().unwrap().head = Headwear::Bare;
+                    crown_contacts(
+                        &bare,
+                        &worn,
+                        &format!("{woman}/{build}/{wardrobe:?}"),
+                        &mut failures,
+                    );
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
     #[test]
     fn medusa_serpent_root_caps_are_inside_their_scalp_support() {
         let scalp = Ellipsoid(MEDUSA_SCALP.center, MEDUSA_SCALP.radii);
@@ -1403,6 +1587,7 @@ fn bat_head(p: &mut Parts, l: &Look) {
             half_width: 0.068,
             depth: 0.024,
             thickness: 0.008,
+            back_fullness: 0.0,
         }
         .emit(&mut p.matte, fur, Vec3::new(0.86, 0.5, 0.46));
         // A small fang.
@@ -4361,6 +4546,41 @@ mod limb_parts_tests {
 #[cfg(test)]
 mod topknot_fit_tests {
     use super::*;
+
+    #[test]
+    fn shaved_scalp_retains_the_crown_and_fades_to_skin_without_new_geometry() {
+        for (model, woman) in [
+            (CreatureModel::Hobgoblin, true),
+            (CreatureModel::Orc, true),
+            (CreatureModel::Orc, false),
+            (CreatureModel::Troll, true),
+            (CreatureModel::Troll, false),
+        ] {
+            let look = Look::with_choice(model, 42, Some(Variant { woman, ..default() }));
+            let hair = hair_color(&look);
+            let crown = hair.lerp(look.skin, 0.55);
+            let at = |y: f32| {
+                topknot_scalp_pigment(
+                    look.skin,
+                    hair,
+                    Vec3::new((1.0 - y * y).sqrt(), y, 0.0),
+                )
+            };
+            assert_eq!(at(-1.0), look.skin);
+            assert!(at(1.0).distance(crown) < 1e-6);
+            assert!(at(-0.1).distance(look.skin) < at(0.3).distance(look.skin));
+            assert!(at(0.3).distance(look.skin) < crown.distance(look.skin));
+            let mut old = Builder::default();
+            old.blob(TOPKNOT_SCALP_CENTER, TOPKNOT_SCALP_RADII, 2, 0.0, crown);
+            let mut fitted = Builder::default();
+            topknot_scalp(&mut fitted, look.skin, hair);
+            assert_eq!(
+                old.surface_triangles().collect::<Vec<_>>(),
+                fitted.surface_triangles().collect::<Vec<_>>(),
+                "{model:?}: pigment must not change the hair silhouette"
+            );
+        }
+    }
 
     #[test]
     fn topknot_crest_cap_fans_are_buried_at_both_ends() {

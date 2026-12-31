@@ -66,16 +66,19 @@ impl FaceClearance {
 
 /// The native folded linen cap is a removable headwear recipe.
 pub(super) fn folded_cap(p: &mut Parts, linen: Vec3) {
+    // Sweep the crown gradually as the sections taper. A bend tighter than
+    // the local cloth radius folds the carried tube rings back through each
+    // other and reverses their visible faces.
     let path = [
         Vec3::Y * 0.211,
-        Vec3::Y * 0.27,
-        Vec3::new(-0.026, 0.307, -0.017),
-        Vec3::new(-0.097, 0.352, -0.046),
-        Vec3::new(-0.074, 0.412, -0.081),
+        Vec3::new(-0.005, 0.270, -0.004),
+        Vec3::new(-0.019, 0.320, -0.016),
+        Vec3::new(-0.041, 0.370, -0.035),
+        Vec3::new(-0.065, 0.412, -0.055),
     ];
     p.matte.tube(
         &path,
-        &[0.139, 0.127, 0.11, 0.067, 0.013].map(Vec2::splat),
+        &[0.139, 0.127, 0.096, 0.052, 0.008].map(Vec2::splat),
         9,
         &|_, _, t| linen * (0.82 + 0.22 * t),
     );
@@ -88,6 +91,35 @@ pub(super) fn folded_cap(p: &mut Parts, linen: Vec3) {
             22,
             5,
             linen * (0.9 + k as f32 * 0.04),
+        );
+    }
+}
+
+#[test]
+fn folded_cap_has_closed_consistently_oriented_surfaces() {
+    use std::collections::BTreeMap;
+    for smooth in [false, true] {
+        let mut p = Parts::default();
+        p.matte.smooth = smooth;
+        folded_cap(&mut p, Vec3::ONE);
+        let mut edges = BTreeMap::new();
+        for tri in p.matte.surface_triangles() {
+            let keys = tri.map(|v| v.to_array().map(|x| (x * 1_000_000.).round() as i32));
+            for (a, b) in [(keys[0], keys[1]), (keys[1], keys[2]), (keys[2], keys[0])] {
+                assert_ne!(a, b);
+                let (key, sign) = if a < b { ((a, b), 1) } else { ((b, a), -1) };
+                let edge = edges.entry(key).or_insert((0, 0));
+                edge.0 += 1;
+                edge.1 += sign;
+            }
+        }
+        let bad = edges
+            .values()
+            .filter(|&&(count, orientation)| count != 2 || orientation != 0)
+            .count();
+        assert_eq!(
+            bad, 0,
+            "folded crown must not reverse winding at its bend (smooth={smooth})"
         );
     }
 }
@@ -298,13 +330,21 @@ impl BrowAttachmentProfile {
         )
     }
 
-    fn point(self, support: &Builder, angle: f32) -> Vec3 {
+    fn fitted_point(self, support: &Builder, angle: f32) -> Option<Vec3> {
         let out = Vec3::new(angle.sin(), 0.0, angle.cos());
         let origin = self.center - Vec3::Y * (self.front_drop * angle.cos());
         support
             .outer_surface(origin, out)
-            .unwrap_or(origin + out * self.fallback_radius)
-            + out * self.clearance
+            .map(|hit| hit + out * self.clearance)
+    }
+
+    fn point(self, support: &Builder, angle: f32) -> Vec3 {
+        self.fitted_point(support, angle).unwrap_or_else(|| {
+            let out = Vec3::new(angle.sin(), 0.0, angle.cos());
+            self.center - Vec3::Y * (self.front_drop * angle.cos())
+                + out * self.fallback_radius
+                + out * self.clearance
+        })
     }
 }
 
@@ -332,6 +372,48 @@ pub(super) fn leaf_crown(p: &mut Parts, color: Vec3) {
         let shade = 0.85 + 0.3 * rand(97, k as u32);
         ornament_parts::leaf(&mut p.matte, root, dir, 0.06, 0.022, color * shade);
     }
+}
+
+/// A light flower clip grows from the actual radial surface at the temple.
+/// The leaf fan opens away from the hair instead of cutting across it.
+pub(super) fn flower_sprig(p: &mut Parts, leaf: Vec3, trim: Vec3) {
+    use foliage_parts::{blade, blossom_on_plane};
+    let profile = BrowAttachmentProfile {
+        center: Vec3::new(0.0, 0.244, -0.012),
+        front_drop: 0.0,
+        clearance: 0.003,
+        ..BrowAttachmentProfile::default()
+    };
+    let support = profile.support(p, 0.0);
+    let angle = 0.94_f32;
+    let Some(root) = profile.fitted_point(&support, angle) else {
+        return; // No actual surface to pin the sprig to.
+    };
+    let outward = Vec3::new(angle.sin(), 0.0, angle.cos());
+    let tangent = Vec3::Y.cross(outward);
+    // The plate is pinned into hair (or against the scalp when bare).
+    p.gold.blob(root, Vec3::splat(0.009), 4, 0., trim);
+    for i in 0..5 {
+        let a = -0.38 + i as f32 * 0.46;
+        let dir = tangent * a.cos() + Vec3::Y * a.sin();
+        let cross = Vec3::Y * a.cos() - tangent * a.sin();
+        blade(
+            p,
+            root,
+            dir * (0.092 + 0.032 * a.sin()) + outward * 0.044,
+            cross,
+            0.026,
+            leaf,
+            trim,
+        );
+    }
+    // Turn the bloom slightly forward for a clear silhouette from the front
+    // as well as the side; its central stem is part of the same clip.
+    let normal = (outward + Vec3::Z * 0.45).normalize();
+    let across = Vec3::Y.cross(normal);
+    let center = root + outward * 0.027;
+    p.gold.prism(root, center, 0.005, 0.004, 5, trim, 0.0);
+    blossom_on_plane(p, center, 0.049, trim, across, normal);
 }
 
 fn brow_path(p: &Parts) -> Vec<Vec3> {
@@ -672,7 +754,10 @@ mod brow_attachment_tests {
                 for rise in [0.006, 0.009, 0.012] {
                     let expected = base + Vec3::Y * rise;
                     let hit = p.metal.outer_surface(expected - outward * 0.02, outward);
-                    assert!(hit.is_some_and(|at| at.distance(expected) < 0.004), "crown setting {k} needs a metal connection at rise {rise}, radius {radius}: {hit:?}");
+                    assert!(
+                        hit.is_some_and(|at| at.distance(expected) < 0.004),
+                        "crown setting {k} needs a metal connection at rise {rise}, radius {radius}: {hit:?}"
+                    );
                 }
             }
         }
@@ -798,7 +883,9 @@ mod brow_window_tests {
                         }
                     }
                     let filtered_count = support.surface_triangles().count();
-                    println!("brow support woman={woman} hair={hair_style} variation={variation}: {filtered_count}/{full_count} triangles");
+                    println!(
+                        "brow support woman={woman} hair={hair_style} variation={variation}: {filtered_count}/{full_count} triangles"
+                    );
                     assert!(
                         filtered_count * 2 < full_count,
                         "brow rays must not scan unreachable head triangles"

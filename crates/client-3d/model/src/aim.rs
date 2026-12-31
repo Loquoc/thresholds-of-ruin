@@ -48,7 +48,11 @@ pub fn chebyshev_distance(a: Position, b: Position) -> u32 {
 /// Classify a distance against a server-disclosed `ProjectileRangeView`.
 /// When no range is disclosed (e.g. a wand or directional ray), any nonzero
 /// unobstructed distance returns `RangeBand::Short`.
-pub fn classify_range(distance: u32, range: Option<ProjectileRangeView>, blocked: bool) -> RangeBand {
+pub fn classify_range(
+    distance: u32,
+    range: Option<ProjectileRangeView>,
+    blocked: bool,
+) -> RangeBand {
     if distance == 0 || blocked {
         return RangeBand::OutOfRange;
     }
@@ -95,9 +99,7 @@ pub fn aim_ray_cells(
             .visible
             .iter()
             .find(|cell| cell.position == pos)
-            .is_some_and(|cell| {
-                cell.wall || cell.door.as_ref().is_some_and(|door| !door.open)
-            });
+            .is_some_and(|cell| cell.wall || cell.door.as_ref().is_some_and(|door| !door.open));
         let blocked = obstructed || is_solid;
         let dist = chebyshev_distance(start, pos);
         let band = classify_range(dist, range, blocked);
@@ -135,7 +137,10 @@ impl ProjectileMemory {
     }
 
     pub fn remember_source(&mut self, ability: &str, source: ItemTarget) {
-        self.by_ability.entry(ability.to_owned()).or_default().source = Some(source);
+        self.by_ability
+            .entry(ability.to_owned())
+            .or_default()
+            .source = Some(source);
     }
 
     pub fn remember_ammo(&mut self, ability: &str, ammo: ItemTarget) {

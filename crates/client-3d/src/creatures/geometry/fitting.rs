@@ -115,6 +115,97 @@ pub(in crate::creatures) fn torso_surface_hit_offset(
     surface_ray_hit(form, Vec3::new(x, y, 0.0), outward, clearance, 0.45)
 }
 
+const RADIAL_STATIONS: usize = 24;
+
+/// Prepared radial queries against actual retained mesh triangles in a
+/// joint-local frame. Unlike a generic three-dimensional ray, a horizontal
+/// ray can reject triangles outside its axial station before intersection.
+pub(super) struct RadialSurface {
+    stations: [Vec<RadialTriangle>; RADIAL_STATIONS],
+    low: f32,
+    span: f32,
+}
+
+#[derive(Clone, Copy)]
+struct RadialTriangle {
+    root: Vec3,
+    edge1: Vec3,
+    edge2: Vec3,
+    min_y: f32,
+    max_y: f32,
+}
+
+impl RadialSurface {
+    pub(super) fn new(triangles: impl Iterator<Item = [Vec3; 3]>) -> Self {
+        let triangles: Vec<_> = triangles
+            .map(|[a, b, c]| {
+                let low = a.y.min(b.y).min(c.y);
+                let high = a.y.max(b.y).max(c.y);
+                // Match the narrow barycentric tolerance of the mesh ray
+                // query, including triangles on a shared axial boundary.
+                let margin = (high - low) * 0.00003 + 0.000001;
+                RadialTriangle {
+                    root: a,
+                    edge1: b - a,
+                    edge2: c - a,
+                    min_y: low - margin,
+                    max_y: high + margin,
+                }
+            })
+            .collect();
+        let low = triangles
+            .iter()
+            .map(|t| t.min_y)
+            .reduce(f32::min)
+            .unwrap_or(0.0);
+        let high = triangles
+            .iter()
+            .map(|t| t.max_y)
+            .reduce(f32::max)
+            .unwrap_or(low);
+        let span = (high - low).max(0.000001);
+        let mut surface = Self {
+            stations: std::array::from_fn(|_| Vec::new()),
+            low,
+            span,
+        };
+        for triangle in triangles {
+            let first = surface.station(triangle.min_y);
+            let last = surface.station(triangle.max_y);
+            for bucket in &mut surface.stations[first..=last] {
+                bucket.push(triangle);
+            }
+        }
+        surface
+    }
+
+    fn station(&self, y: f32) -> usize {
+        (((y - self.low) / self.span * RADIAL_STATIONS as f32) as usize).min(RADIAL_STATIONS - 1)
+    }
+
+    /// Farthest forward intersection at a horizontal station, measured
+    /// from the axis. Direction is a unit vector in the XZ plane.
+    pub(super) fn radius(&self, y: f32, direction: Vec3) -> Option<f32> {
+        let origin = Vec3::Y * y;
+        let mut farthest: Option<f32> = None;
+        for triangle in &self.stations[self.station(y)] {
+            if y < triangle.min_y || y > triangle.max_y {
+                continue;
+            }
+            if let Some(distance) = crate::props::triangle_ray_distance(
+                origin,
+                direction,
+                triangle.root,
+                triangle.edge1,
+                triangle.edge2,
+            ) {
+                farthest = Some(farthest.map_or(distance, |old| old.max(distance)));
+            }
+        }
+        farthest
+    }
+}
+
 /// Exterior-to-interior ray against an offset support surface.
 pub(in crate::creatures) fn surface_ray_hit(
     form: &crate::sdf::Sculpt,
@@ -421,12 +512,23 @@ impl FittedStrap {
         clearance: f32,
         policy: StrapEdgePolicy,
     ) -> Self {
+        Self::fit_sampled(form, path, front, clearance, policy, 0.006)
+    }
+
+    fn fit_sampled(
+        form: &crate::sdf::Sculpt,
+        path: &[(Vec2, f32)],
+        front: bool,
+        clearance: f32,
+        policy: StrapEdgePolicy,
+        spacing: f32,
+    ) -> Self {
         let mut support = form.clone();
         support.inflate(clearance);
         let outward = if front { Vec3::Z } else { Vec3::NEG_Z };
         let mut strips = Vec::new();
         let mut strip = Vec::new();
-        for row in ribbon_path_rows(path) {
+        for row in ribbon_path_rows(path, spacing) {
             let fitted: Option<StrapRow> = row
                 .into_iter()
                 .map(|at| {
@@ -458,7 +560,6 @@ impl FittedStrap {
     /// with a slope-limited outward displacement. Front and back of each
     /// ribbon share a node, so a crossing cannot change its thickness.
     pub fn clear_front_layer(&mut self, inner: &Self, gap: f32) {
-        use crate::creatures::projected_contact;
         if self.outward != Vec3::Z || inner.outward != Vec3::Z {
             return;
         }
@@ -470,7 +571,16 @@ impl FittedStrap {
                 faces.into_iter().map(move |face| face.map(|i| vertices[i]))
             })
             .collect();
-        if support.is_empty() {
+        self.clear_front_surface(&support, gap);
+    }
+
+    /// Use the actual tessellated support when a sculpt alone cannot
+    /// represent a garment's binding, pigment seam or existing layers.
+    /// The same row solver preserves ribbon thickness across either kind
+    /// of support, without lifting the entire ornament.
+    pub fn clear_front_surface(&mut self, support: &[[Vec3; 3]], gap: f32) {
+        use crate::creatures::projected_contact;
+        if self.outward != Vec3::Z || support.is_empty() {
             return;
         }
         for strip in &mut self.strips {
@@ -493,7 +603,7 @@ impl FittedStrap {
                 .collect();
             let group: Vec<_> = (0..2 * count).map(|i| (i % count) / columns).collect();
             let required =
-                projected_contact::required_shifts(&vertices, &faces, &support, &xy, &group, gap);
+                projected_contact::required_shifts(&vertices, &faces, support, &xy, &group, gap);
             if required.iter().all(|d| *d == 0.0) {
                 continue;
             }
@@ -1011,16 +1121,28 @@ pub(super) struct FittedShoulderStrap {
 
 impl FittedShoulderStrap {
     pub fn fit(support: &crate::sdf::Sculpt, path: &[(Vec2, f32)], clearance: f32) -> Self {
+        Self::fit_sampled(support, path, clearance, 0.006)
+    }
+
+    fn fit_sampled(
+        support: &crate::sdf::Sculpt,
+        path: &[(Vec2, f32)],
+        clearance: f32,
+        spacing: f32,
+    ) -> Self {
         let mut grown = support.clone();
         grown.inflate(clearance);
-        let front = FittedStrap::fit(&grown, path, true, 0.0, StrapEdgePolicy::EndUnsupportedRows);
-        let back = FittedStrap::fit(
-            &grown,
-            path,
-            false,
-            0.0,
-            StrapEdgePolicy::EndUnsupportedRows,
-        );
+        let fit = |front| {
+            FittedStrap::fit_sampled(
+                &grown,
+                path,
+                front,
+                0.0,
+                StrapEdgePolicy::EndUnsupportedRows,
+                spacing,
+            )
+        };
+        let (front, back) = (fit(true), fit(false));
         let bridge = path
             .last()
             .and_then(|(top, _)| terminal_shoulder_bridge(&grown, &front, &back, top.y));
@@ -1094,6 +1216,55 @@ impl FittedShoulderStrap {
         if let Some(rows) = &self.bridge {
             emit_ribbon_strip(builder, rows, Vec3::Y, color, false);
         }
+    }
+}
+
+/// A fitted carrying loop closes around the shoulder and the flank using
+/// the same sampled front/back ribbon boundaries. Unsupported openings never
+/// acquire an invented floating connector.
+pub(super) struct FittedShoulderLoop {
+    fitted: FittedShoulderStrap,
+    lower: Vec<StrapRow>,
+    side: f32,
+}
+
+impl FittedShoulderLoop {
+    pub fn fit(
+        support: &crate::sdf::Sculpt,
+        path: &[(Vec2, f32)],
+        clearance: f32,
+        side: f32,
+    ) -> Option<Self> {
+        // A plain leather carrying strap needs no fine embroidery grid.
+        // Match the existing shoulder/flank turn sampling cadence.
+        let fitted = FittedShoulderStrap::fit_sampled(support, path, clearance, 0.012);
+        fitted.bridge.as_ref()?;
+        let [front] = fitted.front.strips.as_slice() else {
+            return None;
+        };
+        let [back] = fitted.back.strips.as_slice() else {
+            return None;
+        };
+        let (a, b) = (front.first()?, back.first()?);
+        let center_y =
+            |row: &StrapRow| (row[(row.len() - 1) / 2].0.y + row[row.len() / 2].0.y) * 0.5;
+        let bottom = path.first()?.0.y;
+        if (center_y(a) - bottom).abs() > 1e-5 || (center_y(b) - bottom).abs() > 1e-5 {
+            return None;
+        }
+        let mut grown = support.clone();
+        grown.inflate(clearance);
+        let lower = try_ribbon_surface_turn(&grown, a, b, Vec3::X * side)?;
+        Some(Self { fitted, lower, side })
+    }
+
+    pub fn emit(&self, builder: &mut Builder, color: Vec3) {
+        self.fitted.front.emit(builder, color, false);
+        self.fitted.back.emit(builder, color, false);
+        if let Some(rows) = &self.fitted.bridge {
+            emit_ribbon_strip(builder, rows, Vec3::Y, color, false);
+        }
+        emit_ribbon_strip(builder, &self.lower, Vec3::X * self.side, color, false);
     }
 }
 
@@ -1193,7 +1364,7 @@ impl FittedBaldric {
         // and fold the strip; resolving the grown surface first keeps it a sheet.
         let skin = torso_shape(body, None, true);
         let mut support = torso_layer_support(&skin, &layers);
-        let clearance = RIBBON_THICKNESS + BALDRIC_FIT_EASE + overlay;
+        let clearance = baldric_fit_clearance(overlay);
         support.inflate(clearance);
         // The native foundation starts with this same skin and only adds
         // volume. Skip the redundant union for the thousands of ray samples.
@@ -1352,7 +1523,7 @@ pub(super) fn fitted_baldric(
 /// Sample a strip in the garment's pattern plane before fitting its depth.
 /// Keeping the complete width in each row prevents independent edge clamps
 /// from pinching a binding into overlapping triangles at the body silhouette.
-pub(super) fn ribbon_path_rows(path: &[(Vec2, f32)]) -> Vec<Vec<Vec2>> {
+fn ribbon_path_rows(path: &[(Vec2, f32)], spacing: f32) -> Vec<Vec<Vec2>> {
     if path.len() < 2 {
         return Vec::new();
     }
@@ -1361,12 +1532,12 @@ pub(super) fn ribbon_path_rows(path: &[(Vec2, f32)]) -> Vec<Vec<Vec2>> {
             .normalize_or(Vec2::Y);
         Vec2::new(tangent.y, -tangent.x)
     };
-    let columns = (path.iter().map(|(_, width)| *width).fold(0.0f32, f32::max) * 2.0 / 0.006)
+    let columns = (path.iter().map(|(_, width)| *width).fold(0.0f32, f32::max) * 2.0 / spacing)
         .ceil()
         .max(4.0) as usize;
     let mut points = Vec::new();
     for (i, pair) in path.windows(2).enumerate() {
-        let rows = ((pair[1].0 - pair[0].0).length() / 0.006).ceil().max(1.0) as usize;
+        let rows = ((pair[1].0 - pair[0].0).length() / spacing).ceil().max(1.0) as usize;
         for row in 0..rows {
             let t = row as f32 / rows as f32;
             let center = pair[0].0.lerp(pair[1].0, t);
@@ -1583,8 +1754,16 @@ pub(super) fn torso_layer_transition_support(
 // Torso attachments reserve the same layers that the tabard renderer emits.
 pub(super) const TABARD_SURFACE_OFFSET: f32 = 0.014;
 const BALDRIC_FIT_EASE: f32 = 0.004;
-// Preserve the cloak's back reserve independently of the closer strap fit.
-pub(super) const BALDRIC_CLOAK_RESERVATION: f32 = 0.017;
+fn baldric_fit_clearance(overlay: f32) -> f32 {
+    RIBBON_THICKNESS + BALDRIC_FIT_EASE + overlay
+}
+
+/// The enclosing drape reserves the same fitted height, including any
+/// underlying heraldry, plus a lining/interpolation allowance. This uses
+/// only the layer recipe, so a cached torso need not refit its ribbon.
+pub(super) fn baldric_cloak_reservation(overlay: f32) -> f32 {
+    baldric_fit_clearance(overlay) + 0.006
+}
 pub(super) const EMBLEM_SURFACE_OFFSET: f32 = 0.022;
 pub(super) const EMBLEM_FIELD_OFFSET: f32 = 0.026;
 

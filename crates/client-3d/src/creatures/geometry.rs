@@ -5,9 +5,9 @@ use super::anatomy::{
 };
 use super::animation::ease;
 use super::outfit::{
-    Arms, Baldric, Bodice, Composition, Cover, FaceJewelry, Feet, Headwear, Hem, Legs, NeckDrape,
-    Neckline, Outer, Outfit, ShellOpening, Shoes, Skirt, SkirtWaist, SleeveCut, Straps, Support,
-    TorsoOrnament,
+    Arms, Baldric, Bodice, BootMaterial, Composition, Cover, CuffWear, FaceJewelry, Feet, Handwear,
+    Headwear, Hem, Legs, NeckDrape, Neckline, Outer, Outfit, ShellOpening, Shoes, Skirt,
+    SkirtWaist, SleeveCut, Straps, Support, TorsoOrnament,
 };
 use super::outfit::{Heraldry, Pattern};
 use super::*;
@@ -60,6 +60,7 @@ mod equipment_shirts;
 mod expression;
 mod face;
 mod feather_parts;
+mod foliage_parts;
 mod fringe_parts;
 mod fur_parts;
 mod garment_details;
@@ -86,7 +87,7 @@ mod royal_parts;
 mod shoulder_strap_tests;
 mod sleeve_parts;
 #[cfg(test)]
-mod test_support;
+pub(super) mod test_support;
 #[cfg(test)]
 mod tricorn_tests;
 pub(super) mod veil;
@@ -192,6 +193,7 @@ mod art_contract_tests {
                     0.025, -0.035, 0.004,
                 )),
                 true,
+                None,
             );
             for row in 0..=plain.rows() {
                 let t = row as f32 / plain.rows() as f32;
@@ -919,6 +921,13 @@ struct Kit<'a, 'w, 's> {
     study_hand_contacts: bool,
     /// Only a dependent study mantle needs the actual head at its collar.
     study_head_contacts: bool,
+    /// Source models retained only when an outfit requests fitted arm details.
+    fit_arm_details: bool,
+    fitted_arms: [Option<Model>; 2],
+    /// Composed shin silhouette, collected only for dependent long relief panels.
+    shin_profiles: super::visual_contact::LimbProfiles,
+    /// Composed upper leg profile, only for dependent tunics.
+    thigh_profiles: super::visual_contact::LimbProfiles,
 }
 
 impl Kit<'_, '_, '_> {
@@ -962,7 +971,17 @@ impl Kit<'_, '_, '_> {
         part: &str,
         build: impl FnOnce(&mut Parts),
     ) -> Entity {
-        let model = self.part(part, build);
+        let study_ground_support =
+            matches!(
+                self.rig.model,
+                CreatureModel::Hellhound | CreatureModel::DragonWhelp
+            ) && matches!(j, J::Head | J::Jaw | J::SecondHead | J::SecondJaw)
+                || self.rig.plan == Plan::Arthropod
+                || self.rig.model == CreatureModel::Drider;
+        let model = self.part(part, |parts| {
+            build(parts);
+            parts.study_ground_support |= study_ground_support;
+        });
         self.attach_joint(j, parent, at, model)
     }
 
@@ -1000,6 +1019,25 @@ impl Kit<'_, '_, '_> {
             .spawn((Transform::from_translation(at), Visibility::default()))
             .id();
         let proportion = storybook_part(self.rig.plan, j);
+        if let Some(points) = model.ground_support.as_ref() {
+            self.rig
+                .ground_support
+                .push(super::anatomy::JointFloorSupport {
+                    joint: j,
+                    parent: self.rig.joints.iter().position(|e| *e == Some(parent)),
+                    points: points.iter().map(|point| *point * proportion).collect(),
+                });
+        }
+        if self.fit_arm_details {
+            let side = match j {
+                J::ArmL => Some(GripSide::Left),
+                J::ArmR => Some(GripSide::Right),
+                _ => None,
+            };
+            if let Some(side) = side {
+                self.fitted_arms[side.index()] = Some(model.clone());
+            }
+        }
         // A high-back panel uses its own joints. Build contact profiles
         // only when a dependent garment needs them, but retain source
         // geometry for biped parts a later composition can reuse.
@@ -1035,16 +1073,46 @@ impl Kit<'_, '_, '_> {
             _ => None,
         };
         if let Some(path) = apron_path {
-            if !self.rig.aprons.is_empty() {
+            let shin_side = match j {
+                J::ShinL => Some(0),
+                J::ShinR => Some(1),
+                _ => None,
+            }
+            .filter(|_| {
                 self.rig
-                    .apron_contacts
-                    .push(super::visual_contact::Part::from_model(
-                        path.to_vec(),
-                        &model,
-                        self.meshes,
-                        proportion,
-                        true,
-                    ));
+                    .hip_garments
+                    .iter()
+                    .any(super::skirt_motion::Panel::wants_shin_profiles)
+            });
+            let thigh_side = match j {
+                J::LegL => Some(0),
+                J::LegR => Some(1),
+                _ => None,
+            }
+            .filter(|_| {
+                self.rig
+                    .hip_garments
+                    .iter()
+                    .any(super::skirt_motion::Panel::wants_thigh_profiles)
+            });
+            let apron = !self.rig.aprons.is_empty();
+            if apron || shin_side.is_some() || thigh_side.is_some() {
+                let part = super::visual_contact::Part::from_model(
+                    path.to_vec(),
+                    &model,
+                    self.meshes,
+                    proportion,
+                    apron,
+                );
+                if let Some(side) = shin_side {
+                    self.shin_profiles[side] = part.compact_cylinders();
+                }
+                if let Some(side) = thigh_side {
+                    self.thigh_profiles[side] = part.compact_cylinders();
+                }
+                if apron {
+                    self.rig.apron_contacts.push(part);
+                }
             } else {
                 self.retain_deferred_contact_source(&model);
             }
@@ -1072,6 +1140,27 @@ impl Kit<'_, '_, '_> {
         self.rig.joints[j as usize] = Some(e);
         self.rig.rest[j as usize] = at;
         e
+    }
+
+    /// Share the one composed contact profile with every retained long
+    /// layer, including details attached after the legs were built.
+    fn finish_leg_profiles(&mut self) {
+        if self.shin_profiles.iter().any(|p| !p.is_empty()) {
+            let profiles = std::sync::Arc::new(std::mem::take(&mut self.shin_profiles));
+            for panel in &mut self.rig.hip_garments {
+                panel.attach_shin_profiles(&profiles);
+            }
+        }
+        if self.thigh_profiles.iter().any(|p| !p.is_empty()) {
+            let profiles = std::sync::Arc::new(std::mem::take(&mut self.thigh_profiles));
+            let roots = [
+                self.rig.rest[J::LegL as usize],
+                self.rig.rest[J::LegR as usize],
+            ];
+            for panel in &mut self.rig.hip_garments {
+                panel.attach_thigh_profiles(&profiles, roots);
+            }
+        }
     }
 
     /// Cache keys can survive a change of outfit. Retain the CPU source
@@ -1211,12 +1300,59 @@ impl Kit<'_, '_, '_> {
             self.rig.hip_garments.push(
                 super::skirt_motion::Panel::new(entity, part.mesh.clone(), proportion, self.meshes)
                     .with_motion(fit.motion)
+                    .with_shin_profile_dependency(fit.shin_mesh_contact)
+                    .with_thigh_profile_dependency(fit.thigh_mesh_contact)
                     .with_belt_anchor(fit.belt)
                     .with_front_swing(kind, fit.swing_ease),
             );
         }
         self.rig.drapes.push((entity, kind));
         entity
+    }
+
+    /// Cache a dependent detail against the actual rendered arm's local
+    /// surface, including the renderer's per-body part scale. No geometry
+    /// sampling is performed for an already cached attachment.
+    fn fitted_arm_part(
+        &mut self,
+        side: GripSide,
+        part: &str,
+        build: impl FnOnce(&mut Parts, &Builder),
+    ) {
+        let arm = side.arm_chain()[0];
+        let Some(joint) = self.rig.joint(arm) else {
+            return;
+        };
+        let Some(source) = self.fitted_arms[side.index()].as_ref() else {
+            return;
+        };
+        let scale = storybook_part(self.rig.plan, arm);
+        let key = format!("creature/{}/fitted/{part}", self.keys.for_part(part));
+        let surfaces = self.library.surfaces.clone();
+        let ghost = self.ghost;
+        let model = self.library.get_prepared_with_meshes(
+            key,
+            self.meshes,
+            |meshes| {
+                let mut faces = Vec::new();
+                for part in &source.parts {
+                    let mesh = super::retained_mesh(meshes, &part.mesh);
+                    super::visual_contact::append_mesh_faces(mesh, |p| p * scale, &mut faces);
+                }
+                let mut support = Builder::default();
+                for tri in faces {
+                    support.tri(tri, Vec3::ONE);
+                }
+                let mut parts = Parts::creature(surfaces);
+                build(&mut parts, &support);
+                if ghost {
+                    parts.ghostify();
+                }
+                parts
+            },
+            |_| {},
+        );
+        self.attach_model(joint, Transform::IDENTITY, part, model);
     }
 
     fn attach(
@@ -1228,6 +1364,18 @@ impl Kit<'_, '_, '_> {
     ) {
         let model = self.part(part, build);
         self.attach_model(parent, at, part, model);
+    }
+
+    /// Attach a rigid detail authored in the owning body's unscaled joint
+    /// coordinates. Unlike a free accessory, it must follow the same
+    /// storybook proportions as the surface it was fitted against.
+    fn attach_fitted_joint(&mut self, joint: J, part: &str, build: impl FnOnce(&mut Parts)) {
+        let parent = self
+            .rig
+            .joint(joint)
+            .expect("fitted detail needs its owning joint");
+        let proportion = storybook_part(self.rig.plan, joint);
+        self.attach(parent, Transform::from_scale(proportion), part, build);
     }
 
     fn attach_model(&mut self, parent: Entity, at: Transform, part: &str, model: Model) {
@@ -1256,7 +1404,7 @@ impl Kit<'_, '_, '_> {
                         side.arm_chain().to_vec(),
                         &model,
                         self.meshes,
-                        Vec3::ONE,
+                        at.scale,
                         self.study_hand_contacts,
                     ));
             }
@@ -1478,6 +1626,7 @@ pub(super) fn spawn_with_mount(
             robe: None,
             aprons: Vec::new(),
             hip_garments: Vec::new(),
+            hip_relief: None,
             apron_contacts: Vec::new(),
             cloaks: Vec::new(),
             high_back: None,
@@ -1486,8 +1635,10 @@ pub(super) fn spawn_with_mount(
             visual_contacts: Vec::new(),
             cloth_head_contacts: Vec::new(),
             scalp_exposed: false,
+            authored_grips: [false; 2],
             open_palms: look.open_palms(),
             palm_reach: [0.0; 2],
+            ground_support: Vec::new(),
             shield: None,
             ankle_floor: 0.081,
             legs: 1.0,
@@ -1500,6 +1651,10 @@ pub(super) fn spawn_with_mount(
         keys: ModelKeys::new(look),
         head_key: head_recipe.key(look),
         head_recipe,
+        fit_arm_details: false,
+        fitted_arms: [None, None],
+        shin_profiles: default(),
+        thigh_profiles: default(),
         hair_key: hair_envelope::cache_key(look),
         ghost: look.style.ghostly(),
         loose_hair: loose_fall(look),

@@ -173,10 +173,11 @@ pub(super) fn groom(wearer: &Look) -> Outfit {
             gem: SAPPHIRE,
         }),
         arms: Arms::Sleeves(NAVY),
-        hands: Pigment::Fixed(NAVY * 0.55),
+        hands: Handwear::Soft(NAVY * 0.55),
         cuffs: None,
         legs: Legs::Trousers(NAVY),
         feet: Feet::Boots(Boots {
+            material: BootMaterial::Soft,
             color: Pigment::Fixed(NAVY * 0.50),
             tall: true,
             heel: false,

@@ -49,6 +49,14 @@ grid-rooms **1** and world-family **1** are unchanged. The arena run report is
 
 ## Implemented scope
 
+The optional [sprite client](../crates/client-sprite/README.md) runs the same
+adventure with mouse and keyboard on Windows or touch on an Android tablet.
+It bundles the shipped adventures for standalone play and draws mixed surfaces
+and animated creatures. The private host provides a view on each travel step.
+Existing loopback servers work on desktop. The map follows one floor at a
+time and some specialist Text, ASCII and 3D controls remain client-specific.
+The sprite client has its own native checks.
+
 | Area | Current capability | Exact owner |
 | --- | --- | --- |
 | Biomes | Understone Passage connects a limestone gallery, a cooled basalt tube and an ancient ashlar cistern, with face details shared by Text, ASCII and 3D. | [Play and author the biomes](reference/scenario-packages.md#understone-passage) |
@@ -57,7 +65,7 @@ grid-rooms **1** and world-family **1** are unchanged. The arena run report is
 | Simulation | One mutation owner, admitted intentions, deterministic scheduling, private candidates, paid immutable plans, pause/resume/cancel and partial-sequence debt | [Cycle](architecture/simulation-cycle.md), [actions](architecture/simulation.md) |
 | Combat | Shared 3d6/edge, source/modifier folds, ordered primary/rider effects, finite supplies/resources, cooldowns, protection, death and causal fall credit | [Combat](reference/combat.md), [creature rules](reference/creature-rules.md) |
 | Effect presentation | Authoritative ray/projectile paths and target-local events, instantaneous timing and semantic appearance, frozen observer permissions, keyed ordered-outcome rendering, and private actor-active status snapshots; public sustained-area lifecycle remains future work | [Protocol](reference/protocol.md) |
-| Action compositor | Shared activity facts and beat ordering, with 3D movement, attack and projectile playback; public sequence follow-through is defined but not emitted | [Design record](plans/action-compositor.md), [client architecture](architecture/clients.md) |
+| Action compositor | Shared activity facts and beat ordering with sprite and 3D movement, attack and projectile playback. Public sequence follow-through is defined but not emitted | [Design record](plans/action-compositor.md), [client architecture](architecture/clients.md) |
 | Advancement | Ordinary purchases/respec, fixed choices, expertise and retained Intellect learning, earned XP, body/personal ownership, drain/restoration | [Progression](reference/progression.md), [player controls](play/advancement.md) |
 | World | Region-local 3D geometry, 24 portal rotations, finite volumes, multi-cell bodies, gravity, cardinal/diagonal movement, doors and paired stairs | [Geometry](architecture/geometry.md), [movement](reference/movement.md) |
 | Planes | Coexisting planes: overlaps and overlap ranges, authored, derived and generated-family plane regions, overlap-group residency, shifting with stays and returns, the `plane_shift` effect, plane movement modes, perception channels, plane knowledge, cross-plane strikes and glimpses, and engine-assigned family identity blocks | [Planes](reference/planes.md), [plan](plans/planes.md) |

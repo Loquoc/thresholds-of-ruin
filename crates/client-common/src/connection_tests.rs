@@ -2880,7 +2880,15 @@ async fn chart_continuations_are_pure_atomic_and_old_generation_pages_do_not_res
         )
         .unwrap()
         .unwrap();
+    // Choosing the chart cancels an idle read. None of that time belongs
+    // to the first page, which has not even been requested yet.
+    connection.waits.simulate_wait(DEADLINE);
     connection.request(request).await.unwrap();
+    connection.settle_waits();
+    assert!(
+        !connection.chart_request.as_ref().unwrap().0.expired(),
+        "reading the journal cannot expire the first chart page"
+    );
     assert!(
         matches!(connection.next().await.unwrap(), ServerMessage::ChartPage { page, .. } if page.next.is_some())
     );
@@ -3702,6 +3710,21 @@ async fn idle_server(initial: Snapshot, role: AccessRole) -> std::net::SocketAdd
 }
 
 #[tokio::test]
+async fn close_waiting_for_storage_skips_saves_for_spectators() {
+    let initial = snapshot();
+    let actor = initial.actor;
+    let address = idle_server(initial, AccessRole::Spectator).await;
+    let mut client = Connection::connect(address, "test".into(), actor, "test")
+        .await
+        .unwrap();
+    // This peer never replies to a Save. A spectator just disconnects.
+    timeout(Duration::from_secs(2), client.close_waiting_for_storage())
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
 async fn map_transfers_wait_for_travel_and_pictures_to_settle() {
     // A transfer is bound to one picture. During travel every step replaced
     // the picture and canceled the transfer, so whole maps were sent again
@@ -3774,6 +3797,50 @@ async fn only_the_requested_snapshot_or_its_refusal_rearms_pictures() {
         client.observation_due().is_some(),
         "a refused snapshot replaces nothing"
     );
+}
+
+#[tokio::test]
+async fn input_cannot_restart_the_deadline_of_an_interrupted_palette_write() {
+    let initial = snapshot();
+    let address = idle_server(initial.clone(), AccessRole::Spectator).await;
+    let mut client = Connection::connect(address, "test".into(), initial.actor, "headless")
+        .await
+        .unwrap();
+    let mut palette = PendingQuery::new();
+    palette.phase = QueryPhase::Flush;
+    client.palette_request = Some(palette);
+    client.waits.simulate_wait(DEADLINE);
+
+    let result = client.request(Request::Observe).await;
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "Asset palette request timed out"
+    );
+    assert!(client.observation_demand.pending.is_none());
+    assert!(client.palette_request.as_ref().unwrap().expired());
+}
+
+#[tokio::test]
+async fn idle_read_before_observe_does_not_spend_the_new_request_budget() {
+    let initial = snapshot();
+    let address = idle_server(initial.clone(), AccessRole::Spectator).await;
+    let mut client = Connection::connect(address, "test".into(), initial.actor, "headless")
+        .await
+        .unwrap();
+    client.waits.simulate_wait(DEADLINE);
+    let id = client.request(Request::Observe).await.unwrap();
+    client.settle_waits();
+    let pending = client.observation_demand.pending.as_ref().unwrap();
+    assert_eq!(pending.request_id, id);
+    assert!(!pending.expired(), "idle time predates the first request");
+
+    // Another explicit demand still belongs to the original pending
+    // request. It must not buy another budget for a nonresponsive server.
+    client.waits.simulate_wait(DEADLINE);
+    let error = client.request(Request::Observe).await.unwrap_err();
+    assert_eq!(error.to_string(), "Visual observation request timed out");
+    let pending = client.observation_demand.pending.as_ref().unwrap();
+    assert_eq!(pending.request_id, id);
 }
 
 #[tokio::test]

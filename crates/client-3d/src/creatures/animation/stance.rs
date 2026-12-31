@@ -273,11 +273,8 @@ impl Reaction {
 
     fn standing(&self, p: &mut Pose, rig: &Rig, a: &Anim, weight: f32, side: f32) {
         let relaxed = relaxed(rig.style);
-        let support = if relaxed {
-            weight
-        } else {
-            weight * self.strength()
-        };
+        let reaction = self.strength();
+        let support = if relaxed { weight } else { weight * reaction };
         if support == 0. {
             return;
         }
@@ -296,7 +293,11 @@ impl Reaction {
                 *hips = Quat::IDENTITY.slerp(*hips, load);
             }
         }
-        if self.strength() > 0. {
+        if reaction > 0. {
+            // The reaction solves a supported crouch or side step even
+            // without locomotion. Let fitted garments follow those legs;
+            // an ordinary relaxed stance alone does not claim this support.
+            p.posed_leg_support = true;
             let [pitch, yaw, tilt] = (self.bend(side) * (0.56 * weight)).to_array();
             p.r(J::Hips, turn(yaw) * roll(tilt) * bow(pitch));
         }
@@ -317,12 +318,7 @@ impl Reaction {
                 -0.052 * self.impact - 0.032 * self.slip,
             ) * weight,
         );
-        fit_biped_support(
-            p,
-            rig,
-            &contacts,
-            support * support * load.max(self.strength()),
-        );
+        fit_biped_support(p, rig, &contacts, support * support * load.max(reaction));
         solve_legs(p, rig, &contacts, support, 0.001 * load);
     }
 }

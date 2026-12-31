@@ -52,21 +52,13 @@ fn griffin_roar_wings(p: &mut Pose, weight: f32) {
     }
 }
 
-/// A hand gesture may use only a free grip. The right-hand carry normally
-/// fades during an action; restore its weight when that grip is not acting.
-fn free_gesture_chain(
-    p: &mut Pose,
-    hands: HandAvailability,
-    side: GripSide,
-    carry_blend: f32,
-) -> Option<[J; 3]> {
-    if hands.free_grip(side) {
-        Some(side.arm_chain())
-    } else {
-        if side == GripSide::Right {
-            p.r(side.joint(), fwd(-0.8 * carry_blend));
-        }
-        None
+/// A short winged hop fans the wings for balance, reusing the existing
+/// folded-wing articulation instead of introducing an independent rig.
+pub(super) fn beast_jump_wings(p: &mut Pose, rig: &Rig, weight: f32) {
+    match rig.style {
+        Style::Griffin => griffin_roar_wings(p, 0.55 * weight),
+        Style::Dragon => mantle(p, 0.45 * weight),
+        _ => {}
     }
 }
 
@@ -83,9 +75,7 @@ pub(super) fn filch(p: &mut Pose, rig: &Rig, hands: HandAvailability, phase: f32
 
     // Prefer the authored right reach, but let the other free hand perform
     // it when the right grip is occupied. Never use a held prop as a hand.
-    let reaching = GripSide::ALL
-        .into_iter()
-        .find(|&side| hands.free_grip(side));
+    let reaching = hands.lead_grip();
     let sign = if reaching == Some(GripSide::Left) {
         -1.0
     } else {
@@ -331,7 +321,7 @@ pub(super) fn touch_fall_entry(a: &Anim, accent: Accent) -> Option<(DeathEntry, 
 pub(super) fn release_biped_action(p: &mut Pose, rig: &Rig, a: &Anim) {
     let (expected, gesturing_hands): (Move, &[J]) = match rig.style {
         Style::Medusa => (Move::Gaze, &[J::HandR]),
-        Style::Vampire | Style::Wraith => (Move::Drain, &[J::HandL]),
+        Style::Vampire | Style::Wraith => (Move::Drain, &[J::HandL, J::HandR]),
         Style::Nymph | Style::Leprechaun => (Move::Filch, &[J::HandL, J::HandR]),
         _ => return,
     };
@@ -758,10 +748,11 @@ pub(super) fn death(p: &mut Pose, rig: &Rig, d: f32, side: f32) {
             } else {
                 (J::WingL, J::WingR)
             };
-            // Both wings yield into the fall, with the lower wing already
-            // lying across the ground when the body bears its own weight.
+            // Both wings yield into the fall. The lower wing spreads flat;
+            // the higher shoulder lets its wing sag beyond horizontal so
+            // the tip rests near the floor rather than remaining aloft.
             p.r(lower, roll(-side * 1.54 * d));
-            p.r(upper, roll(-side * 1.03 * d));
+            p.r(upper, roll(-side * 1.65 * d));
             p.r(J::Neck, bow(0.6 * d) * turn(side * 0.5 * d));
             p.r(J::Head, bow(0.3 * d));
             for leg in [J::LegL, J::LegR] {
@@ -881,66 +872,133 @@ pub(super) fn fallen_quadruped_tail(p: &mut Pose, style: Style, d: f32, side: f3
 // ---------------------------------------------------------------------------
 // Humanoid moves that only Rogue monsters use.
 
-/// Reach and draw with the expressive palm when the composed rig has one.
-/// With two fixed grips, use a low, outward invocation instead of pulling
-/// a prop (or shield) toward the face. Both use the same action envelopes.
-pub(super) fn drain_gesture(p: &mut Pose, hands: HandAvailability, reach: f32, draw: f32) {
-    if !hands.free_palm(GripSide::Left) {
-        p.r(
-            J::ArmL,
-            fwd(0.45 * reach + 0.28 * draw) * roll(0.45 * reach + 0.38 * draw),
-        );
-        p.r(J::ForeL, fwd(0.20 * reach + 0.30 * draw));
-        p.r(
-            J::ArmR,
-            fwd(0.20 * reach + 0.16 * draw) * roll(-0.15 * reach - 0.10 * draw),
-        );
-        p.r(J::ForeR, fwd(0.20 * draw));
-        return;
-    }
-    p.r(
-        J::ArmL,
-        fwd(1.48 * reach + 0.65 * draw) * roll(0.16 * reach - 0.10 * draw),
-    );
-    p.r(J::ForeL, fwd(-0.16 * reach + 1.65 * draw));
-    p.r(J::HandL, bow(0.20 * reach - 0.55 * draw));
-    p.r(
-        J::ArmR,
-        fwd(0.32 * reach + 0.22 * draw) * roll(-0.15 * reach),
-    );
-    p.r(J::ForeR, fwd(0.46 * draw));
+/// Energy is drawn through a free expressive palm if one exists, otherwise
+/// through a free grip. Head and chest still communicate the cue when both
+/// hands are occupied. This rule applies to any humanoid hand frame.
+fn drain_lead(hands: HandAvailability) -> Option<GripSide> {
+    [GripSide::Left, GripSide::Right]
+        .into_iter()
+        .find(|&side| hands.free_palm(side))
+        .or_else(|| hands.lead_grip())
 }
 
-pub(super) fn biped_move(
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DrainArm {
+    Lead,
+    Balance,
+    Brace,
+}
+
+impl DrainArm {
+    fn resolve(side: GripSide, lead: Option<GripSide>, hands: HandAvailability) -> Self {
+        if lead == Some(side) {
+            Self::Lead
+        } else if hands.free_grip(side) {
+            Self::Balance
+        } else {
+            Self::Brace
+        }
+    }
+
+    fn rotations(self, side: GripSide, reach: f32, draw: f32) -> [Quat; 3] {
+        let sign = if side == GripSide::Left { 1.0 } else { -1.0 };
+        match self {
+            Self::Lead => [
+                fwd(1.48 * reach + 0.65 * draw) * roll(sign * (0.16 * reach - 0.10 * draw)),
+                fwd(-0.16 * reach + 1.65 * draw),
+                bow(0.20 * reach - 0.55 * draw),
+            ],
+            Self::Balance => [
+                fwd(0.32 * reach + 0.22 * draw) * roll(sign * 0.15 * reach),
+                fwd(0.46 * draw),
+                Quat::IDENTITY,
+            ],
+            Self::Brace => [
+                fwd(0.35 * reach + 0.24 * draw) * roll(sign * (0.45 * reach + 0.38 * draw)),
+                fwd(0.20 * reach + 0.30 * draw),
+                Quat::IDENTITY,
+            ],
+        }
+    }
+}
+
+/// A fall echoes the same free-hand performance relative to its authored
+/// falling pose, not a live action's standing shoulder frame.
+pub(super) fn drain_gesture(p: &mut Pose, hands: HandAvailability, reach: f32, draw: f32) {
+    let lead = drain_lead(hands);
+    for side in GripSide::ALL {
+        let role = DrainArm::resolve(side, lead, hands);
+        for (joint, rotation) in side
+            .arm_chain()
+            .into_iter()
+            .zip(role.rotations(side, reach, draw))
+        {
+            p.r(joint, rotation);
+        }
+    }
+}
+
+/// Live drain uses absolute local gesture targets rather than adding a
+/// full reach on top of an already raised idle arm. An unavailable hand
+/// braces below the face; its actual attached item retains its carry.
+pub(super) fn drain_action(
     p: &mut Pose,
-    style: Style,
-    m: Move,
-    t: f32,
     hands: HandAvailability,
+    reach: f32,
+    draw: f32,
     carry_blend: f32,
 ) {
-    let (gather, strike, act) = timing(m, t);
-    match m {
-        Move::Gaze => {
-            // A level, unblinking stare, clawed hands spread low.
-            let k = act;
-            p.r(J::Head, bow(-0.12 * k) * roll((t * 30.0).sin() * 0.015 * k));
-            p.r(J::Torso, bow(0.12 * k));
-            // The gaze is delivered by the head, not by a held blade.
-            // Keep an occupied grip in its carry while any free hand frames
-            // the stare. This also covers a fitted (non-grip) left shield.
-            for side in GripSide::ALL {
-                let Some([arm, fore, _]) = free_gesture_chain(p, hands, side, carry_blend) else {
-                    continue;
-                };
-                let sign = if side == GripSide::Left { 1.0 } else { -1.0 };
-                p.r(arm, fwd(0.5 * k) * roll(sign * 0.65 * k));
-                p.r(fore, fwd(0.7 * k));
-            }
-            if style != Style::Medusa {
-                p.o(J::Lift, Vec3::new(0.0, -0.03 * k, 0.06 * k));
-            }
+    let lead = drain_lead(hands);
+    let total = reach + draw;
+    let weight = total.min(1.0);
+    for side in GripSide::ALL {
+        // Restore the occupied right wrist's point-down carry independently
+        // of the reach/draw clock, including the gaps between phases.
+        free_gesture_chain(p, hands, side, carry_blend);
+        if total <= 0.0 {
+            continue;
         }
+        let role = DrainArm::resolve(side, lead, hands);
+        let [arm, fore, hand] = side.arm_chain();
+        let [upper, elbow, wrist] = role.rotations(side, reach / total, draw / total);
+        let sign = if side == GripSide::Left { 1.0 } else { -1.0 };
+        let neutral_fore = if side == GripSide::Left { 0.25 } else { 0.30 };
+        for (joint, target) in [
+            (arm, roll(sign * 0.10) * upper),
+            (fore, fwd(neutral_fore) * elbow),
+        ] {
+            let rot = &mut p.rot[joint as usize];
+            *rot = rot.slerp(target, weight);
+        }
+        if role == DrainArm::Lead {
+            let rot = &mut p.rot[hand as usize];
+            *rot = rot.slerp(wrist, weight);
+        }
+    }
+}
+
+pub(super) fn gaze_gesture(p: &mut Pose, hands: HandAvailability, t: f32, carry_blend: f32) -> f32 {
+    // A level, unblinking stare, clawed hands spread low.
+    let (_, _, k) = timing(Move::Gaze, t);
+    p.r(J::Head, bow(-0.12 * k) * roll((t * 30.0).sin() * 0.015 * k));
+    p.r(J::Torso, bow(0.12 * k));
+    // The gaze is delivered by the head, not by a held blade.
+    // Keep an occupied grip in its carry while any free hand frames
+    // the stare. This also covers a fitted (non-grip) left shield.
+    for side in GripSide::ALL {
+        let Some([arm, fore, _]) = free_gesture_chain(p, hands, side, carry_blend) else {
+            continue;
+        };
+        let sign = if side == GripSide::Left { 1.0 } else { -1.0 };
+        p.r(arm, fwd(0.5 * k) * roll(sign * 0.65 * k));
+        p.r(fore, fwd(0.7 * k));
+    }
+    k
+}
+
+pub(super) fn biped_move(p: &mut Pose, m: Move, t: f32) {
+    let (gather, strike, _) = timing(m, t);
+    match m {
         Move::Bite(_) => {
             p.r(J::Torso, bow(-0.1 * gather + 0.4 * strike));
             p.r(J::Head, bow(0.2 * strike));
@@ -965,48 +1023,6 @@ pub(super) fn biped_move(
 // ---------------------------------------------------------------------------
 // Idle fidgets: true when this replaces the shared idle; people add their
 // fidget on top of it.
-
-/// Fit a hand target in the torso frame using the actual two-bone lengths.
-/// The elbow hint selects the plane of the bend; the palm orientation is
-/// independent of the arm's reach. Blend over the incoming pose.
-fn reach_hand(
-    p: &mut Pose,
-    rig: &Rig,
-    side: GripSide,
-    wrist: Vec3,
-    elbow_hint: Vec3,
-    hand: Quat,
-    weight: f32,
-) {
-    let [arm_joint, fore_joint, hand_joint] = side.arm_chain();
-    let upper = rig.rest[fore_joint as usize];
-    let lower = rig.rest[hand_joint as usize];
-    let shoulder = rig.rest[arm_joint as usize] + p.off[arm_joint as usize];
-    let reach = wrist - shoulder;
-    let a = upper.length();
-    let b = lower.length();
-    if a.min(b) <= 0.001 || reach.length_squared() <= 1e-8 {
-        return;
-    }
-    let axis = reach.normalize();
-    let distance = reach.length().clamp((a - b).abs() + 0.001, a + b - 0.001);
-    let along = (a * a - b * b + distance * distance) / (2.0 * distance);
-    let bend = elbow_hint - axis * elbow_hint.dot(axis);
-    if bend.length_squared() <= 1e-8 {
-        return;
-    }
-    let elbow = axis * along + bend.normalize() * (a * a - along * along).max(0.0).sqrt();
-    let arm = Quat::from_rotation_arc(upper.normalize(), elbow.normalize());
-    let fore = arm.inverse()
-        * Quat::from_rotation_arc(lower.normalize(), (axis * distance - elbow).normalize());
-    for (joint, target) in [
-        (arm_joint, arm),
-        (fore_joint, fore),
-        (hand_joint, (arm * fore).inverse() * hand),
-    ] {
-        p.rot[joint as usize] = p.rot[joint as usize].slerp(target, weight);
-    }
-}
 
 /// Reach the crown with the open, non-equipment hand. Solve in the torso
 /// frame so the claws follow the actual tilted head and each build's arm

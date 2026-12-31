@@ -655,3 +655,67 @@ second. Existing discovery already runs the module in the tooling lanes. No
 workflow, trigger, runner, destination, dependency, permission, cache, artifact or
 time budget changes. Only the reviewed registry hash is updated after this source
 review.
+
+## December 28 Windows debug Rust verification budget
+
+On [PR #266](https://github.com/Loquoc/thresholds-of-ruin/pull/266), the
+[Windows debug Rust job](https://github.com/Loquoc/thresholds-of-ruin/actions/runs/52242220282/job/161555057715)
+hit its 60-minute limit after 7,574 Rust tests and 32 of 47 service checks
+passed. Test compilation alone took 39m 57s on a cold cache. The cancelled job
+cannot qualify the PR. The full attempt used about 397 runner-minutes across
+concurrent jobs.
+
+With maintainer approval, the full plan now allows 70 minutes for that
+verification step and 75 for its job. This adds at most 15 minutes to one job
+and leaves five minutes for setup, receipt checks and evidence upload when the
+step uses its entire budget. The review covered the Actions terms and acceptable
+use policies linked above, the verification commands and their dependencies.
+The workflow hash update covers only these two limits and their explanation.
+All test deadlines, other job budgets, triggers, runners, permissions, network
+destinations, caches, artifacts and retention stay the same. Both platform
+checks still require complete evidence for the new PR head.
+
+## December 28 Python dependency refresh
+
+Dependabot PR #257 updates the pinned arena-test environment from PyYAML 6.0.4
+and tqdm 4.70.1 to 6.0.5 and 4.70.2, respectively, and the tooling linter from
+Ruff 0.17.7 to 0.17.8. PyYAML's patch corrects merge-key regressions and limits
+base-60 integer parsing; tqdm's patch addresses environment overrides and
+logging. Ruff updates the existing lint implementation. Published PyPI metadata
+confirms the replacement hashes for all non-yanked wheels; source-distribution
+hashes are excluded, retaining the existing wheel-only, hash-verified policy.
+The published licenses remain MIT for PyYAML and Ruff, and MPL-2.0/MIT for tqdm.
+The sampler's strict version allowlist matches the manifest; tests reject
+retained sampling histories and environments with either superseded version.
+
+The review considered the current Actions terms and acceptable use policies
+linked above, the existing pip installations, `ruff check scripts`, and bounded
+arena-test contracts. The update adds no workload, changes no workflow command,
+trigger, runner, network destination, permission, timeout, cache, or artifact
+retention, and does not introduce hosted arena searches. The initial CI run
+stopped at the manifest review check; the tooling lint passed. The maintainer
+approved this scoped dependency and CI review on December 28. Only the two
+requirements hashes are refreshed; the final PR head must still pass its
+automatic CI qualification.
+
+
+## December 30 zstd wrapper patch review
+
+Dependabot PR #268 updates the workspace lockfile to
+`zstd-sys 2.2.1+zstd.1.6.0`; the separate 3D consumer lockfile still resolves
+`2.2.0+zstd.1.6.0`. All 110 files of the two packages' bundled native
+Zstandard source, and their license texts, match byte-for-byte. The updated
+Rust build script still excludes the legacy decoder directory unless the
+`legacy` feature is enabled. The actual server graphs for Linux GNU, Linux
+musl, Windows MSVC, and the all-features workspace graph show only the
+`zstd-sys/std` feature, with no legacy decoder feature.
+
+The maintainer approved a version-specific exception for this patch on
+December 30. The previous exact exception remains for the 3D consumer;
+the second exact exception permits BSD-2-Clause solely for this additional
+wrapper release. The distributed Zstandard notice is unchanged apart from
+listing both wrapper versions. The general license allowlist, CI commands,
+workflows, triggers, permissions, runner budgets, destinations, caches and
+artifact retention remain unchanged.
+The linked Actions terms and acceptable use policies were reviewed; only the
+`deny.toml` input hash is refreshed.

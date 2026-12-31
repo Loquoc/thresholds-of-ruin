@@ -519,10 +519,13 @@ pub(in crate::creatures) fn shell_top(body: HumanoidBody, top: f32, underbust: b
 /// width and the independent front-to-back scale.
 pub(super) fn coat_opening(body: HumanoidBody) -> crate::sdf::Shape {
     let b = body.build;
-    crate::sdf::Shape::Ellipsoid(
-        Vec3::new(0.0, 0.2, 0.2 * b),
-        Vec3::new(0.075 * (body.shoulders * b), 0.3, 0.12 * b),
-    )
+    let sh = body.shoulders * b;
+    // Keep the seam joined below the waist and the opening continuous
+    // through the collar instead of closing over the upper chest.
+    crate::sdf::Shape::Notch {
+        base: Vec3::new(0.027 * sh, 0.057, 0.035 * b),
+        side: Vec2::new(0.47 - 0.057, (0.09 - 0.027) * sh).normalize(),
+    }
 }
 
 /// Resolve the shell once for emission and attachments. Openings belong to
@@ -914,6 +917,14 @@ fn torso_shape_with_support(
         0.005,
     );
     body.union(lower, 0.0);
+    if fit.skeletal {
+        // The smooth tailoring foundation remains useful for the fall of
+        // cloth, but it cannot be narrower than the actual underlying bones.
+        // All shirts, shells, armor and their attachments use this same fit.
+        let mut bones = super::dungeon_parts::skeletal_torso_support();
+        bones.inflate(grow);
+        body.union(bones, 0.012);
+    }
     if trim_neck && material.is_some() {
         // The tunic ends at its fitted opening rather than climbing
         // inside the moving skin neck as a second thick cylinder. Bare

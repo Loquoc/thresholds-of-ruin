@@ -1,5 +1,6 @@
 //! Interchangeable head-local equipment. Authored silhouettes are fitted to
 //! the uncovered cranium; callers apply the resolved head frame, never world offsets.
+use super::super::outfit::CrownClearance;
 use super::*;
 mod feathers;
 mod shell;
@@ -11,7 +12,7 @@ use feathers::{
 };
 #[cfg(test)]
 use feathers::{cream_coverts, plume_feather};
-use shell::{rim, ring_point, CrownRecipe};
+use shell::{compact_rim, rim, ring_point, CrownRecipe};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum HeadwearKind {
@@ -125,8 +126,16 @@ const CHEEK_ROWS: [(f32, f32, f32, f32); 5] = [
 ];
 const CHEEK_COLUMNS: usize = 8;
 
-fn cheek_point(side: f32, row: usize, column: usize, inner: bool) -> Vec3 {
-    let (y, rx, rz, front) = CHEEK_ROWS[row];
+fn cheek_point(side: f32, row: usize, column: usize, inner: bool, top: f32) -> Vec3 {
+    let (mut y, mut rx, mut rz, mut front) = CHEEK_ROWS[row];
+    if row == 0 && top != BROW {
+        let (base_y, base_rx, base_rz, base_front) = CHEEK_ROWS[1];
+        let rise = (top - base_y) / (BROW - base_y);
+        y = top;
+        rx = base_rx + (rx - base_rx) * rise;
+        rz = base_rz + (rz - base_rz) * rise;
+        front = base_front + (front - base_front) * rise;
+    }
     let angle = front + (2.05 - front) * column as f32 / CHEEK_COLUMNS as f32;
     let inset = if inner { 0.006 } else { 0.0 };
     Vec3::new(
@@ -153,15 +162,19 @@ pub(super) fn rear_hair_edge(kind: HeadwearKind) -> f32 {
 }
 
 fn guards(p: &mut Parts, color: Vec3, trim: Vec3) {
+    guards_to(p, color, trim, BROW);
+}
+
+fn guards_to(p: &mut Parts, color: Vec3, trim: Vec3, top: f32) {
     for side in [-1.0, 1.0] {
         for row in 0..CHEEK_ROWS.len() - 1 {
             for column in 0..CHEEK_COLUMNS {
                 for inner in [false, true] {
                     let q = [
-                        cheek_point(side, row, column, inner),
-                        cheek_point(side, row, column + 1, inner),
-                        cheek_point(side, row + 1, column + 1, inner),
-                        cheek_point(side, row + 1, column, inner),
+                        cheek_point(side, row, column, inner, top),
+                        cheek_point(side, row, column + 1, inner, top),
+                        cheek_point(side, row + 1, column + 1, inner, top),
+                        cheek_point(side, row + 1, column, inner, top),
                     ];
                     let center = (q[0] + q[2]) * 0.5;
                     let axis = Vec3::new(0.0, center.y, -0.012);
@@ -175,12 +188,18 @@ fn guards(p: &mut Parts, color: Vec3, trim: Vec3) {
             for column in [0, CHEEK_COLUMNS] {
                 p.metal.quad_out(
                     [
-                        cheek_point(side, row, column, false),
-                        cheek_point(side, row + 1, column, false),
-                        cheek_point(side, row + 1, column, true),
-                        cheek_point(side, row, column, true),
+                        cheek_point(side, row, column, false, top),
+                        cheek_point(side, row + 1, column, false, top),
+                        cheek_point(side, row + 1, column, true, top),
+                        cheek_point(side, row, column, true, top),
                     ],
-                    cheek_point(side, row, if column == 0 { 1 } else { column - 1 }, false),
+                    cheek_point(
+                        side,
+                        row,
+                        if column == 0 { 1 } else { column - 1 },
+                        false,
+                        top,
+                    ),
                     color,
                 );
             }
@@ -188,10 +207,10 @@ fn guards(p: &mut Parts, color: Vec3, trim: Vec3) {
         for row in [0, CHEEK_ROWS.len() - 1] {
             for column in 0..CHEEK_COLUMNS {
                 let q = [
-                    cheek_point(side, row, column, false),
-                    cheek_point(side, row, column + 1, false),
-                    cheek_point(side, row, column + 1, true),
-                    cheek_point(side, row, column, true),
+                    cheek_point(side, row, column, false, top),
+                    cheek_point(side, row, column + 1, false, top),
+                    cheek_point(side, row, column + 1, true, top),
+                    cheek_point(side, row, column, true, top),
                 ];
                 p.metal.quad_out(
                     q,
@@ -201,7 +220,7 @@ fn guards(p: &mut Parts, color: Vec3, trim: Vec3) {
             }
         }
         let edge: Vec<_> = (0..CHEEK_ROWS.len())
-            .map(|row| cheek_point(side, row, 0, false))
+            .map(|row| cheek_point(side, row, 0, false, top))
             .collect();
         tube(
             &mut p.metal,
@@ -210,7 +229,7 @@ fn guards(p: &mut Parts, color: Vec3, trim: Vec3) {
             trim,
         );
         p.metal.blob(
-            cheek_point(side, 0, 4, false) + Vec3::new(side * 0.003, -0.012, 0.0),
+            cheek_point(side, 0, 4, false, top) + Vec3::new(side * 0.003, -0.012, 0.0),
             Vec3::new(0.009, 0.014, 0.014),
             2,
             0.0,
@@ -220,11 +239,17 @@ fn guards(p: &mut Parts, color: Vec3, trim: Vec3) {
     // Continue the crown and cheek guards around the occiput. A flat nape
     // rectangle could meet at its center yet leave its outer corners detached.
     // Rows share the adjacent cheek edge, including the interpolated lower end.
-    let rows = [
-        (BROW, 0.145, 0.1508),
-        (0.195, 0.140, 0.154),
-        (NAPE_BOTTOM, 0.1385, 0.152),
-    ];
+    let top_row = if top == BROW {
+        (BROW, 0.145, 0.1508)
+    } else {
+        let rise = (top - 0.195) / (BROW - 0.195);
+        (
+            top,
+            0.140 + (0.145 - 0.140) * rise,
+            0.154 + (0.1508 - 0.154) * rise,
+        )
+    };
+    let rows = [top_row, (0.195, 0.140, 0.154), (NAPE_BOTTOM, 0.1385, 0.152)];
     const COLUMNS: usize = 16;
     let point = |row: usize, col: usize, inner: bool| {
         let (y, rx, rz) = rows[row];
@@ -817,9 +842,13 @@ fn crested(p: &mut Parts, dye: crate::props::Finish) {
 fn visor(p: &mut Parts, dye: crate::props::Finish) {
     dome(p, dye.metal(IRON), true);
     guards(p, dye.metal(IRON), dye.trim(BRASS));
+    visor_face(p, dye, 0.255, false);
+}
+
+fn visor_face(p: &mut Parts, dye: crate::props::Finish, brow: f32, opaque_slit: bool) {
     // The shared human/centaur face has eyes at y=0.16, not at the
     // eyebrow ridge (y~0.196). Keep the brass lips outside the eye opening.
-    for (bottom, top) in [(0.085, 0.14), (0.18, 0.255)] {
+    for (bottom, top) in [(0.085, 0.14), (0.18, brow)] {
         for i in 0..10 {
             let a = -1.0 + i as f32 * 0.2;
             let b = a + 0.2;
@@ -834,6 +863,24 @@ fn visor(p: &mut Parts, dye: crate::props::Finish) {
                 ],
                 Vec3::new(0.0, 0.17, 0.0),
                 dye.metal(IRON) * 1.15,
+            );
+        }
+    }
+    if opaque_slit {
+        for i in 0..10 {
+            let a = -1.0 + i as f32 * 0.2;
+            let b = a + 0.2;
+            let point =
+                |angle: f32, y| Vec3::new(angle.sin() * 0.151, y, angle.cos() * 0.173 + 0.004);
+            p.matte.quad_out(
+                [
+                    point(a, 0.14),
+                    point(b, 0.14),
+                    point(b, 0.18),
+                    point(a, 0.18),
+                ],
+                Vec3::new(0.0, 0.17, 0.0),
+                DARK,
             );
         }
     }
@@ -861,6 +908,410 @@ fn visor(p: &mut Parts, dye: crate::props::Finish) {
                 DARK,
             );
         }
+    }
+}
+
+const OPEN_CROWN_TOP: f32 = 0.205;
+const OPEN_CROWN_RADIUS: f32 = 0.142;
+
+/// A separate drape can sew into the lower edge of the open crown without
+/// reintroducing a cap over the permanent appendages. Return the same fitted
+/// head-local point used by the shell itself, before the head presentation.
+pub(super) fn open_crown_veil_mount(angle: f32) -> Vec3 {
+    seated_point(ring_point(angle, 0.182, OPEN_CROWN_RADIUS))
+}
+
+/// The shared lined lower shell for headwear that cannot occupy the crown.
+fn open_crown_band(b: &mut Builder, facets: usize, color: Vec3, trim: Vec3, lower_trim: Vec3) {
+    CrownRecipe {
+        profile: &[
+            (0.18, OPEN_CROWN_RADIUS),
+            (OPEN_CROWN_TOP, OPEN_CROWN_RADIUS),
+        ],
+        facets,
+        color,
+        faceted: false,
+        dented: false,
+    }
+    .emit_open_top(b);
+    compact_rim(b, OPEN_CROWN_TOP, OPEN_CROWN_RADIUS, 0.003, trim);
+    compact_rim(b, 0.182, OPEN_CROWN_RADIUS, 0.003, lower_trim);
+}
+
+/// The issued finish and lower-face/ear claims remain independent of the open crown.
+fn open_crown(p: &mut Parts, kind: HeadwearKind, dye: crate::props::Finish, opaque_slit: bool) {
+    use HeadwearKind::*;
+    const TOP: f32 = OPEN_CROWN_TOP;
+    const RADIUS: f32 = OPEN_CROWN_RADIUS;
+    let (color, trim, facets, soft, brim) = match kind {
+        LeatherHat => (dye.leather(LEATHER), dye.trim(BRASS), 16, true, 0.015),
+        Fedora => (
+            dye.primary(Vec3::new(0.36, 0.24, 0.15)),
+            dye.secondary(DARK * 2.0),
+            32,
+            true,
+            0.065,
+        ),
+        ConicalHat => (
+            dye.primary(Vec3::new(0.09, 0.20, 0.43)),
+            dye.trim(BRASS),
+            24,
+            true,
+            0.055,
+        ),
+        HardHat => (dye.metal(IRON) * 0.85, dye.trim(BRASS), 24, false, 0.035),
+        DentedPot => (
+            dye.metal(IRON) * 0.8,
+            dye.metal(IRON) * 1.35,
+            16,
+            false,
+            0.0,
+        ),
+        CrystalHelmet => (
+            Vec3::new(0.77, 0.88, 0.98),
+            dye.trim(Vec3::new(0.77, 0.88, 0.98)),
+            10,
+            false,
+            0.0,
+        ),
+        Plumed | Crested => (dye.metal(IRON), dye.primary(RED), 24, false, 0.0),
+        Etched => (
+            dye.metal(Vec3::new(0.12, 0.35, 0.28)),
+            dye.trim(BRASS),
+            24,
+            false,
+            0.0,
+        ),
+        IronSkullCap | Visored => (dye.metal(IRON), dye.trim(BRASS), 24, false, 0.0),
+    };
+    let builder = if soft {
+        &mut p.matte
+    } else if kind == CrystalHelmet {
+        &mut p.glass
+    } else {
+        &mut p.metal
+    };
+    let lower_trim = if kind == Plumed {
+        dye.secondary(Vec3::new(0.90, 0.84, 0.65))
+    } else {
+        trim
+    };
+    open_crown_band(builder, facets, color, trim, lower_trim);
+    if brim > 0.0 {
+        // A front bill retains the visual character of brimmed gear without
+        // threading a rigid full brim through the lateral crown.
+        fore_brim(builder, 0.18, RADIUS, brim, color);
+    }
+    if kind.covers_ears() {
+        if kind == CrystalHelmet {
+            for side in [-1.0, 1.0] {
+                p.ghost.with_opacity(0.40, |glass| {
+                    glass.extrude(
+                        &[
+                            Vec2::new(-0.055, 0.0),
+                            Vec2::new(0.045, 0.0),
+                            Vec2::new(0.05, -0.07),
+                            Vec2::new(0.0, -0.055),
+                            Vec2::new(-0.065, -0.08),
+                        ],
+                        Vec3::new(side * RADIUS, TOP, -0.015),
+                        Vec3::Z,
+                        Vec3::Y,
+                        0.012,
+                        color,
+                    );
+                });
+            }
+        } else {
+            guards_to(p, color, dye.trim(BRASS), TOP);
+        }
+    }
+    if kind.covers_face() {
+        visor_face(p, dye, TOP + 0.015, opaque_slit);
+    }
+}
+
+/// Dress headwear uses the same proven collar around permanent cranial
+/// anatomy as issued helmets. Its identity is carried by the material,
+/// color, frontal silhouette and ornament rather than by a solid dome.
+/// Keep crown decorations in the frontal, lower band instead of forcing
+/// them between independent animated appendages.
+pub(super) fn emit_wardrobe_open_crown(p: &mut Parts, headwear: Headwear) -> bool {
+    use Headwear::*;
+    #[derive(Clone, Copy)]
+    enum Ornament {
+        None,
+        Brim { width: f32, folded: bool },
+        Jewel { stone: Vec3, count: usize },
+        Leaves,
+        Winged(Vec3),
+        Veil(Vec3),
+    }
+    let (color, trim, soft, ornament) = match headwear {
+        Tricorn { color, trim } => (
+            color,
+            trim,
+            true,
+            Ornament::Brim {
+                width: 0.058,
+                folded: true,
+            },
+        ),
+        WitchHat { color, band } => (
+            color,
+            band,
+            true,
+            Ornament::Brim {
+                width: 0.080,
+                folded: false,
+            },
+        ),
+        WingedHelm { metal, feathers } => (metal, GILT, false, Ornament::Winged(feathers)),
+        Crown { metal, gem } => (
+            metal,
+            metal * 1.2,
+            false,
+            Ornament::Jewel {
+                stone: gem,
+                count: 3,
+            },
+        ),
+        Circlet { color, gem, .. } => (
+            color,
+            color * 1.2,
+            false,
+            gem.map_or(Ornament::None, |stone| Ornament::Jewel { stone, count: 1 }),
+        ),
+        Diadem { metal, trim, .. } => (
+            metal,
+            trim,
+            false,
+            Ornament::Jewel {
+                stone: trim,
+                count: 1,
+            },
+        ),
+        Wreath(color) | LeafCrown(color) => (color * 0.8, color, false, Ornament::Leaves),
+        FlowerSprig { leaf, trim } => (
+            leaf,
+            trim,
+            false,
+            Ornament::Jewel {
+                stone: trim,
+                count: 1,
+            },
+        ),
+        FoldedCap(color) => (color, color * 0.9, true, Ornament::None),
+        Veiled { cap, veil } => (cap, GILT, true, Ornament::Veil(veil)),
+        _ => return false,
+    };
+    let mut authored = Parts::default();
+    for (source, target) in [
+        (&mut authored.matte, &p.matte),
+        (&mut authored.metal, &p.metal),
+        (&mut authored.satin, &p.satin),
+        (&mut authored.sheer, &p.sheer),
+    ] {
+        source.res = target.res;
+        source.sides_mul = target.sides_mul;
+        source.smooth = target.smooth;
+    }
+    let builder = if soft {
+        &mut authored.matte
+    } else {
+        &mut authored.metal
+    };
+    open_crown_band(builder, 24, color, trim, trim);
+    match ornament {
+        Ornament::None => {}
+        Ornament::Brim { width, folded } => {
+            fore_brim(builder, 0.18, OPEN_CROWN_RADIUS, width, color);
+            // The turned-up pirate brim retains its two folded panels and
+            // gold edge; the witch's broader bill retains a contrasting bow.
+            let edge: Vec<_> = (0..=12)
+                .map(|i| {
+                    let t = i as f32 / 12.0;
+                    ring_point(
+                        (t * 2.0 - 1.0) * 1.05,
+                        0.184,
+                        OPEN_CROWN_RADIUS + 0.005 + width * (PI * t).sin(),
+                    )
+                })
+                .collect();
+            let trim_edge: Vec<_> = edge
+                .iter()
+                .enumerate()
+                .map(|(i, &p)| {
+                    let t = i as f32 / 12.0;
+                    let rise = if folded {
+                        0.037 * (1.0 - (2.0 * t - 1.0).abs()).max(0.0)
+                    } else {
+                        0.0
+                    };
+                    p + Vec3::Y * rise
+                })
+                .collect();
+            if folded {
+                for i in 0..edge.len() - 1 {
+                    let span = edge[i + 1] - edge[i];
+                    let width = span.length();
+                    let start = (trim_edge[i] - edge[i]).y;
+                    let end = (trim_edge[i + 1] - edge[i + 1]).y;
+                    let mut profile = vec![Vec2::ZERO, Vec2::new(width, 0.0)];
+                    if end > 0.0001 {
+                        profile.push(Vec2::new(width, end));
+                    }
+                    if start > 0.0001 {
+                        profile.push(Vec2::new(0.0, start));
+                    }
+                    builder.extrude(&profile, edge[i], span.normalize(), Vec3::Y, 0.004, color);
+                }
+            } else {
+                let at = ring_point(0.0, 0.198, OPEN_CROWN_RADIUS + width * 0.8);
+                for side in [-1.0f32, 1.0] {
+                    builder.blob(
+                        at + Vec3::X * side * 0.017,
+                        Vec3::new(0.019, 0.010, 0.009),
+                        1,
+                        0.0,
+                        trim,
+                    );
+                }
+                builder.blob(at, Vec3::splat(0.009), 1, 0.0, trim * 1.15);
+            }
+            tube(builder, &trim_edge, &[(0.0025, 0.0025); 13], trim);
+        }
+        Ornament::Jewel { stone, count } => {
+            for i in 0..count {
+                let angle = (i as f32 - (count - 1) as f32 * 0.5) * 0.37;
+                let out = Vec3::new(angle.sin(), 0.0, angle.cos());
+                let center = ring_point(
+                    angle,
+                    if count > 1 { 0.215 } else { 0.202 },
+                    OPEN_CROWN_RADIUS,
+                );
+                let size = if i * 2 + 1 == count { 1.0 } else { 0.75 };
+                radial_parts::mounted_oval(
+                    &mut authored.metal,
+                    center + out * 0.003,
+                    out,
+                    Vec3::new(0.016, if count > 1 { 0.029 } else { 0.021 }, 0.007) * size,
+                    trim,
+                );
+                radial_parts::mounted_oval(
+                    &mut authored.satin,
+                    center + out * 0.009,
+                    out,
+                    Vec3::new(0.011, if count > 1 { 0.017 } else { 0.013 }, 0.006) * size,
+                    stone,
+                );
+            }
+        }
+        Ornament::Leaves => {
+            for i in 0..6 {
+                let a = (i as f32 - 2.5) * 0.29;
+                let root = ring_point(a, 0.194, OPEN_CROWN_RADIUS + 0.006);
+                let along = Vec3::new(a.cos(), 0.0, -a.sin()) * a.signum();
+                ornament_parts::leaf(
+                    &mut authored.metal,
+                    root,
+                    (along + Vec3::Y * 0.21).normalize(),
+                    0.041,
+                    0.014,
+                    trim,
+                );
+            }
+        }
+        Ornament::Winged(feathers) => {
+            guards_to(&mut authored, color, trim, OPEN_CROWN_TOP);
+            // A low feather motif on each temple keeps the helmet's livery
+            // while the permanent crown occupies the usual raised wings.
+            for side in [-1.0f32, 1.0] {
+                for i in 0..4 {
+                    let a = side * (0.50 + 0.17 * i as f32);
+                    let root = ring_point(a, 0.195, OPEN_CROWN_RADIUS + 0.005);
+                    let direction = Vec3::new(side * a.cos(), -0.22, -side * a.sin());
+                    ornament_parts::leaf(
+                        &mut authored.matte,
+                        root,
+                        direction.normalize(),
+                        0.028,
+                        0.009,
+                        if i < 2 { feathers } else { CREAM },
+                    );
+                }
+            }
+        }
+        Ornament::Veil(veil) => {
+            // A narrow rear attachment descends beside the lower head before
+            // the sheer cloth opens over the neck, under the mobile crown.
+            authored.sheer.extrude(
+                &[
+                    Vec2::new(-0.07, 0.0),
+                    Vec2::new(0.07, 0.0),
+                    Vec2::new(0.13, 0.42),
+                    Vec2::new(-0.13, 0.42),
+                ],
+                Vec3::new(0.0, 0.18, -0.142),
+                Vec3::X,
+                Vec3::new(0.0, -1.0, -0.12).normalize(),
+                0.004,
+                veil,
+            );
+        }
+    }
+    for (target, source) in [
+        (&mut p.matte, authored.matte),
+        (&mut p.metal, authored.metal),
+        (&mut p.satin, authored.satin),
+        (&mut p.sheer, authored.sheer),
+    ] {
+        target.absorb_fitted(source, seated_point);
+    }
+    true
+}
+
+fn fore_brim(b: &mut Builder, y: f32, radius: f32, width: f32, color: Vec3) {
+    const FACETS: usize = 24;
+    let point = |i: usize, outer: bool, top: bool| {
+        let t = i as f32 / FACETS as f32;
+        let a = (t * 2.0 - 1.0) * 1.05;
+        let projection = if outer {
+            0.005 + width * (PI * t).sin()
+        } else {
+            0.0
+        };
+        ring_point(a, y + if top { 0.004 } else { -0.004 }, radius + projection)
+    };
+    for i in 0..FACETS {
+        for top in [false, true] {
+            let q = [
+                point(i, false, top),
+                point(i, true, top),
+                point(i + 1, true, top),
+                point(i + 1, false, top),
+            ];
+            b.quad_out(q, Vec3::Y * (y + if top { -0.02 } else { 0.02 }), color);
+        }
+        for outer in [false, true] {
+            let q = [
+                point(i, outer, false),
+                point(i + 1, outer, false),
+                point(i + 1, outer, true),
+                point(i, outer, true),
+            ];
+            let center = Vec3::new(0.0, y, -0.012);
+            b.quad_out(q, if outer { center } else { q[0] + q[2] - center }, color);
+        }
+    }
+    for i in [0, FACETS] {
+        let q = [
+            point(i, false, false),
+            point(i, false, true),
+            point(i, true, true),
+            point(i, true, false),
+        ];
+        b.quad_out(q, Vec3::new(0.0, y, -0.012), color);
     }
 }
 
@@ -950,6 +1401,53 @@ pub(super) fn emit_dyed(
     kind: HeadwearKind,
     finish: Option<tor_protocol::livery::Livery>,
 ) {
+    emit_dyed_for_crown(p, kind, finish, CrownClearance::Standard);
+}
+
+pub(super) fn emit_dyed_for_crown(
+    p: &mut Parts,
+    kind: HeadwearKind,
+    finish: Option<tor_protocol::livery::Livery>,
+    crown: CrownClearance,
+) {
+    emit_fitted(p, kind, finish, crown, false, None);
+}
+
+pub(super) fn emit_dyed_for_lateral_horns(
+    p: &mut Parts,
+    kind: HeadwearKind,
+    finish: Option<tor_protocol::livery::Livery>,
+    apertures: &[Vec<(Vec3, f32)>; 2],
+) {
+    emit_fitted(
+        p,
+        kind,
+        finish,
+        CrownClearance::LateralHorns,
+        false,
+        Some(apertures),
+    );
+}
+
+pub(super) fn emit_open_native_helm(p: &mut Parts, finish: tor_protocol::livery::Livery) {
+    emit_fitted(
+        p,
+        HeadwearKind::Visored,
+        Some(finish),
+        CrownClearance::PermanentCrown,
+        true,
+        None,
+    );
+}
+
+fn emit_fitted(
+    p: &mut Parts,
+    kind: HeadwearKind,
+    finish: Option<tor_protocol::livery::Livery>,
+    crown: CrownClearance,
+    opaque_slit: bool,
+    apertures: Option<&[Vec<(Vec3, f32)>; 2]>,
+) {
     let mut authored = Parts::default();
     for (source, target) in [
         (&mut authored.matte, &p.matte),
@@ -964,11 +1462,15 @@ pub(super) fn emit_dyed(
         source.sides_mul = target.sides_mul;
         source.smooth = target.smooth;
     }
-    emit_authored(
-        &mut authored,
-        kind,
-        crate::props::Finish(finish.unwrap_or_default()),
-    );
+    let dye = crate::props::Finish(finish.unwrap_or_default());
+    match crown {
+        // Lateral horns keep the authored crown, with local side openings
+        // cut after the normal face and brow fit.
+        CrownClearance::Standard | CrownClearance::LateralHorns => {
+            emit_authored(&mut authored, kind, dye)
+        }
+        CrownClearance::PermanentCrown => open_crown(&mut authored, kind, dye, opaque_slit),
+    }
     let clearance = if kind == HeadwearKind::Visored {
         // Measure the actual seated visor surface before adding it to the
         // wearer. Item previews have no facial support and keep the default.
@@ -989,20 +1491,127 @@ pub(super) fn emit_dyed(
         (&mut p.sheer, authored.sheer),
         (&mut p.glow, authored.glow),
     ] {
-        target.absorb_fitted(source, |mut at| {
+        let fit = |mut at: Vec3| {
             // This reused cone was authored with a 255 mm brim and a
             // narrower mouth, unlike the 245 mm equipment dome recipes.
-            if kind == HeadwearKind::ConicalHat {
+            if crown != CrownClearance::PermanentCrown && kind == HeadwearKind::ConicalHat {
                 at.y -= 0.010;
                 at.x *= 1.06;
                 at.z = -0.012 + (at.z + 0.012) * 1.06;
             }
             let mut fitted = seated_point(at);
-            if kind == HeadwearKind::Fedora && at.y > BROW {
+            if crown != CrownClearance::PermanentCrown && kind == HeadwearKind::Fedora && at.y > BROW {
                 fitted.y = 0.216 + (at.y - BROW) * 1.20;
             }
             clearance.point(fitted)
-        });
+        };
+        if let Some(apertures) = apertures {
+            let mut fitted = Builder::default();
+            fitted.absorb_fitted(source, fit);
+            for aperture in apertures {
+                fitted = fitted.subtract_convex(aperture);
+            }
+            target.absorb_local(fitted);
+        } else {
+            target.absorb_fitted(source, fit);
+        }
+    }
+}
+
+#[test]
+fn lateral_horn_apertures_reserve_actual_anatomy_and_keep_headwear() {
+    for model in [CreatureModel::HornedReaper, CreatureModel::BileDemon] {
+        for woman in [false, true] {
+            for build in 0..3 {
+                let look = Look::preview_adjusted(model, 42, |v| {
+                    v.woman = woman;
+                    v.build = build;
+                });
+                let detail = Parts::creature(None);
+                let apertures = dungeon_parts::lateral_horn_apertures(&look, &detail);
+                let area = |tri: [Vec3; 3]| (tri[1] - tri[0]).cross(tri[2] - tri[0]).length() * 0.5;
+                for kind in HeadwearKind::ALL {
+                    let mut face = Parts::creature(None);
+                    let wear = Headwear::Equipment(kind);
+                    if !dungeon_parts::head(&mut face, &look, wear) {
+                        human_face(&mut face, &look, true);
+                    }
+                    for (side, aperture) in [-1.0, 1.0].into_iter().zip(&apertures) {
+                        let horn: Vec<_> = face
+                            .chitin
+                            .surface_triangles()
+                            .flatten()
+                            .filter(|p| side * p.x > 0.17)
+                            .collect();
+                        assert!(
+                            horn.iter().any(|p| side * p.x > 0.3),
+                            "{model:?}/{woman}/{kind:?}: lateral horn missing"
+                        );
+                        assert!(
+                            horn.iter()
+                                .all(|p| aperture.iter().all(|(n, d)| n.dot(*p) <= *d + 1e-5))
+                        );
+                    }
+                    let builders = |p: &Parts| {
+                        [
+                            p.matte.surface_triangles().count(),
+                            p.metal.surface_triangles().count(),
+                            p.satin.surface_triangles().count(),
+                            p.glass.surface_triangles().count(),
+                            p.ghost.surface_triangles().count(),
+                            p.sheer.surface_triangles().count(),
+                            p.glow.surface_triangles().count(),
+                        ]
+                    };
+                    let prefix = builders(&face);
+                    emit_dyed_for_lateral_horns(&mut face, kind, None, &apertures);
+                    let gear = [
+                        &face.matte,
+                        &face.metal,
+                        &face.satin,
+                        &face.glass,
+                        &face.ghost,
+                        &face.sheer,
+                        &face.glow,
+                    ];
+                    let mut surface_area = 0.0;
+                    for (builder, skip) in gear.into_iter().zip(prefix) {
+                        for tri in builder.surface_triangles().skip(skip) {
+                            surface_area += area(tri);
+                            for aperture in &apertures {
+                                // Every retained triangle is wholly outside at
+                                // least one plane of each reserved horn volume.
+                                assert!(
+                                    aperture
+                                        .iter()
+                                        .any(|(n, d)| tri.iter().all(|p| n.dot(*p) >= *d - 1e-5)),
+                                    "{model:?}/{woman}/{kind:?}: aperture contact"
+                                );
+                            }
+                        }
+                    }
+                    let mut baseline = Parts::creature(None);
+                    emit(&mut baseline, kind);
+                    let baseline_area: f32 = [
+                        &baseline.matte,
+                        &baseline.metal,
+                        &baseline.satin,
+                        &baseline.glass,
+                        &baseline.ghost,
+                        &baseline.sheer,
+                        &baseline.glow,
+                    ]
+                    .into_iter()
+                    .flat_map(Builder::surface_triangles)
+                    .map(area)
+                    .sum();
+                    assert!(
+                        surface_area > 0.50 * baseline_area,
+                        "{model:?}/{woman}/{kind:?}: retained {surface_area}/{baseline_area}"
+                    );
+                }
+            }
+        }
     }
 }
 

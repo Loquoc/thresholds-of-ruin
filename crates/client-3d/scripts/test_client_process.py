@@ -1050,6 +1050,68 @@ class Native3DProcesses(ProcessTestCase):
             self.assertTrue(all(not actor["hostile"] for actor in previous["actors"]))
         self.assertEqual(previous["world_feet"], initial["world_feet"])
 
+    def test_an_unsolicited_warning_then_a_refused_turn_and_an_explicit_retry(self):
+        import sqlite3
+        from contextlib import closing
+        from checkpoint_payload import read_records
+
+        self.server("--save-target-ms", 100, "--save-max-ms", 200,
+                    "--save-idle-ms", 100, "--save-reply-ms", 350,
+                    "--checkpoint-interval", 0, scenario="two-room", writer_barrier=True)
+        observer, _ = self.client(observe=True)
+        window = self.launch_connected("writer-checks")
+        first = self.captured(window, lambda f: f["has_control"] and f["can_act"]
+                              and not f["busy"] and f["playback_drained"])
+        native = self.native_keys(window)
+        self.flush_save()
+
+        # Wait need not publish a new picture. Synchronize on the actual
+        # outcome, then read the clock independently of the last GPU frame.
+        def observed_tick():
+            return int(self.request(observer, {"type": "snapshot"})["state"]["observation"]["tick"])
+
+        def wait_once():
+            shown = self.tap(window, native, "space", lambda f: f["can_act"] and f["playback_drained"])
+            self.assertEqual(shown["world_feet"], first["world_feet"])
+            self.frame(observer, waited)
+
+        def waited(frame):
+            update = (frame.get("message") or {}).get("update") or {}
+            event = (update.get("body") or {}).get("event") or {}
+            return ((event.get("content") or {}).get("event") or {}).get("type") == "waited"
+
+        initial_tick = observed_tick()
+        self.assertEqual(initial_tick, int(first["tick"]))
+        with self.held_save_writer() as barrier:
+            wait_once()
+            barrier.wait()
+            paid_tick = observed_tick()
+            self.assertGreater(paid_tick, initial_tick)
+            request = self.request(observer, {"type": "save"})
+            self.assertTrue((request.get("error") or "").startswith("SaveBehind:"), request.get("error"))
+            barrier.assert_held()
+            warning = self.captured(window, lambda f: "recent play may be lost" in f["status"] and not f["busy"])
+            self.assertEqual(observed_tick(), paid_tick)
+            self.assertEqual(warning["world_feet"], first["world_feet"])
+            self.assertTrue(warning["can_act"])
+            declined = self.tap(window, native, "space", lambda f: "request was not admitted" in f["status"])
+            self.assertEqual(observed_tick(), paid_tick)
+            self.assertEqual(declined["world_feet"], first["world_feet"])
+            self.assertTrue(declined["can_act"])
+            barrier.assert_held()
+        self.flush_save()
+        barrier.assert_released()
+        self.assertEqual(observed_tick(), paid_tick)
+        wait_once()
+        self.assertEqual(observed_tick() - paid_tick, paid_tick - initial_tick)
+        self.escape_window(window, native)
+        self.flush_save()
+        with closing(sqlite3.connect(self.save)) as db:
+            entries = [r["entry"] for r in read_records(db)]
+        actions = [e["content"]["action"]["type"] for e in entries
+                   if str(e.get("actor")) == "1" and e["content"]["type"] == "intention_admitted"]
+        self.assertEqual(actions, ["wait", "wait"])
+
     def test_a_whole_turn_arrives_before_input_is_released(self):
         # Every mob's move in a turn must be presented together: input may not
         # return until the server has run everything due before the player's
@@ -4595,7 +4657,7 @@ class Native3DProcesses(ProcessTestCase):
                 vk = ord(name.upper()) if len(name) == 1 and name.isascii() and name.isalnum() else {
                     "Escape": 0x1B, "space": 0x20, "Return": 0x0D, "Tab": 0x09, "Control_L": 0x11,
                     "Up": 0x26, "Down": 0x28, "Left": 0x25, "Right": 0x27,
-                    "PageUp": 0x21, "PageDown": 0x22, "Home": 0x24, "End": 0x23, "F2": 0x71, "F4": 0x73, "F5": 0x74, "F6": 0x75, "F7": 0x76, "F10": 0x79, "F12": 0x7B,
+                    "PageUp": 0x21, "PageDown": 0x22, "Home": 0x24, "End": 0x23, "F2": 0x71, "F4": 0x73, "F5": 0x74, "F6": 0x75, "F7": 0x76, "F10": 0x79, "F11": 0x7A, "F12": 0x7B,
                     "bracketleft": 0xDB, "bracketright": 0xDD,
                 }[name]
                 scan = user32.MapVirtualKeyW(vk, 0)
@@ -4823,6 +4885,17 @@ class Native3DProcesses(ProcessTestCase):
                         f"the undisclosed background should stay dark: {distant}")
 
     def _native_window(self, client, *, expected_title="Thresholds of Ruin \u2014 3D prototype"):
+        # The window appears a few frames after the first settled picture,
+        # which can take seconds on a software renderer.
+        deadline = time.monotonic() + 30
+        while not (windows := self._visible_windows(client, expected_title)):
+            self.assertIsNone(client.child.poll(), "the client ended before showing its window")
+            self.assertLess(time.monotonic(), deadline, "the client never showed its window")
+            time.sleep(0.05)
+        self.assertEqual(len(windows), 1, "native input needs the client's unique game window")
+        return windows[0]
+
+    def _visible_windows(self, client, expected_title):
         if os.name == "nt":
             import ctypes
             from ctypes import wintypes
@@ -4846,13 +4919,15 @@ class Native3DProcesses(ProcessTestCase):
                         handles.append(hwnd)
                 return True
             user32.EnumWindows(find, 0)
-            self.assertEqual(len(handles), 1, "native input needs the client's unique game window")
-            return handles[0]
-        windows = subprocess.check_output([
-            "xdotool", "search", "--onlyvisible", "--pid", str(client.child.pid),
-        ], text=True, timeout=10).split()
-        self.assertEqual(len(windows), 1, "native input needs the client's own window")
-        return windows[0]
+            return handles
+        try:
+            return subprocess.check_output([
+                "xdotool", "search", "--onlyvisible", "--pid", str(client.child.pid),
+            ], text=True, timeout=10).split()
+        except subprocess.CalledProcessError as error:
+            if error.returncode == 1:  # Nothing matches yet.
+                return []
+            raise
 
     def fallback_package(self):
         package = self.directory / "fallback-models"
@@ -5064,14 +5139,49 @@ class Native3DProcesses(ProcessTestCase):
     def test_menagerie_travel_walks_the_player_and_mobs_without_stopping(self):
         # Many peaceful mobs wander while the player travels: every body's
         # chained steps must play back to back, not pause at each cell.
-        walk = self.assert_travel_walks_without_stopping(scenario="peaceful-menagerie", name="menagerie-walk")
+        walk = self.assert_travel_walks_without_stopping(scenario="peaceful-menagerie", name="menagerie-walk", seed=7)
+        self.assertEqual(walk["own_walk"]["legs"], 12)
         self.assertGreater(walk["mob_walks"]["legs"], 0, "positive fixture: mobs walk while the player travels")
         self.assertEqual(walk["mob_walks"]["stops"], 0, "mobs' chained steps must walk without stopping at each cell")
 
-    def assert_travel_walks_without_stopping(self, scenario, name):
-        self.server(scenario=scenario) if scenario else self.server()
+    def test_menagerie_travel_animates_only_the_steps_before_a_blocker(self):
+        # Same hall and destination. Here a wandering jabberwock blocks the
+        # third step, so the game should return control two cells north.
+        walk = self.assert_travel_walks_without_stopping(
+            scenario="peaceful-menagerie", name="menagerie-blocked", seed=42, stop_at=[0, -2, 0])
+        self.assertEqual(walk["own_walk"]["legs"], 2)
+        self.assertGreater(walk["mob_walks"]["legs"], 0)
+        self.assertEqual(walk["mob_walks"]["stops"], 0)
+
+    def assert_travel_walks_without_stopping(self, scenario, name, *, seed=42, stop_at=None):
+        self.server(scenario=scenario, seed=seed)
+        # Listen to this game's own stream. A second headless client would
+        # ask for a full set of observations and map pages while we time it.
+        reports, moves, errors = [], [], []
+
+        def observe(message):
+            if message["type"] == "error":
+                errors.append(message)
+            if message["type"] != "update":
+                return
+            update = message["update"]
+            body = update["body"]
+            if body["type"] == "travel" and body["status"]["phase"] != "active":
+                reports.append(body["status"])
+            if body["type"] == "outcome":
+                event = body.get("event") or {}
+                action = (event.get("content") or {}).get("event") or {}
+                if event.get("actor") == update["actor"] and action.get("type") == "moved":
+                    moves.append(event["id"])
+
+        address = self.address
+        if scenario == "peaceful-menagerie":
+            relay = StreamRelay(address, on_server_message=observe)
+            self.addCleanup(relay.close)
+            address = relay.address
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
-        window = self.launch("tor-client-3d", ["--connect", self.address, "--capture", self.directory / name, "--capture-every", "0.4", "--quit-after", "600"], executable=executable)
+        window = self.launch("tor-client-3d", ["--connect", address, "--capture", self.directory / name,
+                                              "--capture-every", "0.4", "--quit-after", "600"], executable=executable)
         self.captured(window, lambda frame: frame["has_control"] and frame["can_act"] and not frame["busy"])
         native = self.native_keys(window)
         def route(frame):
@@ -5093,14 +5203,32 @@ class Native3DProcesses(ProcessTestCase):
         target = route(frame)["selected"]
         self.assertIn(target, far)
         self.assertTrue(route(frame)["can_travel"])
-        arrived = self.tap(window, native, "Return", lambda current: current["screen"] is None and current["foot_cell"] == target and current["can_act"])
+        expected = target
+        if scenario == "peaceful-menagerie":
+            self.assertEqual(next(row["position"] for row in options if row["key"] == target), [-3, -12, 0])
+        if stop_at is not None:
+            expected = next(row["key"] for row in options if row["position"] == stop_at)
+            self.assertNotEqual(expected, target)
+        arrived = self.tap(window, native, "Return", lambda current: current["screen"] is None
+                           and current["foot_cell"] == expected and current["can_act"])
         # Playback may trail the server's arrival by its buffer: count the legs
         # once the walk has played out.
         settled = self.captured(window, lambda current: current["png"] != arrived["png"] and not current["busy"]
                                 and current["own_walk"] is not None and not current["own_walk"]["walking"])
         settled = self.captured(window, lambda current: current["png"] != settled["png"] and not current["busy"])
         walk = settled["own_walk"]
-        self.assertGreaterEqual(walk["legs"], far[target], "every travelled cell must be walked as a timed leg")
+        if stop_at is None:
+            self.assertGreaterEqual(walk["legs"], far[target], "every travelled cell must be walked as a timed leg")
+        if scenario == "peaceful-menagerie":
+            self.assertFalse(errors)
+            self.assertEqual(len(reports), 1)
+            report = reports[0]
+            self.assertEqual(report["destination"], target)
+            self.assertEqual(report["phase"], "arrived" if stop_at is None else "blocked")
+            self.assertEqual(len(moves), len(set(moves)))
+            self.assertEqual(len(moves), int(report["completed_steps"]))
+            self.assertEqual(walk["legs"], len(moves))
+            self.assertEqual(settled["foot_cell"], expected)
         self.assertEqual(walk["stops"], 0, "a journey's chained steps must walk without stopping at each cell"
                          f" (own {walk}, mobs {settled.get('mob_walks')})")
         result = settled
@@ -5334,9 +5462,8 @@ class Native3DProcesses(ProcessTestCase):
         window.stop()
 
     def test_native_screens_rename_a_place_save_a_note_and_read_both_in_history(self):
-        """F5 renames a known place and F4 saves a note through the real
-        server; F2 then shows both as the server recorded them, and C opens
-        the charts. No screen's typing moves the character."""
+        """Rename a place on the map and write a note. Read both back in
+        history and open the charts without moving the character."""
         self.server()
         executable = Path(os.environ.get("TOR_3D_TEST_BINARY", CLIENT / "target/debug" / ("tor-client-3d" + self.suffix)))
         window = self.launch("tor-client-3d", [
@@ -5358,25 +5485,34 @@ class Native3DProcesses(ProcessTestCase):
             return frame
 
         feet = self.captured(window)["world_feet"]
-        frame = tap("F5", lambda frame: (frame["screen"] or "").startswith("Places"))
+        frame = tap("m", lambda frame: (frame["screen"] or "").startswith("Places"))
         self.assertIn("1 ", text(frame), "the starting place is known")
         frame = tap("1", lambda frame: "New name for" in text(frame))
         type_line("den")
         frame = tap("Return", lambda frame: "den (your name for it)" in text(frame))
         frame = tap("Escape", lambda frame: frame["screen"] is None)
 
-        frame = tap("F4", lambda frame: (frame["screen"] or "").startswith("Note"))
+        frame = tap("F5", lambda frame: (frame["screen"] or "").startswith("Note"))
         self.assertIn("Audience: only you", text(frame))
         type_line("ok")
         frame = tap("Tab", lambda frame: "Audience: everyone" in text(frame))
         frame = tap("Return", lambda frame: frame["screen"] is None)
 
-        frame = tap("F2", lambda frame: frame["screen"] == "History" and "Note: ok" in text(frame))
-        self.assertIn("Place named den.", text(frame))
-        frame = tap("F2", lambda frame: frame["screen"] is None)
+        def toggle_history(done):
+            native("Control_L", True)
+            try:
+                frame = tap("p", done)
+            finally:
+                native("Control_L", False)
+            self.captured(window, lambda f: "ControlLeft" not in f["keys"])
+            return frame
 
-        frame = tap("c", lambda frame: frame["screen"] == "Charts" and "Waiting for the charts." not in text(frame))
-        frame = tap("c", lambda frame: frame["screen"] is None)
+        frame = toggle_history(lambda frame: frame["screen"] == "History" and "Note: ok" in text(frame))
+        self.assertIn("Place named den.", text(frame))
+        toggle_history(lambda frame: frame["screen"] is None)
+
+        frame = tap("F11", lambda frame: frame["screen"] == "Charts" and "Waiting for the charts." not in text(frame))
+        frame = tap("F11", lambda frame: frame["screen"] is None)
         self.assertEqual(frame["world_feet"], feet, "typing on the screens never moves the character")
         native("Escape", True)
         try:
@@ -5896,6 +6032,44 @@ class Native3DProcesses(ProcessTestCase):
 
         self.assertLessEqual(floor_change(1), max(16, 2 * floor_change(-1)),
                              "the intervening wall hid the dark floor relative to the unobstructed side")
+
+    def test_delayed_queued_pickup_clears_the_wait_on_success(self):
+        self.server(scenario="two-room", seed=17)
+        receipts = []
+
+        def observe(message):
+            if message["type"] == "ack" and message["receipt"]["type"] == "admitted":
+                receipts.append(message["receipt"]["phase"])
+
+        relay = StreamRelay(self.address, on_server_message=observe)
+        self.addCleanup(relay.close)
+        window = self.launch_connected("late-pickup", address=relay.address)
+        initial = self.captured(window, lambda f: f["has_control"] and f["can_act"] and not f["busy"])
+        self.assertFalse(initial["inventory"])
+        native = self.native_keys(window)
+        # The server processes the pickup. Hold its real reply through the
+        # request timeout and let go of the key before releasing that reply.
+        relay.gate.clear()
+        try:
+            try:
+                native("g", True)
+                self.captured(window, lambda f: "KeyG" in f["keys"] and f["busy"])
+            finally:
+                native("g", False)
+            self.assertTrue(relay.held.wait(15), "no reply to the pickup")
+            waiting = self.captured(window, lambda f: "KeyG" not in f["keys"] and
+                                    (f["status"] or not f["busy"]))
+            self.assertTrue(waiting["busy"])
+            self.assertFalse(waiting["inventory"])
+        finally:
+            relay.gate.set()
+        picked = self.captured(window, lambda f: f["inventory"] and not f["busy"])
+        self.assertEqual(receipts, ["queued"])
+        self.assertEqual(len(picked["inventory"]), 1)
+        self.assertIn("token", picked["inventory"][0]["name"].lower())
+        self.assertEqual(picked["status"], "", "the original request has now succeeded")
+        self.assertIn("waiting", waiting["status"].lower())
+        self.escape_window(window, native)
 
     def test_native_movement_doors_and_fetch_preserve_disclosed_cells(self):
         package = self.directory / "native-traversal"

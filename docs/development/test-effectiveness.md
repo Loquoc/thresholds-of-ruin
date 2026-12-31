@@ -3491,6 +3491,66 @@ One production defect and one newly failing regression method. A separate local
 seeded exact-step oracle checks constrained minimum costs. Matched campaign
 replays are a compatibility control, not evidence of a higher win rate.
 
+## A slow scene needs a device witness and a rule that can react to it
+
+The 3D client drew `rogue` at 6 frames a second on a tablet that drew
+`rogue-exploration` at 38. Every existing check passed. Three separate
+published defects hid behind that:
+
+- The styled rock shader blended two surfaces in every pixel. The shader tests
+  covered the pipeline key and appearance, not the work a small GPU does. The
+  new source-structure test pins one recipe per pixel under diffuse lighting;
+  it cannot measure speed, so a device comparison remains the real witness.
+- Adaptive resolution discarded every window over 100 ms as loading. Its test
+  used one isolated stall, so a scene that was always that slow never got
+  help. Keep both cases: one stall is ignored, consecutive ones count.
+- Shader warm-up drew a cuboid whose vertex layout matched no real rock or
+  model, so it warmed pipelines that play never used. Warm up with real meshes.
+
+A fourth defect, in the unpublished warm-up rewrite, read a mesh after the
+renderer had taken it and crashed the title screen. Unit tests and the desktop
+client passed; only the tablet's frame order exposed it. The regression removes
+the mesh data first. It was added after the device failure and was not
+separately shown failing.
+
+## An average frame rate hides both kinds of stutter
+
+The desktop 3D client reported 60 frames a second while visibly skipping. Two
+production defects caused it, and existing checks passed over both:
+
+- The warm-up drew its figures without a light state, so the last system of the
+  frame gave them the flat material of things out of sight. It compiled those
+  shaders, and the first view and first jointed creature then stalled for over a
+  second each. The regression runs the real material system on a warm-up figure.
+  A second test compares the vertex layouts creatures use with those warmed.
+- Movement advanced by the time since the previous frame, but a presentation
+  queue accepts frames in bursts of two quick ones and a wait. Unfocused windows
+  were also driven from a coarse timer. The clock test feeds that burst pattern
+  and requires even steps, and `--frame-stats` now reports jitter beside the mean.
+
+Neither regression was separately shown failing against the old code. The
+defects were first observed in pipeline logs and per-frame traces of real runs.
+
+A third defect remained after those fixes, because every desktop measurement had
+been taken while another window covered the client. In view, a hunt skipped two to
+four refreshes a second: a laptop lowers its clocks until frames just fit, and
+only two could wait for the display. `scripts/screen_cadence.py` now counts what
+the screen showed and refuses to measure a covered window. The unit test pins the
+longer queue; only the screen measurement can show that it is long enough.
+
+The same work raised a false alarm from its own harness. Diagnostic logs on a
+full hard disk stalled frames for up to 0.9 seconds.
+
+## An asynchronous shader must be warmed wherever it can be the first thing seen
+
+Compiling pipelines on other threads removed stalls but left anything that was
+not warmed invisible until its shader was ready. The existing process test
+`test_ethereal_echo_retains_timber_finish_on_stone_cells` caught this in
+unpublished work: stepping onto another plane showed bare mist. The old client
+passed it and the new one failed every run. The warm-up now draws the blended
+rock of other planes and the dissolving surfaces of the dead. Unit tests list
+both, and the process test passes again.
+
 ## Propagated sound and fixtures that assumed radius hearing
 
 Step 1 of the [AI behavior plan](../plans/ai-behavior.md) replaced radius-6
@@ -4020,3 +4080,497 @@ failed because it worked out the target's body twice. Both drafts gave the right
 A production defect [made teleport items do nothing on a partly loaded floor](server-bugs.md#a-teleport-scroll-wand-or-ring-did-nothing-when-part-of-the-floor-was-not-loaded).
 Tests of teleport scrolls, wands and rings used floors that were loaded whole. A search for emergency scrolls that had not moved
 the bot exposed it. The new regressions leave the far end of the floor unloaded, for all three items.
+
+## 3D client render passes and painted rock
+
+Two production defects reached a running client because no test looked there.
+The merged render passes asked for the same data twice, which the engine reports
+only when a system first runs, after the window opens. A unit test now initializes
+every pass beside a world. Painted rock left unpainted texels beside narrow
+or slanted triangles, so rounded timber showed dark specks. A screenshot found
+it. The new test checks every texel that filtering can reach from a narrow
+strip. It failed before the first fix, but it only tried upright strips, and a
+second screenshot showed specks on slanted posts. It now tries both.
+
+Two paint tests were stale after that fix. They assumed one enlarged triangle
+under each exact one, and the paint now runs in strips along outer edges. They
+still require all of it to go down before any exact triangle.
+
+Merging the sprite client exposed one more production defect before release.
+A refused save stops automatic retries, but a 3D tap already waiting behind the
+refused action was still sent as soon as input reopened. Each side's own tests
+passed. The new scene test queues a tap behind a refused action. It failed when
+that tap was sent, and only a new tap may now try again.
+
+The hosted 3D smoke test then exposed a harness fault. The client shows its
+window a few frames after its first settled picture, but the driver looked for a
+visible window once, as soon as a picture arrived. On a software renderer that
+was too early. The driver now waits a bounded time. Its tests still reject an
+ambiguous window, a client that has ended and a failing search.
+
+## Check the item after a journey and the picture before the next tap
+
+**Graphical input.** The maintainer saw a tap on a distant item end in a
+walk without a pickup. Checking the final square alone missed that defect.
+The [sprite process tests](../../crates/client-sprite/scripts/test_sprite_process.py)
+tap the potion, inspect the pack and reopen the adventure. Travelling to
+the same place from the map leaves the potion on the floor. A creature
+appearing on arrival also stops the follow-up. An independent observer
+checks the time spent and what the player actually carries.
+
+In Sunken Wilds, collecting the food near camp left a potion partly
+covered by the objective. Tapping the visible bottle opened the journal.
+The process test follows that exact route with touch controls and checks
+for a walk, a reach and a potion in the pack. A separate drawing test
+checks mouse and touch layouts with both a creature and an item on the
+square. Tapping the moved caption must still open the journal.
+
+Delaying just the picture exposed another failure. The turn could finish
+and input could reopen while the previous floor was still on screen.
+Holding the actual observation past the waiting notice tests this gap.
+The client now waits for that picture before resolving a pickup or accepting
+the next step. Releasing the delayed reply must restore control and spend
+each intended action once. This test covers a live connection. It cannot
+establish the outcome of an unanswered action after a disconnect.
+
+## Measure motion between cells
+
+An animated walk cycle can pass a pose check while the player stays put
+and the field jumps several cells. The [travel tests](../../crates/client-sprite/scripts/travel_cases.py)
+track a doorway during a seven-step pickup, a kestrel moved by another
+player and a pillar beside the camp. The pillar must follow the two legs
+of a turn, including the diagonal. Every crossed cell needs multiple
+distinct positions. The tests verify the endpoints and the actual turns.
+Smaller tests cover delayed frames, simultaneous movement, the small map
+and changes in lighting. The [capture suite](../../scripts/test_capture_process.py)
+checks the pixels used to measure travel. It compares complete RGB rows,
+including a mix of filtered and unfiltered rows, and rejects short,
+overlong, truncated and trailing data. The decoder check runs without a
+window alongside the ASCII test that compares a saved frame to the display.
+
+Two 36-step returns through a corridor with two bends reproduced a full
+cell jump on the final frame. One uses an independent observer. The other
+resumes a local save and checks each recorded step. Compare the stair and
+player positions at every presentation, including points inside the last
+cell, and compare the brightness of the same two floors at a distance
+and on approach. A slow or late draw must preserve the same relationship
+between wall light and the distance walked.
+
+The [host connection test](../../crates/server/tests/it/host.rs) caught
+an extra query on each of five steps when the host began sending pictures
+on its own. A final ordered request exposes duplicates that could replace
+the pickup's input context. Resumed walks of one and seven cells also
+check a single pickup and the next deliberate step in the save.
+The [host tests](../../crates/server/src/run_tests.rs) compare how many
+times the engine builds a full picture with and without step updates.
+Building each one again for the immediate hazard check added five extra
+pictures to the same five-step route. Both modes must do the same amount
+of work to build those pictures.
+
+Two more runs use the same destination in Peaceful Menagerie. The
+sprite tests count the alternating strides on screen and compare them
+to the observer's completed steps. In the blocked case the last line
+of narration mentioned losing sight of a yeti. The missing explanation
+for stopping reproduced in the running game, in the map interaction
+and in the field state. The game now reports the blocked path when
+control returns and keeps the other message in the journal.
+
+## Match the appearance the player can see
+
+In Mob Arena the two sentinels and the arcanist previously had named
+models but no public artwork in the scenario. The
+[ordinary character check](../../scripts/test_creature_process.py)
+verifies the three public assets and their inclusion in the palette.
+The sprite check examines the uniforms, hostile markers and the
+inspected ally's portrait. In a second copy the palette still contains
+the artwork but the actors omit their appearance. The same names and
+factions must produce only the individual fallback clothing. This
+keeps the original disclosure check independent of the new art.
+
+## Verify what a tap spent
+
+The [archery tests](../../crates/client-sprite/scripts/bow_cases.py) use an
+independent observer and the saved action history. They check the exact
+projectile bearing, ammunition count and unchanged position after a tap.
+Choosing a quiver and backing out of a picker must cost nothing. Weapon
+swaps must take the expected turns, including when a curse prevents
+removal. Without arrows the hero must stay put and keep the bow.
+Inspection checks include returning to a drawn bow, reading the presented
+card without taking a turn and seeing the pickup confirmation when the
+field has moved beneath a stationary pointer.
+
+One range test places the only arrows at inventory row 129. The shot,
+quiver and manual aim must reach them after an empty scan of 128 rows.
+Cancelling an aim must leave the arrows and the turn alone.
+The [Windows touch tests](../../crates/client-sprite/scripts/touch_cases.py)
+use native contacts over a verified game window. A held finger must
+preview the same creature that lifting it inspects, even with a keyboard
+cursor on another tile. After a touch, moving the mouse and pausing
+before clicking must use its new position. The observer and action
+history distinguish free inspection from a shot.
+
+The shared connection also serves the 3D client. Its [scene tests](../../crates/client-3d/src/scene/tests.rs)
+delay an attack after a pursuit. The temporary message must clear when
+the attack succeeds, or pursuit can send a second attack. A real refusal
+must remain visible. The [native 3D checks](../../crates/client-3d/scripts/test_client_process.py)
+delay a queued pickup over a live connection.
+
+A map page can reach the window between pressing and releasing a
+button. The [Windows and X11 checks](../../crates/client-sprite/scripts/test_sprite_process.py)
+hold the first map page until the mouse is down. The stairs must appear
+before release. A press on Map must still open the map. A press on a
+zoomed map must inspect the original square without taking a turn.
+The [input checks](../../crates/client-sprite/src/ui.rs) also move the
+map under the press. Releasing over a different square must do nothing.
+Background training and detection pages must leave a first keypress and
+the player's position in an unrelated menu alone.
+
+A player who spent twelve seconds reading the journal could open Magic
+Detection and see no signs. The connection had counted that time against
+a ten-second request that began only when the player chose the reading.
+The [connection tests](../../crates/client-common/src/connection_tests.rs)
+account for a cancelled read before a new picture or chart request.
+Waiting on a request that already exists must still consume its budget.
+If input interrupts a palette write, resuming it must respect that same
+deadline before sending any new request.
+The [sprite process test](../../crates/client-sprite/scripts/test_sprite_process.py)
+keeps the journal open for twelve seconds, checks the first sign and
+then reads all 1,024 marks on a separate map without spending a turn.
+
+In Peaceful Menagerie the native checks send the player to the same
+floor tile with two seeds. Seed 7 reaches the tile in twelve steps.
+With seed 42 a jabberwock blocks the third step. A passive relay counts
+the player's moves on the game connection and checks the destination,
+step count and outcome against the server's final travel report. A second
+client would ask for extra views and map pages during the timed walk.
+The check requires the player to animate every move, stop on the right
+tile and keep moving through consecutive steps. It checks that wandering
+creatures also move without pauses between chained steps. The 3D journal check
+renames a place on the map, saves a note with F5, reads both back with
+Ctrl+P and opens the charts with F11 without moving the player.
+
+## Confirm delayed saves
+
+A refused action and a delayed save have different outcomes. The
+[archery check](../../crates/client-sprite/scripts/bow_cases.py) holds
+the real writer after a wait. A separate save confirms it is overdue.
+The first warning comes before any shot. Keep the warning visible
+without abandoning a bow choice or pending pickup. A matching
+refusal after the click must explain that the shot could not start. An
+observer checks the time and ammunition before release. After the
+writer catches up, one new click must fire the chosen spare arrow.
+The saved record must contain exactly one wait and one launch.
+A refusal during a fetch also cancels the pending pickup.
+
+A storage warning arriving between weapon removal and execution used to
+interrupt an admitted swap. The relay test verifies both paid actions.
+Replaying the earlier warning verbatim tested a different case. Its old
+cursor required a fresh snapshot and correctly stopped the swap. A pair
+of tests now checks both contexts. The observer confirms removal and the
+test finishes saving it before releasing the interrupted stream. This
+isolates the warning from a genuine second-turn refusal on a slow disk.
+Cancelling in the same interval must leave just the admitted action. A
+separate test delays the reply to manual aiming until the menu is open.
+It must leave the menu in place and spend no arrow. The
+[3D scene tests](../../crates/client-3d/src/scene/tests.rs) check that
+a warning during a delayed attack cannot produce a second blow. A refusal
+stops pursuit even when the creature remains in reach.
+
+The Windows close check holds the real save writer after a turn and waits
+for the server's queued-save reply. It then releases the writer and checks
+for a later acknowledgement, a clean process exit and an unchanged turn.
+The [connection checks](../../crates/client-common/tests/it/recovery.rs)
+use identical error text for different outcomes. Only the matching
+queued-save code permits another durability check. An ordinary close
+and a storage failure keep their original behavior.
+
+## Check that the tablet leaves the saving screen
+
+On a Fire tablet, **Save and quit** once left a frozen saving screen even
+though the next cold start restored the Amulet. A successful reload alone
+would have missed the failure. The Android entry point now follows the 3D
+client's exit path once the save and private host have closed. The
+[child process test](../../crates/client-sprite/src/android_exit.rs)
+uses buffered output to detect normal process cleanup and checks both exit
+statuses. It cannot reproduce a specific graphics driver stall.
+
+The native game test switches adventures, picks up a potion, selects **Save
+and quit**, waits for process exit and reopens both saves. On a tablet,
+also switch away from the map and back, then repeat the quit and relaunch
+with more than one adventure in the same session. Check that the original
+process disappears before reopening the app. A forced stop would mask the
+failure.
+
+To check **Continue**, load the older of two adventures and quit without
+spending a turn. Reopen the client and check the time and inventory after
+continuing. Save modification times alone identified the wrong game in
+this case. A rendering test checks that changing the selected adventure's
+name or seed also changes the Continue button.
+
+## Fitted Fairy forearm foliage and worn-layer ownership
+
+Local paired 3D views revealed that the native leaf cuffs were separate
+unscaled joint children rather than composed forearm pieces. In a solid
+equipped robe, their leaves visibly broke through the sleeve. The shared
+forearm plan now owns the fitted cuff and its wrist fastening. The
+[mesh witness](../../crates/client-3d/src/creatures/geometry/foliage_parts.rs)
+checks all six body variants on Fairy and Human recipients, both sides,
+actual retained arm contact, the complete band and clearance from the
+hand pivot. The
+[slot witnesses](../../crates/client-3d/src/creatures/outfit/slots.rs)
+check removal by shirts, gloves, sleeves and bracers, retention under an
+ordinary breastplate or cape, restoration and independent livery.
+
+Three distinct test issues arose during this change: one existing pigment
+test still referenced the former leather-only structure; the new wrist
+witness looked at the palm pivot instead of the authored bracelet seat
+(two failed executions); and an existing source-boundary check assumed
+the independent bracelet was the only possible band owner. These were
+fixture/oracle issues, not three production defects. The corrected tests
+retain the independent pigment checks, the full actual bracelet witness
+and the single resolved forearm emitter's layer-order checks. The paired
+local robe, glove, cloak, plate and sword-grip views independently check
+that apparel replacement does not erase a native cuff when it should
+remain visible or let hidden leaves protrude.
+
+## Sewn Fairy torso details retain their garment's layer
+
+Local 3D inspection showed native gold vine scrolls drawn over an equipped
+robe and apron, and the native court collar protruding through the robe's
+cowl. Both are layer-ownership defects, not failures of the ribbon fitter.
+The [emitted-mesh regressions](../../crates/client-3d/src/creatures/geometry/biped/fairy.rs)
+first failed on the unchanged renderer: all mid-torso scroll vertices
+(766–776 per wearer) moved when either the robe or apron was equipped,
+across six body variants. The first male robe fixture retained all
+266 sampled upper collar-rim vertices when none should remain. The open
+cloak did not move the embroidery.
+
+The transferred torso-ornament recipe now emits the scrolls against the
+inner garment before unrelated outer pieces, and resolves the separate
+collar against the neck layer. The same cowl predicate determines robe
+emission and collar coverage when a hat displaces the hood. The original
+native attachment check now reads the actual retained gold mesh instead
+of reconstructing ornament positions from the completed matte surface,
+which would repeat the original wrong-layer fit. Both Fairy and Human
+recipients retain the collar under an open cloak or apron and yield it
+to the robe; the shared Vampire collar tests include the hat combination.
+The costume-transfer, slot replacement and independent dye checks
+cover the recipe rather than the wearer's species.
+The actual collar-root witness also checks all three builds on both
+species against the recipient's retained torso support, independent of
+the upper-rim ownership check.
+
+## Front apron retains the underlying short skirt's motion
+
+A hard dark oval on the exposed side of a Vampire's Argent tunic
+persisted in the same ambient-only capture, ruling out a directional
+shadow. The [actual-mesh regression](../../crates/client-3d/src/creatures/skirt_contact_tests.rs)
+on unchanged production measured 87–93 mm of thigh protrusion through
+the retained short Vampire skirt with an apron and 106–113 mm through
+the Human tunic. Both native controls had zero measured penetration at
+all three builds. The original oracle also required every sampled
+Human motion ray to hit cloth; that was incorrect for its short exposed
+hem, which has fewer legitimately covered rays than the closed Vampire
+skirt. The revised oracle preserves the full closed-panel check and
+requires actual positive leg/cloth samples on both sides.
+
+The front-only apron used to opt the surrounding skirt out of normal
+thigh motion. The inner skirt now retains its motion owner; the apron
+uses its independent contact solver against actual published private
+inner mesh faces selected by skirt-layer identity, not species or
+motion profile. The [ownership test](../../crates/client-3d/src/creatures/skirt_motion.rs)
+checks that the overlay is not a thigh-driven mesh and that missing
+or self-referential layer identity supplies no support. The
+[apron contact witness](../../crates/client-3d/src/creatures/apron.rs)
+now also measures the native Human and Vampire in both sexes through
+rest, walk and strike, checking the outer panel against retained
+cloth rather than only the leg anatomy. The same upper-leg sample
+counts and poses are preserved with and without the apron.
+
+## Conservative projected cloth-contact indexing
+
+The same projected contact calculation serves dynamic aprons and
+fitted garment ribbons. Real apron requests collected from four
+native Human and Vampire wearers at four motion ticks contained
+1,710–1,810 cloth faces and 36,080–44,380 support faces per request.
+The [candidate-selection oracle](../../crates/client-3d/src/creatures/projected_contact.rs)
+compares the indexed result with exhaustive narrow-phase evaluation:
+80 deterministic cases mix positive and empty contacts, negative
+coordinates, shared output nodes, duplicate cell membership, both
+windings, degenerate faces and supports crossing the projection
+boundary.
+
+Whole-garment rejection uses the existing conservative face bound;
+cell ranges intersect before indexing, and a per-face visit stamp
+prevents processing a support twice. Neither change modifies exact
+triangle clipping, depth interpolation or the outward-only maximum.
+All sixteen recorded workload results matched the old indexed
+algorithm bit for bit. This is a contact-kernel correctness comparison,
+not a requirement for camera-dependent pixel equality or a frame-rate
+benchmark.
+
+## Upper-thigh clearance of short trousered tunics
+
+Ambient-only captures of each male Vampire build reproduced an
+upper-thigh crescent even without the front apron. The
+[actual-triangle walk regression](../../crates/client-3d/src/creatures/skirt_contact_tests.rs)
+samples the band above the earlier apron witness, in the same 20 Hz
+motion as the capture. Unchanged production protruded 16–20 mm on
+Vampires and 46–66 mm on Humans; rest poses were clear. The first
+candidate used the existing angular swing-ease profile but failed
+retained-skirt/apron, armored layering and idle-publication contracts,
+despite removing the measured penetrations. It was rejected.
+
+The ordinary single short tunic instead uses the compact profile of
+its composed thigh mesh, shared with the existing limb contact
+infrastructure. The correction is limited to the upper front and
+relative to the neutral envelope, leaving the pinned waist, free
+hem, equipment and explicit relief recipes in their existing owners.
+The same actual-triangle oracle exercises all three builds of both
+models plus an equipped Vampire and the worst Human build; it also
+checks the retained panel against the actual apron back face and
+requires no rejected outer solves. The
+[paced/full motion oracle](../../crates/client-3d/src/creatures/skirt_motion.rs)
+checks that the compact profile is active and bounded reuse compares
+against the last published mesh.
+Repeated forward rays reuse the posed limb bounds and one transformed
+ray direction per limb; the [independent forward-query
+oracle](../../crates/client-3d/src/creatures/visual_contact.rs)
+compares 24,600 rays across six paired leg bends with the uncropped
+cylinder calculation, including positive and empty contact. This
+preserves the same correction and narrow-phase arithmetic.
+A separate local experiment used 32 actual native Human and Vampire
+motion requests (14,864 upper-cloth queries, including 2,544 positive
+contacts) and compared every result bit for bit with the uncropped
+calculation. It measured the contact kernel, not renderer FPS.
+
+## Invocation, observation and drain gestures use the occupied grip state
+
+Local motion captures exposed a held weapon obscuring the face during
+nonoffensive gestures. The animation and effect source now share the
+resolved grip choice. The [effect pose witnesses](../../crates/client-3d/src/creatures/effects.rs)
+exercise free, occupied and delayed equipment-swap cases, including the
+effect origin at launch. The [actual attached-prop witnesses](../../crates/client-3d/src/creatures/rogue_tests.rs)
+cover biped focus and hand cues, quadruped rider cues and drain actions;
+they check actual head clearance, native and disclosed held grips, and
+ordinary weapon strike controls. A Centaur's offensive spear is not
+reassigned to a nonoffensive pose, and a missing shield mount supplies
+no usable grip.
+
+The drain witness covered 324 poses across models, body variants and
+loadouts and 432 attached-prop samples, including recovery; it found
+no head crossings in the accepted result. Separate rest and ordinary
+strike captures guard the existing character motion.
+
+## Shared four-foot support and fall contact
+
+The jump preview formerly left supported quadrupeds near the floor
+while lowering the torso. The shared [animation witnesses](../../crates/client-3d/src/creatures/animation.rs)
+check actual four-foot support sockets, planted endpoints, apex tuck,
+walk/landing continuity and dense rotation samples across nine rigs.
+The accepted motion is a visual review animation, not a new gameplay
+jump ability.
+
+The [corpse witnesses](../../crates/client-3d/src/creatures/rogue_tests.rs)
+measure actual geometry rather than a nominal root height. Reaching
+Zombie arms now release during collapse; ordinary Human, Vampire and
+Wraith controls preserve their settled carriage. Rigid arthropods had
+unsettled ground contact; the shared support solve was exercised in
+144 fall/revival cases. A Drider's articulated rear platform formerly
+buried more than a metre of its body below the floor. The radial
+support solver now settles actual core and limb geometry together;
+36 fall/revival cases check floor clearance and continuity. Local
+matched renders verify the fall, settled corpse and unchanged living
+motion. A more complex proposed support cache did not demonstrate a
+clear construction-time benefit and was not adopted.
+
+## Permanent cranial anatomy owns its space beneath clothing
+
+Solid issued helmets and transferred decorative crowns formerly
+intersected Medusa's living serpents. The [headgear tests](../../crates/client-3d/src/creatures/geometry/rogue.rs)
+check the actual crown against 144 issued and 120 wardrobe poses.
+A separate [skinned veil witness](../../crates/client-3d/src/creatures/geometry/veil.rs)
+exposed the bridal veil's gold trim intersecting the crown, even after
+the circlet had been fitted. The accepted attachment keeps the trim
+below the actual serpent crown throughout rest, gaze, movement and
+collapse; it clears all 18 tested poses. Ordinary headgear and veil
+controls retain their geometry.
+
+A raised cloak hood also incorrectly removed permanent lateral horns
+on Horned Reapers and Bile Demons. The shared crown-clearance decision
+lowers incompatible hoods without removing the native horns or their
+permitted adornments. The [actual horn witness](../../crates/client-3d/src/creatures/geometry/dungeon_parts.rs)
+checks the resulting anatomy rather than assuming that a head-slot
+replacement may remove permanent anatomy. Explicit head-slot owners
+retain precedence.
+
+## Wing gap follows the actual dorsal mount
+
+The [wing and cape mesh witnesses](../../crates/client-3d/src/creatures/rogue_tests.rs)
+exposed outerwear crossing wing surfaces beyond their attachment
+region. The common dorsal profile uses the actual bilateral mount
+spacing and height, preserving the spine band and a gradually flared
+lower cape. The asymmetric cape test then reproduced a distal contact
+in the tattered Dark Angel cut even when the symmetrical fit passed.
+Row-width scaling fits the existing authored sweep without replacing
+its folds or torn edge with a symmetric panel. The accepted cases
+clear distal wing contact while retaining the near attachment region.
+Tests exercise actual cloak meshes and styled back panels, with native
+and ordinary armor controls; matched local captures check the
+silhouette rather than imposing a pixel-based gate.
+
+## Resolved limbs and regalia own their equipment materials
+
+Salamander walking shoes formerly covered the hock like tall boots.
+The [digitigrade footwear checks](../../crates/client-3d/src/creatures/geometry/biped/salamander/wear.rs)
+exercise the actual authored coverage, both feet, planted soles and
+the Goddess, Juliet and Royal Princess wardrobe recipes; bare and
+re-equipped variants retain their appropriate metallic straps. The
+same model's gloves and the Bile Demon's decorative forearm bracers
+exposed a separate angled-arm ownership problem. The [composed arm
+witnesses](../../crates/client-3d/src/creatures/rogue_tests.rs) now check
+the actual forearm frame, independent glove, robe and wrapping layers,
+skin/cloth/metal finish and restoration.
+
+The [regalia cache regression](../../crates/client-3d/src/creatures/geometry/biped.rs)
+reproduced an order-dependent footwear defect: plate-first construction
+could leave the native model with bare-looking feet, while native-first
+construction preserved its native footwear. Native shoe identity and finish are independent of body
+armor; hidden decorative greaves yield to the robe or plate. The
+warm replacement, reverse-load, restoration and dye paths distinguish
+actual recipe keys rather than relying on one cold-render order.
+
+## Shared fitted mesh and limb contact construction
+
+The [fitted-corner oracle](../../crates/client-3d/src/props.rs) compares
+actual corner positions, normals, pigment and shading with the old
+append path, including a nonlinear map and different normals on
+coincident vertices. Only mapped positions and normal transforms are
+reused for covered hair; neither material attributes nor corner
+normals are shared. Local construction measurements are not a frame
+rate claim.
+
+An initial ray-based robe sleeve fit was unnecessarily expensive and
+could miss narrow support features between rays. The [sleeve and
+winding witnesses](../../crates/client-3d/src/creatures/geometry/equipment_outerwear.rs)
+check clipped triangle strip extrema and dense actual surface support.
+Prepared winding rays use a shared exact intersection calculation
+with conservative axial candidates. All 5,856 tested prepared rays
+match the direct result within 20 micrometres. Local captures cover
+Salamander, Human and Bile Demon forearm coverings; no runtime contact
+query was added to these fitted material recipes.
+
+### Fitted issued headwear with lateral-horn apertures
+
+Issued hats and helmets previously removed permanent lateral horns
+rather than fitting around them. Headwear now reserves two convex
+envelopes derived from the actual horn and root geometry at the
+wearer's mesh detail. The [issued headwear witness](../../crates/client-3d/src/creatures/geometry/equipment_headwear.rs)
+checks 132 sex, build, species and gear combinations, retaining actual
+horn samples and confirming each remaining headgear triangle is
+outside each reserved volume. The [clipping oracle](../../crates/client-3d/src/props.rs)
+independently verifies area, winding and interpolated corner
+attributes after subtracting an enclosed rectangle. This is a
+local, construction-time opening, with no per-frame collision or
+remeshing. Legacy native helmets and decorative wardrobe hats remain
+separate from this issued-headwear change.

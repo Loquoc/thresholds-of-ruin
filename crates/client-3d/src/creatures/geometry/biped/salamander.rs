@@ -1,8 +1,36 @@
 //! A low-slung monitor with a continuous ochre countershade and a long balancing tail.
 use super::*;
+use crate::creatures::geometry::{beast_parts::SeatedFang, surface::pigment_edge};
 use bevy::prelude::Vec3 as V;
 
 mod wear;
+
+const CHEST_MOUNT: V = V::new(0., 0.058, 0.032);
+const TAIL_MOUNT: V = V::new(0., 0., -0.178);
+const TAIL_FRONT: f32 = 0.074;
+const TAIL_ROOT_RADII: (f32, f32) = (0.167, 0.183);
+const TAIL_RIDGE: f32 = 0.035;
+const HAND_BUILD: f32 = 1.36;
+
+// The raised heel and ankle are shared by bare and equipped foot recipes.
+// Fractional coverage runs from the shoe opening toward the hock.
+const TARSUS: [(V, Vec2); 3] = [
+    (V::ZERO, Vec2::new(0.06, 0.063)),
+    (V::new(0.011, -0.112, 0.051), Vec2::new(0.051, 0.054)),
+    (V::new(0.026, -0.21, 0.123), Vec2::new(0.079, 0.062)),
+];
+
+fn tarsus_section(side: f32, t: f32) -> (V, Vec2) {
+    let (a, b, blend) = if t < 0.5 {
+        (TARSUS[0], TARSUS[1], t * 2.)
+    } else {
+        (TARSUS[1], TARSUS[2], t * 2. - 1.)
+    };
+    (
+        a.0.lerp(b.0, blend) * V::new(side, 1., 1.),
+        a.1.lerp(b.1, blend),
+    )
+}
 
 // Seat each overlapping shield in the finished skin of this joint. Sampling
 // only this surface keeps the ridge independent of armor and adjacent bones.
@@ -34,6 +62,17 @@ fn ridge(p: &mut Parts, l: &Look, start: V, end: V, count: u32, outward: V, size
 }
 
 fn hide<const N: usize>(p: &mut Parts, l: &Look, path: [V; N], r: [(f32, f32); N], ventral: V) {
+    hide_with_pigment(p, l, path, r, ventral, |_, _, color| color);
+}
+
+fn hide_with_pigment<const N: usize>(
+    p: &mut Parts,
+    l: &Look,
+    path: [V; N],
+    r: [(f32, f32); N],
+    ventral: V,
+    paint: impl Fn(V, V, V) -> V,
+) {
     p.skin
         .tube(&path, &r.map(|(x, y)| Vec2::new(x, y)), 20, &|n, at, _| {
             let underside = n.dot(ventral);
@@ -44,8 +83,34 @@ fn hide<const N: usize>(p: &mut Parts, l: &Look, path: [V; N], r: [(f32, f32); N
             let dorsal = l.skin.lerp(l.cloth, (-underside).max(0.))
                 * (0.86 + 0.097 * stripe + 0.21 * scales);
             let belly = l.trim * (0.95 + 0.072 * row.sin() + 0.048 * scales);
-            dorsal.lerp(belly, ((underside - 0.24) * 4.1).clamp(0., 1.))
+            paint(
+                n,
+                at,
+                dorsal.lerp(belly, ((underside - 0.24) * 4.1).clamp(0., 1.)),
+            )
         });
+}
+
+/// Keep the same angled anatomical surface for exposed hide, fitted cloth
+/// or armour. Native skin retains its original scales and countershading;
+/// clothing resolves pigment/material from the composed arm slot.
+fn arm_segment(
+    p: &mut Parts,
+    look: &Look,
+    material: forearm_plan::ArmMaterial,
+    joint: (f32, u64),
+    path: [V; 3],
+    radii: [(f32, f32); 3],
+    ventral: V,
+) {
+    if matches!(material, forearm_plan::ArmMaterial::Skin(_)) {
+        p.skin.blob(V::ZERO, V::splat(joint.0), joint.1, 0.0, look.skin);
+        hide(p, look, path, radii, ventral);
+    } else {
+        let (surface, color) = material.surface(p);
+        surface.blob(V::ZERO, V::splat(joint.0), joint.1, 0.0, color);
+        surface.tube(&path, &radii.map(|(x, y)| Vec2::new(x, y)), 20, &|_, _, _| color);
+    }
 }
 
 fn talon(p: &mut Parts, root: V, mid: V, tip: V, r: f32) {
@@ -57,8 +122,39 @@ fn talon(p: &mut Parts, root: V, mid: V, tip: V, r: f32) {
     );
 }
 
+const PALATE: V = V::new(0.23, 0.083, 0.062);
+
+fn mouth_teeth(p: &mut Parts, upper: bool) {
+    // Stagger the jaw rows, fitting the roots into the actual emitted skin.
+    // Depth and width taper with the real muzzle, leaving the nose intact.
+    for side in [-1., 1.] {
+        for i in 0..7 {
+            let t = i as f32 / 6.;
+            let z = if upper {
+                0.135 + 0.242 * t
+            } else {
+                0.120 + 0.235 * t
+            };
+            let x = if upper {
+                0.071 - 0.047 * t
+            } else {
+                0.072 - 0.048 * t
+            };
+            let growth = if upper { V::NEG_Y } else { V::Y };
+            SeatedFang {
+                origin: V::new(side * x, if upper { 0.25 } else { -0.25 }, z),
+                growth,
+                curve: V::NEG_Z * (0.007 - 0.002 * t),
+                radius: 0.0055 - 0.002 * t,
+                length: 0.019 - 0.007 * t,
+            }
+            .emit(&p.skin, &mut p.chitin, BONE);
+        }
+    }
+}
+
 fn skull(p: &mut Parts, l: &Look) {
-    hide(
+    hide_with_pigment(
         p,
         l,
         [
@@ -78,7 +174,13 @@ fn skull(p: &mut Parts, l: &Look) {
             (0.027, 0.017),
         ],
         V::NEG_Y,
+        |normal, at, color| {
+            let inside =
+                pigment_edge(normal.dot(V::NEG_Y), 0.64, 0.14) * pigment_edge(at.z, 0.12, 0.045);
+            color.lerp(PALATE, inside)
+        },
     );
+    mouth_teeth(p, true);
     for s in [-1., 1.] {
         let v = |x: f32, y, z| V::new(x * s, y, z);
         let eye = v(0.106, 0.011, 0.109);
@@ -151,6 +253,33 @@ fn skull(p: &mut Parts, l: &Look) {
     }
 }
 
+const JAW_HINGE: V = V::new(0., -0.059, 0.033);
+
+fn jaw(p: &mut Parts, l: &Look) {
+    p.skin.tube(
+        &[
+            V::ZERO,
+            V::new(0., -0.025, 0.103),
+            V::new(0., -0.043, 0.301),
+            V::new(0., -0.038, 0.384),
+        ],
+        &[
+            Vec2::new(0.137, 0.065),
+            Vec2::new(0.117, 0.048),
+            Vec2::new(0.061, 0.029),
+            Vec2::new(0.017, 0.013),
+        ],
+        10,
+        &|normal, at, _| {
+            l.trim.lerp(
+                PALATE,
+                pigment_edge(normal.y, 0.64, 0.14) * pigment_edge(at.z, 0.075, 0.035),
+            )
+        },
+    );
+    mouth_teeth(p, false);
+}
+
 pub(super) fn build(kit: &mut Kit, lift: Entity, f: &Figure) {
     let l = &f.look;
     let mass = if l.v.woman { 0.89 } else { 1. };
@@ -163,7 +292,7 @@ pub(super) fn build(kit: &mut Kit, lift: Entity, f: &Figure) {
             V::NEG_Y,
         );
     });
-    let chest = kit.joint(J::Torso, hips, V::new(0., 0.058, 0.032), "barrel", |p| {
+    let chest = kit.joint(J::Torso, hips, CHEST_MOUNT, "barrel", |p| {
         if wear::coat(p, f, mass) {
             return;
         }
@@ -222,43 +351,26 @@ pub(super) fn build(kit: &mut Kit, lift: Entity, f: &Figure) {
         wear::crown(p, f);
         skull(p, l)
     });
-    kit.joint(J::Jaw, head, V::new(0., -0.059, 0.033), "lower jaw", |p| {
-        tube(
-            &mut p.skin,
-            &[
-                V::ZERO,
-                V::new(0., -0.025, 0.103),
-                V::new(0., -0.043, 0.301),
-                V::new(0., -0.038, 0.384),
-            ],
-            &[
-                (0.137, 0.065),
-                (0.117, 0.048),
-                (0.061, 0.029),
-                (0.017, 0.013),
-            ],
-            l.trim,
-        );
-    });
-    let tail = kit.joint(J::Tail, hips, -V::Z * 0.178, "tail base", |p| {
+    kit.joint(J::Jaw, head, JAW_HINGE, "lower jaw", |p| jaw(p, l));
+    let tail = kit.joint(J::Tail, hips, TAIL_MOUNT, "tail base", |p| {
         hide(
             p,
             l,
             [
-                V::Z * 0.074,
+                V::Z * TAIL_FRONT,
                 V::Z * -0.128,
                 V::new(0., -0.022, -0.363),
                 V::new(0., -0.028, -0.704),
             ],
             [
-                (0.167, 0.183),
+                TAIL_ROOT_RADII,
                 (0.144, 0.151),
                 (0.118, 0.111),
                 (0.074, 0.077),
             ],
             V::NEG_Y,
         );
-        ridge(p, l, -V::Z * 0.085, -V::Z * 0.609, 9, V::Y, 0.035);
+        ridge(p, l, -V::Z * 0.085, -V::Z * 0.609, 9, V::Y, TAIL_RIDGE);
     });
     kit.joint(
         J::TailTip,
@@ -285,6 +397,9 @@ pub(super) fn build(kit: &mut Kit, lift: Entity, f: &Figure) {
             );
         },
     );
+    let upper_material = forearm_plan::ArmMaterial::resolve(l, &f.outfit, false);
+    let lower_material = forearm_plan::ArmMaterial::resolve(l, &f.outfit, true);
+    let arm_covering = equipment_outerwear::ArmCovering::resolve(l, &f.outfit);
     for (s, thigh, shin, foot, arm, fore, hand) in [
         (1., J::BL, J::BLs, J::HoofBL, J::ArmL, J::ForeL, J::HandL),
         (-1., J::BR, J::BRs, J::HoofBR, J::ArmR, J::ForeR, J::HandR),
@@ -332,14 +447,14 @@ pub(super) fn build(kit: &mut Kit, lift: Entity, f: &Figure) {
                 l,
                 [
                     V::ZERO,
-                    v(0.011, -0.112, 0.051),
-                    v(0.026, -0.21, 0.123),
+                    tarsus_section(s, 0.5).0,
+                    tarsus_section(s, 1.).0,
                     v(0.037, -0.223, 0.186),
                 ],
                 [
-                    (0.06, 0.063),
-                    (0.051, 0.054),
-                    (0.079, 0.062),
+                    (TARSUS[0].1.x, TARSUS[0].1.y),
+                    (TARSUS[1].1.x, TARSUS[1].1.y),
+                    (TARSUS[2].1.x, TARSUS[2].1.y),
                     (0.092, 0.053),
                 ],
                 -V::X * s,
@@ -372,25 +487,42 @@ pub(super) fn build(kit: &mut Kit, lift: Entity, f: &Figure) {
             v(0.164 * mass, 0.326, 0.221),
             &format!("arm{s}"),
             |p| {
-                p.skin.blob(V::ZERO, V::splat(0.099 * mass), 9, 0., l.skin);
-                hide(
+                arm_segment(
                     p,
                     l,
+                    upper_material,
+                    (0.099 * mass, 9),
                     [V::ZERO, elbow * 0.41, elbow],
                     [(0.089 * mass, 0.087), (0.079 * mass, 0.079), (0.052, 0.052)],
                     -V::X * s,
                 );
+                if let Some(covering) = arm_covering {
+                    covering.emit_along(p, elbow, HAND_BUILD, true);
+                }
             },
         );
         let lower = kit.joint(fore, shoulder, elbow, &format!("forearm{s}"), |p| {
-            p.skin.blob(V::ZERO, V::splat(0.058), 8, 0., l.skin);
-            hide(
+            arm_segment(
                 p,
                 l,
+                lower_material,
+                (0.058, 8),
                 [V::ZERO, wrist * 0.37, wrist],
                 [(0.052, 0.054), (0.063 * mass, 0.066), (0.042, 0.041)],
                 -V::X * s,
             );
+            if let Some(covering) = arm_covering {
+                covering.emit_along(p, wrist, HAND_BUILD, false);
+            } else if let Some(glove) = l.equipment.hands {
+                equipment_gloves::emit_cuff_along(
+                    p,
+                    (glove, l.equipment.finishes.hands),
+                    wrist,
+                    -wrist,
+                    HAND_BUILD,
+                    wrist.length() / 0.3,
+                );
+            }
         });
         let grip = kit.joint(hand, lower, wrist, &format!("claw{s}"), |p| {
             if let Some(glove) = l.equipment.hands {
@@ -399,7 +531,7 @@ pub(super) fn build(kit: &mut Kit, lift: Entity, f: &Figure) {
                     (glove, l.equipment.finishes.hands),
                     V::new(0., 0.029, 0.047),
                     s,
-                    1.36,
+                    HAND_BUILD,
                     true,
                     true,
                 );
@@ -465,6 +597,68 @@ fn dungeon_salamander_has_digitigrade_feet_and_an_equippable_body() {
         for j in [J::Jaw, J::Neck, J::Tail, J::HoofBL, J::HandL] {
             assert!(covered.joint(j).is_some());
             assert_eq!(covered.rest[j as usize], rig.rest[j as usize]);
+        }
+    }
+}
+
+#[test]
+fn dungeon_salamander_lower_fangs_are_rooted_and_do_not_pierce_the_closed_head() {
+    // Orthogonal rays through the actual emitted facets; independent from the
+    // production attachment helper. Upper exterior is the crown-facing skin.
+    let depth = |tri: [V; 3], point: V| {
+        let [a, b, c] = tri;
+        let flat = |p: V| Vec2::new(p.x, p.z);
+        let ab = flat(b - a);
+        let ac = flat(c - a);
+        let q = flat(point - a);
+        let det = ab.perp_dot(ac);
+        if det.abs() < 1e-12 {
+            return None;
+        }
+        let u = q.perp_dot(ac) / det;
+        let v = ab.perp_dot(q) / det;
+        (u >= -1e-5 && v >= -1e-5 && u + v <= 1.00001)
+            .then_some(a.y + u * (b.y - a.y) + v * (c.y - a.y))
+    };
+    for woman in [false, true] {
+        for build in 0..3 {
+            let look = Look::preview_adjusted(CreatureModel::Salamander, 42, |v| {
+                v.woman = woman;
+                v.build = build;
+            });
+            let mut lower = Parts::default();
+            let mut upper = Parts::default();
+            jaw(&mut lower, &look);
+            skull(&mut upper, &look);
+            let teeth: Vec<_> = lower.chitin.surface_triangles().collect();
+            assert!(
+                teeth.len() >= 14 * 8,
+                "lower jaw needs two rows of rooted teeth"
+            );
+            let jaw: Vec<_> = lower.skin.surface_triangles().collect();
+            let head: Vec<_> = upper.skin.surface_triangles().collect();
+            let exterior = |triangles: &[[V; 3]], point| {
+                triangles
+                    .iter()
+                    .filter_map(|&tri| depth(tri, point))
+                    .max_by(f32::total_cmp)
+            };
+            let mut embedded = 0;
+            let mut exposed = 0;
+            for point in teeth.into_iter().flatten() {
+                if let Some(skin) = exterior(&jaw, point) {
+                    let relief = point.y - skin;
+                    embedded += usize::from(relief < -0.001);
+                    exposed += usize::from(relief > 0.004);
+                }
+                let closed = JAW_HINGE + Quat::from_rotation_x(0.010) * point;
+                let crown = exterior(&head, closed).expect("closed teeth within head footprint");
+                assert!(closed.y < crown - 0.002, "tooth pierces upper exterior");
+            }
+            assert!(
+                embedded > 28 && exposed > 28,
+                "teeth must have buried roots and exposed tips"
+            );
         }
     }
 }

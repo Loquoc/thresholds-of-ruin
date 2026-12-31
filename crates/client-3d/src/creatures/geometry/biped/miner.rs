@@ -1,99 +1,127 @@
-//! The miner's badge is part of the moving hide panel.
+//! Miner outfit geometry contracts.
 use super::*;
-use bevy::prelude::Vec3 as V;
 
-fn panel(p: &mut Parts, f: &Figure) {
-    let hide = V::new(0.874, 0.659, 0.397);
-    let ink = LEATHER * 0.53;
-    let r = f.body.pelvis_radii();
-    let at = |u: f32, t: f32| {
-        let cut =
-            (0.337 - 0.08 * u.abs() - 0.033 * (u * 9.).sin().abs()) * if f.fem { 0.94 } else { 1. };
-        V::new(
-            u * 0.112 * (1. - 0.66 * t * t),
-            0.025 - cut * t,
-            r.z + 0.031 + 0.107 * (t * 1.96).sin() + 0.009 * (u * 7.).cos() * t,
-        )
-    };
-    for i in 0..24 {
-        let u = i as f32 / 12. - 1.;
-        let v = u + 1. / 12.;
-        for j in 0..10 {
-            let t = j as f32 * 0.1;
-            let q = [at(u, t), at(v, t), at(v, t + 0.1), at(u, t + 0.1)];
-            p.matte
-                .quad_out(q, V::ZERO, hide * (0.91 + 0.073 * (u * 7.).cos()));
-            p.matte.quad_out(q, V::Z, hide * 0.62);
-        }
-    }
-    // Trace the handles and beaks on the same folded surface.
-    for s in [-1., 1.] {
-        let line = |u, t| at(u, t) + V::Z * 0.009;
-        for i in 0..9 {
-            let handle = |n: f32| line(s * (0.48 - 0.102 * n), 0.245 + 0.035 * n);
-            let blade = |n: f32| line(s * (0.23 + 0.048 * n), 0.147 + 0.018 * n + 0.0012 * n * n);
-            let n = i as f32;
-            p.matte
-                .prism(handle(n), handle(n + 1.), 0.007, 0.007, 5, ink, 0.);
-            p.matte
-                .prism(blade(n), blade(n + 1.), 0.009, 0.009, 5, ink, 0.);
-        }
-    }
-}
-pub(super) fn attach(kit: &mut Kit, f: &Figure, hips: Entity) {
-    let gear = &f.look.equipment;
-    if gear.body.is_none() {
-        kit.drape(
-            hips,
-            Transform::IDENTITY,
-            Drape::Skirt(0.335),
-            "pick-apron",
-            |p| panel(p, f),
-        );
-    }
-    for (side, j) in [(1., J::ForeL), (-1., J::ForeR)] {
-        if gear.hands.is_some() || gear.shirt.is_some() || gear.body.is_some() {
-            continue;
-        }
-        let parent = kit.rig.joint(j).expect("miner forearm");
-        kit.attach(
-            parent,
-            Transform::IDENTITY,
-            &format!("miner-wrap{side}"),
-            |p| {
-                for i in 0..3 {
-                    let t = i as f32;
-                    let c = -V::Y * (0.178 + 0.035 * t) * f.arm_len;
-                    let r = (0.069 - 0.006 * t) * f.build;
-                    p.matte.prism(
-                        c - V::Y * 0.018,
-                        c + V::Y * 0.018,
-                        r,
-                        r + 0.004,
-                        14,
-                        LEATHER * (0.63 + t * 0.092),
-                        0.,
-                    );
-                    p.gold
-                        .blob(c + V::Z * r, V::splat(0.007), 3, 0., f.look.trim);
-                }
-            },
-        );
-    }
-}
 #[test]
 fn dungeon_miner_panel_follows_the_wearers_waist() {
     for woman in [false, true] {
         let l = Look::preview_adjusted(CreatureModel::Imp, 7, |v| v.woman = woman);
         let f = Figure::resolve(HumanoidBody::resolve(&l), &l);
         let mut p = Parts::default();
-        panel(&mut p, &f);
-        let front = f.body.pelvis_radii().z;
-        assert!(p
-            .matte
-            .surface_triangles()
-            .flatten()
-            .all(|v| v.is_finite() && v.z > front));
+        let Some(outfit::HipDecoration::PickApron { hide, ink }) = f.outfit.details.hip else {
+            panic!("native apron");
+        };
+        garment_details::pick_apron(&mut p, f.body, &f.waist_support, hide, ink);
+        // The raw builder uses five sides per badge prism. The composed
+        // model doubles that tessellation; its separate mesh test is 2400.
+        assert_eq!(p.matte.surface_triangles().count(), 960 + 36 * 5 * 4);
+        assert!(
+            p.matte
+                .surface_triangles()
+                .flatten()
+                .all(|v| v.is_finite() && v.z > 0.)
+        );
         assert_eq!(f.outfit.bodice.cover == Cover::Bikini, woman);
+    }
+}
+
+#[test]
+fn miner_pack_straps_fit_composed_torso() {
+    for model in [CreatureModel::Imp, CreatureModel::Human] {
+        for woman in [false, true] {
+            for build in 0..3 {
+                for gear in [None, Some("t-shirt"), Some("breastplate")] {
+                    let mut look = Look::preview_adjusted(model, 42, |v| {
+                        v.woman = woman;
+                        v.build = build;
+                        v.bust = 4;
+                    });
+                    if let Some(name) = gear {
+                        let mut selected = outfit::Equipment::default();
+                        selected.select(name).unwrap();
+                        look = look.equipped(selected);
+                    }
+                    let f = Figure::resolve(HumanoidBody::resolve(&look), &look);
+                    let support = f.outerwear_support();
+                    for side in [-1., 1.] {
+                        assert!(
+                            garment_details::sack_strap(f.body, &support, side).is_some(),
+                            "{model:?}/{woman}/{build}/{gear:?}/{side}: continuous closed strap"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+#[test]
+fn miner_pack_can_be_removed_without_changing_bodice_support() {
+    for build in 0..3 {
+        let native = Look::preview_adjusted(CreatureModel::Imp, 42, |v| {
+            v.woman = true;
+            v.build = build;
+        });
+        let original = Outfit::native(&native);
+        assert_eq!(original.bodice.straps, Straps::Halter);
+        let mut stripped = native.clone();
+        let mut recipe = original;
+        recipe.details.back_accessory = None;
+        stripped.outfit = Some(recipe);
+        let mut restored = stripped.clone();
+        restored.outfit = Some(original);
+        let geometry = |look: &Look| {
+            let figure = Figure::resolve(HumanoidBody::resolve(look), look);
+            let mut parts = Parts::default();
+            torso_parts(&mut parts, &figure);
+            parts.matte
+        };
+        let on = geometry(&native);
+        let off = geometry(&stripped);
+        let again = geometry(&restored);
+        assert!(on.same_pigments(&off) && off.same_pigments(&again));
+        assert!(on.surface_triangles().eq(off.surface_triangles()));
+        assert!(on.surface_triangles().eq(again.surface_triangles()));
+    }
+}
+
+
+#[test]
+fn transferred_bikini_band_changes_the_displayed_front_cut() {
+    for model in [CreatureModel::Imp, CreatureModel::Goblin] {
+        let donor = Look::preview_adjusted(model, 42, |v| v.woman = true);
+        let mut recipe = Outfit::native(&donor);
+        recipe.details.back_accessory = None;
+        let mut fitted = Look::preview_adjusted(CreatureModel::Human, 42, |v| {
+            v.woman = true;
+            v.build = 1;
+        });
+        fitted.outfit = Some(recipe);
+        let mut cups = fitted.clone();
+        recipe.bodice.bikini_band = None;
+        cups.outfit = Some(recipe);
+        let geometry = |look: &Look| {
+            let figure = Figure::resolve(HumanoidBody::resolve(look), look);
+            let mut parts = Parts::default();
+            torso_parts(&mut parts, &figure);
+            parts.matte
+        };
+        let band = geometry(&fitted);
+        let cups = geometry(&cups);
+        let front_triangles = |builder: &Builder| {
+            builder
+                .surface_triangles()
+                .filter(|t| t.iter().all(|p| p.z > 0.03 && (0.15..0.49).contains(&p.y)))
+                .count()
+        };
+        assert!(
+            !band.same_pigments(&cups),
+            "authored band changes actual torso pigment"
+        );
+        assert_ne!(
+            front_triangles(&band),
+            front_triangles(&cups),
+            "authored band changes the emitted front bindings"
+        );
     }
 }

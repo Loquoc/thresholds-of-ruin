@@ -35,6 +35,7 @@ mod finish;
 #[path = "props_rogue_weapons.rs"]
 mod rogue_weapons;
 pub(crate) use finish::Finish;
+mod contact_shade;
 mod shield;
 mod tube_path;
 mod wearables;
@@ -124,6 +125,8 @@ pub struct PropMaterials {
     ghost: Handle<StandardMaterial>,
     /// Sheer fabric: chiffon, gauze and veils, seen through from both sides.
     sheer: Handle<StandardMaterial>,
+    /// Every opaque surface above at once, for meshes that say which they mean.
+    joined: Handle<StandardMaterial>,
     glow: HashMap<Accent, Handle<StandardMaterial>>,
     /// The same accents nearly put out, for the glow on the dead.
     dim: HashMap<Accent, Handle<StandardMaterial>>,
@@ -193,6 +196,7 @@ impl PropMaterials {
             glass: materials.add(crate::surface::SurfaceRecipe::GLASS.to_standard_material()),
             ghost: materials.add(crate::surface::SurfaceRecipe::SPECTRAL.to_standard_material()),
             sheer: materials.add(crate::surface::SurfaceRecipe::SHEER.to_standard_material()),
+            joined: materials.add(crate::surface::SurfaceRecipe::WOOL.to_standard_material()),
             glow,
             dim,
         }
@@ -214,10 +218,16 @@ impl PropMaterials {
         self.glow[&accent].clone()
     }
 
+    /// The material of a figure whose limbs share one mesh.
+    pub(crate) fn joined(&self) -> &Handle<StandardMaterial> {
+        &self.joined
+    }
+
     /// The shared handles and recipes used by procedural creature and prop meshes.
     pub(crate) fn model_surfaces(
         &self,
-    ) -> [(&Handle<StandardMaterial>, crate::surface::SurfaceRecipe); 12] {
+    ) -> [(&Handle<StandardMaterial>, crate::surface::SurfaceRecipe); crate::surface::SURFACES]
+    {
         use crate::surface::SurfaceRecipe;
         [
             (&self.matte, SurfaceRecipe::WOOL),
@@ -266,6 +276,8 @@ pub struct Model {
     pub parts: Vec<ModelPart>,
     /// Rest centre, give and facing for each soft joint.
     pub soft: Vec<(Vec3, f32, f32)>,
+    /// Actual surface extrema for contact-aware articulated parts.
+    pub(crate) ground_support: Option<Arc<[Vec3]>>,
 }
 
 /// Keep attachment data with its mesh. After render extraction the CPU
@@ -387,6 +399,7 @@ impl Model {
                 })
                 .collect(),
             soft: Vec::new(),
+            ground_support: None,
         }
     }
 
@@ -397,7 +410,11 @@ impl Model {
                 let mesh = meshes.get(&part.mesh).expect("new model mesh");
                 mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes().map_or(0, <[u8]>::len)
             })
-            .sum()
+            .sum::<usize>()
+            + self
+                .ground_support
+                .as_ref()
+                .map_or(0, |points| points.len() * std::mem::size_of::<Vec3>())
     }
 
     /// Spawn the model's meshes as children of an entity.
@@ -489,6 +506,42 @@ impl Model {
     }
 }
 
+/// Sample the support function at the face, edge and corner directions
+/// of a subdivided cube. Keep the real vertices, not empty box corners.
+/// Contact can then query any posed normal without retaining a source mesh.
+fn surface_extrema(points: impl Iterator<Item = Vec3>) -> Arc<[Vec3]> {
+    let mut directions = Vec::with_capacity(98);
+    for x in -2i32..=2 {
+        for y in -2i32..=2 {
+            for z in -2i32..=2 {
+                if x.abs().max(y.abs()).max(z.abs()) == 2 {
+                    directions.push((
+                        Vec3::new(x as f32, y as f32, z as f32),
+                        f32::NEG_INFINITY,
+                        Vec3::ZERO,
+                    ));
+                }
+            }
+        }
+    }
+    for point in points {
+        for (direction, best, vertex) in &mut directions {
+            let support = point.dot(*direction);
+            if support > *best {
+                *best = support;
+                *vertex = point;
+            }
+        }
+    }
+    let mut samples = Vec::with_capacity(directions.len());
+    for (_, best, point) in directions {
+        if best.is_finite() && !samples.contains(&point) {
+            samples.push(point);
+        }
+    }
+    samples.into()
+}
+
 /// A model under construction.
 #[derive(Default)]
 pub(crate) struct Parts {
@@ -510,6 +563,8 @@ pub(crate) struct Parts {
     pub accent: Option<Accent>,
     /// Soft regions shared by the parts they influence.
     pub soft: Vec<SoftRegion>,
+    /// Retain compact actual support samples only for contact-aware parts.
+    pub(crate) study_ground_support: bool,
 }
 
 impl Parts {
@@ -519,11 +574,12 @@ impl Parts {
     }
 
     fn finish_prepared(
-        self,
+        mut self,
         meshes: &mut Assets<Mesh>,
         materials: &PropMaterials,
         prepare_mesh: impl Fn(&mut Mesh),
     ) -> Model {
+        self.shade_contacts();
         let mut model = Model::default();
         let soft = self.soft;
         model.soft = soft
@@ -565,7 +621,40 @@ impl Parts {
         if !model.parts.iter().any(|part| part.skinned) {
             model.soft.clear();
         }
+        if self.study_ground_support {
+            model.ground_support = Some(surface_extrema(
+                model
+                    .parts
+                    .iter()
+                    .filter_map(|part| {
+                        let mesh = meshes.get(&part.mesh)?;
+                        match mesh.attribute(Mesh::ATTRIBUTE_POSITION)? {
+                            VertexAttributeValues::Float32x3(points) => Some(points.as_slice()),
+                            _ => None,
+                        }
+                    })
+                    .flatten()
+                    .copied()
+                    .map(Vec3::from),
+            ));
+        }
         model
+    }
+
+    /// Bake how the solids of this part shade each other. Light passes
+    /// through glass, spirits and sheer cloth, and glow makes its own.
+    fn shade_contacts(&mut self) {
+        contact_shade::shade(&mut [
+            &mut self.matte,
+            &mut self.satin,
+            &mut self.metal,
+            &mut self.skin,
+            &mut self.wood,
+            &mut self.chitin,
+            &mut self.steel,
+            &mut self.gold,
+            &mut self.stone,
+        ]);
     }
 
     #[cfg(test)]
@@ -630,6 +719,15 @@ impl Parts {
             }
         }
         parts
+    }
+
+    /// Curves of loose items shade as curves. Creases stay sharp, and an item
+    /// is small on screen, so its rounds take a modest step up in detail.
+    fn round(&mut self) {
+        for builder in self.all_builders_mut() {
+            builder.res = (8, 14);
+            builder.smooth = true;
+        }
     }
 
     /// Soft, finely tessellated shading for organic forms.
@@ -904,6 +1002,18 @@ impl PropLibrary {
         build: impl FnOnce() -> Parts,
         prepare_mesh: impl Fn(&mut Mesh),
     ) -> Model {
+        self.get_prepared_with_meshes(key, meshes, |_| build(), prepare_mesh)
+    }
+
+    /// A dependent attachment may inspect retained source geometry only on
+    /// a cold cache miss. A warm cache returns before invoking this callback.
+    pub(crate) fn get_prepared_with_meshes(
+        &mut self,
+        key: String,
+        meshes: &mut Assets<Mesh>,
+        build: impl FnOnce(&mut Assets<Mesh>) -> Parts,
+        prepare_mesh: impl Fn(&mut Mesh),
+    ) -> Model {
         self.get_source(key, meshes, build, prepare_mesh, false)
     }
 
@@ -915,14 +1025,14 @@ impl PropLibrary {
         meshes: &mut Assets<Mesh>,
         build: impl FnOnce() -> Parts,
     ) -> Model {
-        self.get_source(key, meshes, build, |_| {}, self.worker)
+        self.get_source(key, meshes, |_| build(), |_| {}, self.worker)
     }
 
     fn get_source(
         &mut self,
         key: String,
         meshes: &mut Assets<Mesh>,
-        build: impl FnOnce() -> Parts,
+        build: impl FnOnce(&mut Assets<Mesh>) -> Parts,
         prepare_mesh: impl Fn(&mut Mesh),
         shared_source: bool,
     ) -> Model {
@@ -950,7 +1060,7 @@ impl PropLibrary {
         if started.is_some() {
             eprintln!("3d_model_build_begin key={key:?}");
         }
-        let parts = build();
+        let parts = build(meshes);
         let parts_ms = started.map(|time| time.elapsed().as_secs_f64() * 1000.0);
         let model = parts.finish_prepared(meshes, &self.materials, prepare_mesh);
         // Measure while the newly added meshes are still in main-world Assets.
@@ -1375,6 +1485,7 @@ fn build_item(kind: Kind, name: &str) -> Parts {
 
 fn build_finished(kind: Kind, name: &str, dye: Finish) -> Parts {
     let mut p = Parts::default();
+    p.round();
     match kind {
         Kind::Stairs => return architecture::stairs_down(crate::cave::CaveSurface::Stone),
         Kind::Placeholder => p.matte.blob(
@@ -2379,6 +2490,20 @@ fn next_thread_ring(rings: &[Vec<(Vec3, Vec3)>], first: usize, radius: f32) -> u
     first + 1
 }
 
+/// A fitted vertex and the inverse-transpose local derivative that maps
+/// its authored normals. Central differences retain the original fitting
+/// convention, including for maps that are not globally affine.
+fn fitted_sample(at: Vec3, fit: &impl Fn(Vec3) -> Vec3) -> (Vec3, Mat3) {
+    let h = 0.0001;
+    let derivative = |axis| (fit(at + axis * h) - fit(at - axis * h)) / (2.0 * h);
+    let jacobian = Mat3::from_cols(
+        derivative(Vec3::X),
+        derivative(Vec3::Y),
+        derivative(Vec3::Z),
+    );
+    (fit(at), jacobian.inverse().transpose())
+}
+
 /// Triangles with artist-authored sRGB per-vertex colour.
 /// Convert to Bevy's linear PBR colour space only when uploading the mesh.
 pub(crate) struct Builder {
@@ -2388,6 +2513,9 @@ pub(crate) struct Builder {
     colors: Vec<[f32; 4]>,
     /// Baked sculpt occlusion, applied after decoding the sRGB pigment.
     shades: Vec<f32>,
+    /// Baked shade from other surfaces nearby, one where nothing is close.
+    /// Empty until the finished part is shaded.
+    contacts: Vec<f32>,
     xf: Affine3A,
     /// Latitude and longitude steps of a blob.
     pub res: (usize, usize),
@@ -2395,6 +2523,8 @@ pub(crate) struct Builder {
     pub sides_mul: usize,
     /// Soft shading: normals averaged across gentle angles, creases kept.
     pub smooth: bool,
+    /// The averaging above has been done for the triangles held now.
+    settled: bool,
 }
 
 impl Default for Builder {
@@ -2405,12 +2535,41 @@ impl Default for Builder {
             normals: Vec::new(),
             colors: Vec::new(),
             shades: Vec::new(),
+            contacts: Vec::new(),
             xf: Affine3A::IDENTITY,
             res: (5, 8),
             sides_mul: 1,
             smooth: false,
+            settled: false,
         }
     }
+}
+
+/// Forward ray intersection with a triangle represented by its first
+/// vertex and two edges. Prepared contact meshes and direct queries use
+/// the same shared-edge tolerance.
+#[inline]
+pub(crate) fn triangle_ray_distance(
+    start: Vec3,
+    ray: Vec3,
+    root: Vec3,
+    edge1: Vec3,
+    edge2: Vec3,
+) -> Option<f32> {
+    let cross = ray.cross(edge2);
+    let determinant = edge1.dot(cross);
+    if determinant.abs() < 1e-10 {
+        return None;
+    }
+    let offset = start - root;
+    let u = offset.dot(cross) / determinant;
+    let q = offset.cross(edge1);
+    let v = ray.dot(q) / determinant;
+    if u < -1e-5 || v < -1e-5 || u + v > 1.00001 {
+        return None;
+    }
+    let distance = edge2.dot(q) / determinant;
+    (distance >= 0.0).then_some(distance)
 }
 
 impl Builder {
@@ -2485,20 +2644,7 @@ impl Builder {
             let a = Vec3::from_array(triangle[0]);
             let edge1 = Vec3::from_array(triangle[1]) - a;
             let edge2 = Vec3::from_array(triangle[2]) - a;
-            let cross = ray.cross(edge2);
-            let determinant = edge1.dot(cross);
-            if determinant.abs() < 1e-10 {
-                continue;
-            }
-            let offset = start - a;
-            let u = offset.dot(cross) / determinant;
-            let q = offset.cross(edge1);
-            let v = ray.dot(q) / determinant;
-            if u < -1e-5 || v < -1e-5 || u + v > 1.00001 {
-                continue;
-            }
-            let distance = edge2.dot(q) / determinant;
-            if distance >= 0.0 {
+            if let Some(distance) = triangle_ray_distance(start, ray, a, edge1, edge2) {
                 farthest = Some(farthest.map_or(distance, |old| {
                     if outer {
                         old.max(distance)
@@ -2518,7 +2664,6 @@ impl Builder {
     }
 
     /// The box enclosing everything built so far.
-    #[cfg(test)]
     pub(crate) fn bounds(&self) -> (Vec3, Vec3) {
         self.positions.iter().fold(
             (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
@@ -2635,43 +2780,144 @@ impl Builder {
         result
     }
 
+    /// Cut an aperture defined by the intersection of convex half spaces.
+    /// Planes are in the builder's stored coordinates, with the interior
+    /// satisfying normal.dot(point) <= offset. Clipping is exact on each
+    /// plane and interpolates every corner attribute; no voxel remeshing or
+    /// arbitrary whole-triangle deletion is needed at the opening.
+    pub(crate) fn subtract_convex(mut self, planes: &[(Vec3, f32)]) -> Self {
+        #[derive(Clone, Copy)]
+        struct Vertex {
+            at: Vec3,
+            normal: Vec3,
+            color: Vec4,
+            shade: f32,
+        }
+        impl Vertex {
+            fn interpolate(self, other: Self, t: f32) -> Self {
+                Self {
+                    at: self.at.lerp(other.at, t),
+                    normal: self.normal.lerp(other.normal, t).normalize_or(self.normal),
+                    color: self.color.lerp(other.color, t),
+                    shade: self.shade + (other.shade - self.shade) * t,
+                }
+            }
+        }
+        let mut result = self.empty_like();
+        let mut emit = |polygon: &[Vertex], clipped: bool| {
+            for pair in polygon.get(1..).unwrap_or_default().windows(2) {
+                if clipped
+                    && (pair[0].at - polygon[0].at)
+                        .cross(pair[1].at - polygon[0].at)
+                        .length_squared()
+                        <= 1e-24
+                {
+                    continue;
+                }
+                for v in [polygon[0], pair[0], pair[1]] {
+                    result.positions.push(v.at.to_array());
+                    result.normals.push(v.normal.to_array());
+                    result.colors.push(v.color.to_array());
+                    result.shades.push(v.shade);
+                }
+            }
+        };
+        for offset in (0..self.positions.len()).step_by(3) {
+            let vertices: [Vertex; 3] = std::array::from_fn(|i| Vertex {
+                at: Vec3::from_array(self.positions[offset + i]),
+                normal: Vec3::from_array(self.normals[offset + i]),
+                color: Vec4::from_array(self.colors[offset + i]),
+                shade: self.shades[offset + i],
+            });
+            // Most triangles lie entirely outside at least one plane. Keep
+            // their exact corner order and attributes without allocating.
+            if planes
+                .iter()
+                .any(|(n, d)| vertices.iter().all(|v| n.dot(v.at) >= *d))
+            {
+                emit(&vertices, false);
+                continue;
+            }
+            let mut inside = vertices.to_vec();
+            for &(n, d) in planes {
+                if inside.len() < 3 {
+                    break;
+                }
+                let mut next = Vec::with_capacity(inside.len() + 1);
+                let mut outside = Vec::with_capacity(inside.len() + 1);
+                for (&a, &b) in inside.iter().zip(inside.iter().cycle().skip(1)) {
+                    let da = n.dot(a.at) - d;
+                    let db = n.dot(b.at) - d;
+                    if da <= 0.0 {
+                        next.push(a);
+                    } else {
+                        outside.push(a);
+                    }
+                    if (da < 0.0 && db > 0.0) || (da > 0.0 && db < 0.0) {
+                        let cut = a.interpolate(b, da / (da - db));
+                        next.push(cut);
+                        outside.push(cut);
+                    } else if da == 0.0 {
+                        outside.push(a);
+                    }
+                }
+                emit(&outside, true);
+                inside = next;
+            }
+        }
+        // Retain the builder's settings and invalidate any derived mesh state.
+        self.positions = result.positions;
+        self.normals = result.normals;
+        self.colors = result.colors;
+        self.shades = result.shades;
+        self.contacts.clear();
+        self.settled = false;
+        self
+    }
+
+    /// Append already fitted, local-space triangles through this attachment frame.
+    pub(crate) fn absorb_local(&mut self, other: Builder) {
+        self.absorb_fit_samples(other, |at| (at, Mat3::IDENTITY));
+    }
+
     /// Append recipe-local triangles through a smooth fitting map, preserving
     /// authored smooth normals and this builder's enclosing attachment frame.
     pub(crate) fn absorb_fitted(&mut self, other: Builder, fit: impl Fn(Vec3) -> Vec3) {
-        for (positions, (normals, (colors, shades))) in
-            other.positions.as_chunks::<3>().0.iter().zip(
-                other.normals.as_chunks::<3>().0.iter().zip(
-                    other
-                        .colors
-                        .as_chunks::<3>()
-                        .0
-                        .iter()
-                        .zip(other.shades.as_chunks::<3>().0),
-                ),
-            )
-        {
-            let positions = positions.map(Vec3::from_array);
-            let normals = std::array::from_fn(|i| {
-                let at = positions[i];
-                let h = 0.0001;
-                let derivative = |axis| (fit(at + axis * h) - fit(at - axis * h)) / (2.0 * h);
-                let jacobian = Mat3::from_cols(
-                    derivative(Vec3::X),
-                    derivative(Vec3::Y),
-                    derivative(Vec3::Z),
-                );
-                (jacobian.inverse().transpose() * Vec3::from_array(normals[i])).normalize()
-            });
-            self.tri_smooth_shaded(
-                positions.map(&fit),
-                normals,
-                colors.map(|c| Vec3::new(c[0], c[1], c[2])),
-                *shades,
-            );
-            let end = self.colors.len();
-            for (i, color) in colors.iter().enumerate() {
-                self.colors[end - 3 + i][3] = color[3];
-            }
+        self.absorb_fit_samples(other, |at| fitted_sample(at, &fit));
+    }
+
+    /// Use the same fit for all corners at an exactly shared position. A
+    /// nonlinear map may be expensive; only its point and normal transform
+    /// are cached, never the corner normal, pigment or shading.
+    pub(crate) fn absorb_fitted_cached(&mut self, other: Builder, fit: impl Fn(Vec3) -> Vec3) {
+        let mut samples: MeshMap<[u32; 3], (Vec3, Mat3)> = MeshMap::default();
+        self.absorb_fit_samples(other, |at| {
+            *samples
+                .entry(at.to_array().map(f32::to_bits))
+                .or_insert_with(|| fitted_sample(at, &fit))
+        });
+    }
+
+    fn absorb_fit_samples(
+        &mut self,
+        other: Builder,
+        mut sample: impl FnMut(Vec3) -> (Vec3, Mat3),
+    ) {
+        let frame = self.xf;
+        let normal_frame = frame.matrix3.inverse().transpose();
+        let count = other.positions.len() / 3 * 3;
+        self.positions.reserve(count);
+        self.normals.reserve(count);
+        self.colors.reserve(count);
+        self.shades.reserve(count);
+        for i in 0..count {
+            let (position, normal_fit) = sample(Vec3::from_array(other.positions[i]));
+            let normal = (normal_fit * Vec3::from_array(other.normals[i])).normalize();
+            self.positions.push(frame.transform_point3(position).to_array());
+            self.normals
+                .push((normal_frame * normal).normalize_or(Vec3::Y).to_array());
+            self.colors.push(other.colors[i]);
+            self.shades.push(other.shades[i]);
         }
         self.smooth |= other.smooth;
     }
@@ -3071,6 +3317,16 @@ impl Builder {
         self.tube_framed(path, radii, sides, paint, None);
     }
 
+    /// The centerline of a painted tube, sampled with the same detail policy
+    /// as its emitted rings. Attachments can use its interior without
+    /// maintaining a second spline or guessing the tube's shape.
+    pub(crate) fn tube_centerline(&self, path: &[Vec3], radii: &[Vec2]) -> Vec<Vec3> {
+        tube_path::sample(path, radii, self.smooth, true)
+            .into_iter()
+            .map(|sample| sample.center)
+            .collect()
+    }
+
     /// Uniform pigment needs only the geometric curvature samples. Keep
     /// the same default carried frame as a painted tube.
     pub(crate) fn tube_uniform(
@@ -3303,14 +3559,20 @@ impl Builder {
         }
     }
 
+    /// Average the normals once, whether shading or finishing asks first.
+    fn settle_normals(&mut self) {
+        if self.smooth && !self.settled {
+            self.soften();
+        }
+        self.settled = true;
+    }
+
     fn finish(mut self) -> Option<Mesh> {
         if self.positions.is_empty() {
             return None;
         }
         let started = profile_builds().then(std::time::Instant::now);
-        if self.smooth {
-            self.soften();
-        }
+        self.settle_normals();
         let soften_ms = started.map(|time| time.elapsed().as_secs_f64() * 1000.0);
         // Palette constants and their painted variations are sRGB, just like
         // Color::srgb on StandardMaterial. Vertex colours bypass that material
@@ -3330,6 +3592,11 @@ impl Builder {
                 (linear.blue + excess.z) * shade,
                 color[3],
             ];
+        }
+        for (color, contact) in self.colors.iter_mut().zip(&self.contacts) {
+            // Opacity never exceeds one, so a value above it marks a solid
+            // part and says how its light is hidden or gathered.
+            color[3] = 3.0 - contact;
         }
         let color_done_ms = started.map(|time| time.elapsed().as_secs_f64() * 1000.0);
         // Share only complete, bit-identical final vertices. Position alone
@@ -3488,8 +3755,51 @@ mod scoped_opacity_tests {
 }
 
 #[cfg(test)]
-mod fitted_builder_contract_tests {
+pub(crate) mod fitted_builder_contract_tests {
     use super::*;
+
+    #[test]
+    fn convex_aperture_preserves_area_orientation_and_corner_attributes() {
+        // The triangle has area eight; the wholly enclosed unit rectangle
+        // removes one. Affine corner attributes must survive every cut.
+        let source = Builder {
+            positions: vec![[0., 0., 0.], [4., 0., 0.], [0., 4., 0.]],
+            normals: vec![Vec3::Z.to_array(); 3],
+            colors: vec![
+                [0., 0., 0.3, 0.25],
+                [1., 0., 0.3, 0.75],
+                [0., 1., 0.3, 0.25],
+            ],
+            shades: vec![0.2, 0.6, 1.0],
+            ..Default::default()
+        };
+        let planes = [
+            (Vec3::NEG_X, -1.),
+            (Vec3::X, 2.),
+            (Vec3::NEG_Y, -0.5),
+            (Vec3::Y, 1.5),
+        ];
+        let cut = source.subtract_convex(&planes);
+        let mut area = 0.;
+        for tri in cut.surface_triangles() {
+            let cross = (tri[1] - tri[0]).cross(tri[2] - tri[0]);
+            assert!(cross.z > 0.);
+            area += cross.z * 0.5;
+            assert!(
+                planes
+                    .iter()
+                    .any(|(n, d)| tri.iter().all(|p| n.dot(*p) >= *d - 1e-6))
+            );
+        }
+        assert!((area - 7.0).abs() < 1e-5);
+        for i in 0..cut.positions.len() {
+            let [x, y, _] = cut.positions[i];
+            let expected = Vec4::new(x / 4., y / 4., 0.3, 0.25 + x / 8.);
+            assert!(Vec4::from_array(cut.colors[i]).abs_diff_eq(expected, 1e-6));
+            assert!((cut.shades[i] - (0.2 + x / 10. + y / 5.)).abs() < 1e-6);
+            assert_eq!(cut.normals[i], Vec3::Z.to_array());
+        }
+    }
 
     #[test]
     fn fit_refinement_preserves_source_surface_and_vertex_attributes() {
@@ -3534,6 +3844,119 @@ mod fitted_builder_contract_tests {
             unselected.refine_for_fit(0.01, |_| false).positions,
             expected
         );
+    }
+
+    // Independent reference path: the pre-optimization triangle append.
+    pub(crate) fn fitted_append_reference(target: &mut Builder, source: Builder, fit: impl Fn(Vec3) -> Vec3) {
+        for i in (0..source.positions.len()).step_by(3) {
+            let positions = std::array::from_fn(|k| Vec3::from_array(source.positions[i + k]));
+            let normals = std::array::from_fn(|k| {
+                let at = positions[k];
+                let h = 0.0001;
+                let derivative = |axis| (fit(at + axis * h) - fit(at - axis * h)) / (2.0 * h);
+                let jacobian = Mat3::from_cols(
+                    derivative(Vec3::X),
+                    derivative(Vec3::Y),
+                    derivative(Vec3::Z),
+                );
+                (jacobian.inverse().transpose() * Vec3::from_array(source.normals[i + k]))
+                    .normalize()
+            });
+            target.tri_smooth_shaded(
+                positions.map(&fit),
+                normals,
+                std::array::from_fn(|k| Vec4::from_array(source.colors[i + k]).truncate()),
+                std::array::from_fn(|k| source.shades[i + k]),
+            );
+            let end = target.colors.len();
+            for k in 0..3 {
+                target.colors[end - 3 + k][3] = source.colors[i + k][3];
+            }
+        }
+        target.smooth |= source.smooth;
+    }
+
+    fn fit_fixture() -> Builder {
+        let mut source = Builder::default();
+        source.with_opacity(0.43, |b| {
+            b.blob(Vec3::Y * 0.1, Vec3::new(0.29, 0.41, 0.17), 18, 0.0, Vec3::X);
+            b.torus(Vec3::Y * 0.1, Vec3::Y, 0.30, 0.025, 64, 8, Vec3::Z);
+        });
+        for (i, shade) in source.shades.iter_mut().enumerate() {
+            *shade = 0.2 + 0.8 * (i % 17) as f32 / 16.0;
+        }
+        source
+    }
+
+    fn fit_target() -> Builder {
+        let mut target = Builder::default();
+        target.tri([Vec3::ZERO, Vec3::X, Vec3::Y], Vec3::ONE);
+        target.xf = Affine3A::from_scale_rotation_translation(
+            Vec3::new(1.1, 0.8, 1.3),
+            Quat::from_rotation_y(0.44),
+            Vec3::new(0.3, 0.6, -0.2),
+        );
+        target
+    }
+
+    fn nonlinear_fit(at: Vec3) -> Vec3 {
+        let a = at.x.atan2(at.z);
+        let radius = Vec2::new(at.x, at.z).length();
+        let change = 0.12 * (a.cos() * at.y.sin() + at.y * at.y).abs();
+        at + Vec3::new(a.sin(), 0.0, a.cos()) * change * radius
+    }
+
+    #[test]
+    fn fitted_corner_samples_match_reference_even_with_different_normals() {
+        for cached in [false, true] {
+            let mut reference = fit_target();
+            fitted_append_reference(&mut reference, fit_fixture(), nonlinear_fit);
+            let mut fitted = fit_target();
+            if cached {
+                fitted.absorb_fitted_cached(fit_fixture(), nonlinear_fit);
+            } else {
+                fitted.absorb_fitted(fit_fixture(), nonlinear_fit);
+            }
+            assert_eq!(fitted.positions, reference.positions);
+            assert_eq!(fitted.normals, reference.normals);
+            assert_eq!(fitted.colors, reference.colors);
+            assert_eq!(fitted.shades, reference.shades);
+            assert_eq!(fitted.smooth, reference.smooth);
+        }
+    }
+
+    #[test]
+    #[ignore = "manual model-construction benchmark"]
+    fn compare_fitted_corner_construction() {
+        for nonlinear in [false, true] {
+            let fit = |p: Vec3| {
+                if nonlinear {
+                    nonlinear_fit(p)
+                } else {
+                    p * Vec3::new(1.2, 0.8, 1.4)
+                }
+            };
+            let mut times = [Vec::new(), Vec::new(), Vec::new()];
+            for rep in 0..9 {
+                for offset in 0..3 {
+                    let mode = (rep + offset) % 3;
+                    let source = fit_fixture();
+                    let mut target = fit_target();
+                    let started = std::time::Instant::now();
+                    match mode {
+                        0 => fitted_append_reference(&mut target, source, fit),
+                        1 => target.absorb_fitted(source, fit),
+                        _ => target.absorb_fitted_cached(source, fit),
+                    }
+                    times[mode].push(started.elapsed().as_micros());
+                    std::hint::black_box(target);
+                }
+            }
+            for (name, values) in ["reference", "direct", "cached"].into_iter().zip(&mut times) {
+                values.sort_unstable();
+                println!("nonlinear={nonlinear} mode={name} median_us={} range={values:?}", values[4]);
+            }
+        }
     }
 
     #[test]

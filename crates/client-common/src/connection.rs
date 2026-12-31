@@ -133,6 +133,7 @@ pub struct Connection {
     /// The shortest wait between automatic picture requests; see
     /// [`Connection::set_observation_interval`].
     observation_interval: Duration,
+    host_travel_pictures: bool,
     /// When the last automatic picture request was made.
     observation_requested: Option<Instant>,
     /// A requested snapshot not yet answered. Its reply replaces the picture,
@@ -266,6 +267,7 @@ impl Connection {
             previous_timing_write_ms: 0.,
             pace: Duration::ZERO,
             observation_interval: Duration::ZERO,
+            host_travel_pictures: false,
             observation_requested: None,
             snapshot_requested: None,
             held: None,
@@ -317,6 +319,14 @@ impl Connection {
         self.observation_interval = interval;
     }
 
+    /// Use only with a private host that sends an observation for each
+    /// committed travel step. An automatic Observe would otherwise race
+    /// that picture and replace the input context at arrival. Pauses,
+    /// explicit requests, and the settling turn's hurry still ask normally.
+    pub fn follow_travel_pictures(&mut self) {
+        self.host_travel_pictures = true;
+    }
+
     /// Whether the applied picture reflects every visual change heard so far.
     pub fn observation_current(&self) -> bool {
         !self.observation_demand.dirty && self.observation_demand.pending.is_none()
@@ -325,6 +335,7 @@ impl Connection {
     /// Ask for any outstanding picture now instead of after the interval, for
     /// a client about to hand control back to the player.
     pub fn hurry_observation(&mut self) {
+        self.observation_demand.hurry();
         self.observation_requested = None;
     }
 
@@ -389,7 +400,7 @@ impl Connection {
                 )
                 .await?;
         }
-        self.progress_palette_request().await?;
+        self.finish_prior_writes().await?;
         self.prepare_observation_request()?;
         self.prepare_chart_request()?;
         self.prepare_map_request()?;
@@ -397,8 +408,13 @@ impl Connection {
     }
 
     fn observation_due(&self) -> Option<Instant> {
-        (self.observation_demand.dirty
-            && self.observation_demand.pending.is_none()
+        let expects_picture = self.host_travel_pictures
+            && self.state.has_control()
+            && self
+                .state
+                .travel()
+                .is_some_and(|travel| travel.phase == TravelPhase::Active);
+        (self.observation_demand.automatic(expects_picture)
             && self.recovery.is_none()
             && self.snapshot_requested.is_none())
         .then(|| {
@@ -432,9 +448,13 @@ impl Connection {
         Ok(())
     }
 
-    async fn progress_palette_request(&mut self) -> Result<(), ConnectionError> {
-        let _waiting = self.waits.start();
+    /// Input can cancel an idle read or interrupt a palette write. Charge
+    /// that wait to the original queries before resuming the write or
+    /// starting any new demand. A coalesced Observe keeps its deadline.
+    async fn finish_prior_writes(&mut self) -> Result<(), ConnectionError> {
+        self.settle_waits();
         if let Some(query) = &mut self.palette_request {
+            let waiting = self.waits.start();
             query
                 .send_within(
                     &mut self.socket,
@@ -444,6 +464,8 @@ impl Connection {
                 )
                 .await?;
             self.palette_request = None;
+            drop(waiting);
+            self.settle_waits();
         }
         Ok(())
     }
@@ -705,7 +727,7 @@ impl Connection {
         {
             return Err("The original Rogue run is not attached".into());
         }
-        self.progress_palette_request().await?;
+        self.finish_prior_writes().await?;
         self.skipping = false;
         self.send_request_envelope(attempt.request_id(), attempt.request())
             .await
@@ -724,7 +746,7 @@ impl Connection {
         if !self.is_synchronized() {
             return Err("Resynchronizing; request was not sent".into());
         }
-        self.progress_palette_request().await?;
+        self.finish_prior_writes().await?;
         self.skipping = false;
         if matches!(request, Request::Observe) {
             self.observation_demand.dirty = true;
@@ -1377,15 +1399,36 @@ impl Connection {
         self.previous_timing_write_ms = started.elapsed().as_secs_f64() * 1000.;
     }
 
-    /// Save-and-quit is a durable barrier; abrupt disconnect is not.
+    /// Like [`Self::close`], but let a busy writer catch up within the same
+    /// 30-second reply budget. A new Save asks only about durability.
+    pub async fn close_waiting_for_storage(&mut self) -> Result<(), ConnectionError> {
+        self.close_inner(true).await
+    }
+
+    /// Save-and-quit is a durable barrier. An abrupt disconnect is not.
     pub async fn close(&mut self) -> Result<(), ConnectionError> {
+        self.close_inner(false).await
+    }
+
+    async fn close_inner(&mut self, wait_for_storage: bool) -> Result<(), ConnectionError> {
         if self.role != AccessRole::Spectator {
-            let id = self.request(Request::Save).await?;
-            timeout(std::time::Duration::from_secs(30), async {
+            let mut id = self.request(Request::Save).await?;
+            timeout(Duration::from_secs(30), async {
                 loop {
                     match self.next().await? {
                         ServerMessage::Ack { request_id, .. } if request_id == id => {
                             return Ok::<(), ConnectionError>(())
+                        }
+                        ServerMessage::Error {
+                            request_id: Some(request_id),
+                            code: ErrorCode::SaveBehind,
+                            ..
+                        } if request_id == id && wait_for_storage => {
+                            // The reply is final but its write stays queued.
+                            // A later barrier covers at least that same prefix.
+                            // Never replay gameplay or retry on silence.
+                            tokio::time::sleep(Duration::from_millis(250)).await;
+                            id = self.request(Request::Save).await?;
                         }
                         ServerMessage::Error {
                             request_id: Some(request_id),
@@ -1462,6 +1505,30 @@ mod tests;
 #[cfg(test)]
 mod socket_policy_tests {
     use super::*;
+
+    #[test]
+    fn pushed_travel_pictures_coalesce_only_automatic_demand() {
+        let mut demand = ObservationDemand::default();
+        demand.outcome(true);
+        assert!(demand.automatic(false));
+        assert!(!demand.automatic(true), "the host is sending this step");
+        demand.published();
+        assert!(!demand.dirty && demand.completed.is_none());
+
+        demand.outcome(true);
+        demand.hurry();
+        assert!(demand.automatic(true), "an interrupted walk can still ask");
+        demand.ensure_pending();
+        assert!(!demand.automatic(true));
+        demand.published();
+        demand.outcome(true);
+        assert!(!demand.automatic(true), "hurry affects one demand only");
+        assert!(demand.automatic(false), "a pause ends deferral");
+        demand.reset();
+        demand.hurry();
+        demand.outcome(true);
+        assert!(!demand.automatic(true), "no demand was pending at reset");
+    }
 
     #[tokio::test]
     async fn visual_demands_coalesce_until_the_ordered_picture_and_then_rearm() {

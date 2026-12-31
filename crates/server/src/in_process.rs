@@ -100,6 +100,17 @@ impl Host {
     /// Opens or creates the save and listens on a fresh loopback port.
     /// Returns once clients can connect.
     pub fn start(config: HostConfig) -> Result<Self, Error> {
+        Self::open(config, false)
+    }
+
+    /// Like [`Host::start`], requesting a view for the controlling player
+    /// at every committed travel step. Other observers still request their
+    /// own views. This choice affects presentation only, never saved play.
+    pub fn start_with_travel_pictures(config: HostConfig) -> Result<Self, Error> {
+        Self::open(config, true)
+    }
+
+    fn open(config: HostConfig, travel_pictures: bool) -> Result<Self, Error> {
         check_token("The player token", &config.player_token)?;
         if let Some(spectator) = &config.spectator_token {
             check_token("The spectator token", spectator)?;
@@ -116,7 +127,10 @@ impl Host {
         let mut engine = Engine::open_with_policy(&config.save, scenario, config.policy)?;
         engine.start_preloading();
         let accounts = accounts(&engine, config.player_token, config.spectator_token, None);
-        let service = Service::with_outbound_limits(engine, config.outbound)?;
+        let mut service = Service::with_outbound_limits(engine, config.outbound)?;
+        if travel_pictures {
+            service.enable_travel_pictures();
+        }
         let simulation = Simulation::start(service);
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)

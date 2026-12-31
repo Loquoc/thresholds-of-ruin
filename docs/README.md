@@ -17,6 +17,7 @@ rather than treating a historical plan as current behavior.
 | Build a Python gameplay bot | [Bot client and Rogue-O-Matic](reference/bot-client.md) |
 | Compare Rogue bot decisions and reproduce campaign trials | [Rogue policy studies](development/rogue-policy-studies.md) |
 | Try the optional 3D prototype | [3D client guide](../crates/client-3d/README.md) |
+| Play with sprites on Windows or Android | [Sprite client guide](../crates/client-sprite/README.md) |
 | Spend points, learn expertise or respec | [Player advancement](play/advancement.md), [progression](reference/progression.md) |
 | Understand the current game and limitations | [Gameplay](play/gameplay.md), [current status](status.md) |
 | See what comes next or what is deferred | [Project roadmap](plans/README.md#roadmap) |

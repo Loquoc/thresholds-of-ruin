@@ -30,6 +30,7 @@ pub(super) fn duelist(wearer: &Look) -> Outfit {
         }),
         legs: Legs::Trousers(dark),
         feet: Feet::Boots(Boots {
+            material: BootMaterial::Soft,
             color: Pigment::Fixed(dark),
             tall: true,
             heel: true,
@@ -37,7 +38,7 @@ pub(super) fn duelist(wearer: &Look) -> Outfit {
             cuffed: true,
         }),
         belt: false,
-        cuffs: Some(dark),
+        cuffs: Some(CuffWear::Soft(dark)),
         trimmings: Trimmings {
             earrings: Some(Earrings::GemDrops {
                 metal: gold,

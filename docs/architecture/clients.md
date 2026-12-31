@@ -60,6 +60,156 @@ expose the underlying catalog as the active supply choices. See the
 [shared reducer](../../crates/client-common/src/advancement.rs) and
 [advancement controls](../play/advancement.md).
 
+## Sprite client
+
+The [sprite client](../../crates/client-sprite/README.md) uses the
+renderer-independent model in `tor-client-3d-model`. Its workspace compiles
+the same graphical network worker, scenario installer and local host as the
+3D application. The worker identifies the connecting client by its Cargo
+package name without the common prefix. The application renders in software
+using Winit and Softbuffer on desktop and Android.
+
+Both graphical clients wait for a durable save when the player leaves.
+A save can get a final `save_behind` reply while the writer still has its
+work queued. Only that matching reply lets the worker request a fresh save
+barrier. The original 30-second deadline still applies. A later acknowledgement
+covers the earlier play. Silence, transport errors and failed writes never
+cause an automatic retry. Spectators disconnect without requesting a save.
+
+An unsolicited storage warning has its own presentation event. It can
+appear between turns or while choosing ammunition. For an action or a
+journey, only a matching rejection on the current attachment lets the
+compositor identify a turn that saving prevented from starting. Sprites
+clears follow-up actions on refusal and preserves the quiver. Neither the
+warning nor its wording can release input or retry a command. If the
+server asks the player to act with the same admission still queued, the
+worker can distinguish a deferred turn from a warning. In 3D an active
+pursuit records background warnings in the log. A refusal stops the pursuit.
+
+Each hit target belongs to a presented frame. The window discards pending
+presses on a state change and sends selections with the context of the
+displayed picture. The shared worker checks that context again before
+submission. Inspection, camera motion and zoom consume no game time.
+Tile selection starts from the disclosed column at the observer's feet
+and uses a visible supporting surface when available. The art layer resolves
+exposed faces, mixtures, palette-approved bodies and item finishes. A
+remembered floor can be a journey destination but carries no live handles.
+
+The action compositor supplies tick ranges and new strike markers. The
+sprite renderer plays a bounded group of simultaneous actions, holding the
+next picture during each group. A step can arrive before its picture.
+The renderer samples each leg against the retained picture and records
+the distance already shown for each visible actor. The same sample
+moves the figure, scrolling field, focal light and small map. When a
+later observation arrives, the renderer subtracts the displacement it
+already covers. This keeps a corner in the path even if several steps
+arrive together. Unseen endpoints never establish a path. When light
+changes, only the amount of shade can carry over between aligned columns.
+The field, map and inspection also drop a creature as soon as a disclosed
+step takes it out of sight, even if the retained picture still contains it.
+
+The sprite client's private host requests an ordinary observation for the
+controller after each committed travel step, before publishing its travel
+status. During active travel the paired connection waits for that picture.
+A second automatic query could otherwise replace the context of a pickup
+at arrival. Explicit requests and the final check for a current picture
+still work. The server can use the picture it just sent for the immediate
+hazard check. It checks again after processing other requests, before
+admitting another step. The normal server and spectators keep their
+existing cadence.
+
+On an existing server, several steps may arrive between pictures. When
+the sight windows are disjoint, the renderer can align a new live landmark
+with the previous map in the same stream, branch and character. Repeated
+keys cannot anchor the walk and conflicting translations reset it. Light
+follows the camera over known terrain while waiting for new sight. This
+does not disclose a new cell, a live item or an interaction target. The
+last stride is held until its landing has actually been drawn.
+
+On the field and map, loading more terrain can preserve controls from
+the presented frame if the selected character, turn, permissions and
+live picture are unchanged. New remembered squares become targets only
+after drawing. A release must still match the original press. A background
+training or detection update only resets the panel it belongs to.
+
+For a plain walk, the game remembers the chosen destination and the
+preceding journey. When input returns it can explain a new stop at the
+matching destination, even if the last line of narration describes
+something else. An old report, a different character or a previous
+branch cannot explain the current walk. Explicit pickups keep their own
+cancellation and arrival checks.
+
+A later revision may add a blow without repeating the previous ones. Input can suggest a stance, but the animation starts only on observed
+work or results. Both arrow targeting modes wait for the turn to settle.
+The worker translates older missile points into each new frame by unique
+disclosed keys. Missing, ambiguous and rotated points split segments and
+leave gaps in the flight. A reset, branch change or loss of map alignment
+clears the old motion. A delayed reply leaves the original action pending.
+The controls show readiness. Both graphical clients exclude pacing by its
+narration topic, which keeps the action result visible.
+
+When a creature stands over equipment, the creature is the primary target.
+A body with several cells occupies one sprite in each drawn column. For the
+top sprite, inspection starts at its disclosed cell nearest the player's
+floor. Items under it are visible in a read-only detail page. The player
+can also inspect another height. When more than one hostile body is
+nearby, the attack button offers directions and injuries. A selection
+retains the target identity and position until dispatch. For aimed actions
+on a crowded square, the player chooses a height from the eligible bodies.
+The choice preserves the weapon and ammunition or selected skill. Actor
+targets use their identity. Projectiles use the offset to the selected cell.
+
+A hostile tap with an equipped launcher uses Launch. The sprite client
+follows the accepted source and ammunition pages, keeping an explicit
+quiver by carried item identity. A unique stack needs no prompt. A shot
+requires the original hostile at the selected cell and current range.
+Cancelling the picker or losing the target never advances toward it.
+A separate weapon choice rotates only after a fresh picture confirms
+the result. Both preferences are local to the controlled character.
+
+A distant pickup remembers one item and one destination. The worker
+checks for danger before combining updates. Only a clean arrival for that
+journey can initiate a pickup, after a fresh picture confirms the item is
+still reachable underfoot. A late picture keeps that one plan pending
+within the existing query deadline. A delayed view after an ordinary step
+also keeps movement locked. The worker waits for the original observation
+so a repeated tap cannot move the character again from an unseen location.
+Map travel never queues a follow-up pickup.
+
+The controller's optional auto-pickup settings can collect items on landing.
+The client recognizes that result even when a stack merges. Only a matching
+reply confirms the live settings. Changing controller clears them.
+
+Echoes from other planes are a separate read-only layer. They supply no
+map cells, collisions, aim targets or journeys. Cursor movement in the
+field keeps the selected tile clear of the controls. Confirmation requires
+a visible tile on the last presented screen.
+
+The map distinguishes known drops, low ceilings and ledges. A goal marker
+requires a unique disclosed key and location on the current floor. Shortcuts
+resolve current item or skill identities each time. A short rest sends one
+wait at a time and rechecks the latest picture before another. A weapon change
+uses the graphical model's pending swap and waits for a new ready view before
+equipping the replacement. The two actions spend game time independently.
+
+A pile selection preserves order and quantities across pages. A changed
+picture discards the selection. Supply choices and training previews are
+also local until explicitly confirmed. A journal draft keeps its opening
+snapshot, so a note can still refer to the moment the player chose to
+record. The editor produces private notes. Place names follow the game's
+shared visibility rules.
+
+The optional character choice is stored in the local launch sidecar.
+Older sidecars that omit it keep the default. It is not part of the save
+database. The native roster test checks both selectable characters against
+the bundled adventure manifests.
+
+The graphical clients share chart validation and transport. Each projects
+the validated data for its own display. Sprites group marks by component
+and elevation on separate journal pages, with no board actions. Wall
+orientations share one legend entry within each layer. The 3D
+client retains its numbered text choices.
+
 ## Independently maintained 3D prototype
 
 The optional [3D client](../../crates/client-3d/README.md) also consumes

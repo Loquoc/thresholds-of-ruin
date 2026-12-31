@@ -200,18 +200,28 @@ fn apron(p: &mut Parts, radius: V, cloth: V, leather: V, metal: V) {
                 p.matte
                     .prism(v(pair[0]), v(pair[1]), 0.007, 0.005, 5, FUR, 0.);
             }
-            let ring = V::new(0.148 * s, 0.022, side * (radius.z - 0.007));
-            p.gold.torus(ring, V::Z, 0.024, 0.005, 12, 4, metal);
+            // Fit the fasteners and tassel path to the hide already emitted
+            // in this drape frame. They should move with the panel, not hover
+            // at a fixed depth inherited from the bare pelvis.
+            let outward = V::Z * side;
+            let on_hide = |u, t, relief| {
+                let at = at(s * u, t, side);
+                p.matte
+                    .outer_surface(at.truncate().extend(0.), outward)
+                    .map(|hit| hit + outward * relief)
+            };
+            if let Some(ring) = on_hide(0.68, 0.06, 0.008) {
+                p.gold.torus(ring, V::Z, 0.019, 0.005, 12, 4, metal);
+            }
             for i in 0..2 {
-                let root = ring + V::new(s * 0.031 * i as f32, -0.025, side * 0.022);
-                lock(
-                    &mut p.chitin,
-                    root,
-                    root + V::new(0., -0.045, side * 0.016),
-                    root + V::new(-s * 0.024, -0.111 + i as f32 * 0.03, side * 0.018),
-                    0.022,
-                    FUR,
-                );
+                let lane = i as f32 * 0.15;
+                if let (Some(root), Some(mid), Some(tip)) = (
+                    on_hide(0.55 + lane, 0.115, 0.015),
+                    on_hide(0.48 + lane, 0.205, 0.020),
+                    on_hide(0.39 + lane, 0.32 - i as f32 * 0.055, 0.016),
+                ) {
+                    lock(&mut p.chitin, root, mid, tip, 0.014, FUR);
+                }
             }
         }
     }
@@ -313,7 +323,14 @@ fn sandals(p: &mut Parts, b: f32, side: f32, leather: V, metal: V, skin: V) {
     }
 }
 
-pub(super) fn attach(kit: &mut Kit, f: &Figure, hips: Entity, torso: Entity) {
+/// This fitted decoration belongs to the torso's shared scale and soft
+/// regions, rather than a separately attached rigid mesh.
+pub(super) fn torso_trim(p: &mut Parts, f: &Figure) {
+    let dye = f.look.livery.unwrap_or_default();
+    pelt(p, f, dye.trim.map_or(GILT, insignia::rgb));
+}
+
+pub(super) fn attach(kit: &mut Kit, f: &Figure, hips: Entity) {
     let gear = &f.look.equipment;
     let dye = f.look.livery.unwrap_or_default();
     let metal = dye.trim.map_or(GILT, insignia::rgb);
@@ -342,9 +359,6 @@ pub(super) fn attach(kit: &mut Kit, f: &Figure, hips: Entity, torso: Entity) {
                 );
             }
         }
-    }
-    if gear.back.is_none() && gear.shirt.is_none() {
-        kit.attach(torso, Transform::IDENTITY, "pelt", |p| pelt(p, f, metal));
     }
     kit.drape(
         hips,
@@ -429,6 +443,53 @@ fn dungeon_giant_marks_follow_both_arms_and_hair_sweeps_back() {
 }
 
 #[test]
+fn native_giant_pelt_is_owned_by_the_fitted_torso() {
+    use std::collections::HashSet;
+    let key = |p: V| p.to_array().map(f32::to_bits);
+    for (woman, figure_index) in [(true, 0), (true, 1), (true, 2), (false, 1)] {
+        let look = Look::preview_adjusted(CreatureModel::Giant, 42, |v| {
+            v.woman = woman;
+            v.figure = figure_index;
+        });
+        let figure = Figure::resolve(HumanoidBody::resolve(&look), &look);
+        let mut pelt_parts = Parts::default();
+        pelt(&mut pelt_parts, &figure, GILT);
+        // The male pelt has the two brass torus mounts and small
+        // gold insets, but not the feminine bodice's extra scrollwork.
+        let points = |part: &Builder| -> HashSet<_> {
+            part.surface_triangles().flatten().map(key).collect()
+        };
+        let gold = points(&pelt_parts.gold);
+        let pins = points(&pelt_parts.metal);
+        assert!(pins.len() > 100 && !gold.is_empty());
+        if woman {
+            assert!(gold.len() > 100);
+        }
+        let mut torso = Parts::default();
+        torso_parts(&mut torso, &figure);
+        assert!(
+            gold.is_subset(&points(&torso.gold)) && pins.is_subset(&points(&torso.metal)),
+            "fitted pelt metal must share the actual torso mesh ({woman}, {figure_index})"
+        );
+        if woman {
+            assert!(
+                !torso.soft.is_empty(),
+                "chest trim must share its garment's soft regions"
+            );
+        }
+        let mut shirted = look;
+        shirted.equipment.shirt = Some(crate::creatures::outfit::shirts::ShirtAppearance::TShirt);
+        let shirted = Figure::resolve(HumanoidBody::resolve(&shirted), &shirted);
+        let mut covered = Parts::default();
+        torso_parts(&mut covered, &shirted);
+        assert!(
+            gold.is_disjoint(&points(&covered.gold)) && pins.is_disjoint(&points(&covered.metal)),
+            "equipped shirt replaces native pelt"
+        );
+    }
+}
+
+#[test]
 fn dungeon_giant_binding_meets_brass_clasp() {
     let look = Look::preview_adjusted(CreatureModel::Giant, 7, |v| v.woman = true);
     let figure = Figure::resolve(HumanoidBody::resolve(&look), &look);
@@ -441,5 +502,66 @@ fn dungeon_giant_binding_meets_brass_clasp() {
             .surface_triangles()
             .flatten()
             .any(|v| v.z > 0. && (0.015..0.032).contains(&(side * v.x)) && (v.y - y).abs() < 0.01));
+    }
+}
+
+#[test]
+fn dungeon_giant_apron_tassels_follow_the_emitted_hide() {
+    // Measure the emitted panel, not the parametric curve used to place it.
+    let depth = |tri: [V; 3], at: V| {
+        let [a, b, c] = tri;
+        let ab = (b - a).truncate();
+        let ac = (c - a).truncate();
+        let q = (at - a).truncate();
+        let det = ab.perp_dot(ac);
+        if det.abs() < 1e-12 {
+            return None;
+        }
+        let u = q.perp_dot(ac) / det;
+        let v = ab.perp_dot(q) / det;
+        (u >= -1e-5 && v >= -1e-5 && u + v <= 1.00001)
+            .then_some(a.z + u * (b.z - a.z) + v * (c.z - a.z))
+    };
+    for woman in [false, true] {
+        for build in 0..3 {
+            let look = Look::preview_adjusted(CreatureModel::Giant, 7, |v| {
+                v.woman = woman;
+                v.build = build;
+            });
+            let mut parts = Parts::default();
+            apron(
+                &mut parts,
+                HumanoidBody::resolve(&look).pelvis_radii(),
+                RUSSET,
+                SEAM,
+                GILT,
+            );
+            let panel: Vec<_> = parts.matte.surface_triangles().collect();
+            for side in [-1.0, 1.0] {
+                let tuft: Vec<_> = parts
+                    .chitin
+                    .surface_triangles()
+                    .flatten()
+                    .filter(|p| p.z * side > 0.)
+                    .collect();
+                assert_eq!(
+                    tuft.len(),
+                    672,
+                    "{woman}/{build}/{side}: missing tassel geometry"
+                );
+                for point in tuft {
+                    let support = panel
+                        .iter()
+                        .filter_map(|&tri| depth(tri, point).map(|z| z * side).filter(|z| *z > 0.))
+                        .max_by(f32::total_cmp)
+                        .expect("tassel vertex should have hide behind it");
+                    let relief = point.z * side - support;
+                    assert!(
+                        relief >= -0.002,
+                        "{woman}/{build}/{side} vertex {point:?}: buried {relief}"
+                    );
+                }
+            }
+        }
     }
 }

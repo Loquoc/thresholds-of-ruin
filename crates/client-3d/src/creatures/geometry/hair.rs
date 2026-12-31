@@ -104,16 +104,22 @@ fn lock_with_radii(
     b.tube_framed(path, radii, 10, paint, Some(across));
 }
 
-/// Paint a soft crest into the existing rings. Taper the sheen away at both
-/// ends so each closed cap and its rim agree even on very dark hair.
+/// Comb a lock with the vertices its rings already have: dark at the root,
+/// streaked along its length, bright where it crests. Everything tapers away at
+/// both ends so each closed cap and its rim agree even on very dark hair.
 pub(super) fn scalp_lock(b: &mut Builder, path: &[Vec3], radii: &[Vec2], color: Vec3) {
-    let sheen = color * 0.12 + Vec3::splat(0.025);
+    let sheen = color * 0.14 + Vec3::splat(0.02);
+    let tangent = (path[1] - path[0]).normalize_or(Vec3::Y);
     lock_with_radii(b, path, radii, &|outward, at, along| {
         let crest = 4.0 * along * (1.0 - along);
-        let facing = outward
-            .dot((at - SKULL_CENTER).normalize_or_zero())
-            .max(0.0);
-        color * (0.86 + 0.10 * crest) + sheen * (crest * facing * facing)
+        let radial = (at - SKULL_CENTER).normalize_or_zero();
+        let facing = outward.dot(radial).max(0.0);
+        // One dark and one light strand for every two sides of the ring.
+        let turn = outward
+            .dot(tangent.cross(radial))
+            .atan2(outward.dot(radial));
+        let strand = (turn * 5.0).cos();
+        color * (0.86 + 0.11 * crest + 0.06 * crest * strand) + sheen * (crest * facing * facing)
     });
 }
 
@@ -514,7 +520,12 @@ pub(super) fn braid(p: &mut Parts, top: Vec3, color: Vec3) {
 }
 
 /// A short beard along the jaw to the chin, and a moustache.
-pub(super) fn beard(p: &mut Parts, color: Vec3) {
+/// A closed lower-face guard covers this compact hairstyle; tuck it
+/// beneath the guard rather than letting the cheek locks pierce the shell.
+pub(super) fn short_beard(p: &mut Parts, color: Vec3, headwear: Headwear) {
+    if headwear.covers_face() {
+        return;
+    }
     let c = color * 0.95;
     for side in [-1.0f32, 1.0] {
         lock(
@@ -548,6 +559,83 @@ pub(super) fn beard(p: &mut Parts, color: Vec3) {
         0.0,
         c,
     );
+}
+
+#[test]
+fn short_beard_obeys_face_coverage_across_head_adapters() {
+    use crate::creatures::rogue_tests::spawn_one;
+    use bevy::mesh::VertexAttributeValues;
+
+    for model in [CreatureModel::Centaur, CreatureModel::Human] {
+        for build in 0..3 {
+            let look = Look::preview_adjusted(model, 42, |v| {
+                v.woman = false;
+                v.build = build;
+                v.beard = true;
+                v.hair_tone = 1;
+            });
+            let look = if model == CreatureModel::Human {
+                look.dressed(Wardrobe::Commoner)
+            } else {
+                look
+            };
+            let c = hair_color(&look) * 0.95;
+            let c = Color::srgb(c.x, c.y, c.z).to_linear();
+            let pigment = Vec3::new(c.red, c.green, c.blue);
+            for (hat, visible) in [
+                (None, true),
+                (Some("fedora"), true),
+                (Some("plumed-helmet"), true),
+                (Some("visored-helmet"), false),
+            ] {
+                let mut equipment = Equipment::default();
+                if let Some(hat) = hat {
+                    equipment.select(hat).unwrap();
+                }
+                let equipped = look.clone().equipped(equipment);
+                let (world, rig, _, meshes) = spawn_one(&equipped);
+                let mut count = 0;
+                for surface in super::test_support::joint_meshes(
+                    &world,
+                    &rig,
+                    &meshes,
+                    rig.joint(J::Head).unwrap(),
+                ) {
+                    let Some(VertexAttributeValues::Float32x3(points)) =
+                        surface.mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                    else {
+                        continue;
+                    };
+                    let Some(VertexAttributeValues::Float32x4(colors)) =
+                        surface.mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+                    else {
+                        continue;
+                    };
+                    count += points
+                        .iter()
+                        .zip(colors)
+                        .filter(|(point, color)| {
+                            let at = surface
+                                .transform
+                                .transform_point3(Vec3::from_array(**point));
+                            at.y < 0.16
+                                && at.z > 0.0
+                                && Vec3::new(color[0], color[1], color[2]).distance(pigment) < 1e-5
+                        })
+                        .count();
+                }
+                eprintln!("{model:?} build {build} {hat:?}: {count} short beard vertices");
+                if visible {
+                    assert!(count > 20, "{model:?} {hat:?}: open face lost its beard");
+                } else {
+                    assert_eq!(
+                        count, 0,
+                        "{model:?} {hat:?}: short beard crosses closed face guard"
+                    );
+                }
+            }
+        }
+    }
 }
 
 /// A crown of sculpted clumps: broad locks radiating from the top of the
@@ -746,6 +834,13 @@ pub(super) fn grows_scalp_hair(l: &Look) -> bool {
     )
 }
 
+/// The authored cut occupies the nape, including rigid bobs and braids.
+/// Headwear does not change the underlying haircut or its garment clearance.
+pub(super) fn nape_hair(l: &Look) -> bool {
+    grows_scalp_hair(l)
+        && matches!((l.v.woman, hair_style(l)), (true, 0 | 1 | 3 | 4) | (false, 4))
+}
+
 /// A long fall or tied tail carried by the independent hair rig.
 pub(in crate::creatures) fn loose_fall(l: &Look) -> bool {
     l.plan == Plan::Biped
@@ -917,7 +1012,7 @@ pub(super) fn hair(p: &mut Parts, l: &Look, with_fall: bool) {
 /// The scalp component is distinct from an exposed rear bun. The latter has
 /// its own attachment and must not be squeezed into the covered crown volume.
 pub(super) fn covered_hair(p: &mut Parts, l: &Look, with_fall: bool) {
-    hair_envelope::emit(p, l, |p| authored_covered_hair(p, l, with_fall));
+    hair_envelope::emit_cached(p, l, |p| authored_covered_hair(p, l, with_fall));
 }
 
 pub(super) fn authored_covered_hair(p: &mut Parts, l: &Look, with_fall: bool) {

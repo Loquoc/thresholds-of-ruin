@@ -1428,6 +1428,8 @@ pub struct Rig {
     robe: Option<robe::RobeRig>,
     aprons: Vec<apron::Panel>,
     hip_garments: Vec<skirt_motion::Panel>,
+    /// Current logical cloth relief, independent of mesh publication cadence.
+    hip_relief: Option<skirt_motion::ReliefLegs>,
     apron_contacts: Vec<visual_contact::Part>,
     /// Instance-owned connected shoulder sheets; materials remain shared.
     cloaks: Vec<cloak::CloakRig>,
@@ -1441,10 +1443,15 @@ pub struct Rig {
     cloth_head_contacts: Vec<visual_contact::Part>,
     /// The biped has no crown covering that would obstruct a scalp scratch.
     scalp_exposed: bool,
+    /// Model-authored held decorations in actual grip order. They reserve
+    /// the visual gesture socket but are not disclosed equipment.
+    authored_grips: [bool; 2],
     /// Resolved palm meshes that can perform open-hand gestures, in grip order.
     open_palms: [bool; 2],
     /// Distal reach of each rendered hand from its grip, including hand scale.
     palm_reach: [f32; 2],
+    /// Compact surface samples for rigid joints that require ground contact.
+    ground_support: Vec<anatomy::JointFloorSupport>,
     shield: Option<Entity>,
     stride: f32,
     hunch: f32,
@@ -1481,6 +1488,15 @@ pub(crate) enum Drape {
 }
 
 impl Rig {
+    /// The supported upper-body pose can be humanoid even above a
+    /// four-legged platform. Require the actual installed hand sockets.
+    fn has_hand_cues(&self) -> bool {
+        matches!(self.plan, Plan::Biped | Plan::Centaur)
+            && GripSide::ALL
+                .into_iter()
+                .all(|side| self.joint(side.joint()).is_some())
+    }
+
     /// Classify separate moving layers without reading hair state on a worker.
     pub(crate) fn drape_roots(&self) -> impl Iterator<Item = (Entity, &'static str)> + '_ {
         self.drapes
@@ -1572,6 +1588,7 @@ impl Rig {
             robe.map_entities(&entity);
             robe.map_mesh(&mut mesh);
         }
+        self.hip_relief = None;
         for panel in &mut self.hip_garments {
             panel.map_references(&entity, &mut mesh);
         }
@@ -1596,6 +1613,7 @@ impl Rig {
         if let Some(veil) = &mut self.veil {
             veil.reset_motion();
         }
+        self.hip_relief = None;
         for panel in &mut self.hip_garments {
             panel.invalidate();
         }
@@ -1616,6 +1634,7 @@ impl Rig {
     pub(crate) fn detach_mutable_mesh_solvers(&mut self) {
         self.robe = None;
         self.hip_garments.clear();
+        self.hip_relief = None;
         self.aprons.clear();
         self.cloaks.clear();
         self.hair = None;
@@ -1645,6 +1664,7 @@ impl Rig {
             robe: None,
             aprons: Vec::new(),
             hip_garments: Vec::new(),
+            hip_relief: None,
             apron_contacts: Vec::new(),
             cloaks: Vec::new(),
             high_back: self.high_back.clone().map(|mut skin| {
@@ -1656,8 +1676,10 @@ impl Rig {
             visual_contacts: Vec::new(),
             cloth_head_contacts: Vec::new(),
             scalp_exposed: self.scalp_exposed,
+            authored_grips: self.authored_grips,
             open_palms: self.open_palms,
             palm_reach: self.palm_reach,
+            ground_support: self.ground_support.clone(),
             shield: self.shield.map(&entity),
             stride: self.stride,
             hunch: self.hunch,
@@ -1871,6 +1893,21 @@ impl Move {
         }
     }
 
+    /// These humanoid upper-body cues reserve their gesture for available grips. Native
+    /// weapon carriage should not release an occupied hand during them.
+    fn uses_free_grip_gesture(self) -> bool {
+        matches!(
+            self,
+            Self::Cast(_)
+                | Self::Hex
+                | Self::Focus
+                | Self::Gesture
+                | Self::Filch
+                | Self::Gaze
+                | Self::Drain
+        )
+    }
+
     /// Whether the move uses an attack’s drive into its target.
     pub fn offensive(self) -> bool {
         !matches!(
@@ -1974,6 +2011,33 @@ struct WalkContacts {
     strike_entry: Option<StrikeEntry>,
 }
 
+/// Physical gesture and effect origin are selected from the same disclosed
+/// grip availability. No held item is assumed to be the source of a spell.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InvocationKind {
+    Cast,
+    Hex,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InvocationHands {
+    Lead(GripSide),
+    Pair,
+    Braced,
+}
+
+impl InvocationKind {
+    fn hands(self, available: HandAvailability) -> InvocationHands {
+        if self == Self::Hex && available.free == [true, true] {
+            InvocationHands::Pair
+        } else {
+            available
+                .lead_grip()
+                .map_or(InvocationHands::Braced, InvocationHands::Lead)
+        }
+    }
+}
+
 /// Presentation capabilities of the fitted hands and their actual attachments.
 /// Keep open-palm gestures distinct from gestures that only need a free grip.
 #[derive(Clone, Copy)]
@@ -1985,7 +2049,9 @@ struct HandAvailability {
 impl HandAvailability {
     fn new(rig: &Rig, occupied: [bool; 2]) -> Self {
         let free = GripSide::ALL.map(|side| {
-            !occupied[side.index()] && !(side == GripSide::Left && rig.shield.is_some())
+            !occupied[side.index()]
+                && !rig.authored_grips[side.index()]
+                && !(side == GripSide::Left && rig.shield.is_some())
         });
         Self {
             free,
@@ -1995,6 +2061,12 @@ impl HandAvailability {
 
     fn free_grip(self, side: GripSide) -> bool {
         self.free[side.index()]
+    }
+
+    /// Prefer the authored right-side gesture, then its left counterpart.
+    /// No available grip means the cue must use non-hand body language.
+    fn lead_grip(self) -> Option<GripSide> {
+        GripSide::ALL.into_iter().find(|&side| self.free_grip(side))
     }
 
     fn free_palm(self, side: GripSide) -> bool {
@@ -2350,6 +2422,7 @@ pub(crate) use geometry::{
 };
 pub(crate) mod detail;
 pub(crate) mod loading;
+pub(crate) use detail::{pack_shading, rigid::joined};
 pub(crate) use hair_budget::HairSolving;
 pub(crate) use outfit::Equipment;
 pub use outfit::Wardrobe;

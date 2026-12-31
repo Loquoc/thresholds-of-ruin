@@ -15,9 +15,19 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
         ring: brass,
         shoulder_straps,
     };
+    let cross_straps = TorsoOrnament::CrossStraps {
+        leather: LEATHER * 0.65,
+        metal: GILT,
+    };
     let points = |count, depth| Hem::Points { count, depth };
     o.bodice.edge = l.trim;
     match l.model {
+        CreatureModel::Skeleton => {
+            // The native skeleton has no implied human clothing. Equipment
+            // claims replace only the regions they actually dress.
+            o.bodice.cover = Cover::Bare;
+            o.bodice.cut = Neckline::Closed;
+        }
         CreatureModel::DarkAngel => {
             use crate::creatures::geometry::insignia;
             let dye = l.livery.unwrap_or_default();
@@ -60,6 +70,7 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             o.bodice.edge = dye.trim.map_or(l.trim, insignia::rgb);
             if l.v.woman {
                 o.bodice.cover = Cover::Bikini;
+                o.bodice.bikini_band = Some(BikiniBand::DEEP_RISE);
                 o.bodice.cut = Neckline::Closed;
                 o.bodice.support = Support::Structured;
                 o.trimmings.earrings = Some(Earrings::SizedHoops {
@@ -78,6 +89,7 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             o.bodice.edge = brass;
             if l.v.woman {
                 o.bodice.cover = Cover::Bikini;
+                o.bodice.bikini_band = Some(BikiniBand::DEEP_DIP);
                 o.bodice.support = Support::Structured;
                 o.bodice.cut = Neckline::Closed;
             } else {
@@ -111,6 +123,10 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
         }
         Goblin => {
             o.head = Headwear::FoldedCap(Vec3::new(0.91, 0.79, 0.48));
+            o.trimmings.calf_bindings = Some(CalfBindings::StuddedWrap {
+                leather: LEATHER * 0.65,
+                metal: GILT,
+            });
             o.trimmings.earrings = Some(Earrings::SizedHoops {
                 metal: GILT,
                 radius: 0.025,
@@ -122,7 +138,9 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             o.bodice.support = Support::Structured;
             o.bodice.cut = Neckline::Closed;
             if l.v.woman {
+                o.torso_ornament = Some(cross_straps);
                 o.bodice.cover = Cover::Bikini;
+                o.bodice.bikini_band = Some(BikiniBand::HIGH_BACK);
             } else {
                 o.bodice.cover = Cover::Bare;
                 o.torso_ornament = Some(harness(None));
@@ -135,6 +153,11 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             o.belt = true;
             o.legs = Legs::Bare(Pigment::Skin(1.));
             o.trimmings.armlets = Some(brass);
+            o.details.forearm_bindings = Some(ForearmBindings::Leather {
+                cut: LeatherBindingCut::StuddedBracer,
+                leather: LEATHER * 0.65,
+                metal: GILT,
+            });
             o.skirt = Some(Skirt {
                 color: LEATHER,
                 length: 0.18,
@@ -146,6 +169,10 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             });
             o.pouch = Some(Pouch {
                 color: LEATHER * 1.3,
+            });
+            o.details.hip = Some(HipDecoration::HideTails {
+                cloth: Vec3::new(0.56, 0.245, 0.114),
+                sides: BeltPanelSides::Both,
             });
         }
         Imp | Drider => {
@@ -167,12 +194,28 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
                 });
                 if l.v.woman {
                     o.bodice.cover = Cover::Bikini;
+                    o.bodice.bikini_band = Some(BikiniBand::SHALLOW_DIP);
                     o.bodice.cut = Neckline::Closed;
+                    o.bodice.straps = Straps::Halter;
                     o.bodice.edge = hide * 0.7;
                 } else {
                     o.torso_ornament = Some(harness(Some(LEATHER)));
                 }
-                o.cuffs = Some(hide);
+                o.cuffs = Some(CuffWear::Soft(hide));
+                o.details.forearm_bindings = Some(ForearmBindings::Leather {
+                    cut: LeatherBindingCut::ThreeBands,
+                    leather: LEATHER * 0.76,
+                    metal: l.trim,
+                });
+                o.details.back_accessory = Some(BackAccessory::MinerSack {
+                    leather: LEATHER,
+                    stitch: Vec3::new(0.94, 0.82, 0.62) * 0.83,
+                    metal: GILT,
+                });
+                o.details.hip = Some(HipDecoration::PickApron {
+                    hide: Vec3::new(0.874, 0.659, 0.397),
+                    ink: LEATHER * 0.53,
+                });
                 // Cut the side pieces high to free the hip in a deep crouch.
                 o.pouch = Some(Pouch { color: LEATHER });
                 o.skirt = Some(Skirt {
@@ -203,7 +246,7 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
                 }
                 o.armhole_edge = l.v.woman.then_some(l.trim);
                 o.trimmings.armlets = l.v.woman.then_some(l.trim);
-                o.cuffs = Some(hide);
+                o.cuffs = Some(CuffWear::Soft(hide));
                 o.legs = Legs::Fitted(Pigment::Fixed(l.cloth));
                 o.torso_ornament = Some(TorsoOrnament::Harness {
                     strap: hide,
@@ -223,6 +266,7 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             o.bodice.edge = brass;
             o.bodice.support = Support::Structured;
             if l.v.woman {
+                o.torso_ornament = Some(cross_straps);
                 o.bodice.straps = Straps::Sweetheart;
                 o.bodice.cut = Neckline::Plunge {
                     depth: 0.94,
@@ -241,10 +285,20 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
                 });
                 o.legs = Legs::Fitted(Pigment::Fixed(Vec3::new(0.21, 0.18, 0.14)));
             }
-            o.hands = Pigment::Fixed(LEATHER);
+            o.hands = Handwear::Soft(LEATHER);
+            o.details.forearm_bindings = Some(ForearmBindings::Leather {
+                cut: LeatherBindingCut::StuddedBracer,
+                leather: LEATHER * 0.65,
+                metal: GILT,
+            });
             o.pouch = Some(Pouch { color: LEATHER });
             o.belt = true;
+            o.details.rear_belt = Some(RearBeltAccessory::BoltCase {
+                leather: LEATHER * 0.65,
+                metal: GILT,
+            });
             o.feet = Feet::Boots(Boots {
+                material: BootMaterial::Soft,
                 color: Pigment::Fixed(hide),
                 tall: true,
                 heel: l.v.woman,
@@ -264,6 +318,10 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             });
         }
         Fairy => {
+            o.head = Headwear::FlowerSprig {
+                leaf: l.cloth,
+                trim: l.trim,
+            };
             let evergreen = l.cloth * 0.55;
             o.tunic = evergreen;
             o.bodice.cut = Neckline::fitted(l.v.woman, Neckline::WRAP);
@@ -279,6 +337,7 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             } else {
                 o.legs = Legs::Fitted(Pigment::Fixed(evergreen * 0.79));
                 o.feet = Feet::Boots(Boots {
+                    material: BootMaterial::Soft,
                     color: Pigment::Fixed(hide),
                     tall: false,
                     heel: false,
@@ -288,8 +347,34 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             }
             o.armhole_edge = Some(l.trim);
             o.bodice.edge = l.trim;
+            o.torso_ornament = Some(TorsoOrnament::VineScrolls {
+                thread: l.trim,
+                court_collar: (!l.v.woman).then_some(l.cloth),
+            });
             o.trimmings.armlets = Some(l.trim);
             o.trimmings.bracelets = Some(l.trim);
+            o.details.forearm_bindings = Some(ForearmBindings::LeafFan {
+                leaf: l.cloth,
+                trim: l.trim,
+            });
+            o.details.shoulder_sleeve = Some(if l.v.woman {
+                ShoulderSleeve::Drape {
+                    sleeve: Sleeve {
+                        color: Vec3::new(1., 0.873, 0.634),
+                        cut: SleeveCut::Draped,
+                        puff: false,
+                        puff_lining: None,
+                        sheer: true,
+                        flare: None,
+                    },
+                    trim: l.trim,
+                }
+            } else {
+                ShoulderSleeve::LeafCap {
+                    leaf: l.cloth,
+                    trim: l.trim,
+                }
+            });
             o.belt = true;
             o.details.hip = Some(HipDecoration::Leaves {
                 cloth: l.cloth,
@@ -298,6 +383,7 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             o.skirt = Some(Skirt {
                 color: evergreen,
                 length: if l.v.woman { 0.209 } else { 0.27 },
+                waist: SkirtWaist::Belt,
                 cutaway: true,
                 split: if l.v.woman { 0.164 } else { 0.113 },
                 hem: points(9, 0.43),
@@ -319,8 +405,11 @@ fn dungeon_outfit(l: &Look) -> Option<Outfit> {
             o.legs = Legs::Fitted(Pigment::Skin(1.));
             o.bodice.cover = Cover::Bare;
             if l.model == BileDemon {
-                o.cuffs = Some(hide);
-                o.trimmings.bracelets = Some(brass);
+                o.details.forearm_bindings = Some(ForearmBindings::Leather {
+                    cut: LeatherBindingCut::SpikedBracer,
+                    leather: l.cloth * 0.56,
+                    metal: GILT,
+                });
                 o.trimmings.horn_adornment = Some(HornAdornment {
                     band: GILT,
                     weight: STEEL,
@@ -442,10 +531,16 @@ pub(super) fn compose(l: &Look) -> Outfit {
         Style::Guardian | Style::Troll | Style::Nymph => Legs::Fitted(Pigment::Skin(1.0)),
         _ => Legs::Fitted(Pigment::Fixed(pants)),
     };
+    let bronze = geometry::insignia::metal(tor_protocol::livery::Metal::Bronze);
     let feet = match style {
         Style::Troll => Feet::Bare(Pigment::Skin(0.88)),
         Style::Nymph => Feet::Bare(Pigment::Skin(1.0)),
         _ => Feet::Boots(Boots {
+            material: if matches!(style, Style::Sentinel | Style::Medusa) {
+                BootMaterial::Plate
+            } else {
+                BootMaterial::Soft
+            },
             color: match style {
                 Style::Guardian => Pigment::Skin(0.85),
                 Style::Yeti => Pigment::Skin(1.0),
@@ -454,7 +549,7 @@ pub(super) fn compose(l: &Look) -> Outfit {
                     Style::Sentinel => STEEL,
                     Style::Vampire => DARK,
                     Style::Leprechaun => LEATHER * 0.9,
-                    Style::Medusa => Vec3::new(0.4, 0.24, 0.14),
+                    Style::Medusa => bronze,
                     Style::Wraith => Vec3::new(0.2, 0.16, 0.14),
                     _ => LEATHER * 0.75,
                 }),
@@ -469,18 +564,18 @@ pub(super) fn compose(l: &Look) -> Outfit {
         }),
     };
     let hands = match style {
-        Style::Sentinel => Pigment::Fixed(STEEL),
-        Style::Hero | Style::Scout => Pigment::Fixed(LEATHER),
-        _ => Pigment::Skin(1.0),
+        Style::Sentinel => Handwear::Plate(STEEL),
+        Style::Hero | Style::Scout => Handwear::Soft(LEATHER),
+        _ => Handwear::Bare(1.0),
     };
     let cuffs = match style {
-        Style::Hero | Style::Scout | Style::Hobgoblin => Some(LEATHER),
-        Style::Orc | Style::Troll | Style::Nymph => Some(LEATHER * 0.85),
-        Style::Phantom => Some(PHANTOM_BINDING),
-        Style::Leprechaun => Some(CREAM),
-        Style::Medusa => Some(l.trim),
-        Style::Sentinel => Some(STEEL * 0.85),
-        Style::Caster | Style::Vampire | Style::Wraith => Some(l.trim),
+        Style::Hero | Style::Scout | Style::Hobgoblin => Some(CuffWear::Soft(LEATHER)),
+        Style::Orc | Style::Troll | Style::Nymph => Some(CuffWear::Soft(LEATHER * 0.85)),
+        Style::Phantom => Some(CuffWear::Soft(PHANTOM_BINDING)),
+        Style::Leprechaun => Some(CuffWear::Soft(CREAM)),
+        Style::Medusa => Some(CuffWear::Metal(bronze)),
+        Style::Sentinel => Some(CuffWear::Metal(STEEL * 0.85)),
+        Style::Caster | Style::Vampire | Style::Wraith => Some(CuffWear::Soft(l.trim)),
         _ => None,
     };
     // A fitted outer garment: a jerkin, vest or coat over the tunic.
@@ -583,10 +678,10 @@ pub(super) fn compose(l: &Look) -> Outfit {
             Style::Zombie => Pattern::Pieced(Vec3::new(0.78, 0.61, 0.35)),
             _ => Pattern::Plain,
         },
-        swing_ease: if style == Style::Leprechaun {
-            0.075
-        } else {
-            0.0
+        swing_ease: match style {
+            Style::Leprechaun => skirt_motion::FrontEase::Upper(0.075),
+            Style::Sentinel => Skirt::ARMORED_SWING_EASE,
+            _ => skirt_motion::FrontEase::None,
         },
         ..Skirt::PLAIN
     });
@@ -777,7 +872,11 @@ pub(super) fn compose(l: &Look) -> Outfit {
                 }),
                 _ => None,
             },
+            rear_belt: None,
+            back_accessory: None,
             shoulder_discs: (style == Style::Medusa).then_some(l.trim),
+            shoulder_sleeve: None,
+            forearm_bindings: None,
             sleeve_tatters: match style {
                 Style::Phantom => Some(l.cloth * 0.9 * 0.95),
                 Style::Wraith => Some(l.cloth * 0.95),
@@ -797,7 +896,11 @@ pub(super) fn compose(l: &Look) -> Outfit {
         // The caster sash is the waistband, not a second layer over leather.
         belt: style != Style::Caster,
         trimmings: Trimmings {
-            calf_bindings: matches!(style, Style::Troll | Style::Nymph).then_some(LEATHER * 0.8),
+            calf_bindings: matches!(style, Style::Troll | Style::Nymph).then_some(
+                CalfBindings::Bands {
+                    leather: LEATHER * 0.8,
+                },
+            ),
             neck: (fem && style == Style::Vampire).then_some(Neck::Jewel {
                 band: DARK * 1.5,
                 gem: Vec3::new(0.72, 0.06, 0.12),
@@ -805,6 +908,12 @@ pub(super) fn compose(l: &Look) -> Outfit {
             earrings: match (style, fem) {
                 (Style::Nymph, true) => Some(Earrings::Drops { metal: l.trim }),
                 (Style::Medusa, true) => Some(Earrings::Hoops { metal: l.trim }),
+                (Style::Hobgoblin, true) => Some(Earrings::SizedHoops {
+                    metal: GILT * 0.8,
+                    radius: 0.018,
+                    thickness: 0.0035,
+                    front_facing: true,
+                }),
                 _ => None,
             },
             ..Trimmings::NONE
@@ -1037,7 +1146,7 @@ mod waist_ownership_tests {
                 let look = Look::with_choice(model, 18, Some(Variant { woman, ..default() }));
                 let outfit = compose(&look);
                 assert_eq!(
-                    outfit.cuffs == Some(PHANTOM_BINDING),
+                    outfit.cuffs == Some(CuffWear::Soft(PHANTOM_BINDING)),
                     model == CreatureModel::Phantom
                 );
                 let edge = outfit.bodice.edge;

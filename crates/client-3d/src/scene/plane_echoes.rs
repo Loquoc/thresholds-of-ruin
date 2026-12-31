@@ -91,19 +91,9 @@ impl EchoScene {
                 );
                 for (original, mesh) in surfaces {
                     let layers = variants.entry(original.id()).or_insert_with(|| {
-                        let mut variant = materials
-                            .get(&original)
-                            .expect("terrain palette material")
-                            .clone();
-                        variant.base.alpha_mode = AlphaMode::Blend;
-                        variant.base.fog_enabled = false;
-                        let params = &mut variant.extension.params;
-                        params.echo = (-shift).extend(0.67);
-                        params.player.w = (source.y + view.feet.z) as f32 - 0.5;
-                        params.cut_origin = IVec4::ZERO;
-                        params.cut_columns.fill(UVec4::ZERO);
-                        let mut veil = variant.clone();
-                        veil.extension.params.echo.w = -0.28;
+                        let original = materials.get(&original).expect("terrain palette material");
+                        let floor = (source.y + view.feet.z) as f32 - 0.5;
+                        let [variant, veil] = seen_through(original, shift, floor);
                         [
                             (materials.add(variant), Vec3::ZERO),
                             (materials.add(veil), Vec3::new(0.045, 0.15, -0.035)),
@@ -118,8 +108,7 @@ impl EchoScene {
                                     MeshMaterial3d(material.clone()),
                                     Transform::from_translation(shift + *lift),
                                     lighting::Appearance::Lit,
-                                    bevy::light::NotShadowCaster,
-                                    bevy::light::NotShadowReceiver,
+                                    Unshadowed::default(),
                                 ))
                                 .id(),
                         );
@@ -128,6 +117,29 @@ impl EchoScene {
             }
         }
     }
+}
+
+/// How the light of this plane treats the rock of another.
+#[derive(Bundle, Default)]
+pub(crate) struct Unshadowed(bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver);
+
+/// Rock of another plane, and the mist that drifts over it. Both are blended,
+/// which is a shader of its own that has to be ready before the first crossing.
+pub(crate) fn seen_through(original: &CaveMaterial, shift: Vec3, floor: f32) -> [CaveMaterial; 2] {
+    let mut variant = original.clone();
+    variant.base.alpha_mode = AlphaMode::Blend;
+    variant.base.fog_enabled = false;
+    // Another plane's rock is built apart from the atlas.
+    variant.extension.paint = None;
+    variant.extension.relief = None;
+    let params = &mut variant.extension.params;
+    params.echo = (-shift).extend(0.67);
+    params.player.w = floor;
+    params.cut_origin = IVec4::ZERO;
+    params.cut_columns.fill(UVec4::ZERO);
+    let mut veil = variant.clone();
+    veil.extension.params.echo.w = -0.28;
+    [variant, veil]
 }
 
 // The same cell key is used on both planes. Restore the material chart's

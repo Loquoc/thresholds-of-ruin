@@ -488,3 +488,48 @@ fn exposed_bun_preserves_authored_shape_and_seats_on_the_rear_band() {
     // Outfit changes restore the original bun, not the fitted rear station.
     assert!(hair::fitted_bun(&l.dressed(Wardrobe::Commoner)).is_none());
 }
+
+
+#[test]
+#[ignore = "manual actual hair fit construction comparison"]
+fn compare_actual_covered_hair_fitting() {
+    use crate::props::fitted_builder_contract_tests::fitted_append_reference;
+    for wardrobe in [Wardrobe::Juliet, Wardrobe::Pirate, Wardrobe::Witch] {
+        for style in [0, 2, 4] {
+            let look = veiled(true, style).dressed(wardrobe);
+            let profile = hair_envelope::HairEnvelope::for_look(&look).unwrap();
+            let mut times = [Vec::new(), Vec::new(), Vec::new()];
+            let mut count = 0;
+            let mut original = Vec::new();
+            for rep in 0..9 {
+                for offset in 0..3 {
+                    let mode = (rep + offset) % 3;
+                    let mut raw = Parts::default();
+                    hair::authored_covered_hair(&mut raw, &look, true);
+                    count = raw.matte.surface_triangles().count();
+                    let mut fitted = Builder::default();
+                    let started = std::time::Instant::now();
+                    match mode {
+                        0 => fitted_append_reference(&mut fitted, raw.matte, |p| profile.fit(p)),
+                        1 => fitted.absorb_fitted(raw.matte, |p| profile.fit(p)),
+                        _ => fitted.absorb_fitted_cached(raw.matte, |p| profile.fit(p)),
+                    }
+                    times[mode].push(started.elapsed().as_micros());
+                    if original.is_empty() {
+                        original = fitted.surface_triangles().collect();
+                    } else {
+                        assert!(fitted.surface_triangles().eq(original.iter().copied()));
+                    }
+                    std::hint::black_box(fitted);
+                }
+            }
+            for (name, values) in ["reference", "direct", "cached"].into_iter().zip(&mut times) {
+                values.sort_unstable();
+                println!(
+                    "{wardrobe:?}/{style} faces={count} {name} median_us={} range={values:?}",
+                    values[4]
+                );
+            }
+        }
+    }
+}

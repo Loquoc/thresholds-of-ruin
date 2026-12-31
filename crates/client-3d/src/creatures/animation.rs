@@ -28,6 +28,7 @@ pub(super) mod transition;
 // Posing.
 
 mod dungeon_motion;
+mod fall_contact;
 mod pendant;
 mod salamander;
 fn fwd(a: f32) -> Quat {
@@ -41,6 +42,48 @@ fn bow(a: f32) -> Quat {
     Quat::from_rotation_x(a)
 }
 
+/// Fit a hand target in the torso frame using the actual two-bone lengths.
+/// The elbow hint selects the plane of the bend; the palm orientation is
+/// independent of the arm's reach. Blend over the incoming pose.
+fn reach_hand(
+    p: &mut Pose,
+    rig: &Rig,
+    side: GripSide,
+    wrist: Vec3,
+    elbow_hint: Vec3,
+    hand: Quat,
+    weight: f32,
+) {
+    let [arm_joint, fore_joint, hand_joint] = side.arm_chain();
+    let upper = rig.rest[fore_joint as usize];
+    let lower = rig.rest[hand_joint as usize];
+    let shoulder = rig.rest[arm_joint as usize] + p.off[arm_joint as usize];
+    let reach = wrist - shoulder;
+    let a = upper.length();
+    let b = lower.length();
+    if a.min(b) <= 0.001 || reach.length_squared() <= 1e-8 {
+        return;
+    }
+    let axis = reach.normalize();
+    let distance = reach.length().clamp((a - b).abs() + 0.001, a + b - 0.001);
+    let along = (a * a - b * b + distance * distance) / (2.0 * distance);
+    let bend = elbow_hint - axis * elbow_hint.dot(axis);
+    if bend.length_squared() <= 1e-8 {
+        return;
+    }
+    let elbow = axis * along + bend.normalize() * (a * a - along * along).max(0.0).sqrt();
+    let arm = Quat::from_rotation_arc(upper.normalize(), elbow.normalize());
+    let fore = arm.inverse()
+        * Quat::from_rotation_arc(lower.normalize(), (axis * distance - elbow).normalize());
+    for (joint, target) in [
+        (arm_joint, arm),
+        (fore_joint, fore),
+        (hand_joint, (arm * fore).inverse() * hand),
+    ] {
+        p.rot[joint as usize] = p.rot[joint as usize].slerp(target, weight);
+    }
+}
+
 /// Rotations and offsets for one frame, keyed by joint.
 struct Pose {
     rot: [Quat; JOINTS],
@@ -48,6 +91,9 @@ struct Pose {
     /// Fraction of each hand already occupied by a resting gesture this frame.
     /// Action and contact solves are independent of this idle-only budget.
     idle_hand_claim: [f32; 2],
+    /// An active lower-body solve owns the posed legs even without travel.
+    /// Fitted clothing must follow those already-interpolated landmarks.
+    posed_leg_support: bool,
 }
 
 impl Pose {
@@ -56,7 +102,25 @@ impl Pose {
             rot: [Quat::IDENTITY; JOINTS],
             off: [Vec3::ZERO; JOINTS],
             idle_hand_claim: [0.; 2],
+            posed_leg_support: false,
         }
+    }
+    /// A gesture may move the legs without going through a locomotion or
+    /// action solve. Keep its already-eased contact for fitted clothing, but
+    /// leave an upper-body-only gesture on the ordinary idle/travel blend.
+    fn with_gesture_leg_support(&mut self, rig: &Rig, apply: impl FnOnce(&mut Self)) {
+        if self.posed_leg_support || rig.plan != Plan::Biped || rig.hip_garments.is_empty() {
+            apply(self);
+            return;
+        }
+        let legs = |p: &Self| {
+            BIPED_LEGS.map(|(leg, shin, foot)| {
+                [leg, shin, foot].map(|j| (p.rot[j as usize], p.off[j as usize]))
+            })
+        };
+        let before = legs(self);
+        apply(self);
+        self.posed_leg_support = legs(self) != before;
     }
     fn claim_idle_hand(&mut self, side: GripSide, weight: f32) {
         let claim = &mut self.idle_hand_claim[side.index()];
@@ -252,11 +316,6 @@ pub struct HeldSockets<'w, 's> {
 impl HeldSockets<'_, '_> {
     fn sample(&self, rig: &Rig, anim: &mut Anim) {
         use tor_client_3d_model::ItemModel;
-        if rig.plan != Plan::Biped {
-            anim.held_props = [false; 2];
-            anim.signature_grips = [false; 2];
-            return;
-        }
         let items = GripSide::ALL.map(|side| {
             rig.joint(side.joint())
                 .and_then(|hand| self.children.get(hand).ok())
@@ -272,6 +331,10 @@ impl HeldSockets<'_, '_> {
                 (rig.model, item),
                 (CreatureModel::HornedReaper, Some(ItemModel::Scythe))
                     | (CreatureModel::DarkAngel, Some(ItemModel::LongSword))
+                    | (
+                        CreatureModel::Drider | CreatureModel::Centaur,
+                        Some(ItemModel::Spear | ItemModel::Staff)
+                    )
             )
         });
     }
@@ -989,13 +1052,35 @@ fn present_pose(
         // Ease out with the last supported step, including when an action
         // interrupts it. An action cue alone must not snap the skirt shut.
         let cloth_travel = ease((anim.speed - 0.006) * 10.0).max(ease(anim.contacts.blend));
+        // Active supported actions, reactions and gestures already ease the leg pose.
+        // Do not fade that contact a second time with locomotion speed.
+        let cloth_motion = if pose.posed_leg_support {
+            1.0
+        } else {
+            cloth_travel
+        };
         let pressure = rig
             .hip_garments
             .iter()
             .filter_map(skirt_motion::Panel::leg_relief)
-            .map(|profile| profile.pose_weight(cloth_travel))
+            .map(|profile| profile.pose_weight(cloth_motion))
             .fold(0.0_f32, f32::max);
-        let relief = (anim.dead.is_none() && pressure > 0.0).then(|| {
+        let shin_contact = rig
+            .hip_garments
+            .iter()
+            .any(skirt_motion::Panel::has_shin_contact);
+        let shin_frames = || {
+            [0, 1].map(|i| {
+                let (_, shin, _) = BIPED_LEGS[i];
+                (legs[i]
+                    * Affine3A::from_rotation_translation(
+                        pose.rot[shin as usize],
+                        rig.rest[shin as usize] + pose.off[shin as usize],
+                    ))
+                .inverse()
+            })
+        };
+        let relief = (anim.dead.is_none() && (pressure > 0.0 || shin_contact)).then(|| {
             let leg_points = |i: usize| {
                 let (_, shin, foot) = BIPED_LEGS[i];
                 let sk = rig.rest[shin as usize];
@@ -1014,16 +1099,22 @@ fn present_pose(
                 ankle_y: knee_y + rig.rest[J::FootL as usize].y,
                 knee: [left.0, right.0].map(|d| d * pressure),
                 ankle: [left.1, right.1].map(|d| d * pressure),
+                shin: shin_contact.then(|| super::skirt_motion::ShinPose {
+                    frames: shin_frames(),
+                    strength: 1.0,
+                }),
             }
         });
         let relief = if anim.dead.is_some() {
-            rig.hip_garments
-                .iter()
-                .find_map(skirt_motion::Panel::last_relief)
-                .and_then(|last| last.settling(dt))
+            rig.hip_relief.and_then(|last| {
+                last.settling(dt, (shin_contact && last.shin.is_some()).then(shin_frames))
+            })
         } else {
             relief
         };
+        // Decay logical relief even when a distant fit reuses the last
+        // uploaded mesh. The publication cache is not an animation clock.
+        rig.hip_relief = relief;
         let fit = super::skirt_motion::place(
             &mut rig.hip_garments,
             roots,
@@ -1060,6 +1151,7 @@ fn present_pose(
             rig.robe.as_ref(),
             &support,
             &rig.hip_garments,
+            &rig.skirt_layers,
             |entity| joints.get(entity).ok().map(Transform::compute_affine),
             meshes,
         );
@@ -1286,6 +1378,7 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
     }
     let dance = antic_frame::apply(&mut p, rig, a, fun, calm, moving, dt);
     let world_walk = supported && (moving || a.contacts.rig.is_some());
+    let four_foot_jump = m == Some(Move::Jump) && four_foot_support(rig);
     let trick = dance.map_or_else(|| a.trick.map_or(0., AnticFrame::weight), |(_, k)| k);
     let resting = standing * (1. - trick);
     if resting > 0. && !a.quiet {
@@ -1332,7 +1425,18 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
         }
         Plan::Quadruped | Plan::Centaur => {
             let plant = reaction.brace_beast(&mut p, rig, a, resting);
-            quad_pose(&mut p, rig, s, w, breath, m, t, !world_walk, plant);
+            quad_pose(
+                &mut p,
+                rig,
+                s,
+                w,
+                breath,
+                if four_foot_jump { None } else { m },
+                t,
+                !world_walk,
+                plant,
+                a.hands(rig),
+            );
             if let Some(transfer) = a.strike_entry {
                 beast_strike_entry_contacts(&mut p, rig, a, transfer.seed, t);
             }
@@ -1350,7 +1454,7 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
         if world_walk {
             let base_y = p.off[J::Lift as usize].y;
             grounded_world_walk(&mut p, rig, a, dt, moving);
-            if m == Some(Move::Jump) {
+            if m == Some(Move::Jump) && rig.plan == Plan::Biped {
                 grounded_jump(&mut p, rig, t, base_y);
             }
         } else if rig.plan == Plan::Biped && rig.joint(J::LegL).is_some() && a.dead.is_none() {
@@ -1360,9 +1464,12 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
                 grounded_walk(&mut p, rig, a);
             }
         }
+        if four_foot_jump {
+            grounded_quadruped_jump(&mut p, rig, a, t);
+        }
     }
     if let Some((progress, weight)) = dance {
-        macarena::perform(&mut p, rig, progress, weight);
+        p.with_gesture_leg_support(rig, |p| macarena::perform(p, rig, progress, weight));
     }
     if rig.shield.is_some() {
         // Carry the weight on a bent elbow. Counter the arm's rotation at
@@ -1410,6 +1517,8 @@ fn pose(rig: &Rig, a: &mut Anim, fun: f32, dt: f32, supported: bool, moving: boo
         }
     }
     dungeon_motion::dungeon_motion(&mut p, rig, a);
+    fall_contact::fit_heads(&mut p, rig, a.death_fall());
+    fall_contact::fit_arthropod_floor(&mut p, rig, a.death_fall());
     pendant::fit(&mut p, rig);
     p
 }
@@ -1479,6 +1588,15 @@ fn biped_gait(style: Style) -> BipedGait {
 }
 
 const BIPED_LEGS: [(J, J, J); 2] = [(J::LegL, J::ShinL, J::FootL), (J::LegR, J::ShinR, J::FootR)];
+
+/// A four-footed leap requires support sockets, not just a quadruped plan.
+/// Grasping forelimbs keep their own presentation rules.
+fn four_foot_support(rig: &Rig) -> bool {
+    matches!(rig.plan, Plan::Quadruped | Plan::Centaur)
+        && [J::HoofFL, J::HoofFR, J::HoofBL, J::HoofBR]
+            .into_iter()
+            .all(|foot| rig.joint(foot).is_some() && rig.supports(foot))
+}
 
 fn biped_rest_contacts(rig: &Rig) -> [Vec3; 2] {
     BIPED_LEGS.map(|(leg, shin, foot)| {
@@ -2418,15 +2536,75 @@ fn uses_walk_support(rig: &Rig, a: &Anim) -> bool {
         Some((Move::Gesture | Move::Focus, _)) => rig.plan == Plan::Biped,
         // Keep the incoming foot anchors through the gather. Seed fresh
         // anchors on landing so they are ready before the knees straighten.
-        Some((Move::Jump, t)) if rig.plan == Plan::Biped => {
+        Some((Move::Jump, t)) if rig.plan == Plan::Biped || four_foot_support(rig) => {
             !(ACTION_SUPPORT_IN..JUMP_LANDING).contains(&t)
         }
         _ => false,
     }
 }
 
+/// Share the jump clock with the biped. The actual four ground supports
+/// gather beneath the body, lift together, tuck during flight, and return
+/// to their authored contact height before absorbing the landing.
+fn grounded_quadruped_jump(p: &mut Pose, rig: &Rig, a: &Anim, t: f32) {
+    let weight = envelope(t, 0.0, ACTION_SUPPORT_IN, ACTION_SUPPORT_OUT, 1.0);
+    if weight == 0.0 {
+        return;
+    }
+    let legs = walk_legs(rig, a);
+    // Capture the locomotion pose before replacing the height and body pitch.
+    // At the takeoff/landing boundary the same walk support ownership rule
+    // as the biped releases/reseeds the world anchors.
+    let incoming = legs.map(|leg| leg.map(|leg| posed_ankle(p, rig, leg)));
+    let (gather, rise, tuck) = jump_profile(t);
+    // Long fore/hind stance spans would pull the ankles sideways too
+    // quickly at the instant of takeoff. Ease the fold independently of
+    // the ballistic lift, retaining full tuck at the apex.
+    let tuck = ease(tuck);
+    let scale = rig.legs;
+    let height = rise * scale;
+    let pitch = 0.08 * gather - 0.12 * tuck;
+    let lift = J::Lift as usize;
+    p.off[lift].y += (height - 0.14 * gather * scale - p.off[lift].y) * weight * weight;
+    let body = J::Body as usize;
+    p.rot[body] = p.rot[body].slerp(bow(pitch), weight);
+    p.r(J::Neck, bow(-pitch * 0.65 * weight));
+    p.r(J::Tail, bow((0.12 * gather - 0.18 * tuck) * weight));
+    if rig.plan == Plan::Centaur {
+        // The rider stays upright over the horse's body. Keep the native
+        // grip and arm carriage rather than borrowing a biped jump.
+        p.r(J::Torso, bow(-pitch * 0.8 * weight));
+        p.r(J::Head, bow(-pitch * 0.2 * weight));
+    }
+    rogue::beast_jump_wings(p, rig, tuck * weight);
+    for (leg, incoming) in legs.into_iter().zip(incoming) {
+        let (Some(leg), Some(incoming)) = (leg, incoming) else {
+            continue;
+        };
+        // Tuck fore and hind paws toward their body centre, scaled by the
+        // authored stance span, not by a horse-specific reach.
+        let mut planned = leg.rest.with_y(leg.floor + height + 0.11 * tuck * scale);
+        planned.z += (rig.rest[leg.body as usize].z - leg.rest.z) * (0.18 * tuck);
+        let contact = reachable_walk_contact(p, rig, leg, incoming.lerp(planned, weight));
+        beast_limb(
+            p,
+            leg.thigh,
+            leg.shin,
+            leg.foot,
+            rig.rest[leg.body as usize],
+            rig.rest[leg.thigh as usize],
+            rig.rest[leg.shin as usize],
+            rig.rest[leg.foot as usize],
+            contact,
+            leg.bend,
+            weight,
+        );
+    }
+}
+
 fn grounded_jump(p: &mut Pose, rig: &Rig, t: f32, base_y: f32) {
     let weight = envelope(t, 0.0, ACTION_SUPPORT_IN, ACTION_SUPPORT_OUT, 1.0);
+    p.posed_leg_support |= weight > 0.0;
     // The body drops into the crouch, springs and flies; the feet stay
     // planted until takeoff and tuck beneath it in the air.
     let (gather, rise, tuck) = jump_profile(t);
@@ -2474,6 +2652,9 @@ fn grounded_action(p: &mut Pose, rig: &Rig, a: &Anim, m: Move, t: f32) {
         // solving her already planted ankles into a new knee bend.
         return;
     }
+    // This path solves the grounded action's leg contacts. Cues that
+    // preserve the standing or fading-walk pose return above instead.
+    p.posed_leg_support |= weight > 0.0 || (m == Move::Strike && a.strike_entry.is_some());
     let walking = biped_walk_contacts(rig, a);
     if matches!(m, Move::Step | Move::Mend) {
         let (mut planned, foot_angle) = if m == Move::Mend {
@@ -3236,6 +3417,249 @@ fn attack_phases(m: Move, t: f32, ready: f32, hold: f32) -> (f32, f32) {
     (windup, drive * (1.0 - ease((t - hold) / (1.0 - hold))))
 }
 
+/// A hand gesture may use only a free grip. The right-hand carry normally
+/// fades during an action; restore its weight when that grip is not acting.
+fn free_gesture_chain(
+    p: &mut Pose,
+    hands: HandAvailability,
+    side: GripSide,
+    carry_blend: f32,
+) -> Option<[J; 3]> {
+    if hands.free_grip(side) {
+        Some(side.arm_chain())
+    } else {
+        if side == GripSide::Right {
+            p.r(side.joint(), fwd(-0.8 * carry_blend));
+        }
+        None
+    }
+}
+
+/// A spell keeps occupied hands in their carry whenever possible. A caster
+/// with both grips occupied braces the props low and summons between them,
+/// rather than waving a blade or staff as though it were an open palm.
+fn invocation_pose(
+    p: &mut Pose,
+    rig: &Rig,
+    kind: InvocationKind,
+    hands: HandAvailability,
+    gather: f32,
+    release: f32,
+    busy: f32,
+) -> InvocationHands {
+    let gesture = kind.hands(hands);
+    for side in GripSide::ALL {
+        let sign = if side == GripSide::Left { 1.0 } else { -1.0 };
+        let chain = free_gesture_chain(p, hands, side, busy);
+        if gesture == InvocationHands::Braced {
+            // A modeled pole already has an authored carry direction. Keep
+            // both props there, even when a disclosed item replaces the
+            // cosmetic, rather than rotating a shaft across the platform.
+            if !rig.authored_grips.contains(&true) {
+                let [arm, fore, _] = side.arm_chain();
+                let weight = gather + release;
+                p.r(
+                    arm,
+                    fwd(0.18 * gather + 0.40 * release)
+                        * Quat::from_rotation_z(sign * 0.23 * weight),
+                );
+                p.r(fore, fwd(0.30 * gather + 0.15 * release));
+            }
+        } else if let Some([arm, fore, _]) = chain {
+            if kind == InvocationKind::Hex {
+                // Shape the gathering and release in front of the chest,
+                // not along the shoulder line of a T-pose.
+                p.r(
+                    arm,
+                    fwd(0.64 * gather + 1.32 * release)
+                        * Quat::from_rotation_z(sign * (0.28 * gather + 0.25 * release)),
+                );
+                p.r(fore, fwd(1.12 * gather + 0.12 * release));
+            } else if gesture == InvocationHands::Lead(side) {
+                p.r(
+                    arm,
+                    fwd(0.9 * gather + 1.5 * release) * Quat::from_rotation_z(sign * 0.2 * gather),
+                );
+            } else {
+                p.r(
+                    arm,
+                    fwd(1.1 * gather + 0.5 * release) * Quat::from_rotation_z(sign * 0.4 * gather),
+                );
+                p.r(fore, fwd(1.0 * gather));
+            }
+        }
+    }
+    gesture
+}
+
+/// A shared upper-body cue can provide lower-body accents to a biped
+/// without assuming that every pair of hands stands on two feet.
+enum HandCueSupport {
+    None,
+    Lift(Vec3),
+    Focus(f32),
+}
+
+impl HandCueSupport {
+    fn apply_biped(self, p: &mut Pose, rig: &Rig) {
+        match self {
+            Self::None => {}
+            Self::Lift(offset) => p.o(J::Lift, offset),
+            Self::Focus(k) => {
+                // A planted deep crouch puts both knees hard into a floor-length
+                // robe. Keep a small weight shift when that garment is worn.
+                let dip = if rig.robe.is_some() { 0.025 } else { 0.08 };
+                p.o(J::Lift, Vec3::Y * (-dip * k));
+                p.r(J::LegL, fwd(0.35 * k));
+                p.r(J::LegR, fwd(-0.3 * k));
+                p.r(J::ShinR, fwd(-0.3 * k));
+            }
+        }
+    }
+}
+
+/// All models with the supported hand frame perform these nonweapon cues
+/// using the same physical grip resolver. Each lower-body plan owns its feet.
+fn hand_cue_pose(
+    p: &mut Pose,
+    rig: &Rig,
+    m: Move,
+    t: f32,
+    hands: HandAvailability,
+    carry_blend: f32,
+) -> HandCueSupport {
+    match m {
+        Move::Cast(_) => {
+            let (gather, release) = attack_phases(m, t, 0.29, 0.65);
+            let gesture = invocation_pose(
+                p,
+                rig,
+                InvocationKind::Cast,
+                hands,
+                gather,
+                release,
+                carry_blend,
+            );
+            let sign = match gesture {
+                InvocationHands::Lead(GripSide::Right) => 1.0,
+                InvocationHands::Lead(GripSide::Left) => -1.0,
+                _ => 0.0,
+            };
+            p.r(
+                J::Torso,
+                Quat::from_rotation_y(sign * (0.25 * gather - 0.2 * release))
+                    * bow(-0.12 * gather + 0.18 * release),
+            );
+            p.r(J::Head, bow(-0.15 * gather));
+            HandCueSupport::Lift(Vec3::new(0.0, 0.04 * gather, 0.12 * release))
+        }
+        Move::Hex => {
+            let (gather, release) = attack_phases(m, t, 0.27, 0.70);
+            invocation_pose(
+                p,
+                rig,
+                InvocationKind::Hex,
+                hands,
+                gather,
+                release,
+                carry_blend,
+            );
+            let k = gather + release;
+            p.r(
+                J::Head,
+                bow(0.2 * k) * Quat::from_rotation_z((t * 18.0).sin() * 0.04 * k),
+            );
+            p.r(J::Torso, bow(-0.08 * gather + 0.11 * release));
+            HandCueSupport::Lift(Vec3::Y * 0.06 * k)
+        }
+        Move::Filch => {
+            rogue::filch(p, rig, hands, t, carry_blend);
+            HandCueSupport::None
+        }
+        Move::Gesture | Move::Focus => {
+            let focus = m == Move::Focus;
+            let k = envelope(t, 0.0, 0.25, if focus { 0.8 } else { 0.7 }, 1.0);
+            let lead = hands.lead_grip();
+            // Use the actual available arm, not the prop in an occupied
+            // socket. Ease toward a chest-height, outward assessment pose
+            // so the observer's own hand never masks the opponent.
+            for side in GripSide::ALL {
+                let Some([arm, fore, hand]) = free_gesture_chain(p, hands, side, carry_blend)
+                else {
+                    continue;
+                };
+                let sign = if side == GripSide::Left { 1.0 } else { -1.0 };
+                if Some(side) == lead {
+                    let (upper, elbow, wrist, spread) = if focus {
+                        (1.08, 0.64, -0.58, 0.28)
+                    } else {
+                        (0.60, 0.68, 0.0, 0.10)
+                    };
+                    for (joint, target) in [
+                        (arm, fwd(upper) * Quat::from_rotation_z(sign * spread)),
+                        (fore, fwd(elbow)),
+                        (hand, fwd(wrist)),
+                    ] {
+                        let rot = &mut p.rot[joint as usize];
+                        *rot = rot.slerp(target, k);
+                    }
+                } else if focus {
+                    // Only a second free hand supplies the balancing gesture.
+                    p.r(arm, fwd(0.5 * k) * Quat::from_rotation_z(sign * 0.3 * k));
+                }
+            }
+            if focus {
+                p.r(
+                    J::Head,
+                    Quat::from_rotation_z(0.18 * k * (t * 6.0).sin()) * bow(0.1 * k),
+                );
+                let sign = match lead {
+                    Some(GripSide::Right) => 1.0,
+                    Some(GripSide::Left) => -1.0,
+                    None => 0.0,
+                };
+                p.r(J::Torso, Quat::from_rotation_y(sign * 0.25 * k));
+                HandCueSupport::Focus(k)
+            } else {
+                // No pretend hand movement if both grips are occupied:
+                // a head and chest acknowledgement still reads as a cue.
+                p.r(
+                    J::Head,
+                    bow(if lead.is_some() { 0.1 * k } else { 0.18 * k }),
+                );
+                if lead.is_none() {
+                    p.r(J::Torso, bow(0.06 * k));
+                }
+                HandCueSupport::None
+            }
+        }
+        Move::Drain => {
+            let reach = drain_reach(t);
+            let draw = envelope(t, 0.4, 0.6, 0.85, 1.0);
+            rogue::drain_action(p, hands, reach, draw, carry_blend);
+            p.r(J::Torso, bow(0.25 * reach - 0.2 * draw));
+            p.r(J::Head, bow(0.15 * reach - 0.45 * draw));
+            let step = if rig.style == Style::Wraith {
+                // The returning gesture must not rock the long shroud over
+                // its already supported knees.
+                Vec3::Z * (0.13 * reach)
+            } else {
+                Vec3::new(0.0, 0.05 * draw, 0.25 * reach - 0.1 * draw)
+            };
+            HandCueSupport::Lift(step)
+        }
+        Move::Gaze => {
+            let k = rogue::gaze_gesture(p, hands, t, carry_blend);
+            if rig.style == Style::Medusa {
+                HandCueSupport::None
+            } else {
+                HandCueSupport::Lift(Vec3::new(0.0, -0.03 * k, 0.06 * k))
+            }
+        }
+        _ => unreachable!("only shared hand cues are dispatched here"),
+    }
+}
+
 /// Keep bandaging separate from the props that occupy its hands. A kneeling
 /// wearer holds those props low and outward, rather than pointing them down
 /// into the floor or lifting them across the face.
@@ -3263,6 +3687,59 @@ fn mend_hands(p: &mut Pose, hands: HandAvailability, kneel: f32, wrap: f32) {
                     * Quat::from_rotation_z(-sign * (0.5 + 0.2 * wrap) * kneel),
             );
             p.r(fore, fwd(1.3 * kneel));
+        }
+    }
+}
+
+/// Neutral authored carriage for a standing pair of arms. Gait, gestures
+/// and the fall all refer to this same relaxed local frame.
+#[derive(Clone, Copy)]
+struct RelaxedBipedArm {
+    splay: f32,
+    bend: f32,
+    wrist: f32,
+}
+
+impl RelaxedBipedArm {
+    fn for_side(side: GripSide) -> Self {
+        match side {
+            GripSide::Left => Self {
+                splay: 0.10,
+                bend: 0.25,
+                wrist: 0.0,
+            },
+            GripSide::Right => Self {
+                splay: -0.10,
+                bend: 0.30,
+                wrist: -0.8,
+            },
+        }
+    }
+
+    fn rotations(self) -> [Quat; 3] {
+        [
+            Quat::from_rotation_z(self.splay),
+            fwd(self.bend),
+            fwd(self.wrist),
+        ]
+    }
+}
+
+/// Let the standing carriage yield to the shared terminal arm frame.
+/// A large persistent reach (or a guarded wrist) must not be added again
+/// to the fall's already authored loose-arm rotations.
+fn release_biped_carriage(p: &mut Pose, rig: &Rig, fall: f32) {
+    // The crawling body never uses standing-arm carriage in biped_pose.
+    if fall <= 0.0 || !rig.has_hand_cues() || rig.model == CreatureModel::BileDemon {
+        return;
+    }
+    for side in GripSide::ALL {
+        let target = RelaxedBipedArm::for_side(side).rotations();
+        for (joint, rotation) in side.arm_chain().into_iter().zip(target) {
+            let current = &mut p.rot[joint as usize];
+            if *current != rotation {
+                *current = current.slerp(rotation, fall);
+            }
         }
     }
 }
@@ -3358,16 +3835,18 @@ fn biped_pose(
         let roll = -lead * 0.045;
         p.r(J::Lift, Quat::from_rotation_z(roll));
     } else {
+        let left = RelaxedBipedArm::for_side(GripSide::Left);
+        let right = RelaxedBipedArm::for_side(GripSide::Right);
         p.r(
             J::ArmL,
-            fwd(-arm_swing) * Quat::from_rotation_z(0.1 + breath * 0.01),
+            fwd(-arm_swing) * Quat::from_rotation_z(left.splay + breath * 0.01),
         );
         p.r(
             J::ArmR,
-            fwd(arm_swing) * Quat::from_rotation_z(-0.1 - breath * 0.01),
+            fwd(arm_swing) * Quat::from_rotation_z(right.splay - breath * 0.01),
         );
-        p.r(J::ForeL, fwd(0.25 + 0.2 * s));
-        p.r(J::ForeR, fwd(0.3 + 0.2 * s));
+        p.r(J::ForeL, fwd(left.bend + 0.2 * s));
+        p.r(J::ForeR, fwd(right.bend + 0.2 * s));
         if rig.style == Style::Phantom && blend > 0.0 {
             // Open both arms as the body passes over the planted foot.
             // The elbows trail the shoulders, like cloth in a current.
@@ -3385,7 +3864,10 @@ fn biped_pose(
     p.r(J::Head, bow(-rig.hunch * 0.7 + breath * 0.02));
     // At rest the weapon hangs point-down from the fist; a move takes it over.
     if !zombie {
-        p.r(J::HandR, fwd(-0.8 * (1.0 - busy)));
+        p.r(
+            J::HandR,
+            fwd(RelaxedBipedArm::for_side(GripSide::Right).wrist * (1.0 - busy)),
+        );
     }
     let Some(m) = m else {
         return;
@@ -3457,36 +3939,14 @@ fn biped_pose(
             p.r(J::ShinL, fwd(-0.6 * slam));
             p.r(J::ShinR, fwd(-0.4 * slam));
         }
-        Move::Cast(_) => {
-            let (gather, release) = attack_phases(m, t, 0.29, 0.65);
-            p.r(
-                J::ArmR,
-                fwd(0.9 * gather + 1.5 * release) * Quat::from_rotation_z(-0.2 * gather),
-            );
-            p.r(
-                J::ArmL,
-                fwd(1.1 * gather + 0.5 * release) * Quat::from_rotation_z(0.4 * gather),
-            );
-            p.r(J::ForeL, fwd(1.0 * gather));
-            p.r(
-                J::Torso,
-                Quat::from_rotation_y(0.25 * gather - 0.2 * release)
-                    * bow(-0.12 * gather + 0.18 * release),
-            );
-            p.r(J::Head, bow(-0.15 * gather));
-            p.o(J::Lift, Vec3::new(0.0, 0.04 * gather, 0.12 * release));
-        }
-        Move::Hex => {
-            let k = envelope(t, 0.0, 0.35, 0.7, 1.0);
-            p.r(J::ArmL, fwd(1.3 * k) * Quat::from_rotation_z(0.6 * k));
-            p.r(J::ArmR, fwd(1.3 * k) * Quat::from_rotation_z(-0.6 * k));
-            p.r(J::ForeL, fwd(-0.2 * k));
-            p.r(J::ForeR, fwd(-0.2 * k));
-            p.r(
-                J::Head,
-                bow(0.2 * k) * Quat::from_rotation_z((t * 18.0).sin() * 0.04 * k),
-            );
-            p.o(J::Lift, Vec3::Y * 0.06 * k);
+        Move::Cast(_)
+        | Move::Hex
+        | Move::Focus
+        | Move::Gesture
+        | Move::Filch
+        | Move::Gaze
+        | Move::Drain => {
+            hand_cue_pose(p, rig, m, t, hands, if zombie { 0.0 } else { busy }).apply_biped(p, rig);
         }
         Move::Guard(_) => {
             let k = envelope(t, 0.0, 0.2, 0.75, 1.0);
@@ -3606,33 +4066,6 @@ fn biped_pose(
             p.r(J::ShinL, fwd(-0.7 * load - 0.3 * drive));
             p.r(J::LegR, fwd(-0.6 * drive));
         }
-        Move::Filch => rogue::filch(p, rig, hands, t, busy),
-        Move::Gesture => {
-            let k = envelope(t, 0.0, 0.25, 0.7, 1.0);
-            p.r(J::ArmR, fwd(0.6 * k));
-            p.r(J::ForeR, fwd(0.4 * k));
-            p.r(J::Head, bow(0.1 * k));
-        }
-        Move::Focus => {
-            let k = envelope(t, 0.0, 0.25, 0.8, 1.0);
-            p.r(J::ArmR, fwd(1.2 * k) * Quat::from_rotation_z(0.35 * k));
-            p.r(J::ForeR, fwd(1.0 * k));
-            p.r(J::HandR, fwd(-0.7 * k));
-            p.r(J::ArmL, fwd(0.5 * k) * Quat::from_rotation_z(0.3 * k));
-            p.r(
-                J::Head,
-                Quat::from_rotation_z(0.18 * k * (t * 6.0).sin()) * bow(0.1 * k),
-            );
-            p.r(J::Torso, Quat::from_rotation_y(0.25 * k));
-            // A planted deep crouch puts both knees hard into a floor-length
-            // robe. Keep a small weight shift when that garment is actually
-            // worn; the hands and torso still carry the channeling gesture.
-            let dip = if rig.robe.is_some() { 0.025 } else { 0.08 };
-            p.o(J::Lift, Vec3::Y * (-dip * k));
-            p.r(J::LegL, fwd(0.35 * k));
-            p.r(J::LegR, fwd(-0.3 * k));
-            p.r(J::ShinR, fwd(-0.3 * k));
-        }
         Move::Fear => {
             let (draw, cry) = attack_phases(m, t, 0.22, 0.75);
             p.r(
@@ -3651,33 +4084,6 @@ fn biped_pose(
                 bow(0.3 * draw + 0.35 * cry) * Quat::from_rotation_z((t * 40.0).sin() * 0.05 * cry),
             );
             p.o(J::Lift, Vec3::new(0.0, 0.06 * cry, 0.12 * cry));
-        }
-        Move::Drain => {
-            let reach = drain_reach(t);
-            let draw = envelope(t, 0.4, 0.6, 0.85, 1.0);
-            if matches!(rig.style, Style::Vampire | Style::Wraith) {
-                rogue::drain_gesture(p, hands, reach, draw);
-            } else {
-                p.r(
-                    J::ArmR,
-                    fwd(1.5 * reach + 0.9 * draw) * Quat::from_rotation_z(-0.1 * reach),
-                );
-                p.r(J::ForeR, fwd(-0.1 * reach + 1.6 * draw));
-                p.r(
-                    J::ArmL,
-                    fwd(0.9 * reach) * Quat::from_rotation_z(0.4 * reach),
-                );
-            }
-            p.r(J::Torso, bow(0.25 * reach - 0.2 * draw));
-            p.r(J::Head, bow(0.15 * reach - 0.45 * draw));
-            let step = if rig.style == Style::Wraith {
-                // Pull the energy in with the shoulders, without rocking
-                // the long robe back over the planted knees.
-                Vec3::Z * (0.13 * reach)
-            } else {
-                Vec3::new(0.0, 0.05 * draw, 0.25 * reach - 0.1 * draw)
-            };
-            p.o(J::Lift, step);
         }
         Move::Touch(_) => {
             // Unfold the elbow as the shoulder advances. A slight arc
@@ -3730,9 +4136,7 @@ fn biped_pose(
             p.r(J::Torso, bow((if upright { 0.12 } else { 0.3 }) * kneel));
             p.r(J::Head, bow((if upright { 0.24 } else { 0.45 }) * kneel));
         }
-        Move::Breath(_) | Move::Gaze | Move::Bite(_) => {
-            rogue::biped_move(p, rig.style, m, t, hands, if zombie { 0.0 } else { busy })
-        }
+        Move::Breath(_) | Move::Bite(_) => rogue::biped_move(p, m, t),
         Move::Jump => {
             // The arms swing back into the crouch and up through the
             // spring, ride high in flight and come forward for the landing.
@@ -3920,6 +4324,7 @@ fn quad_pose(
     t: f32,
     local_legs: bool,
     plant: f32,
+    hands: HandAvailability,
 ) {
     let walk = ease(s * 4.0);
     let (trot, clearance) = quadruped_step(rig, s);
@@ -3967,7 +4372,13 @@ fn quad_pose(
         let hit = m.impact();
         let gather = envelope(t, 0.0, hit * 0.55, hit - 0.1, hit);
         let strike = envelope(t, hit - 0.07, hit, hit + 0.06, 1.0);
-        if !m.offensive() {
+        if rig.has_hand_cues() && m.uses_free_grip_gesture() {
+            p.r(J::Body, bow(-0.035 * action));
+            p.r(J::Neck, bow(-0.14 * action));
+            // The rider's existing right carry does not use the biped
+            // point-down wrist blend. The four-foot support stays here.
+            hand_cue_pose(p, rig, m, t, hands, 0.0);
+        } else if !m.offensive() {
             p.r(J::Body, bow(-0.035 * action));
             p.r(J::Neck, bow(-0.14 * action));
             if m == Move::Step {
@@ -4097,6 +4508,7 @@ fn release_quadruped_lunge(p: &mut Pose, rig: &Rig, a: &Anim) {
         phase,
         true,
         0.,
+        a.hands(rig),
     );
     for (index, rot) in p.rot.iter_mut().enumerate() {
         *rot = live.rot[index].slerp(*rot, fall);
@@ -4112,11 +4524,21 @@ fn death_pose(p: &mut Pose, rig: &Rig, d: f32, seed: f32) {
         Plan::Biped => {
             // Crumpled onto the back: tipped over along the rig's x axis and
             // rolled face-up, flat to the floor.
-            p.rot[J::Lift as usize] = Quat::from_rotation_z(side * FRAC_PI_2 * d)
-                * Quat::from_rotation_y(side * FRAC_PI_2 * d)
-                * Quat::from_rotation_x(0.08 * d);
+            let rear_platform = rig.joint(J::Crawl0).is_some();
+            // A humanoid torso carried by an articulated rear platform
+            // falls across that platform's flank. Turning the entire
+            // assembly face-up would point the abdomen into the floor.
+            let roll = Quat::from_rotation_z(side * FRAC_PI_2 * d);
+            p.rot[J::Lift as usize] = if rear_platform {
+                roll
+            } else {
+                roll * Quat::from_rotation_y(side * FRAC_PI_2 * d)
+                    * Quat::from_rotation_x(0.08 * d)
+            };
             p.off[J::Lift as usize] = Vec3::new(side * 0.86 * d, 0.1 * d, 0.0);
-            // Arms flung loose to the floor, elbows soft.
+            // Arms flung loose to the floor, elbows soft. Release the
+            // persistent living carriage before applying the death shape.
+            release_biped_carriage(p, rig, d);
             p.r(
                 J::ArmL,
                 Quat::from_rotation_z((0.85 + v(1)) * d) * fwd(-0.35 * d),
@@ -4151,7 +4573,9 @@ fn death_pose(p: &mut Pose, rig: &Rig, d: f32, seed: f32) {
             p.r(J::ShinR, fwd(-0.12 * d));
             p.r(
                 J::Torso,
-                Quat::from_rotation_y(0.15 * side * d) * bow(-0.08 * d),
+                Quat::from_rotation_y(
+                    (if rear_platform { FRAC_PI_2 } else { 0.15 }) * side * d,
+                ) * bow(-0.08 * d),
             );
             // The head lolls to one side.
             p.r(
@@ -4442,10 +4866,11 @@ fn place_segments(
                 let before = points[i.saturating_sub(1)];
                 let after = points[(i + 1).min(n - 1)];
                 let tangent = before - after;
-                // The raised neck supports a forward-looking skull rather
-                // than pointing its eyes and fangs up at the ceiling.
+                // The skull's support envelope assumes a level forward axis,
+                // including when it rolls onto its side. The neck follows the
+                // slope from that wider skull down to the narrower bands.
                 let direction = if i == 0 {
-                    tangent.with_y(tangent.y * d).normalize_or(Vec3::Z)
+                    tangent.with_y(0.0).normalize_or(Vec3::Z)
                 } else {
                     tangent.normalize_or(Vec3::Z)
                 };
@@ -4628,6 +5053,7 @@ fn place_segments(
                     transform.scale = Vec3::splat(size * alive);
                 }
             }
+            fall_contact::fit_floater_core(rig, joints, d);
         }
         _ => {}
     }
@@ -5841,6 +6267,188 @@ mod support_tests {
     }
 
     #[test]
+    fn four_foot_jump_uses_actual_ground_support_and_airborne_tuck() {
+        let mut failures = Vec::new();
+        for model in [
+            CreatureModel::Hellhound,
+            CreatureModel::DragonWhelp,
+            CreatureModel::Griffin,
+            CreatureModel::Equine,
+            CreatureModel::Quagga,
+            CreatureModel::Unicorn,
+            CreatureModel::Centaur,
+            CreatureModel::Aquator,
+            CreatureModel::Xeroc,
+        ] {
+            let (_, rig, _, _) = spawn_one(&Look::with_choice(model, 42, None));
+            let sample = |phase: Option<f32>| {
+                let mut anim = Anim::new(42, Vec3::ZERO);
+                anim.quiet = true;
+                anim.action = phase.map(|t| (Move::Jump, t));
+                pose(&rig, &mut anim, 0.0, 0.0, false, false)
+            };
+            let anim = Anim::new(42, Vec3::ZERO);
+            let legs = walk_legs(&rig, &anim);
+            assert_eq!(
+                legs.iter().flatten().count(),
+                4,
+                "{model:?} four support limbs"
+            );
+            let rest = sample(None);
+            let heights = |p: &Pose| {
+                legs.map(|leg| {
+                    let leg = leg.unwrap();
+                    posed_ankle(p, &rig, leg).y - posed_ankle(&rest, &rig, leg).y
+                })
+            };
+            let lift = J::Lift as usize;
+            let crouch = sample(Some(0.15));
+            let flight = sample(Some(0.5));
+            let peak = heights(&flight);
+            let sink = crouch.off[lift].y - rest.off[lift].y;
+            let rise = flight.off[lift].y - rest.off[lift].y;
+            eprintln!(
+                "{model:?} legs={} sink={sink:.3} rise={rise:.3} ankles={peak:?}",
+                rig.legs
+            );
+            if sink > -0.05 * rig.legs
+                || rise < 0.20 * rig.legs
+                || peak.iter().any(|h| *h < 0.22 * rig.legs)
+            {
+                failures.push(format!(
+                    "{model:?}: sink {sink:.3}, rise {rise:.3}, ankles {peak:?}"
+                ));
+            }
+            for t in [
+                0.0, 0.0001, 0.08, 0.15, 0.25, 0.3, 0.7, 0.85, 0.95, 0.9999, 1.0,
+            ] {
+                let p = sample(Some(t));
+                if heights(&p)
+                    .iter()
+                    .any(|h| h.abs() > 0.025 * rig.legs + 0.01)
+                {
+                    failures.push(format!(
+                        "{model:?}: planted at {t} height {:?}",
+                        heights(&p)
+                    ));
+                }
+                if [0., 1.].contains(&t) {
+                    for leg in legs.into_iter().flatten() {
+                        for j in [leg.thigh, leg.shin, leg.foot] {
+                            assert!(
+                                p.rot[j as usize].angle_between(rest.rot[j as usize]) < 0.002,
+                                "{model:?}/{j:?}: jump boundary {t} changed the rest pose"
+                            );
+                        }
+                    }
+                }
+            }
+            // Sample the whole cue, not just its key poses. The first and
+            // last frames can be exact while a mid-action branch still snaps.
+            let mut previous = sample(None);
+            let mut peak_speed = 0.0_f32;
+            for tick in 1..=200 {
+                let t = tick as f32 / 200.0;
+                let p = sample(Some(t));
+                for leg in legs.into_iter().flatten() {
+                    for j in [leg.thigh, leg.shin, leg.foot] {
+                        let speed = p.rot[j as usize].angle_between(previous.rot[j as usize])
+                            * 200.0
+                            / Move::Jump.duration();
+                        peak_speed = peak_speed.max(speed);
+                    }
+                    let displacement =
+                        posed_ankle(&p, &rig, leg).distance(posed_ankle(&previous, &rig, leg));
+                    assert!(
+                        displacement * 200.0 / Move::Jump.duration() < 6.0 * rig.legs + 0.2,
+                        "{model:?}/{:?}: ankle motion snaps at {t}, speed {}",
+                        leg.foot,
+                        displacement * 200.0 / Move::Jump.duration()
+                    );
+                }
+                previous = p;
+            }
+            eprintln!("{model:?}: peak joint speed {peak_speed:.2} rad/s");
+            assert!(peak_speed < 30.0, "{model:?}: jump joint snaps");
+            for boundary in [0.0_f32, JUMP_TAKEOFF, JUMP_LANDING, 1.0] {
+                let low = (boundary - 0.0001).max(0.0);
+                let high = (boundary + 0.0001).min(1.0);
+                let a = sample(Some(low));
+                let b = sample(Some(high));
+                for leg in legs.into_iter().flatten() {
+                    if posed_ankle(&a, &rig, leg).distance(posed_ankle(&b, &rig, leg)) > 0.003 {
+                        failures.push(format!("{model:?}: ankle snaps at {boundary}"));
+                    }
+                    for j in [leg.thigh, leg.shin, leg.foot] {
+                        if a.rot[j as usize].angle_between(b.rot[j as usize]) > 0.025 {
+                            failures.push(format!("{model:?}/{j:?}: joint snaps at {boundary}"));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn four_foot_jump_preserves_walk_entry_and_landing_ownership() {
+        let (_, grasping, _, _) =
+            spawn_one(&Look::with_choice(CreatureModel::Jabberwock, 42, None));
+        assert!(!four_foot_support(&grasping));
+        for model in [
+            CreatureModel::Hellhound,
+            CreatureModel::Centaur,
+            CreatureModel::Unicorn,
+        ] {
+            let (_, rig, _, _) = spawn_one(&Look::with_choice(model, 42, None));
+            let mut anim = Anim::new(42, Vec3::ZERO);
+            anim.speed = 0.6;
+            anim.walk = 1.2;
+            grounded_world_walk(&mut Pose::new(), &rig, &mut anim, 0.15, true);
+            let owner = rig.joint(J::Lift);
+            assert_eq!(anim.contacts.rig, owner);
+            anim.act(Move::Jump);
+            assert_eq!(anim.contacts.rig, owner);
+            for (t, supported) in [
+                (0.0, true),
+                (0.04, true),
+                (0.08, false),
+                (0.3, false),
+                (0.5, false),
+                (0.7, true),
+                (0.9, true),
+            ] {
+                anim.action = Some((Move::Jump, t));
+                assert_eq!(uses_walk_support(&rig, &anim), supported, "{model:?} {t}");
+            }
+            // At the two boundaries the airborne cue must not replace the
+            // ordinary local gait or its equipment carriage.
+            let sample = |phase: Option<f32>| {
+                let mut anim = Anim::new(42, Vec3::ZERO);
+                anim.quiet = true;
+                anim.speed = 0.6;
+                anim.walk = 1.2;
+                anim.action = phase.map(|t| (Move::Jump, t));
+                pose(&rig, &mut anim, 0.0, 0.0, false, true)
+            };
+            let gait = sample(None);
+            for t in [0.0, 1.0] {
+                let boundary = sample(Some(t));
+                for j in 0..JOINTS {
+                    assert!(
+                        boundary.rot[j].abs_diff_eq(gait.rot[j], 1e-5),
+                        "{model:?} joint {j}, t={t}"
+                    );
+                    assert!(
+                        boundary.off[j].abs_diff_eq(gait.off[j], 1e-5),
+                        "{model:?} offset {j}, t={t}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn jump_crouch_has_bounded_speed_at_phase_boundaries() {
         for boundary in [0.0_f32, JUMP_TAKEOFF, JUMP_LANDING, 1.0] {
             let start = (boundary - 0.0001).max(0.0);
@@ -6426,6 +7034,55 @@ mod support_tests {
         assert!(
             restored.angle_between(ordinary) < 0.15,
             "ordinary idle was altered"
+        );
+    }
+
+    #[test]
+    fn gesture_leg_support_tracks_ownership_not_antic_presence() {
+        let wraith = Look::with_choice(
+            CreatureModel::Wraith,
+            42,
+            Some(Variant {
+                woman: true,
+                ..default()
+            }),
+        );
+        let (_, shroud, _, _) = spawn_one(&wraith);
+        let (_, dancer, _, _) = spawn_one(
+            &Look::with_choice(
+                CreatureModel::Human,
+                42,
+                Some(Variant {
+                    woman: true,
+                    ..default()
+                }),
+            )
+            .dressed(Wardrobe::SylvanDuelist),
+        );
+        for rig in [&shroud, &dancer] {
+            assert!(!rig.hip_garments.is_empty());
+        }
+        assert!(macarena::eligible(&dancer, &Anim::new(42, Vec3::ZERO)));
+        let sample = |rig: &Rig, gag, fun, time| {
+            let mut a = Anim::new(42, Vec3::ZERO);
+            a.antic = gag;
+            a.time = time;
+            a.rest = 1.0;
+            pose(rig, &mut a, fun, 0.0, false, false)
+        };
+        assert!(sample(&shroud, Some(0), 1., 4.5).posed_leg_support);
+        assert!(!sample(&shroud, Some(1), 1., 4.5).posed_leg_support);
+        assert!(!sample(&shroud, Some(0), 1., 8.5).posed_leg_support);
+        assert!(!sample(&shroud, None, 0., 4.5).posed_leg_support);
+        assert!(sample(&dancer, Some(2), 1., 4.5).posed_leg_support);
+        assert!(sample(&dancer, Some(macarena::ID), 1., 4.5).posed_leg_support);
+
+        let mut p = Pose::new();
+        p.posed_leg_support = true;
+        p.with_gesture_leg_support(&shroud, |p| p.r(J::ArmL, fwd(0.2)));
+        assert!(
+            p.posed_leg_support,
+            "a gesture cannot erase another contact solve"
         );
     }
 
@@ -7040,7 +7697,10 @@ mod support_tests {
                 a.held_props[GripSide::Left.index()] = left_busy;
                 let mut p = Pose::new();
                 // A composed resting hand on the hip, not a neutral rig.
-                p.r(J::ArmL, Quat::from_rotation_z(0.59) * fwd(-0.13) * Quat::from_rotation_y(-1.19));
+                p.r(
+                    J::ArmL,
+                    Quat::from_rotation_z(0.59) * fwd(-0.13) * Quat::from_rotation_y(-1.19),
+                );
                 p.r(J::ForeL, fwd(1.35));
                 p.r(J::HandL, Quat::from_rotation_z(0.55));
                 p.r(J::ArmR, fwd(0.7));
@@ -7053,7 +7713,8 @@ mod support_tests {
                 if left_busy {
                     assert_eq!(p.rot, resting, "occupied palm leaves the pose unchanged");
                 }
-                let wrist = rig.rest[arm] + p.off[arm]
+                let wrist = rig.rest[arm]
+                    + p.off[arm]
                     + p.rot[arm] * (rig.rest[fore] + p.rot[fore] * rig.rest[hand]);
                 let orientation = p.rot[arm] * p.rot[fore] * p.rot[hand];
                 (wrist, orientation)
@@ -7271,7 +7932,18 @@ mod support_tests {
         let hit = ambush.impact();
         let sample = |motion, phase| {
             let mut p = Pose::new();
-            quad_pose(&mut p, &rig, 0.0, 0.0, 0.0, motion, phase, true, 0.);
+            quad_pose(
+                &mut p,
+                &rig,
+                0.0,
+                0.0,
+                0.0,
+                motion,
+                phase,
+                true,
+                0.,
+                HandAvailability::new(&rig, [false; 2]),
+            );
             p
         };
         let rest = sample(None, 0.0);
@@ -7328,6 +8000,7 @@ mod support_tests {
                 0.4,
                 true,
                 0.,
+                HandAvailability::new(&rig, [false; 2]),
             );
             let mut checked = 0;
             for leg in walk_legs(&rig, &animation).into_iter().flatten() {

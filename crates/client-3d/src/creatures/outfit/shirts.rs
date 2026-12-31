@@ -164,6 +164,7 @@ mod tests {
             flare: None,
         });
         base.cuffs = None;
+        base.details.forearm_bindings = None;
         base
     }
     #[test]

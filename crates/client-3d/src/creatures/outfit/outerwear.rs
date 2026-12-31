@@ -43,6 +43,21 @@ pub(crate) enum DrapeHem {
     Rectangular,
 }
 
+impl DrapeHem {
+    /// Signed hem variation along the authored angular pattern.
+    pub(crate) fn hem_drop(self, angle: f32) -> f32 {
+        match self {
+            Self::Rounded => 0.018 * (angle * 2.0).cos(),
+            Self::Frayed => 0.035 * (angle * 19.0).sin().abs(),
+            Self::Torn => {
+                let notches = (angle * 7.0 + 0.8).cos().max(0.0).powi(3);
+                0.15 * notches + 0.045 * (angle * 3.0 + 0.6).sin() + 0.025 * (angle * 17.0).cos()
+            }
+            Self::Rectangular => 0.13 * angle.sin().abs(),
+        }
+    }
+}
+
 /// A shoulder pattern, fitted over the resolved torso surface at construction.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct DrapeCut {
@@ -283,6 +298,12 @@ impl OuterwearAppearance {
     }
 }
 impl OuterwearRecipe {
+    /// A fitted robe's front cowl occupies the neck even if a hat displaces
+    /// its hood bib. The open wrap cut intentionally leaves that front clear.
+    pub fn front_cowl(self, woman: bool) -> bool {
+        self.cut == OuterwearCut::Robe && self.neck == OuterwearNeck::Cowl && !woman
+    }
+
     /// Base animated cloth properties. The renderer must also apply DrapeCut;
     /// this method deliberately returns no cape for non-cape pattern families.
     pub fn cloak(self) -> Option<Cloak> {

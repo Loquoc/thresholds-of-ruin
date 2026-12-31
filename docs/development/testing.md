@@ -895,19 +895,22 @@ in exhaustive mode. A cancelled or unexpectedly skipped constituent cannot pass;
 selected, prose-only and exact-tree post-merge modes have their separately
 validated plans above.
 
-Full Rust jobs retain 60-minute budgets except Windows release Rust, whose
-75-minute job budget includes a bounded 70-minute verification step and time for
-setup and evidence retention. That lane completed a 59.1-minute verifier but was
-cancelled at its former 60-minute whole-job limit; completed test output does not
-qualify a cancelled job. Other full-profile verification steps remain bounded at
-60 minutes for Rust and 40 minutes for Python/native. Windows Python shard jobs
-retain their existing 50-minute whole-job budget around the 40-minute step.
-These are infrastructure ceilings, not promises of spare capacity or changes to
-individual test deadlines. Use the [current cost baseline](ci-cost-baseline.md)
-and measured selected/full runs to assess headroom; older timings do not prove
-current workloads fit. Cancellation, missing outcomes and partial passes do not
-satisfy a required plan. `verify.py` does not run actionlint, Ruff or cargo-deny;
-these retain their separate workflow ownership and advisory policy.
+The full plan limits each verification step and the job that contains it.
+Checkout, setup, receipt checks and evidence upload count toward the job limit.
+
+| Full plan partition | Job (minutes) | Verification step (minutes) |
+| --- | ---: | ---: |
+| Windows debug Rust | 75 | 70 |
+| Windows release Rust | 90 | 80 |
+| Linux Rust, both profiles | 60 | 60 |
+| Windows Python/native shards, both profiles | 50 | 40 |
+| Linux debug Python/native shards | 40 | 40 |
+| Linux release Python/native | 60 | 55 |
+
+Individual test deadlines stay the same. Compare measured runs with the
+[current cost baseline](ci-cost-baseline.md) to assess headroom. Cancellation,
+missing outcomes and partial passes cannot satisfy a required plan. Actionlint,
+Ruff and cargo-deny run separately from `verify.py` under their existing policies.
 
 The Python authoring tools call the authoritative Rust scenario compiler.
 Local quick/push/full debug plans build all ordinary workspace binaries before the tooling

@@ -1,6 +1,10 @@
 //! The parts of a render profile that only the experimental Android client
 //! has: a smaller drawing surface, thread pinning and touch as a pointer.
-use super::{pointer::Native, RenderProfile, ScaleGovernor};
+use super::{
+    pacer::{Pace, Pacer},
+    pointer::Native,
+    RenderProfile, ScaleGovernor,
+};
 use bevy::{prelude::*, window::PrimaryWindow};
 
 /// Runs after `Last`. The window system restores the screen's size during
@@ -22,6 +26,15 @@ pub(super) fn build(app: &mut App, profile: &RenderProfile) {
             .insert_after(Last, AfterLast);
         app.add_systems(AfterLast, (pace, resize_surface).chain());
     }
+    #[cfg(target_os = "android")]
+    app.add_systems(First, hold_pace.before(bevy::time::TimeSystems));
+    #[cfg(target_os = "android")]
+    {
+        app.init_resource::<crate::FrameStart>();
+        if let Some(host) = crate::ANDROID_HOST.get() {
+            (host.present)(app, profile.refreshes != Pace::Free);
+        }
+    }
     // Pinning needs the serial executor, which keeps a schedule on one thread.
     #[cfg(target_os = "android")]
     if profile.pin_threads && profile.scheduling == super::Scheduling::Serial {
@@ -39,11 +52,13 @@ struct PaceWindow {
     frames: u32,
 }
 
-/// Every two seconds, compares the pace with thirty frames a second.
+/// Every two seconds, compares the pace with the one frames are held to.
 fn pace(
     profile: Res<RenderProfile>,
     time: Res<Time<Real>>,
     mut governor: ResMut<ScaleGovernor>,
+    mut pacer: ResMut<Pacer>,
+    drawn: Query<&ViewVisibility, With<Mesh3d>>,
     mut window: Local<PaceWindow>,
 ) {
     if !profile.adaptive_scale {
@@ -60,15 +75,22 @@ fn pace(
         return;
     }
     let mean = window.elapsed * 1000.0 / f64::from(window.frames);
-    let changed = governor.observe(mean, window.elapsed);
+    let changed = if profile.refreshes == Pace::Auto {
+        let meshes = drawn.iter().filter(|visible| visible.get()).count();
+        pacer.observe(&mut governor, mean, window.elapsed, meshes)
+    } else {
+        governor.observe(mean, window.elapsed)
+    };
     *window = PaceWindow::default();
     if changed {
         // On Fire OS a surface resize can delay several presentations.
         // Measure the new size after those frames have cleared the queue.
         window.settling = 0.35;
         info!(
-            "Render scale now {:.3} after a mean frame of {mean:.1} ms",
-            governor.scale(&profile)
+            "Render scale now {:.3} after a mean frame of {mean:.1} ms, holding {:?} {}",
+            governor.scale(&profile),
+            profile.refreshes,
+            pacer.hold()
         );
     }
 }
@@ -128,6 +150,23 @@ fn resize_surface(
     *previous_output = Some(output);
 }
 
+#[cfg(target_os = "android")]
+fn hold_pace(
+    profile: Res<RenderProfile>,
+    pacer: Res<Pacer>,
+    started: Option<ResMut<crate::FrameStart>>,
+) {
+    let refreshes = match profile.refreshes {
+        Pace::Held(refreshes) => refreshes,
+        // Without a picture to shrink there is nothing to try.
+        Pace::Auto if profile.adaptive_scale => pacer.hold(),
+        _ => return,
+    };
+    if let (Some(host), Some(mut started)) = (crate::ANDROID_HOST.get(), started) {
+        started.0 = (host.wait)(refreshes).map(|start| (start, refreshes));
+    }
+}
+
 /// The cores whose top speed is the highest, when cores differ.
 #[cfg(target_os = "android")]
 fn fastest_cores() -> Vec<usize> {
@@ -151,16 +190,15 @@ fn fastest_cores() -> Vec<usize> {
     }
 }
 
-/// Keeps the thread that runs this schedule on the fastest cores.
+/// Keeps the thread that runs this schedule on the fastest cores, at speed.
 #[cfg(target_os = "android")]
 fn pin(mut done: Local<bool>) {
     if *done {
         return;
     }
     *done = true;
-    let cores = fastest_cores();
-    if let (Some(pinner), false) = (crate::THREAD_PINNER.get(), cores.is_empty()) {
-        pinner(&cores);
+    if let Some(pinner) = crate::THREAD_PINNER.get() {
+        pinner(&fastest_cores());
     }
 }
 
@@ -173,6 +211,7 @@ mod tests {
         app.insert_resource(profile)
             .init_resource::<Time<Real>>()
             .init_resource::<ScaleGovernor>()
+            .init_resource::<Pacer>()
             .init_resource::<Native>();
         build(&mut app, &profile);
         let mut window = Window::default();

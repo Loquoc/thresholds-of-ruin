@@ -40,6 +40,7 @@ pub(super) fn for_part(dye: Livery, part: &str) -> Option<Livery> {
             ..default()
         },
         "foot" => Livery {
+            metal: dye.metal,
             leather: dye.leather,
             ..default()
         },

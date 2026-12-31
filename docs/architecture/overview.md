@@ -1,11 +1,11 @@
 # Architecture and ownership
 
 Thresholds of Ruin has one authoritative backend and interchangeable text,
-graphical ASCII and headless clients, plus an optional procedural 3D prototype.
+graphical ASCII and headless clients, plus optional sprite and procedural 3D clients.
 A game can continue across client switches.
 Actor identity and control ownership are explicit: there is no global player.
 Gameplay is single-player; multiplayer input policy remains future work.
-The 3D frontend is maintained in a separate workspace with its own verification.
+The sprite and 3D frontends have separate workspaces and verification.
 Windows is the primary platform and Linux is continuously
 tested. [Project status](../status.md) owns supported formats and implementation
 scope; this page explains boundaries and why they exist. The
@@ -31,9 +31,9 @@ World and simulation perform no filesystem/network I/O, rendering or wall-clock
 reads. Randomness is explicit, seeded and persisted; unordered iteration cannot
 resolve game outcomes. This is an ownership rule, not a ban on all external
 libraries: simulation uses Serde for deterministic records. Client crates
-cannot depend directly on world or simulation. The 3D application's single-player
-menu links `tor-server` as a normal dependency to discover scenarios and manage
-a private host. Its session connects through the same authenticated loopback WebSocket
+cannot depend directly on world or simulation. The sprite and 3D applications'
+single-player menus link `tor-server` as a normal dependency to discover scenarios and manage
+a private host. Each session connects through the same authenticated loopback WebSocket
 as a separate client. Rendering and interaction consume disclosed observations.
 `tor-client-3d-model` and `tor-client-common` retain their client-only dependencies.
 The [architecture checker](../../scripts/check_architecture.py) checks all internal

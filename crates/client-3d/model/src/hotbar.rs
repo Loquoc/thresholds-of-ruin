@@ -22,19 +22,10 @@ pub enum HotbarEntry {
 #[derive(Clone)]
 pub enum ResolvedSlot<'a> {
     Empty,
-    Ability {
-        ability: &'a Ability,
-        index: usize,
-    },
-    UnavailableAbility {
-        id: &'a str,
-    },
-    Item {
-        item: &'a Carried,
-    },
-    DepletedItem {
-        id: ItemTarget,
-    },
+    Ability { ability: &'a Ability, index: usize },
+    UnavailableAbility { id: &'a str },
+    Item { item: &'a Carried },
+    DepletedItem { id: ItemTarget },
 }
 
 /// Session-local hotbar state. Never grants permissions; server admission remains authoritative.
@@ -106,9 +97,10 @@ impl Hotbar {
             if self.seeded_abilities.contains(&ability.id) {
                 continue;
             }
-            let already_present = self.slots.iter().any(|slot| {
-                matches!(slot, Some(HotbarEntry::Ability(id)) if id == &ability.id)
-            });
+            let already_present = self
+                .slots
+                .iter()
+                .any(|slot| matches!(slot, Some(HotbarEntry::Ability(id)) if id == &ability.id));
             self.seeded_abilities.insert(ability.id.clone());
             if already_present {
                 continue;
@@ -133,7 +125,11 @@ impl Hotbar {
     }
 
     /// Resolve a slot's entry against the current `View`.
-    pub fn resolve<'a>(&'a self, view: &'a View, entry: Option<&'a HotbarEntry>) -> ResolvedSlot<'a> {
+    pub fn resolve<'a>(
+        &'a self,
+        view: &'a View,
+        entry: Option<&'a HotbarEntry>,
+    ) -> ResolvedSlot<'a> {
         match entry {
             None => ResolvedSlot::Empty,
             Some(HotbarEntry::Ability(id)) => {
@@ -142,10 +138,12 @@ impl Hotbar {
                     None => ResolvedSlot::UnavailableAbility { id: id.as_str() },
                 }
             }
-            Some(HotbarEntry::Item(id)) => match view.inventory.iter().find(|item| item.id == *id) {
-                Some(item) => ResolvedSlot::Item { item },
-                None => ResolvedSlot::DepletedItem { id: *id },
-            },
+            Some(HotbarEntry::Item(id)) => {
+                match view.inventory.iter().find(|item| item.id == *id) {
+                    Some(item) => ResolvedSlot::Item { item },
+                    None => ResolvedSlot::DepletedItem { id: *id },
+                }
+            }
         }
     }
 }

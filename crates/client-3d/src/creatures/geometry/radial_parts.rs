@@ -93,6 +93,54 @@ impl RadialBandProfile {
     }
 
     pub fn emit(&self, b: &mut Builder, support: &crate::sdf::Sculpt, color: Vec3) {
+        self.emit_edged(b, support, color, None);
+    }
+
+    /// Pigmented rims use the existing surface rows, never a second band.
+    /// The inner facing stays plain so the authored thickness is unchanged.
+    pub fn emit_edged(
+        &self,
+        b: &mut Builder,
+        support: &crate::sdf::Sculpt,
+        color: Vec3,
+        edge: Option<Vec3>,
+    ) {
+        // Analytic and mesh-backed recipes use the same closed band topology.
+        let _ = self.emit_with(b, color, edge, |height, angle| {
+            Some([
+                self.point(support, height, angle, false),
+                self.point(support, height, angle, true),
+            ])
+        });
+    }
+
+    /// Fit a closed band to retained emitted triangles in their local frame.
+    /// No nominal radius fallback; a missing support row rejects the band.
+    pub fn resolve_mesh(&self, support: &Builder, color: Vec3) -> Option<Builder> {
+        let support = band_support_window(
+            &[support],
+            self.heights.min_element() - self.tilt.abs(),
+            self.heights.max_element() + self.tilt.abs(),
+        );
+        let mut band = Builder::default();
+        self.emit_with(&mut band, color, None, |height, angle| {
+            let outward = Vec3::new(angle.sin(), 0.0, angle.cos());
+            let radius = outermost_layer_radius(&[&support], Vec3::Y * height, outward)?;
+            // Reserve the inradius for the intervening planar facets.
+            let inner = Vec3::Y * height
+                + outward * (radius / (PI / self.sides.max(3) as f32).cos() + self.clearance);
+            Some([inner, inner + outward * self.thickness])
+        })?;
+        Some(band)
+    }
+
+    fn emit_with(
+        &self,
+        b: &mut Builder,
+        color: Vec3,
+        edge: Option<Vec3>,
+        point: impl Fn(f32, f32) -> Option<[Vec3; 2]>,
+    ) -> Option<()> {
         let sides = self.sides.max(3);
         let rows = self.rows.max(1);
         let rings: Vec<_> = (0..=rows)
@@ -103,15 +151,12 @@ impl RadialBandProfile {
                     .map(|k| {
                         let angle = k as f32 * TAU / sides as f32;
                         let height = height + self.tilt * angle.sin();
-                        [
-                            self.point(support, height, angle, false),
-                            self.point(support, height, angle, true),
-                        ]
+                        point(height, angle)
                     })
-                    .collect::<Vec<_>>()
+                    .collect::<Option<Vec<_>>>()
             })
-            .collect();
-        let mut quad = |points: [Vec3; 4], facing: Vec3| {
+            .collect::<Option<Vec<_>>>()?;
+        let mut quad = |points: [Vec3; 4], facing: Vec3, color: Vec3| {
             let inside = points.iter().copied().sum::<Vec3>() * 0.25 - facing * 0.01;
             b.tri_out([points[0], points[1], points[2]], inside, color);
             b.tri_out([points[0], points[2], points[3]], inside, color);
@@ -130,6 +175,11 @@ impl RadialBandProfile {
                             rings[row + 1][k][side],
                         ],
                         out * facing,
+                        if side == 1 && (row == 0 || row + 1 == rows) {
+                            edge.unwrap_or(color)
+                        } else {
+                            color
+                        },
                     );
                 }
             }
@@ -142,9 +192,11 @@ impl RadialBandProfile {
                         rings[row][k][1],
                     ],
                     facing,
+                    edge.unwrap_or(color),
                 );
             }
         }
+        Some(())
     }
 }
 
@@ -792,7 +844,22 @@ impl LimbShellProfile {
         trim: Vec3,
         hollow: bool,
     ) -> Option<Builder> {
-        if self.rows < 1
+        self.resolve_sloped(support, color, trim, hollow, 0.0)
+    }
+
+    /// The axial offset follows the angular coordinate of an oblique band.
+    /// Resolve its support in that same frame, including half-cell probes.
+    pub fn resolve_sloped(
+        &self,
+        support: &dyn Fn(f32, f32) -> Option<f32>,
+        color: Vec3,
+        trim: Vec3,
+        hollow: bool,
+        slope: f32,
+    ) -> Option<Builder> {
+        if !slope.is_finite()
+            || (!hollow && slope != 0.0)
+            || self.rows < 1
             || self.sides < 3
             || !self.heights.is_finite()
             || self.heights.x == self.heights.y
@@ -808,10 +875,11 @@ impl LimbShellProfile {
         let mut rings = Vec::with_capacity(rows + 1);
         for row in 0..=rows {
             let t = row as f32 / rows as f32;
-            let height = self.heights.x + (self.heights.y - self.heights.x) * t;
+            let level = self.heights.x + (self.heights.y - self.heights.x) * t;
             let mut ring = Vec::with_capacity(sides);
             for col in 0..sides {
                 let angle = col as f32 * TAU / sides as f32;
+                let height = level + slope * angle.sin();
                 let mut radius = 0.0_f32;
                 for axial in -2..=2 {
                     let sample_t =
@@ -819,7 +887,7 @@ impl LimbShellProfile {
                     let y = self.heights.x + (self.heights.y - self.heights.x) * sample_t;
                     for angular in -1..=1 {
                         let sample_angle = angle + angular as f32 * PI / sides as f32;
-                        let r = support(y, sample_angle)?;
+                        let r = support(y + slope * sample_angle.sin(), sample_angle)?;
                         if !r.is_finite() || r <= 0.0 || r > 0.3 {
                             return None;
                         }

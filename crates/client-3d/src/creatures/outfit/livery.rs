@@ -14,6 +14,46 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
     if !dresses(look) {
         return outfit;
     }
+    let lining = dye.secondary.map(rgb);
+    let trim = dye.trim.map(rgb);
+    let leather = dye.leather.map(rgb);
+    // Resolve the preset before composition replaces the boots or leg
+    // armor. Captured footwear carries an independent item finish.
+    match &mut outfit.feet {
+        Feet::Boots(Boots {
+            material,
+            color: Pigment::Fixed(color),
+            ..
+        }) => {
+            let finish = if *material == BootMaterial::Plate {
+                dye.metal.map(metal)
+            } else {
+                leather
+            };
+            *color = finish.unwrap_or(*color);
+        }
+        Feet::Shoes(shoes) => {
+            // Only the straps and sole of a sandal take this pigment.
+            let finish = match look.wardrobe {
+                Wardrobe::Maiden | Wardrobe::Witch => leather,
+                Wardrobe::Princess => lining,
+                Wardrobe::Goddess
+                | Wardrobe::Pharaoh
+                | Wardrobe::Genie
+                | Wardrobe::Juliet
+                | Wardrobe::RoyalPrincess
+                | Wardrobe::RoyalBride => trim,
+                _ => None,
+            };
+            shoes.color = finish.unwrap_or(shoes.color);
+        }
+        Feet::Bare(_) | Feet::Boots(_) => {}
+    }
+    match &mut outfit.hands {
+        Handwear::Plate(color) => *color = dye.metal.map(metal).unwrap_or(*color),
+        Handwear::Soft(color) => *color = leather.unwrap_or(*color),
+        Handwear::Bare(_) => {}
+    }
     if look.style == Style::Sentinel && look.outfit.is_none() {
         // Replacing articulated plate exposes the tunic at the arms. A
         // separately equipped shirt still replaces this base in composition.
@@ -27,9 +67,6 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
         return outfit;
     }
     let field = dye.primary.map(rgb);
-    let lining = dye.secondary.map(rgb);
-    let trim = dye.trim.map(rgb);
-    let leather = dye.leather.map(rgb);
     let accents = trim.or(lining);
     // Retain pale bridal satin and use the house colors on the brocade,
     // contrast lining and stones. A vampire's velvet stays shadowed.
@@ -118,6 +155,10 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
             tint(gem, field);
         }
         Headwear::LeafCrown(leaves) => *leaves = field.unwrap_or(*leaves),
+        Headwear::FlowerSprig { leaf, trim: edge } => {
+            *leaf = field.unwrap_or(*leaf);
+            *edge = trim.unwrap_or(*edge);
+        }
         Headwear::Wreath(leaves) => *leaves = trim.unwrap_or(*leaves),
         Headwear::Crown { metal, gem } => {
             *metal = trim.unwrap_or(*metal);
@@ -173,47 +214,59 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
         Arms::Sleeves(color) => *color = cloth.unwrap_or(*color),
         Arms::Bare | Arms::Plate => {}
     }
-    tint(&mut outfit.cuffs, binding);
-    tint(&mut outfit.details.shoulder_discs, trim);
-    tint(&mut outfit.details.sleeve_tatters, cloth);
-    // Resolve the preset before composition replaces the boots or leg
-    // armor. Captured footwear carries an independent item finish.
-    match &mut outfit.feet {
-        Feet::Boots(Boots {
-            color: Pigment::Fixed(color),
+    match &mut outfit.cuffs {
+        Some(CuffWear::Soft(color)) => *color = binding.unwrap_or(*color),
+        Some(CuffWear::Metal(color)) => {
+            // Plate-mounted cuffs retain their authored house binding when
+            // no metal is specified, as before. Independent bracers use
+            // metal rather than the neighboring cloth's trim.
+            *color = if outfit.arms == Arms::Plate {
+                binding.unwrap_or(*color)
+            } else {
+                dye.metal.map(metal).unwrap_or(*color)
+            };
+        }
+        None => {}
+    }
+    match &mut outfit.details.forearm_bindings {
+        Some(ForearmBindings::Leather {
+            leather: hide,
+            metal: studs,
             ..
         }) => {
-            let finish = if outfit.legs == Legs::Plate {
-                dye.metal.map(metal)
-            } else {
-                leather
-            };
-            *color = finish.unwrap_or(*color);
+            *hide = leather.unwrap_or(*hide);
+            *studs = dye.metal.map(metal).or(trim).unwrap_or(*studs);
         }
-        Feet::Shoes(shoes) => {
-            // Only the straps and sole of a sandal take this pigment.
-            let finish = match look.wardrobe {
-                Wardrobe::Maiden | Wardrobe::Witch => leather,
-                Wardrobe::Princess => lining,
-                Wardrobe::Goddess
-                | Wardrobe::Pharaoh
-                | Wardrobe::Genie
-                | Wardrobe::Juliet
-                | Wardrobe::RoyalPrincess
-                | Wardrobe::RoyalBride => trim,
-                _ => None,
-            };
-            shoes.color = finish.unwrap_or(shoes.color);
+        Some(ForearmBindings::LeafFan { leaf, trim: edge }) => {
+            *leaf = field.unwrap_or(*leaf);
+            *edge = trim.unwrap_or(*edge);
         }
-        Feet::Bare(_) | Feet::Boots(_) => {}
+        None => {}
     }
-    if let Pigment::Fixed(color) = &mut outfit.hands {
-        *color = if outfit.arms == Arms::Plate {
-            dye.metal.map(metal)
-        } else {
-            leather
+    tint(&mut outfit.details.shoulder_discs, trim);
+    match &mut outfit.details.shoulder_sleeve {
+        Some(ShoulderSleeve::LeafCap { leaf, trim: edge }) => {
+            *leaf = field.unwrap_or(*leaf);
+            *edge = trim.unwrap_or(*edge);
         }
-        .unwrap_or(*color);
+        Some(ShoulderSleeve::Drape { trim: edge, .. }) => {
+            *edge = trim.unwrap_or(*edge);
+        }
+        None => {}
+    }
+    tint(&mut outfit.details.sleeve_tatters, cloth);
+    if let Some(RearBeltAccessory::BoltCase { leather: hide, metal }) =
+        &mut outfit.details.rear_belt
+    {
+        *hide = leather.unwrap_or(*hide);
+        *metal = trim.unwrap_or(*metal);
+    }
+    if let Some(BackAccessory::MinerSack { leather: hide, stitch, metal }) =
+        &mut outfit.details.back_accessory
+    {
+        *hide = leather.unwrap_or(*hide);
+        *stitch = lining.unwrap_or(*stitch);
+        *metal = trim.unwrap_or(*metal);
     }
     if let Some(pouch) = &mut outfit.pouch {
         pouch.color = leather.unwrap_or(pouch.color);
@@ -232,6 +285,11 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
             *ring = trim.unwrap_or(*ring);
         }
         Some(HipDecoration::TornHem { cloth: fabric, .. }) => *fabric = cloth.unwrap_or(*fabric),
+        Some(HipDecoration::HideTails { cloth, .. }) => *cloth = field.unwrap_or(*cloth),
+        Some(HipDecoration::PickApron { hide, ink }) => {
+            *hide = leather.unwrap_or(*hide);
+            *ink = trim.unwrap_or(*ink);
+        }
         Some(HipDecoration::RaggedApron {
             cloth: fabric,
             apron,
@@ -267,6 +325,13 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
             *ring = trim.unwrap_or(*ring);
             tint(shoulder_straps, leather);
         }
+        Some(TorsoOrnament::CrossStraps {
+            leather: strap,
+            metal,
+        }) => {
+            *strap = leather.unwrap_or(*strap);
+            *metal = trim.unwrap_or(*metal);
+        }
         Some(TorsoOrnament::RivetedVest { strap, rivets }) => {
             *strap = leather.unwrap_or(*strap);
             *rivets = dye.metal.map_or(*rivets, metal);
@@ -294,6 +359,13 @@ pub(super) fn preset(mut outfit: Outfit, look: &Look) -> Outfit {
         Some(TorsoOrnament::LeafBodice { leaves, pin }) => {
             *leaves = field.unwrap_or(*leaves);
             *pin = trim.unwrap_or(*pin);
+        }
+        Some(TorsoOrnament::VineScrolls {
+            thread,
+            court_collar,
+        }) => {
+            *thread = trim.unwrap_or(*thread);
+            tint(court_collar, field);
         }
         Some(TorsoOrnament::NeckBandAndDisc { metal }) => *metal = trim.unwrap_or(*metal),
         None => {}
@@ -325,7 +397,18 @@ fn dye_trimmings(
     }
     tint(&mut pieces.armlets, trim);
     tint(&mut pieces.bracelets, trim);
-    tint(&mut pieces.calf_bindings, leather);
+    if let Some(binding) = &mut pieces.calf_bindings {
+        match binding {
+            CalfBindings::Bands { leather: color } => *color = leather.unwrap_or(*color),
+            CalfBindings::StuddedWrap {
+                leather: color,
+                metal,
+            } => {
+                *color = leather.unwrap_or(*color);
+                *metal = trim.unwrap_or(*metal);
+            }
+        }
+    }
     if let Some(earrings) = &mut pieces.earrings {
         match earrings {
             Earrings::GemDrops { metal, gem } => {
@@ -439,7 +522,7 @@ mod tests {
                     outfit.skirt.map(|s| (s.length, s.split, s.fullness)),
                     native.skirt.map(|s| (s.length, s.split, s.fullness))
                 );
-                if matches!(native.hands, Pigment::Skin(_)) {
+                if matches!(native.hands, Handwear::Bare(_)) {
                     assert_eq!(outfit.hands, native.hands);
                 }
                 assert_eq!(
@@ -490,6 +573,14 @@ mod tests {
         }
         let fey = Outfit::worn(&wearer(CreatureModel::Nymph, true).liveried(Some(dye)));
         assert_eq!(fey.head, Headwear::LeafCrown(field));
+        let fairy = Outfit::worn(&wearer(CreatureModel::Fairy, true).liveried(Some(dye)));
+        assert_eq!(
+            fairy.head,
+            Headwear::FlowerSprig {
+                leaf: field,
+                trim: rim,
+            }
+        );
         let small = Outfit::worn(&wearer(CreatureModel::Leprechaun, false).liveried(Some(dye)));
         let hide = rgb(dye.leather.unwrap());
         assert!(
@@ -631,9 +722,9 @@ mod tests {
             let worn = Outfit::worn(&wearer.clone().equipped(gear));
             assert_eq!(
                 worn.hands,
-                Pigment::Fixed(gloves.dyed_color(gear.finishes.hands))
+                Handwear::Soft(gloves.dyed_color(gear.finishes.hands))
             );
-            assert_ne!(worn.hands, Pigment::Fixed(gloves.color()));
+            assert_ne!(worn.hands, Handwear::Soft(gloves.color()));
         }
         for boots in FootwearAppearance::ALL {
             let mut gear = Equipment::default();
