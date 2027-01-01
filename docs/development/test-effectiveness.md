@@ -5157,3 +5157,18 @@ Seven matched actual trot and rearing-strike board frames were visually
 inspected. Only the Quagga atlas entries changed. All 351 native tests,
 72 integrations, strict all-target Clippy, formatting, documentation,
 architecture and CI-registry checks passed.
+
+### Centaur rider and coat contrast
+
+The Centaur retains its original quadruped silhouette and movement,
+with warm visible rider skin separated from the dark harness and
+chestnut coat, golden hair accents and pale stockings. The first-red
+art witness identified the rider blending into the coat. The revised
+witness checks contrast and stocking landmarks across all 42 poses,
+including a rearing frame where the eye highlight is hidden. Seven
+matched actual unarmed board stride/strike captures were inspected;
+the separate spear-equipped witness revealed that the existing
+sprite equipment compositor omits Centaur grips, a separate
+attachment-layout gap not claimed fixed by this art change.
+All 353 native tests, 72 integrations, strict all-target Clippy,
+formatting, documentation, architecture and CI-registry checks passed.

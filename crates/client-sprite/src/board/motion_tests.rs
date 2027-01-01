@@ -1894,3 +1894,14 @@ fn phantom_art_remains_readable_during_glide_and_strike() {
 fn quagga_art_remains_readable_during_trot_and_rearing_strike() {
     concept_art_motion(tor_client_3d_model::CreatureModel::Quagga, None, "quagga");
 }
+
+#[test]
+fn centaur_art_remains_readable_during_trot_and_armed_or_unarmed_strike() {
+    use tor_client_3d_model::{CreatureModel, ItemModel};
+    concept_art_motion(CreatureModel::Centaur, None, "centaur");
+    concept_art_motion(
+        CreatureModel::Centaur,
+        Some(ItemModel::Spear),
+        "centaur-spear",
+    );
+}

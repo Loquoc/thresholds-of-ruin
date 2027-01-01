@@ -1656,3 +1656,73 @@ fn quagga_retains_pale_neck_bands_stockings_and_chestnut_rump() {
         }
     }
 }
+
+#[test]
+fn centaur_retains_a_distinct_rider_torso_harness_and_pale_stockings() {
+    let centaur = figure(CreatureModel::Centaur);
+    let check = |tile: Tile| {
+        let at = |x, y| tile.0[y * EDGE + x];
+        let (eye_x, eye_y) = tile.0[..16 * EDGE]
+            .iter()
+            .position(|&p| p == 0xfff7da)
+            .map(|i| (i % EDGE, i / EDGE))
+            .unwrap_or_else(|| {
+                // At the peak of a rearing strike the authored eye
+                // highlight disappears. Locate the rider by the visible
+                // body extent rather than imposing a new art requirement.
+                let top = tile.0.iter().position(|&p| p != 0).unwrap() / EDGE;
+                let right = tile
+                    .0
+                    .iter()
+                    .enumerate()
+                    .filter(|&(_, &p)| p != 0)
+                    .map(|(i, _)| i % EDGE)
+                    .max()
+                    .unwrap();
+                (right - 5, top + 6)
+            });
+        let torso = (eye_y + 2..eye_y + 11)
+            .flat_map(|y| (eye_x - 11..(eye_x + 5).min(EDGE)).map(move |x| (x, y)));
+        let skin = torso
+            .clone()
+            .filter(|&(x, y)| matches!(at(x, y), 0xc96c4d | 0xffa878 | 0xffdfb4))
+            .count();
+        let leather = torso
+            .filter(|&(x, y)| matches!(at(x, y), 0x3f2230 | 0x6e3437 | 0x96513a))
+            .count();
+        assert!(
+            skin >= 45 && leather >= 20,
+            "rider must read separately from the equine coat, skin {skin}, leather {leather}"
+        );
+        let hooves: Vec<_> = (18..EDGE)
+            .flat_map(|y| (0..EDGE).map(move |x| (x as i32, y as i32)))
+            .filter(|&(x, y)| matches!(at(x as usize, y as usize), 0x21203a | 0x343453))
+            .collect();
+        let socks = (0..EDGE)
+            .flat_map(|y| (0..EDGE).map(move |x| (x as i32, y as i32)))
+            .filter(|&(x, y)| {
+                matches!(at(x as usize, y as usize), 0xe69858 | 0xffd58e | 0xfff3bd)
+                    && hooves.iter().any(|&(hx, hy)| {
+                        ((x - hx).abs() <= 1 && (1..=3).contains(&(hy - y)))
+                            || (hx > 15
+                                && hy < 26
+                                && (1..=3).contains(&(hx - x))
+                                && (hy - y).abs() <= 1)
+                    })
+            })
+            .count();
+        assert!(
+            socks >= 15,
+            "pale stockings should follow the actual moving hooves: {socks}"
+        );
+    };
+    for phase in 0..2 {
+        check(actor(&centaur, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&centaur, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&centaur, motion, phase, 1, 0));
+        }
+    }
+}
