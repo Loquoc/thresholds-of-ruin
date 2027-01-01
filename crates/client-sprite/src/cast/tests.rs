@@ -1509,3 +1509,57 @@ fn yeti_retains_dark_slate_paws_ivory_claws_and_bright_eyes() {
         }
     }
 }
+
+#[test]
+fn rattlesnake_keeps_ochre_diamonds_and_a_pale_segmented_rattle_across_poses() {
+    let rattler = figure(CreatureModel::Rattlesnake);
+    let check = |tile: Tile| {
+        // Use the coil's visible left edge rather than hard-coding the
+        // walking body's position. The terminal rattle remains readable
+        // and warm, separate from the dark dorsal markings and red tongue.
+        let left = (26..30)
+            .flat_map(|y| (0..EDGE).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                matches!(
+                    tile.0[y * EDGE + x],
+                    0x666733
+                        | 0xa1a045
+                        | 0x3f2230
+                        | 0x6e3437
+                        | 0x96513a
+                        | 0xc27342
+                        | 0xe69858
+                        | 0xffd58e
+                )
+            })
+            .map(|(x, _)| x)
+            .min()
+            .expect("a coiled body");
+        let pale_tail = (17..24)
+            .flat_map(|y| ((left + 16)..EDGE).map(move |x| y * EDGE + x))
+            .filter(|&i| matches!(tile.0[i], 0xffd58e | 0xe69858))
+            .count();
+        assert!(
+            pale_tail >= 8,
+            "pale articulated rattle lost in the body pattern: {pale_tail}"
+        );
+        let marks = tile.0[24 * EDGE..29 * EDGE]
+            .iter()
+            .filter(|&&p| matches!(p, 0x3f2230 | 0x6e3437))
+            .count();
+        assert!(
+            marks >= 20,
+            "the dark diamonds should remain readable: {marks}"
+        );
+        assert!(tile.0.iter().any(|&p| matches!(p, 0x95203e | 0xcf333d)));
+    };
+    for phase in 0..2 {
+        check(actor(&rattler, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&rattler, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&rattler, motion, phase, 1, 0));
+        }
+    }
+}

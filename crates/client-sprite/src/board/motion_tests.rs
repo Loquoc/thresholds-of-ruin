@@ -1873,3 +1873,14 @@ fn jabberwock_art_remains_readable_during_stride_and_claw_rake() {
 fn yeti_art_remains_readable_through_stride_and_claw_strike() {
     concept_art_motion(tor_client_3d_model::CreatureModel::Yeti, None, "yeti");
 }
+
+#[test]
+fn rattlesnake_art_remains_readable_during_slither_and_venomous_bite() {
+    concept_art_motion_with_posture(
+        tor_client_3d_model::CreatureModel::Rattlesnake,
+        None,
+        "rattlesnake",
+        ActivityPosture::Melee,
+        Some(("rogue.venomous_bite", "Venomous Bite")),
+    );
+}

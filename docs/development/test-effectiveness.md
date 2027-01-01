@@ -5120,3 +5120,15 @@ board frames were visually inspected against the original art.
 Only the Yeti's atlas entries changed. All 345 Sprite native tests,
 72 integrations, strict all-target Clippy, formatting, documentation,
 architecture and CI-registry checks passed.
+
+### Rattlesnake sprite markings
+
+The Rattlesnake retains its original coiled silhouette, bite and
+movement timing. Dark ochre dorsal marks and a pale segmented rattle
+distinguish it from the ordinary Snake at gameplay scale. The first-red
+art witness found only one pale rattle pixel; the revised witness
+checks contrast and rattle landmarks across all 42 authored poses.
+Seven matched actual board frames, including Venomous Bite, were
+visually inspected. Only the Rattlesnake's atlas entries changed.
+All 347 native tests, 72 integrations, strict all-target Clippy,
+formatting, documentation, architecture and CI-registry checks passed.
