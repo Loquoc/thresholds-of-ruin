@@ -1194,3 +1194,38 @@ fn griffin_cast_lifts_its_head_without_a_melee_step() {
     let strike = action(&griffin, Motion::Melee, 3, 1, 0);
     assert!(support(&strike, 14..22) < planted[1]);
 }
+
+#[test]
+fn medusa_retains_distinct_olive_skin_serpent_crown_and_garnet_gown() {
+    let medusa = figure(CreatureModel::Medusa);
+    let check = |tile: Tile| {
+        let upper = &tile.0[..18 * EDGE];
+        let lower = &tile.0[18 * EDGE..];
+        let olive = upper
+            .iter()
+            .filter(|p| matches!(p, 0x666733 | 0xa1a045 | 0xc4df62))
+            .count();
+        let scales = upper
+            .iter()
+            .filter(|p| matches!(p, 0x1c4337 | 0x326643 | 0x5b9943 | 0x95c84d))
+            .count();
+        let garnet = lower
+            .iter()
+            .filter(|p| matches!(p, 0x541937 | 0x95203e | 0xbc3f83))
+            .count();
+        assert!(
+            olive >= 20 && scales >= 50 && garnet >= 20,
+            "Medusa needs warm olive skin, a distinct green serpent crown and garnet fabric"
+        );
+        assert!(lower.iter().any(|p| matches!(p, 0xffcf54 | 0xffed98)));
+    };
+    for phase in 0..2 {
+        check(actor(&medusa, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&medusa, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&medusa, motion, phase, 1, 0));
+        }
+    }
+}

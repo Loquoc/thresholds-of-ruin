@@ -4988,3 +4988,17 @@ matched action frames were visually reviewed, with four unchanged
 idle/walk controls. All 327 Sprite native tests (64 board witnesses),
 72 integrations, strict all-target Clippy, formatting, documentation,
 architecture and CI-registry checks passed.
+
+### Medusa sprite olive skin and garnet regalia
+
+The Medusa's warm olive face and skin, green serpent crown and
+rose-garnet gown with gold filigree now have stronger material separation
+consistent with the native 3D model and concept. The crown's recognizable
+silhouette, eyes, garment motion and attack gestures remain intact. The
+cast witness failed on the older uniform green/purple art and checks the
+material families across all 42 poses. Seven actual board pairs, including
+a committed casting span with the disclosed Confusing Gaze result, were
+visually inspected alongside the full pose sheets. Other atlas targets
+and gear sheets are unchanged. All 329 Sprite native tests (65 board
+witnesses), 72 integrations, strict all-target Clippy, formatting,
+documentation, architecture and CI-registry checks passed.

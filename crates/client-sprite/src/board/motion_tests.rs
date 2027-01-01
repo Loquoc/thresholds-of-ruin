@@ -1509,6 +1509,17 @@ fn griffin_cast_animation_reads_as_a_roar_on_the_board() {
     );
 }
 
+#[test]
+fn medusa_art_remains_readable_during_stride_and_gaze() {
+    concept_art_motion_with_posture(
+        tor_client_3d_model::CreatureModel::Medusa,
+        None,
+        "medusa",
+        ActivityPosture::Casting,
+        Some(("rogue.confusing_gaze", "Confusing Gaze")),
+    );
+}
+
 fn concept_art_motion(
     model: tor_client_3d_model::CreatureModel,
     held: Option<tor_client_3d_model::ItemModel>,
