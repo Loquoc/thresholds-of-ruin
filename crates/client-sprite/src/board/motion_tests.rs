@@ -1469,6 +1469,15 @@ fn zombie_art_remains_readable_through_the_reaching_strike() {
     concept_art_motion(tor_client_3d_model::CreatureModel::Zombie, None, "zombie");
 }
 
+#[test]
+fn black_unicorn_art_remains_readable_during_stride_and_horn_strike() {
+    concept_art_motion(
+        tor_client_3d_model::CreatureModel::BlackUnicorn,
+        None,
+        "black-unicorn",
+    );
+}
+
 fn concept_art_motion(
     model: tor_client_3d_model::CreatureModel,
     held: Option<tor_client_3d_model::ItemModel>,

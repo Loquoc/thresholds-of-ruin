@@ -1004,3 +1004,28 @@ fn zombie_retains_ashen_skin_ragged_cloth_and_pale_eyes_across_motion() {
         }
     }
 }
+
+#[test]
+fn black_unicorn_retains_violet_banded_horn_across_motion() {
+    let unicorn = figure(CreatureModel::BlackUnicorn);
+    let check = |tile: Tile| {
+        let top = tile.0.iter().position(|&p| p != 0).unwrap() / EDGE;
+        let horn = &tile.0[top * EDGE..(top + 6) * EDGE];
+        assert!(
+            horn.iter()
+                .any(|p| matches!(p, 0x7346a3 | 0xab71dc | 0xd59bfb))
+                && horn.iter().any(|p| matches!(p, 0xfff7da))
+                && !horn.iter().any(|p| matches!(p, 0xffcf54 | 0xffed98)),
+            "the black unicorn needs a violet horn with pale spiral bands"
+        );
+    };
+    for phase in 0..2 {
+        check(actor(&unicorn, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&unicorn, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&unicorn, motion, phase, 1, 0));
+        }
+    }
+}

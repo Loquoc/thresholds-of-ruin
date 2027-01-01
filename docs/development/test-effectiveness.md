@@ -4902,3 +4902,17 @@ not a pixel-perfect gate; all other atlas cells and gear remain intact.
 All 315 Sprite native tests (58 board witnesses), 72 integrations, strict
 all-target Clippy, formatting, documentation, architecture and CI-registry
 checks passed.
+
+### Black Unicorn sprite violet horn and mane
+
+The Black Unicorn's horn now has the reference's violet body and pale
+spiral bands, with lavender eyes and violet mane accents rather than
+bright gold and cyan. The charcoal coat, existing gait, silhouette and
+strike poses are retained; the white Unicorn and other atlas cells are
+unchanged. The cast witness failed on the old gold horn and checks the
+signature colors across all 42 poses. Local review of every atlas pose
+and seven actual board pairs verified that the horn and legs remain
+readable at gameplay scale. All 317 Sprite native tests (59 board
+witnesses), 72 integrations, strict all-target Clippy, formatting,
+documentation, architecture and CI-registry checks passed. This is a
+semantic and visual check, not a pixel-perfect regression gate.
