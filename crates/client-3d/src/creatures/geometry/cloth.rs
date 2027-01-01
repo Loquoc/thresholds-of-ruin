@@ -1,3 +1,4 @@
+use super::super::outfit::pigment_band;
 use super::*;
 
 /// Wide value changes survive mesh reduction where individual stitches
@@ -15,15 +16,6 @@ pub(super) fn fitted_cloth_value(bust: &Bust, at: Vec3, normal: Vec3) -> f32 {
     1.0 + front * (0.09 * crown - 0.27 * under) - waist * (0.07 + 0.22 * side)
 }
 
-/// Color a bound panel on its owning surface. A narrow, continuous
-/// transition across each edge avoids stair steps on the sampled mesh
-/// without another layer, more triangles, or an animated attachment.
-fn bound_panel(base: Vec3, welt: Vec3, panel: Vec3, edge: f32, width: f32, blend: f32) -> Vec3 {
-    let enter = ease((edge + width + blend) / (2.0 * blend));
-    let leave = ease((edge + blend) / (2.0 * blend));
-    base.lerp(welt, enter).lerp(panel, leave)
-}
-
 // Color the existing fitted surface so the facing follows skinning and
 // stays flush under straps. Leave a dark welt along the lower edge.
 pub(super) fn vest_yoke(leather: Vec3, at: Vec3, build: f32) -> Vec3 {
@@ -33,12 +25,12 @@ pub(super) fn vest_yoke(leather: Vec3, at: Vec3, build: f32) -> Vec3 {
     let edge = at.y - (0.27 + rise * at.x.abs() / build);
     // The fitted shell is sampled on a 7.5mm grid. Blend across roughly
     // one cell on either side; retain the darker core of the sewn welt.
-    bound_panel(
+    pigment_band(
         leather,
         leather * 0.55,
         Vec3::new(0.085, 0.51, 0.48),
         edge,
-        0.019,
+        [-0.019, 0.0],
         0.0075,
     )
 }
@@ -52,13 +44,14 @@ pub(super) fn mended_linen(cloth: Vec3, thread: Vec3, at: Vec3, build: f32) -> V
     // visible when the hunched walking pose hides the waist.
     let shoulder = 0.048 - x - 0.58 * (at.y - 0.3) + 0.008 * (at.y * 85.).sin();
     let edge = waist.min(shoulder);
-    if edge.abs() < 0.012 {
-        thread
-    } else if edge < 0.0 {
-        cloth.lerp(thread, 0.82)
-    } else {
-        cloth
-    }
+    pigment_band(
+        cloth.lerp(thread, 0.82),
+        thread,
+        cloth,
+        edge,
+        [-0.012, 0.012],
+        0.006,
+    )
 }
 
 #[cfg(test)]
@@ -106,6 +99,35 @@ fn fitted_vest_welt_has_continuous_pigment_at_its_seams() {
         let side = |z| vest_yoke(LEATHER, Vec3::new(0.12 * build, 0.33, z), build);
         assert!(side(-0.0001).distance(side(0.0001)) < 0.025);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn mended_linen_and_pieced_fabric_have_continuous_seams() {
+    // Both native repair patterns are painted at garment-construction
+    // resolution. Probe just across every authored boundary; a jump
+    // produces a stair-step rather than a seam following the garment.
+    for edge in [-0.012_f32, 0.012_f32] {
+        let sample = |e| mended_linen(LEATHER, BONE, Vec3::new(0., 0.155 + e, 0.13), 1.0);
+        assert!(
+            sample(edge - 0.0001).distance(sample(edge + 0.0001)) < 0.025,
+            "native mended linen jumps across its frayed seam at {edge}"
+        );
+    }
+    let pattern = Pattern::Pieced(BONE);
+    let sample = |e| pattern.paint(LEATHER, Vec3::new(0., e - 0.15, 0.13));
+    for edge in [-0.055_f32, 0., 0.021] {
+        assert!(
+            sample(edge - 0.0001).distance(sample(edge + 0.0001)) < 0.025,
+            "pieced fabric jumps across its seam at {edge}"
+        );
+    }
+    // Feathering should not erase the distinctive patched fabric or the
+    // center of its dark sewn seam.
+    assert_eq!(sample(-0.08), BONE * 0.72);
+    assert_eq!(sample(-0.03), BONE);
+    assert_eq!(sample(0.0105), LEATHER * 0.48);
+    assert_eq!(sample(0.04), LEATHER);
 }
 
 #[cfg(test)]

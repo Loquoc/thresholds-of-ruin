@@ -4685,3 +4685,25 @@ first study was too pale, so the final crown is muted instead. Seven
 Aquator corrosion control frames were unchanged. All comparisons were
 inspected visually, not installed as pixel-comparison CI gates. No
 frame-rate improvement is claimed.
+
+### Continuous painted cloth seams and salvaged linen
+
+The shared pigment band now feathers both edges of a sewn panel at mesh
+construction scale. The established vest facing, frayed mended linen and
+pieced skirt use the same material transition instead of abrupt pigment
+branches. The distinctive diagonal Zombie repair remains lighter than the
+surrounding cloth, with a neutral linen tone derived from the native tunic
+rather than a bright gold hem. No additional geometry or per-frame work
+is required, and the original damage markings are unchanged.
+
+The focused cloth witness first failed at a hard seam boundary. The final
+candidate preserves the light patch, dark seam core and base cloth,
+including the original native contrast criterion. Five focused checks
+and all 31 selected related native checks passed, with the established
+library/test Clippy command (existing type-complexity exception). The
+exact renderer built successfully. Six matched Zombie poses show the
+revised repair with identical actor and camera transforms; 28 Orc/Troll,
+Vampire and Hobgoblin control frames were unchanged. Review was local
+and visual, not a pixel-exact CI gate. Cold skirt construction remained
+near the prior timings in this small sample; no frame-rate improvement
+is claimed.

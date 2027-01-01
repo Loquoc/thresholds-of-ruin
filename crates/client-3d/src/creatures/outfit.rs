@@ -639,6 +639,23 @@ impl Hem {
     }
 }
 
+/// Paint a material band along a signed surface coordinate. Feather both
+/// edges at construction resolution so cloth retains a distinct sewn seam
+/// without adding geometry or abrupt pigment steps on a sampled surface.
+pub(in crate::creatures) fn pigment_band(
+    before: Vec3,
+    seam: Vec3,
+    after: Vec3,
+    edge: f32,
+    bounds: [f32; 2],
+    feather: f32,
+) -> Vec3 {
+    let blend = |boundary| super::animation::ease((edge - boundary + feather) / (2.0 * feather));
+    before
+        .lerp(seam, blend(bounds[0]))
+        .lerp(after, blend(bounds[1]))
+}
+
 /// What a garment's cloth looks like beyond its colour: woven, printed or
 /// stitched, the same on any garment that wears it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -713,15 +730,11 @@ impl Pattern {
                 // Offset the panel so one long point stays pale even in
                 // profile. Leave a dark seam next to the salvaged fabric.
                 let edge = at.y + 0.15 + 0.39 * at.x + 0.012 * (at.x * 84.).sin();
-                if edge < -0.055 {
-                    linen * 0.72
-                } else if edge < 0.0 {
-                    linen
-                } else if edge < 0.021 {
-                    base * 0.48
-                } else {
-                    base
-                }
+                let patch = (linen * 0.72).lerp(
+                    linen,
+                    super::animation::ease((edge + 0.055 + 0.0075) / 0.015),
+                );
+                pigment_band(patch, base * 0.48, base, edge, [0.0, 0.021], 0.0075)
             }
             Pattern::Dots(dot) => {
                 if cell(0.022) < 0.16 {
