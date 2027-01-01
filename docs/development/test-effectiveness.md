@@ -4804,3 +4804,18 @@ local rest and walk renders across the four equine models were
 visually inspected: the painted eyes read as less protruding, and
 the luminous eye remains visible. The ordinary eye profile and
 geometry topology are retained for other animals.
+
+### Equine closed-mouth crease
+
+The equine head sculpt now owns a bounded lip-crease pigment field
+from the corner of the mouth to the rounded muzzle. This gives the
+Horse, Quagga and unicorns a readable mouth without adding geometry
+or per-frame work. The first-red actual Horse mesh witness found
+zero dark crease vertices on either side. The positive witness now
+checks both sides and uses the same seated nostril evidence to
+distinguish the existing cavity from stray mouth pigment. The
+16 equine tests, three muzzle-part tests and strict client Clippy
+passed. Eighteen matched local renders preserve all actor and joint
+transforms; the mouth reads naturally in close views and the existing
+silhouette remains at play scale. The final shared-head refactor
+produced identical captures to the visually inspected candidate.

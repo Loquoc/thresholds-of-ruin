@@ -583,3 +583,64 @@ fn equine_painted_pupils_are_broad_horizontal_and_not_vertical_slits() {
         }
     }
 }
+
+#[test]
+fn equine_lower_muzzle_has_a_bounded_closed_lip_crease() {
+    let look = Look::of(CreatureModel::Equine, 42);
+    let (world, rig, _, meshes) = spawn_one(&look);
+    let skin = Color::srgb(look.skin.x, look.skin.y, look.skin.z).to_linear();
+    let threshold = Vec3::new(skin.red, skin.green, skin.blue).length() * 0.55;
+    let mut sides = [0; 2];
+    let mut stray = Vec::new();
+    let form = super::quadruped::equine_head_form(0.018);
+    for surface in
+        super::test_support::joint_meshes(&world, &rig, &meshes, rig.joint(J::Snout).unwrap())
+    {
+        let Some(VertexAttributeValues::Float32x3(points)) =
+            surface.mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            continue;
+        };
+        let Some(VertexAttributeValues::Float32x4(colors)) =
+            surface.mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+        else {
+            continue;
+        };
+        for (point, color) in points.iter().zip(colors) {
+            let at = surface.transform.transform_point3((*point).into()) / 1.28;
+            let dark = Vec3::new(color[0], color[1], color[2]).length() < threshold;
+            if !dark || at.x.abs() < 0.028 || at.z < 0.24 || at.z > 0.39 {
+                continue;
+            }
+            let expected_y = -0.087 - 0.014 * ((at.z - 0.21) / 0.16).clamp(0.0, 1.0);
+            let distance = (at.y - expected_y).abs();
+            if distance <= 0.012 {
+                sides[usize::from(at.x > 0.0)] += 1;
+            } else if (0.022..0.036).contains(&distance) {
+                // The existing nostril is independently seated on the
+                // same sculpt. Don't mistake its pigment for a stray
+                // mouth line, but require other nearby skin to stay clear.
+                let cavity = form.nostrils.coverage(at);
+                let base = if at.z > 0.275 && at.y < -0.025 {
+                    look.skin * 0.88
+                } else {
+                    look.skin
+                };
+                let expected = base.lerp(DARK, cavity);
+                let expected = Color::srgb(expected.x, expected.y, expected.z).to_linear();
+                let expected = Vec3::new(expected.red, expected.green, expected.blue);
+                if expected.length() >= threshold {
+                    stray.push((at, cavity, expected.length()));
+                }
+            }
+        }
+    }
+    assert!(
+        sides.iter().all(|&n| n >= 10),
+        "visible lip crease on both sides: {sides:?}"
+    );
+    assert!(
+        stray.is_empty(),
+        "crease must not stain nearby cheek or jaw: {stray:?}, sides: {sides:?}"
+    );
+}

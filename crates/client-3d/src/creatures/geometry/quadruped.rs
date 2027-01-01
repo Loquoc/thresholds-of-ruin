@@ -308,6 +308,77 @@ pub(super) fn equine_barrel(breadth: f32) -> crate::sdf::Sculpt {
     barrel
 }
 
+/// The owning head surface and the features seated in it. Keep the
+/// anatomical sculpt and cavity evidence together so the mouth-line
+/// review can distinguish an existing nostril from new pigment.
+pub(super) struct EquineHeadForm {
+    skull: crate::sdf::Sculpt,
+    eye_frames: [(Vec3, Vec3); 2],
+    pub(super) nostrils: super::muzzle_parts::NostrilPair,
+}
+
+pub(super) fn equine_head_form(eye_size: f32) -> EquineHeadForm {
+    use crate::sdf::{Sculpt, Shape::*};
+    let mut skull = Sculpt::default();
+    skull
+        .add(
+            Ellipsoid(Vec3::new(0.0, 0.01, 0.03), Vec3::new(0.093, 0.105, 0.13)),
+            0.0,
+        )
+        .add(
+            Ellipsoid(Vec3::new(0.0, -0.018, 0.16), Vec3::new(0.079, 0.072, 0.16)),
+            0.03,
+        )
+        .add(
+            Ellipsoid(Vec3::new(0.0, -0.075, 0.16), Vec3::new(0.070, 0.047, 0.15)),
+            0.025,
+        );
+    for side in [-1.0f32, 1.0] {
+        skull
+            .add(
+                Ellipsoid(
+                    Vec3::new(side * 0.052, -0.035, 0.03),
+                    Vec3::new(0.039, 0.057, 0.077),
+                ),
+                0.025,
+            )
+            .add(
+                Ellipsoid(
+                    Vec3::new(side * 0.061, 0.042, 0.057),
+                    Vec3::new(0.027, 0.024, 0.043),
+                ),
+                0.016,
+            );
+    }
+    skull
+        .add(
+            Ellipsoid(Vec3::new(0.0, -0.055, 0.29), Vec3::new(0.083, 0.066, 0.095)),
+            0.04,
+        )
+        .add(
+            Ellipsoid(Vec3::new(0.0, -0.105, 0.235), Vec3::new(0.067, 0.038, 0.12)),
+            0.025,
+        );
+    let eye_frames = animal_eye_sockets(
+        &mut skull,
+        Vec3::new(0.0, 0.034, 0.076),
+        0.077,
+        eye_size,
+        Vec3::new(0.92, 0.08, 0.38),
+    );
+    let nostrils = super::muzzle_parts::NostrilPair::seat(
+        &mut skull,
+        Vec3::new(0.0, -0.045, 0.46),
+        0.043,
+        Vec3::new(0.014, 0.019, 0.020),
+    );
+    EquineHeadForm {
+        skull,
+        eye_frames,
+        nostrils,
+    }
+}
+
 /// Blue-violet charcoal keeps a black coat readable under ordinary light.
 /// The dorsal planes carry a little more pigment value; this is not emission.
 pub(super) fn equine_hide(base: Vec3, style: Style, normal: Vec3) -> Vec3 {
@@ -854,60 +925,16 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
         kit.equine_joint(J::Snout, neck, snout_at, key, |p| {
             // A touch larger than life, as the renders draw it.
             p.set_transform(Affine3A::from_scale(Vec3::splat(1.28)));
-            use crate::sdf::{Sculpt, Shape::*};
-            let mut skull = Sculpt::default();
-            skull
-                .add(
-                    Ellipsoid(Vec3::new(0.0, 0.01, 0.03), Vec3::new(0.093, 0.105, 0.13)),
-                    0.0,
-                )
-                .add(
-                    Ellipsoid(Vec3::new(0.0, -0.018, 0.16), Vec3::new(0.079, 0.072, 0.16)),
-                    0.03,
-                )
-                .add(
-                    Ellipsoid(Vec3::new(0.0, -0.075, 0.16), Vec3::new(0.070, 0.047, 0.15)),
-                    0.025,
-                );
-            for side in [-1.0f32, 1.0] {
-                skull
-                    .add(
-                        Ellipsoid(
-                            Vec3::new(side * 0.052, -0.035, 0.03),
-                            Vec3::new(0.039, 0.057, 0.077),
-                        ),
-                        0.025,
-                    )
-                    .add(
-                        Ellipsoid(
-                            Vec3::new(side * 0.061, 0.042, 0.057),
-                            Vec3::new(0.027, 0.024, 0.043),
-                        ),
-                        0.016,
-                    );
-            }
-            skull
-                .add(
-                    Ellipsoid(Vec3::new(0.0, -0.055, 0.29), Vec3::new(0.083, 0.066, 0.095)),
-                    0.04,
-                )
-                .add(
-                    Ellipsoid(Vec3::new(0.0, -0.105, 0.235), Vec3::new(0.067, 0.038, 0.12)),
-                    0.025,
-                );
             let eye_size = if ivory { 0.023 } else { 0.018 };
-            let eye_frames = animal_eye_sockets(
-                &mut skull,
-                Vec3::new(0.0, 0.034, 0.076),
-                0.077,
-                eye_size,
-                Vec3::new(0.92, 0.08, 0.38),
-            );
-            let nostrils = super::muzzle_parts::NostrilPair::seat(
-                &mut skull,
-                Vec3::new(0.0, -0.045, 0.46),
-                0.043,
-                Vec3::new(0.014, 0.019, 0.020),
+            let EquineHeadForm {
+                skull,
+                eye_frames,
+                nostrils,
+            } = equine_head_form(eye_size);
+            let lip = super::muzzle_parts::LipCrease::closed(
+                Vec2::new(0.21, -0.087),
+                Vec2::new(0.37, -0.101),
+                0.007,
             );
             skull.mesh(
                 &mut p.matte,
@@ -928,7 +955,9 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                             color
                         }
                     };
-                    color.lerp(DARK, nostrils.coverage(at))
+                    color
+                        .lerp(DARK, 0.65 * lip.coverage(at))
+                        .lerp(DARK, nostrils.coverage(at))
                 },
             );
             for side in [-1.0f32, 1.0] {
