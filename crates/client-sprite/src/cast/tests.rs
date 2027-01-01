@@ -1160,3 +1160,37 @@ fn griffin_retains_cream_ruff_and_teal_wings_during_motion() {
         }
     }
 }
+
+#[test]
+fn griffin_cast_lifts_its_head_without_a_melee_step() {
+    let griffin = figure(CreatureModel::Griffin);
+    // Check ground contact rather than matching a whole sprite. Each pair
+    // of feet stays at its baseline support while its head lifts to call.
+    let support = |tile: &Tile, band: std::ops::Range<usize>| {
+        (20..EDGE)
+            .rev()
+            .find(|y| band.clone().any(|x| tile.0[y * EDGE + x] != 0))
+            .unwrap()
+    };
+    let baseline = actor(&griffin, 0);
+    let planted = [support(&baseline, 4..11), support(&baseline, 14..22)];
+    let head_top = |tile: &Tile| {
+        (0..20)
+            .find(|y| {
+                (17..29).any(|x| matches!(tile.0[y * EDGE + x], 0xffdfb4 | 0xfff7da | 0xfff3bd))
+            })
+            .unwrap()
+    };
+    for phase in 0..8 {
+        let call = action(&griffin, Motion::Cast, phase, 1, 0);
+        assert_eq!(
+            [support(&call, 4..11), support(&call, 14..22)],
+            planted,
+            "the griffin's roar should not lift the forefeet as if striking"
+        );
+    }
+    let call = action(&griffin, Motion::Cast, 3, 1, 0);
+    assert!(head_top(&call) < head_top(&baseline));
+    let strike = action(&griffin, Motion::Melee, 3, 1, 0);
+    assert!(support(&strike, 14..22) < planted[1]);
+}

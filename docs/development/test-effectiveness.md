@@ -4972,3 +4972,19 @@ strikes; the other atlas cells and gear sheets remain unchanged. All
 325 Sprite native tests (63 board witnesses), 72 integrations, strict
 all-target Clippy, formatting, documentation, architecture and CI-registry
 checks passed. No pixel-perfect gate was introduced.
+
+### Griffin casting and roar pose
+
+The Griffin's open-handed casting strip previously reused its melee
+lunge, including the raised forefeet. A distinct eight-frame roar now
+keeps the drawn feet at their resting supports, raises and tilts the
+head, opens the bill and fans the wing before returning to rest. The
+normal client timing and effect playback remain unchanged; neither the
+melee strip nor other atlas figures are modified. The support witness
+failed on the old raised forefeet and checks the planted support and
+head lift rather than exact pixels. A committed casting span and
+reported fear ability exercise the real board presentation. Three
+matched action frames were visually reviewed, with four unchanged
+idle/walk controls. All 327 Sprite native tests (64 board witnesses),
+72 integrations, strict all-target Clippy, formatting, documentation,
+architecture and CI-registry checks passed.

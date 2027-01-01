@@ -1498,10 +1498,31 @@ fn griffin_art_remains_readable_during_stride_and_strike() {
     concept_art_motion(tor_client_3d_model::CreatureModel::Griffin, None, "griffin");
 }
 
+#[test]
+fn griffin_cast_animation_reads_as_a_roar_on_the_board() {
+    concept_art_motion_with_posture(
+        tor_client_3d_model::CreatureModel::Griffin,
+        None,
+        "griffin-roar",
+        ActivityPosture::Casting,
+        Some(("rogue.fear", "Roar")),
+    );
+}
+
 fn concept_art_motion(
     model: tor_client_3d_model::CreatureModel,
     held: Option<tor_client_3d_model::ItemModel>,
     name: &str,
+) {
+    concept_art_motion_with_posture(model, held, name, ActivityPosture::Melee, None);
+}
+
+fn concept_art_motion_with_posture(
+    model: tor_client_3d_model::CreatureModel,
+    held: Option<tor_client_3d_model::ItemModel>,
+    name: &str,
+    posture: ActivityPosture,
+    ability: Option<(&str, &str)>,
 ) {
     let mut before = stage();
     foe(&mut before);
@@ -1541,18 +1562,23 @@ fn concept_art_motion(
     let mut armed = arrived.clone();
     armed.activity.spans.clear();
     armed.actors[1].wearing.weapons[0] = held;
-    let mut strike = activity(
-        &armed,
-        SpanKind::WindUp {
-            posture: ActivityPosture::Melee,
-        },
-    );
+    let mut strike = activity(&armed, SpanKind::WindUp { posture });
     strike.actor = armed.actors[1].id;
     strike.strikes.push(StrikeMark {
         tick: 50,
         ordinal: Some(0),
     });
     armed.activity.spans.push((1, strike));
+    if let Some((id, name)) = ability {
+        armed.events.push(Happening::Ability {
+            caster: Some(armed.actors[1].id),
+            target: Some(armed.actors[0].id),
+            id: id.into(),
+            name: name.into(),
+            outcome: tor_protocol::AbilityOutcome::Applied,
+            strike: Some(0),
+        });
+    }
     b.update(Some(&arrived), &armed, 1800);
     let wind = frame(&mut b, &armed, 1840);
     let contact = frame(&mut b, &armed, 1950);
