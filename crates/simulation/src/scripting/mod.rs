@@ -307,6 +307,8 @@ pub enum HeardSound {
     Footsteps,
     Door,
     Shout,
+    Ability,
+    Crumbling,
 }
 
 impl HeardSound {
@@ -316,6 +318,8 @@ impl HeardSound {
             Self::Footsteps => "footsteps",
             Self::Door => "door",
             Self::Shout => "shout",
+            Self::Ability => "ability",
+            Self::Crumbling => "crumbling",
         }
     }
 }

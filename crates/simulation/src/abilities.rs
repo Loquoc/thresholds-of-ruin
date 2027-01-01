@@ -213,6 +213,9 @@ mod room_light_tests;
 mod equipment_magic_tests;
 
 #[cfg(test)]
+#[path = "abilities/ability_sound_tests.rs"]
+mod ability_sound_tests;
+#[cfg(test)]
 mod weapon_selection_tests;
 
 #[cfg(test)]

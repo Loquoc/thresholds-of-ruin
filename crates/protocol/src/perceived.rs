@@ -112,6 +112,8 @@ pub enum HeardNoise {
     DoorOpening,
     DoorClosing,
     Cry,
+    Ability,
+    Crumbling,
 }
 
 /// The way a sound came. `Nearby` when no one way led to it.

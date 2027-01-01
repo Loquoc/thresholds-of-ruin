@@ -312,14 +312,14 @@ impl Game {
         );
     }
 
-    /// A sound `loudness` steps loud that `source` made at each of
+    /// A sound `loudness` steps loud that `source`, if anyone, made at each of
     /// `origins`, reaching the cells `heard` bindings listen at. Each bound
     /// cell hears it once, from the origin loudest there. Only bound cells
     /// are looked at.
     #[inline]
     pub(crate) fn note_heard(
         &mut self,
-        source: ActorId,
+        source: Option<ActorId>,
         origins: &[Location],
         sound: super::HeardSound,
         loudness: u8,
@@ -334,7 +334,7 @@ impl Game {
     #[inline(never)]
     fn match_heard(
         &mut self,
-        source: ActorId,
+        source: Option<ActorId>,
         origins: &[Location],
         sound: super::HeardSound,
         loudness: u8,
@@ -358,7 +358,7 @@ impl Game {
             };
             self.note_hook(
                 HookKind::Heard,
-                Some(source),
+                source,
                 |_| {
                     Some(FactKeys {
                         cell: Some(anchor),
@@ -1075,7 +1075,9 @@ impl Game {
             |_| Some(FactKeys::at(base)),
             |_, _| Some(FactSubject::Door { at: base, open }),
         );
-        Ok(())
+        // Nobody moved it, so whoever hears it may wonder.
+        self.emit_sound(None, base, crate::sound::Sound::Door { open })
+            .map_err(|_| "door sound failed")
     }
 
     fn script_end_run(

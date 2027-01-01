@@ -363,6 +363,7 @@ mod tests {
                 vec![
                     "effect_visual",
                     "effect_style",
+                    "sound",
                     "cancellable",
                     "interaction",
                     "id",
@@ -382,6 +383,7 @@ mod tests {
                 vec![
                     "effect_visual",
                     "effect_style",
+                    "sound",
                     "cancellable",
                     "invocation",
                     "outgoing_edge_policy",
@@ -423,7 +425,10 @@ mod tests {
             for field in &fields {
                 assert!(object.contains_key(*field), "{path}/{field}");
                 if optional.contains(field) {
-                    if matches!(*field, "cancellable" | "effect_visual" | "effect_style") {
+                    if matches!(
+                        *field,
+                        "cancellable" | "effect_visual" | "effect_style" | "sound"
+                    ) {
                         let mut missing = source.clone();
                         missing
                             .pointer_mut(&path)
@@ -439,7 +444,7 @@ mod tests {
                             Some(&match *field {
                                 "cancellable" => json!(false),
                                 "effect_visual" => json!("neutral"),
-                                "effect_style" => serde_json::Value::Null,
+                                "effect_style" | "sound" => serde_json::Value::Null,
                                 _ => unreachable!(),
                             })
                         );

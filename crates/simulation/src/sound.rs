@@ -1,7 +1,7 @@
-//! What creatures hear: fights, footsteps, doors and alarm shouts, carried
-//! through open space by [`tor_world::World::sound_field`]. A listener learns
-//! only where a sound came from, never who made it. See
-//! `docs/reference/ai.md#sound`.
+//! What creatures hear: fights, footsteps, doors, alarm shouts, abilities with
+//! an authored `sound` and crumbling items, carried through open space by
+//! [`tor_world::World::sound_field`]. A listener learns only where a sound came
+//! from, never who made it. See `docs/reference/ai.md#sound`.
 use std::collections::BTreeSet;
 
 use tor_world::{Location, RegionId, SoundField};
@@ -21,22 +21,33 @@ pub(crate) const FOOTSTEP_LOUDNESS: u8 = 3;
 pub(crate) const DOOR_LOUDNESS: u8 = 5;
 /// How many steps an alarm shout carries.
 pub(crate) const SHOUT_LOUDNESS: u8 = 10;
+/// How many steps an item crumbling to dust carries.
+pub(crate) const CRUMBLE_LOUDNESS: u8 = 2;
+/// The loudest an ability may be authored, which bounds the cells a sound
+/// can reach.
+pub(crate) const MAX_ABILITY_LOUDNESS: u8 = SHOUT_LOUDNESS;
 /// A sound at least this loud may wake a naturally sleeping listener.
 pub(crate) const WAKE_LOUDNESS: u8 = 5;
 /// The most extra steps a listener's Awareness lets it hear.
 pub(crate) const MAX_HEARING_BONUS: u8 = 2;
 
-/// A sound some actor made, other than an attack.
+/// A sound other than an attack.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Sound {
     /// Footsteps out of `from`, `loudness` steps loud. Only listeners hostile to the walker heed
     /// them: a creature knows its own kind's tread.
     Footsteps { loudness: u8, from: Location },
     /// A door opened or closed. Only listeners hostile to whoever moved it
-    /// heed it.
+    /// heed it, or every listener if a script did.
     Door { open: bool },
     /// An alarm: only the shouter's allies heed it, and it wakes them.
     Shout,
+    /// An ability going off, `loudness` steps loud. Only listeners hostile to
+    /// its user heed it.
+    Ability { loudness: u8 },
+    /// An item crumbled to dust. Only listeners hostile to whoever picked it
+    /// up heed it.
+    Crumbling,
 }
 
 /// How many steps the footsteps of a body this size with this many ranks of
@@ -60,9 +71,10 @@ fn footstep_loudness(size: Option<CreatureSize>, stealth: u8) -> u8 {
 impl Sound {
     fn loudness(self) -> u8 {
         match self {
-            Self::Footsteps { loudness, .. } => loudness,
+            Self::Footsteps { loudness, .. } | Self::Ability { loudness } => loudness,
             Self::Door { .. } => DOOR_LOUDNESS,
             Self::Shout => SHOUT_LOUDNESS,
+            Self::Crumbling => CRUMBLE_LOUDNESS,
         }
     }
     fn heard(self) -> crate::scripting::HeardSound {
@@ -70,6 +82,8 @@ impl Sound {
             Self::Footsteps { .. } => crate::scripting::HeardSound::Footsteps,
             Self::Door { .. } => crate::scripting::HeardSound::Door,
             Self::Shout => crate::scripting::HeardSound::Shout,
+            Self::Ability { .. } => crate::scripting::HeardSound::Ability,
+            Self::Crumbling => crate::scripting::HeardSound::Crumbling,
         }
     }
     fn noise(self) -> Noise {
@@ -77,6 +91,8 @@ impl Sound {
             Self::Footsteps { from, .. } => Noise::Footsteps { from },
             Self::Door { open } => Noise::Door { open },
             Self::Shout => Noise::Cry,
+            Self::Ability { .. } => Noise::Ability,
+            Self::Crumbling => Noise::Crumbling,
         }
     }
 }
@@ -192,20 +208,22 @@ impl Game {
         Ok(self.attack_sound(source, impact).alert(actor))
     }
 
-    /// Let listeners react to a sound `source` made at `at`. A listener
-    /// reacts only if it hears the sound and heeds its kind; see [`Sound`].
+    /// Let listeners react to a sound `source` made at `at`, or one a script
+    /// made there if nobody did. A listener reacts only if it hears the sound
+    /// and heeds its kind; see [`Sound`].
     /// An awake listener installs an alert at `at`. A sleeper wakes and
     /// installs one on a shout, or on a loud enough sound it passes a
     /// hearing check for. Players' characters are told of it instead.
     pub(crate) fn emit_sound(
         &mut self,
-        source: ActorId,
+        source: impl Into<Option<ActorId>>,
         at: Location,
         sound: Sound,
     ) -> Result<(), GameError> {
+        let source = source.into();
         let loudness = sound.loudness();
         self.note_heard(source, &[at], sound.heard(), loudness);
-        self.tell_of_sound(&[source], &[at], loudness, sound.noise())?;
+        self.tell_of_sound(source.as_slice(), &[at], loudness, sound.noise())?;
         if self.combat.ai.is_empty() {
             return Ok(());
         }
@@ -217,16 +235,19 @@ impl Game {
             listeners.iter().filter(|(_, unreached)| !unreached).count(),
         );
         for (listener, unreached) in listeners {
-            if unreached || listener == source || !self.awareness_eligible(listener) {
+            if unreached || Some(listener) == source || !self.awareness_eligible(listener) {
                 continue;
             }
             if !self.actors[&listener].hears(&field, loudness) {
                 continue;
             }
-            let heeds = match sound {
-                Sound::Footsteps { .. } | Sound::Door { .. } => self.hostile(listener, source),
+            let heeds = source.is_none_or(|source| match sound {
+                Sound::Footsteps { .. }
+                | Sound::Door { .. }
+                | Sound::Ability { .. }
+                | Sound::Crumbling => self.hostile(listener, source),
                 Sound::Shout => self.allied(listener, source),
-            };
+            });
             if !heeds {
                 continue;
             }
@@ -244,6 +265,20 @@ impl Game {
             self.install_location_alert(listener, at)?;
         }
         Ok(())
+    }
+
+    /// The authored sound of `ability` as `user` uses it from `at`, if it has
+    /// one. An attack's own noise is separate.
+    pub(crate) fn emit_ability_sound(
+        &mut self,
+        user: ActorId,
+        at: Location,
+        ability: &crate::content_ids::AbilityId,
+    ) -> Result<(), GameError> {
+        let Some(loudness) = self.content.rules().ability(ability).and_then(|a| a.sound) else {
+            return Ok(());
+        };
+        self.emit_sound(user, at, Sound::Ability { loudness })
     }
 
     /// A sleeping listener's check to wake on a heard sound, drawn from its

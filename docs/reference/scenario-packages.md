@@ -1162,6 +1162,8 @@ have at most 80 ASCII bytes and nonempty dot-separated lowercase letter/digit/
 hyphen components. These are public appearance hints, not damage categories or
 asset URLs. Put them on the ability definition, not a same-named talent or feat.
 Physical missile appearance is captured from the actual released item separately.
+An optional [`sound`](creature-rules.md#shared-ability-rules) says how far the
+ability is heard.
 
 Abilities may select `invocation = "directional_contact_ray"` for non-bouncing
 first-creature delivery. Existing bounded Sight rays retain one target-owned

@@ -95,7 +95,7 @@ effects or alter topology. See the [context and result parser](../../crates/scri
 | `engaged` | `actor`, `target` | `anchor`, `region`, `actor` |
 | `fled` | `actor`, `at` | `anchor`, `region`, `actor` |
 | `lost_target` | `actor`, `target` | `anchor`, `region`, `actor` |
-| `heard` | `actor` (who made the sound), `at`, `from`, `sound`, `volume` | `anchor` only |
+| `heard` | `actor` (who made the sound, absent for a door a script moved), `at`, `from`, `sound`, `volume` | `anchor` only |
 | `timer` | `timer`, `arg` | not bindable; a timer calls its own handler |
 
 The creature hooks report what a creature's AI did, and their `actor` is the
@@ -109,7 +109,7 @@ filters match where the creature stands.
 - `lost_target`: it gave up on `target` while the target still lives,
   usually because its memory of it ran out. `ctx:calm` notes nothing.
 - `heard`: a sound reached the bound cell `at` from `from`. `sound` is
-  `attack`, `footsteps`, `door` or `shout`, and `volume` is how many steps
+  `attack`, `footsteps`, `door`, `shout`, `ability` or `crumbling`, and `volume` is how many steps
   short of its full reach it was there, at least 0. An attack is heard from
   both the attacker's and the target's cells, and a bound cell hears it once,
   from the nearer. Sound goes around walls as it does for creatures, and a
@@ -169,7 +169,7 @@ handler returns.
 | `ctx:set_var(name, value, scope?)`, `ctx:clear_var(name, scope?)` | Persistent typed variables |
 | `ctx:start_timer(handler, after, { arg?, owner? })`, `ctx:cancel_timer(timer)` | Call `handler` after `after` ticks |
 | `ctx:bind{ on, handler, ...filter, actors?, once?, owner? }`, `ctx:unbind(binding)` | Add or remove a binding while playing |
-| `ctx:set_door(cell, open)` | Open or close a door, with no actor needed |
+| `ctx:set_door(cell, open)` | Open or close a door, with no actor needed. It is [heard](ai.md#sound) like any other door, by everyone near it |
 | `ctx:place_item(identity, name, cell)`, `ctx:remove_item(item)` | Items on the ground |
 | `ctx:teleport(actor, cell)` | Move an actor |
 | `ctx:shift(actor, plane, { returns?, duration?, reveals? })` | Move an actor to its counterpart on another [plane](planes.md); `returns` is `action` (default), `expiry_only` or `none`; `reveals = true` teaches the plane on arrival. A blocked shift moves nothing and notes `plane_shift_blocked` |

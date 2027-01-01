@@ -3903,6 +3903,8 @@ struct AbilityDefinition {
     effect_visual: tor_simulation::rules::EffectVisual,
     #[serde(deserialize_with = "tor_simulation::rules::read_effect_style")]
     effect_style: Option<String>,
+    #[serde(deserialize_with = "required_option")]
+    sound: Option<u8>,
     cancellable: bool,
     #[serde(with = "mapped")]
     interaction: tor_simulation::rules::Interaction,
@@ -4705,7 +4707,7 @@ struct RulesInput {
     #[serde(with = "mapped")]
     document: tor_simulation::rules::RulesetDocument,
 }
-const RULES_INPUT_FORMAT: u32 = 28;
+const RULES_INPUT_FORMAT: u32 = 29;
 pub(crate) fn encode_rules_document(
     document: &tor_simulation::rules::RulesetDocument,
 ) -> Result<String, crate::Failure> {
@@ -4805,7 +4807,7 @@ struct ContentPackage {
     #[serde(with = "mapped")]
     index: source::RegionIndex,
 }
-const CONTENT_PACKAGE_FORMAT: u32 = 44;
+const CONTENT_PACKAGE_FORMAT: u32 = 45;
 
 /// Independent payload versions participate in immutable artifact addresses.
 /// Even packages without authored regions must not reuse an older encoding.

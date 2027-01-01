@@ -90,6 +90,35 @@ fn the_way_follows_the_sound_s_path_and_the_character_s_own_frame() {
 }
 
 #[test]
+fn a_character_hears_unseen_abilities_and_crumbling_items() {
+    use crate::sound::Sound;
+    for (sound, noise) in [
+        (Sound::Ability { loudness: 8 }, HeardNoise::Ability),
+        (Sound::Crumbling, HeardNoise::Crumbling),
+    ] {
+        // The guard stands just beyond the wall, around its end at (5, 4).
+        let mut game = room(true, 4, None);
+        let hero = spawn(&mut game, 6, 4, "hero", "unit_subject");
+        let guard = spawn(&mut game, 4, 4, "guard", "unit_subject");
+        begin(&mut game, hero, &[]);
+        game.take_script_report();
+        game.emit_sound(guard, at(4, 4), sound).unwrap();
+        assert_eq!(told(&mut game, hero), [], "seen");
+        game.actors.get_mut(&hero).unwrap().location = at(6, 3);
+        game.actors.get_mut(&guard).unwrap().location = at(4, 3);
+        game.emit_sound(guard, at(4, 4), sound).unwrap();
+        // Three steps: out of a crumbling item's earshot.
+        let heard = match noise {
+            HeardNoise::Ability => vec![(noise, SoundWay::South)],
+            _ => vec![],
+        };
+        assert_eq!(told(&mut game, hero), heard, "{noise:?}");
+        game.emit_sound(guard, at(5, 4), sound).unwrap();
+        assert_eq!(told(&mut game, hero).len(), 1, "two steps");
+    }
+}
+
+#[test]
 fn a_character_is_not_told_of_what_it_sees_does_or_cannot_hear() {
     // In the open the hero sees the guard step beside it.
     let mut game = room(false, 0, None);

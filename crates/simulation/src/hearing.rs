@@ -28,6 +28,10 @@ pub(crate) enum Noise {
     },
     /// A creature's alarm.
     Cry,
+    /// An ability with an authored sound.
+    Ability,
+    /// An item turning to dust.
+    Crumbling,
 }
 
 impl Noise {
@@ -38,6 +42,8 @@ impl Noise {
             Self::Door { open: true } => HeardNoise::DoorOpening,
             Self::Door { open: false } => HeardNoise::DoorClosing,
             Self::Cry => HeardNoise::Cry,
+            Self::Ability => HeardNoise::Ability,
+            Self::Crumbling => HeardNoise::Crumbling,
         }
     }
 }
@@ -87,7 +93,8 @@ impl Game {
     }
 
     /// Tell each player's character that hears a sound `makers` made at
-    /// `origins`, `loudness` steps loud, and sees none of them. Footsteps
+    /// `origins`, `loudness` steps loud, and sees none of them. A sound with
+    /// no maker is told to those who do not see where it came from. Footsteps
     /// and fighting go on, so they are reported when they break a quiet
     /// spell; a fresh fight is also reported over other noise.
     ///
@@ -137,6 +144,7 @@ impl Game {
                     .visible_actors
                     .iter()
                     .any(|other| makers.contains(&other.id))
+                || (makers.is_empty() && self.sees_any(listener, origins)?)
             {
                 continue;
             }
@@ -154,6 +162,14 @@ impl Game {
         Ok(())
     }
 
+    /// Whether `observer` sees any of these cells lit.
+    fn sees_any(&self, observer: ActorId, cells: &[Location]) -> Result<bool, GameError> {
+        let scene = self.scene_snapshot_shared(observer)?;
+        Ok(cells
+            .iter()
+            .any(|cell| scene.has_illuminated_eye_sight(*cell)))
+    }
+
     /// Whether `listener` should be told of `noise` now, prolonging or
     /// starting its noisy spell if the sound is one that goes on.
     fn breaks_quiet(
@@ -163,7 +179,7 @@ impl Game {
         noise: Noise,
     ) -> Result<bool, GameError> {
         let (at, fresh) = match noise {
-            Noise::Door { .. } | Noise::Cry => return Ok(true),
+            Noise::Door { .. } | Noise::Cry | Noise::Ability | Noise::Crumbling => return Ok(true),
             // The cell left, so that a fight where the walker stopped is
             // not taken for one already reported.
             Noise::Footsteps { from } => (from, false),

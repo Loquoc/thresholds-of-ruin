@@ -1252,7 +1252,7 @@ impl Game {
             _ => &[witness.source_at],
         };
         self.note_heard(
-            witness.source,
+            Some(witness.source),
             origins,
             crate::scripting::HeardSound::Attack,
             crate::sound::ATTACK_LOUDNESS,

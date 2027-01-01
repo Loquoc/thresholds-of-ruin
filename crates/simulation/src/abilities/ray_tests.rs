@@ -244,7 +244,7 @@ pub(super) fn fixture_with(
     game.actors.get_mut(&ActorId(1)).unwrap().ready_at = 0;
     game
 }
-fn plan(game: &Game) -> Plan {
+pub(super) fn plan(game: &Game) -> Plan {
     game.ability_plan_with_supplies(
         ActorId(1),
         &AbilityId::new("fixture_ray").unwrap(),

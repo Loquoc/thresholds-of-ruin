@@ -4,7 +4,7 @@ use super::*;
 use std::num::NonZeroU64;
 use tor_world::{Position, RegionId};
 
-fn fixture() -> (Game, ActorId, ItemId) {
+pub(crate) fn fixture() -> (Game, ActorId, ItemId) {
     let mut document = crate::test_creatures::ruleset().document().clone();
     // The ordinary Fear condition is source-scoped (its penalty is versus its
     // source). Ground wards require a source-independent finite objective, so
@@ -293,4 +293,30 @@ fn cursed_scare_crumble_does_not_require_a_fresh_identity() {
     game.apply_prepared_transfer(&plan).unwrap();
     assert_eq!(game.items[&source].quantity, 2);
     assert_eq!(game.next_runtime_item_id(1), u64::MAX);
+}
+
+#[test]
+fn a_crumbling_pickup_is_faintly_heard_and_an_ordinary_one_is_silent() {
+    use crate::scripting::HeardSound;
+    for cursed in [true, false] {
+        let (mut game, owner, source) = fixture();
+        game.items
+            .edit(source, |item| item.condition.cursed = cursed)
+            .unwrap();
+        let at = game.actors[&owner].location;
+        let ear = crate::sound::tests::Ear::at(&mut game, at);
+        game.act(
+            owner,
+            crate::Action::Take {
+                item: source,
+                quantity: Some(1),
+            },
+        )
+        .unwrap();
+        let expected = cursed.then_some((at, crate::sound::CRUMBLE_LOUDNESS));
+        assert_eq!(
+            ear.heard(&mut game, HeardSound::Crumbling),
+            Vec::from_iter(expected)
+        );
+    }
 }

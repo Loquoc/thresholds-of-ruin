@@ -669,3 +669,30 @@ fn private_projectile_recovery_rows_require_explicit_quantity_and_physical_picku
     invalid["projectile_recovery_rows"] = serde_json::json!(2);
     assert!(serde_json::from_value::<TransferBatch>(invalid).is_err());
 }
+
+#[test]
+fn an_item_that_crumbles_behind_an_ordinary_first_pickup_is_heard_once() {
+    let (mut game, owner, scroll) = crate::items::scare_tests::fixture();
+    game.items
+        .edit(scroll, |item| item.condition.cursed = true)
+        .unwrap();
+    let at = game.actors[&owner].location;
+    let token = ItemSpec::ordinary("item.test.token".parse().unwrap(), "token".into());
+    let first = game.place_item_stack(101, at, None, 1, token).unwrap();
+    let ear = crate::sound::tests::Ear::at(&mut game, at);
+    let take = Action::Take {
+        item: first,
+        quantity: None,
+    };
+    let plan = game
+        .prepare_action(owner, take, None, ActionEntry::Fresh)
+        .unwrap();
+    let (_, rest) = game
+        .commit_action_with_transfers(plan, None, false, &[stock(scroll, None)])
+        .unwrap();
+    assert!(matches!(rest[..], [OutcomeKind::Crumbled { .. }]));
+    assert_eq!(
+        ear.heard(&mut game, crate::scripting::HeardSound::Crumbling),
+        [(at, crate::sound::CRUMBLE_LOUDNESS)]
+    );
+}

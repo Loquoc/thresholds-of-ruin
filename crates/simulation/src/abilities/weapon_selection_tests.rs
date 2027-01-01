@@ -55,7 +55,7 @@ fn fixture_sources(
         .unwrap();
     game
 }
-fn start_plan(game: &mut Game, plan: &Plan) -> crate::IntentionId {
+pub(super) fn start_plan(game: &mut Game, plan: &Plan) -> crate::IntentionId {
     if game.preparation(ActorId(1)).is_some() {
         game.pause_preparation(ActorId(1)).unwrap();
     }
@@ -1130,7 +1130,7 @@ fn stow_fixture_weapon(game: &mut Game, item: ItemId) {
     })
     .unwrap();
 }
-fn finish_fixture_preparation(game: &mut Game) {
+pub(super) fn finish_fixture_preparation(game: &mut Game) {
     let elapsed = game
         .preparation(ActorId(1))
         .unwrap()
@@ -2080,7 +2080,7 @@ fn projectile_miss_consumes_incoming_and_conditional_tokens_with_self_return_gro
     }
 }
 
-fn paid_throw_fixture(cursed: bool) -> (Game, Plan, ItemId) {
+pub(super) fn paid_throw_fixture(cursed: bool) -> (Game, Plan, ItemId) {
     paid_throw_fixture_with_enchantment(cursed, 1000)
 }
 
