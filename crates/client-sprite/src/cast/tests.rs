@@ -844,3 +844,47 @@ fn aquator_has_a_low_ridge_and_paired_contact_tendrils_across_poses() {
         }
     }
 }
+
+#[test]
+fn xeroc_retains_its_rocky_shell_and_visible_maw_across_poses() {
+    let xeroc = figure(CreatureModel::Xeroc);
+    let check = |tile: Tile| {
+        // Warm-edged mauve scutes, amber eyes, ivory fangs and a red
+        // mouth distinguish the true form from the green flytrap.
+        let top = tile.0.iter().position(|&p| p != 0).unwrap() / EDGE;
+        assert!(tile.0[top * EDGE..(top + 7) * EDGE]
+            .iter()
+            .any(|p| matches!(p, 0x504261 | 0x75628a | 0xac89a7)));
+        assert!(tile.0.iter().any(|p| matches!(p, 0xffa641 | 0xffcf54)));
+        assert!(tile.0.iter().any(|p| matches!(p, 0xfff7da | 0xdce6d7)));
+        let mouth_rows = tile
+            .0
+            .as_chunks::<EDGE>()
+            .0
+            .iter()
+            .filter(|row| {
+                row.iter()
+                    .any(|p| matches!(p, 0x541937 | 0x95203e | 0xcf333d))
+            })
+            .count();
+        assert!(mouth_rows >= 3);
+        mouth_rows
+    };
+    for phase in 0..2 {
+        check(actor(&xeroc, phase));
+    }
+    let mut maw = Vec::new();
+    for phase in 0..8 {
+        check(walking(&xeroc, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            let rows = check(action(&xeroc, motion, phase, 1, 0));
+            if motion == Motion::Melee {
+                maw.push(rows);
+            }
+        }
+    }
+    assert!(
+        *maw.iter().max().unwrap() > maw[0] + 2,
+        "the combat maw should visibly gape rather than translate a fixed grin"
+    );
+}

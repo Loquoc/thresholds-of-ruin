@@ -4839,3 +4839,20 @@ smaller and all other body and equipment cutouts remain unchanged.
 All 307 Sprite native tests (54 board witnesses), 72 integrations, strict
 all-target Clippy, formatting, documentation, architecture and CI-registry
 checks passed.
+
+### Xeroc sprite shell and articulated maw
+
+The Xeroc's true form now uses the concept's muted mauve rocky shell,
+warm plate edges and claws, amber eyes and deep red fanged maw. The squat
+body and existing foot motion remain; the angled opening visibly increases
+in the attack rather than simply moving a fixed horizontal grin. The
+cast witness fails on the original shell material and checks the signature
+materials and changing maw throughout the 42 poses. The actual-board
+motion witness covers idle, walk, windup, contact and recovery. Local
+visual inspection compared all 42 atlas poses and seven old/new board
+frames at gameplay scale; the contrast against the floor and adjacent
+Delver remains readable. These checks do not impose pixel-equality on
+artwork. Non-Xeroc atlas cells and equipment cutouts remain unchanged.
+All 309 Sprite native tests (55 board witnesses), 72 integrations, strict
+all-target Clippy, formatting, documentation, architecture and CI-registry
+checks passed.

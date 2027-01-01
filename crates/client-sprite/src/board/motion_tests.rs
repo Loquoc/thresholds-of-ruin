@@ -1448,6 +1448,11 @@ fn aquator_art_remains_readable_through_its_contact_sweep() {
     concept_art_motion(tor_client_3d_model::CreatureModel::Aquator, None, "aquator");
 }
 
+#[test]
+fn xeroc_art_remains_readable_through_its_open_maw_strike() {
+    concept_art_motion(tor_client_3d_model::CreatureModel::Xeroc, None, "xeroc");
+}
+
 fn concept_art_motion(
     model: tor_client_3d_model::CreatureModel,
     held: Option<tor_client_3d_model::ItemModel>,
