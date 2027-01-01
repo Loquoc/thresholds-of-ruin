@@ -37,8 +37,8 @@ fn equine_cache_shares_rigid_parts_without_recoloring_or_linking_poses() {
             )
         };
         let (mut world, first, mut library, mut meshes) = spawn_one(&look(0, 0, 2));
-        for shade in [2, 4] {
-            let other = look(2, 1, shade);
+        for (pattern, shade) in [(1, 2), (1, 4), (0, 2)] {
+            let other = look(2, pattern, shade);
             let parent = world.spawn(Transform::default()).id();
             let mut queue = bevy::ecs::world::CommandQueue::default();
             let second = spawn(
@@ -95,8 +95,10 @@ fn equine_cache_shares_rigid_parts_without_recoloring_or_linking_poses() {
                 let same = match j {
                     J::Body => false,
                     J::HoofFL | J::HoofBR => true,
-                    J::Neck => species == CreatureModel::Quagga || shade == 2,
-                    J::Snout | J::Tail => shade == 2,
+                    J::Neck | J::Snout => {
+                        shade == 2 && (species != CreatureModel::Quagga || pattern == 0)
+                    }
+                    J::Tail => shade == 2,
                     _ => species == CreatureModel::BlackUnicorn || shade == 2,
                 };
                 assert_eq!(reused, same, "{species:?} {j:?} shade {shade}");
@@ -511,4 +513,136 @@ fn fallen_equines_rest_on_their_cheek_without_burying_the_horn() {
             }
         }
     }
+}
+
+#[test]
+fn equine_painted_pupils_are_broad_horizontal_and_not_vertical_slits() {
+    let dark = Color::srgb(DARK.x, DARK.y, DARK.z).to_linear();
+    let dark = Vec3::new(dark.red, dark.green, dark.blue);
+    for species in [CreatureModel::Equine, CreatureModel::Quagga] {
+        let (world, rig, library, meshes) = spawn_one(&Look::of(species, 42));
+        let satin = library.materials.satin();
+        let surfaces =
+            super::test_support::joint_meshes(&world, &rig, &meshes, rig.joint(J::Snout).unwrap());
+        let mut samples = Vec::new();
+        for surface in surfaces {
+            if world
+                .get::<MeshMaterial3d<StandardMaterial>>(surface.entity)
+                .is_none_or(|material| material.0 != satin)
+            {
+                continue;
+            }
+            let Some(VertexAttributeValues::Float32x3(points)) =
+                surface.mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                continue;
+            };
+            let Some(VertexAttributeValues::Float32x4(colors)) =
+                surface.mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+            else {
+                continue;
+            };
+            samples.extend(points.iter().zip(colors).map(|(point, color)| {
+                (
+                    surface.transform.transform_point3((*point).into()),
+                    Vec3::new(color[0], color[1], color[2]),
+                )
+            }));
+        }
+        for side in [-1.0f32, 1.0] {
+            let n = Vec3::new(side * 0.92, 0.08, 0.38).normalize();
+            let right = Vec3::Y.cross(n).normalize();
+            let up = n.cross(right);
+            let eye: Vec<_> = samples
+                .iter()
+                .filter(|(at, _)| at.x * side > 0.05)
+                .collect();
+            assert!(!eye.is_empty(), "{species:?}: painted eye");
+            let (near, far) =
+                eye.iter()
+                    .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), (at, _)| {
+                        let depth = at.dot(n);
+                        (lo.min(depth), hi.max(depth))
+                    });
+            let mut low = Vec2::splat(f32::INFINITY);
+            let mut high = Vec2::splat(f32::NEG_INFINITY);
+            let mut count = 0;
+            for (at, pigment) in eye {
+                // Use only the forward pupil, not the dark outer rim or
+                // enclosed rear of the continuously painted eye.
+                if at.dot(n) > near + (far - near) * 0.73 && pigment.distance(dark) < 0.001 {
+                    let xy = Vec2::new(at.dot(right), at.dot(up));
+                    low = low.min(xy);
+                    high = high.max(xy);
+                    count += 1;
+                }
+            }
+            let size = high - low;
+            assert!(
+                count >= 8 && size.x > size.y * 1.3,
+                "{species:?} side {side}: horizontal pupil, count {count}, width/height {size:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn equine_lower_muzzle_has_a_bounded_closed_lip_crease() {
+    let look = Look::of(CreatureModel::Equine, 42);
+    let (world, rig, _, meshes) = spawn_one(&look);
+    let skin = Color::srgb(look.skin.x, look.skin.y, look.skin.z).to_linear();
+    let threshold = Vec3::new(skin.red, skin.green, skin.blue).length() * 0.55;
+    let mut sides = [0; 2];
+    let mut stray = Vec::new();
+    let form = super::quadruped::equine_head_form(0.018);
+    for surface in
+        super::test_support::joint_meshes(&world, &rig, &meshes, rig.joint(J::Snout).unwrap())
+    {
+        let Some(VertexAttributeValues::Float32x3(points)) =
+            surface.mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            continue;
+        };
+        let Some(VertexAttributeValues::Float32x4(colors)) =
+            surface.mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+        else {
+            continue;
+        };
+        for (point, color) in points.iter().zip(colors) {
+            let at = surface.transform.transform_point3((*point).into()) / 1.28;
+            let dark = Vec3::new(color[0], color[1], color[2]).length() < threshold;
+            if !dark || at.x.abs() < 0.028 || at.z < 0.24 || at.z > 0.39 {
+                continue;
+            }
+            let expected_y = -0.087 - 0.014 * ((at.z - 0.21) / 0.16).clamp(0.0, 1.0);
+            let distance = (at.y - expected_y).abs();
+            if distance <= 0.012 {
+                sides[usize::from(at.x > 0.0)] += 1;
+            } else if (0.022..0.036).contains(&distance) {
+                // The existing nostril is independently seated on the
+                // same sculpt. Don't mistake its pigment for a stray
+                // mouth line, but require other nearby skin to stay clear.
+                let cavity = form.nostrils.coverage(at);
+                let base = if at.z > 0.275 && at.y < -0.025 {
+                    look.skin * 0.88
+                } else {
+                    look.skin
+                };
+                let expected = base.lerp(DARK, cavity);
+                let expected = Color::srgb(expected.x, expected.y, expected.z).to_linear();
+                let expected = Vec3::new(expected.red, expected.green, expected.blue);
+                if expected.length() >= threshold {
+                    stray.push((at, cavity, expected.length()));
+                }
+            }
+        }
+    }
+    assert!(
+        sides.iter().all(|&n| n >= 10),
+        "visible lip crease on both sides: {sides:?}"
+    );
+    assert!(
+        stray.is_empty(),
+        "crease must not stain nearby cheek or jaw: {stray:?}, sides: {sides:?}"
+    );
 }

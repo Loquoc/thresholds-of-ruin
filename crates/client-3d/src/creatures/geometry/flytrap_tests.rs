@@ -386,3 +386,57 @@ fn flytrap_eases_its_open_lobes_into_death_with_roots_planted() {
         }
     }
 }
+
+#[test]
+fn flytrap_lobes_have_a_readable_midvein_on_the_actual_outer_surface() {
+    let look = Look::of(CreatureModel::Flytrap, 42);
+    let (world, rig, _, meshes) = spawn_one(&look);
+    for (joint, up) in [(J::Head, 1.0), (J::Jaw, -1.0)] {
+        let entity = rig.joint(joint).unwrap();
+        let mut rib = (0.0, 0);
+        let mut blade = (0.0, 0);
+        for child in world.get::<Children>(entity).unwrap().iter() {
+            let Some(mesh) = world.get::<Mesh3d>(child).and_then(|m| meshes.get(&m.0)) else {
+                continue;
+            };
+            let Some(VertexAttributeValues::Float32x3(vertices)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("positions");
+            };
+            let Some(VertexAttributeValues::Float32x4(colors)) =
+                mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+            else {
+                panic!("colors");
+            };
+            let local = world.get::<Transform>(child).unwrap().compute_affine();
+            for (point, color) in vertices.iter().zip(colors) {
+                let p = local.transform_point3((*point).into());
+                if p.y * up < 0.095 || !(0.15..0.34).contains(&p.z) {
+                    continue;
+                }
+                if color[1] <= color[0] * 1.3 || color[1] <= color[2] * 1.3 {
+                    continue;
+                }
+                let bin = if p.x.abs() < 0.015 {
+                    &mut rib
+                } else if (0.07..0.13).contains(&p.x.abs()) {
+                    &mut blade
+                } else {
+                    continue;
+                };
+                bin.0 += color[1];
+                bin.1 += 1;
+            }
+        }
+        assert!(
+            rib.1 > 50 && blade.1 > 50,
+            "{joint:?}: insufficient blade samples"
+        );
+        let contrast = (rib.0 / rib.1 as f32 - blade.0 / blade.1 as f32) / look.skin.y;
+        assert!(
+            contrast > 0.10,
+            "{joint:?}: insufficient leaf midvein contrast {contrast:.4}"
+        );
+    }
+}

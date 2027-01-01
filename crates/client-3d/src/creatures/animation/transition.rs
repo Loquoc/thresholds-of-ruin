@@ -96,8 +96,18 @@ pub(super) fn presented_biped_pose(
     yaw: f32,
     joints: &Query<&mut Transform, Without<Rig>>,
 ) -> Option<Pose> {
+    presented_pose(rig, yaw, joints, LOWER)
+}
+
+/// Read the published support joints in their previous facing frame.
+pub(super) fn presented_pose(
+    rig: &Rig,
+    yaw: f32,
+    joints: &Query<&mut Transform, Without<Rig>>,
+    support: impl IntoIterator<Item = J>,
+) -> Option<Pose> {
     let mut old = Pose::new();
-    for joint in LOWER {
+    for joint in support {
         let transform = rig.joint(joint).and_then(|id| joints.get(id).ok())?;
         let i = joint as usize;
         if joint == J::Lift {

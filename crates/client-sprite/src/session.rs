@@ -106,62 +106,81 @@ pub struct Session {
     exit_after_close: bool,
 }
 impl Session {
+    /// Open an external loopback session with a credential owned by the caller.
+    /// A window reads its credential from the environment; a headless host
+    /// can supply the private token directly without changing process state.
+    pub fn join(opts: &Options, token: String) -> Result<(Self, Game), Error> {
+        let address = opts.address.ok_or("A loopback address is required.")?;
+        if !address.ip().is_loopback() {
+            return Err("Only loopback connections are supported.".into());
+        }
+        let s = Self {
+            root: opts.data.clone(),
+            network: Some(Network::start(
+                address,
+                token,
+                ActorId(opts.actor),
+                opts.watch,
+            )),
+            ..Self::default()
+        };
+        let mut g = Game {
+            touch: opts.touch,
+            external: true,
+            ..Game::default()
+        };
+        g.open(Page::Opening);
+        g.title = "Joining adventure".into();
+        g.message = "Finding your character…".into();
+        Ok((s, g))
+    }
+
     pub fn launch(opts: &Options) -> Result<(Self, Game), Error> {
+        if opts.address.is_some() {
+            let token = std::env::var("TOR_SERVER_TOKEN")
+                .map_err(|_| "Set TOR_SERVER_TOKEN to join your game.")?;
+            return Self::join(opts, token);
+        }
         let mut s = Self {
             root: opts.data.clone(),
             ..Self::default()
         };
         let mut g = Game {
             touch: opts.touch,
-            external: opts.address.is_some(),
             ..Game::default()
         };
-        if let Some(address) = opts.address {
-            let token = std::env::var("TOR_SERVER_TOKEN")
-                .map_err(|_| "Set TOR_SERVER_TOKEN to join your game.")?;
-            s.network = Some(Network::start(
-                address,
-                token,
-                ActorId(opts.actor),
-                opts.watch,
-            ));
-            g.open(Page::Opening);
-            g.title = "Joining adventure".into();
-            g.message = "Finding your character…".into();
-        } else {
-            let root = s.root.join("scenarios");
-            let installed = embedded::install_scenarios(&root)?;
-            s.scenarios = local_host::discover_scenarios(&root);
-            s.scenarios.retain(|p| installed.contains(&p.path));
-            let priority = [
-                "rogue",
-                "rogue-tutorial",
-                "sunken-wilds",
-                "peaceful-menagerie",
-                "understone-passage",
-                "haunted-chapel",
-                "rogue-exploration",
-            ];
-            s.scenarios.sort_by_key(|p| {
-                priority
-                    .iter()
-                    .position(|&id| id == p.id)
-                    .unwrap_or(priority.len())
-            });
-            g.scenarios = s.scenarios.iter().map(|p| p.id.clone()).collect();
-            s.refresh(&mut g);
-            if let Some(id) = &opts.scenario {
-                let i = g
-                    .scenarios
-                    .iter()
-                    .position(|x| x == id)
-                    .ok_or("Unknown adventure")?;
-                s.apply(
-                    &mut g,
-                    Effect::Start(i, opts.seed.unwrap_or_else(local_host::random_seed)),
-                    0,
-                )
-            }
+        let root = s.root.join("scenarios");
+        let installed = embedded::install_scenarios(&root)?;
+        s.scenarios = local_host::discover_scenarios(&root);
+        s.scenarios.retain(|p| installed.contains(&p.path));
+        let priority = [
+            "rogue",
+            "rogue-tutorial",
+            "sunken-wilds",
+            "peaceful-menagerie",
+            "understone-passage",
+            "haunted-chapel",
+            "rogue-exploration",
+        ];
+        s.scenarios.sort_by_key(|p| {
+            priority
+                .iter()
+                .position(|&id| id == p.id)
+                .unwrap_or(priority.len())
+        });
+        g.scenarios = s.scenarios.iter().map(|p| p.id.clone()).collect();
+        s.refresh(&mut g);
+        if let Some(id) = &opts.scenario {
+            let i = g
+                .scenarios
+                .iter()
+                .position(|x| x == id)
+                .ok_or("Unknown adventure")?;
+            s.apply(
+                &mut g,
+                Effect::Start(i, opts.seed.unwrap_or_else(local_host::random_seed)),
+                0,
+            )
         }
         Ok((s, g))
     }

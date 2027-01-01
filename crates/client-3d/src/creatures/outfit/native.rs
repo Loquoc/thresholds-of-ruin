@@ -675,7 +675,8 @@ pub(super) fn compose(l: &Look) -> Outfit {
             _ => None,
         },
         pattern: match style {
-            Style::Zombie => Pattern::Pieced(Vec3::new(0.78, 0.61, 0.35)),
+            // Salvaged linen is lighter than the original cloth, not a gold trim.
+            Style::Zombie => Pattern::Pieced(tunic.lerp(BONE, 0.45)),
             _ => Pattern::Plain,
         },
         swing_ease: match style {

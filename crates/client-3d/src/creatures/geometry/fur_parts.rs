@@ -18,10 +18,10 @@ struct Lock {
 }
 impl Lock {
     fn emit(&self, b: &mut Builder) {
-        self.emit_shaped(b, |point| point);
+        self.emit_shaped(b, |point| point, false);
     }
 
-    fn emit_shaped(&self, b: &mut Builder, shape: impl Fn(Vec3) -> Vec3) {
+    fn emit_shaped(&self, b: &mut Builder, shape: impl Fn(Vec3) -> Vec3, combed: bool) {
         let direction = (self.path[2] - self.path[0]).normalize();
         let across = direction.cross(self.normal).normalize();
         let normal = across.cross(direction);
@@ -35,20 +35,55 @@ impl Lock {
             })
         };
         let [root, middle, tip] = self.path;
-        let low = ring(root, self.widths.x);
-        let middle = ring(middle, self.widths.y);
+        let low = ring(root, self.widths.x).map(&shape);
+        let middle = ring(middle, self.widths.y).map(&shape);
+        let root = shape(root);
+        let tip = shape(tip);
+        // Derive the normals in the final deformed frame, rather than
+        // smoothing across unrelated overlapping locks. The buried root
+        // remains a capped solid, and trim can retain its crisp original
+        // facets. Body coats instead interpolate the crest's pigment and
+        // shading continuously along each tapered lock.
+        let mut low_normals = [Vec3::ZERO; 8];
+        let mut crest_normals = [Vec3::ZERO; 8];
+        if combed {
+            for i in 0..self.sides {
+                let prev = (i + self.sides - 1) % self.sides;
+                let next = (i + 1) % self.sides;
+                low_normals[i] = (middle[i] - low[i])
+                    .cross(low[next] - low[prev])
+                    .normalize_or(self.normal);
+                crest_normals[i] = (tip - low[i])
+                    .cross(middle[next] - middle[prev])
+                    .normalize_or(low_normals[i]);
+            }
+        }
+        let crest = self.colors[0].lerp(self.colors[1], 0.48);
+        let tip_normal = (tip - root).normalize_or(self.normal);
         for i in 0..self.sides {
             let next = (i + 1) % self.sides;
-            b.tri([root, low[i], low[next]].map(&shape), self.colors[0]);
-            b.tri(
-                [low[i], middle[next], low[next]].map(&shape),
-                self.colors[0],
-            );
-            b.tri(
-                [low[i], middle[i], middle[next]].map(&shape),
-                self.colors[0],
-            );
-            b.tri([middle[i], tip, middle[next]].map(&shape), self.colors[1]);
+            b.tri([root, low[i], low[next]], self.colors[0]);
+            if combed {
+                b.tri_smooth(
+                    [low[i], middle[next], low[next]],
+                    [low_normals[i], crest_normals[next], low_normals[next]],
+                    [self.colors[0], crest, self.colors[0]],
+                );
+                b.tri_smooth(
+                    [low[i], middle[i], middle[next]],
+                    [low_normals[i], crest_normals[i], crest_normals[next]],
+                    [self.colors[0], crest, crest],
+                );
+                b.tri_smooth(
+                    [middle[i], tip, middle[next]],
+                    [crest_normals[i], tip_normal, crest_normals[next]],
+                    [crest, self.colors[1], crest],
+                );
+            } else {
+                b.tri([low[i], middle[next], low[next]], self.colors[0]);
+                b.tri([low[i], middle[i], middle[next]], self.colors[0]);
+                b.tri([middle[i], tip, middle[next]], self.colors[1]);
+            }
         }
     }
 }
@@ -135,17 +170,17 @@ impl Coat {
                     let destination_normal = (destination / self.radii).normalize();
                     self.center + destination * self.radii + destination_normal * lift
                 };
-                let width = length * (0.30 + noise * 0.06);
-                let loft = (width * 0.45).min(self.radii.min_element() * 0.09);
+                let width = length * (0.175 + noise * 0.045);
+                let loft = (length * 0.16).min(self.radii.min_element() * 0.105);
                 Lock {
                     path: [
                         self.center + unit * self.radii * 0.94,
-                        at(length * 0.43, loft * 0.35),
-                        at(length, loft),
+                        at(length * 0.52, loft * 0.68),
+                        at(length * 1.13, loft),
                     ],
                     normal,
-                    widths: Vec2::new(width * 0.58, width),
-                    depth: (loft * 0.6 / width).min(0.22),
+                    widths: Vec2::new(width * 0.60, width),
+                    depth: (loft * 0.55 / width).min(0.40),
                     sides: 8,
                     colors: [
                         self.color * (0.84 + noise * 0.12),
@@ -195,7 +230,7 @@ impl Coat {
             });
         });
         for lock in self.locks() {
-            lock.emit_shaped(&mut p.matte, &shape);
+            lock.emit_shaped(&mut p.matte, &shape, true);
         }
     }
 }
@@ -306,6 +341,41 @@ pub(super) fn cap(p: &mut Parts, fringe: Fringe, center: Vec3, radii: Vec2, scal
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn body_coat_locks_follow_an_elongated_comb_profile() {
+        // A short, wide diamond reads as armor scales. Real body coats
+        // should have an elongated crest and taper along their actual
+        // curved path, including smaller limb radii.
+        for (radii, length) in [
+            (Vec3::new(0.3, 0.34, 0.24), 0.20),
+            (Vec3::new(0.10, 0.16, 0.10), 0.12),
+            (Vec3::new(0.085, 0.20, 0.08), 0.10),
+        ] {
+            let coat = Coat {
+                center: Vec3::ZERO,
+                radii,
+                length,
+                flow: Vec3::NEG_Y,
+                color: Vec3::ONE,
+                seed: 31,
+            };
+            let locks: Vec<_> = coat.locks().collect();
+            let elongated = locks
+                .iter()
+                .filter(|lock| {
+                    let length =
+                        lock.path[0].distance(lock.path[1]) + lock.path[1].distance(lock.path[2]);
+                    length >= 1.8 * (2.0 * lock.widths.y)
+                })
+                .count();
+            assert!(
+                elongated * 4 >= locks.len() * 3,
+                "{radii:?}: only {elongated} of {} locks have a slender comb profile",
+                locks.len()
+            );
+        }
+    }
 
     #[test]
     fn surface_coats_embed_roots_and_comb_tips_over_every_side() {
@@ -449,6 +519,54 @@ mod tests {
         }
         assert!(broader_back && retained_base);
         assert_closed(swept);
+    }
+
+    #[test]
+    fn combed_lock_crest_has_one_continuous_outward_normal_per_sample() {
+        // Inspect the real mesh attributes after shaping and finishing.
+        // The crest is shared by both neighboring side strips, unlike a
+        // faceted diamond whose corners have unrelated face normals.
+        let mut parts = Parts::default();
+        Lock {
+            path: [Vec3::ZERO, Vec3::NEG_Y * 0.06, Vec3::NEG_Y * 0.12],
+            normal: Vec3::Z,
+            widths: Vec2::new(0.018, 0.025),
+            depth: 0.4,
+            sides: 8,
+            colors: [Vec3::splat(0.7), Vec3::ONE],
+        }
+        .emit_shaped(&mut parts.matte, |v| v * Vec3::new(1.3, 0.8, 0.9), true);
+        let mut meshes = Assets::<Mesh>::default();
+        let mut materials = Assets::<StandardMaterial>::default();
+        let model = parts.finish(
+            &mut meshes,
+            &crate::props::PropMaterials::new(&mut materials),
+        );
+        let mesh = meshes.get(&model.parts[0].mesh).unwrap();
+        let positions = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        let normals = mesh
+            .attribute(Mesh::ATTRIBUTE_NORMAL)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        let mut crest = std::collections::HashMap::new();
+        for (&position, &normal) in positions.iter().zip(normals) {
+            let point = Vec3::from_array(position);
+            if (point.y + 0.048).abs() > 1e-6 {
+                continue;
+            }
+            let normal = Vec3::from_array(normal);
+            assert!(normal.dot(point.with_y(0.0)) > 0.0);
+            let key = position.map(|x| if x == 0.0 { 0 } else { x.to_bits() });
+            if let Some(previous) = crest.insert(key, normal) {
+                assert!(normal.distance(previous) < 1e-6);
+            }
+        }
+        assert_eq!(crest.len(), 8);
     }
 
     #[test]

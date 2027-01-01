@@ -39,8 +39,9 @@ pub mod ui;
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 #[cfg(not(test))]
 mod native;
+// Native-independent session driver, shared by the window and headless review.
 #[cfg(not(test))]
-mod session;
+pub mod session;
 
 #[cfg(not(any(target_os = "android", test)))]
 pub fn desktop() -> Result<(), Error> {

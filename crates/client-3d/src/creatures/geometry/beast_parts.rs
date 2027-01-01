@@ -105,6 +105,22 @@ impl LeafBlade {
     }
 }
 
+/// Leaf tissue with a broad central rib and sweeping paired secondary veins.
+/// Coordinates are normalized in the leaf's own frame; the finish varies
+/// pigment, not the surface or its articulated support.
+pub(super) fn veined_leaf_pigment(base: Vec3, lateral: f32, along: f32) -> Vec3 {
+    let cross = lateral.abs();
+    let edge = super::surface::pigment_edge;
+    let midrib = 1.0 - edge(cross, 0.075, 0.045);
+    let phase = (along - cross * 0.30) * 3.5;
+    let secondary = (1.0 - edge((phase - phase.round()).abs(), 0.045, 0.045))
+        * edge(cross, 0.12, 0.10)
+        * (1.0 - edge(cross, 0.92, 0.08));
+    let vein = midrib.max(secondary * 0.65);
+    let tissue = base * (0.80 + 0.09 * (along * TAU).sin().powi(2));
+    tissue.lerp(base * Vec3::new(1.22, 1.16, 0.90), vein)
+}
+
 /// An overlapping scute with a broad crown, bevelled perimeter and closed back.
 /// `forward` lies along the surface; `normal` points out of the supporting body.
 pub(super) struct ShellPlate {
@@ -114,6 +130,15 @@ pub(super) struct ShellPlate {
     pub half_size: Vec2,
     pub rise: f32,
     pub thickness: f32,
+}
+
+/// Palette for the hard crown and warmer bevel of a scute. The same
+/// material follows the actual shell geometry, seated or freely overlapping.
+#[derive(Clone, Copy)]
+pub(super) struct ShellFinish {
+    pub crown: Vec3,
+    pub rim: Vec3,
+    pub key: u64,
 }
 
 impl ShellPlate {
@@ -184,26 +209,35 @@ impl ShellPlate {
         faces
     }
 
-    /// A low-relief keratin finish: light at the crown, shaded around the
-    /// rim and beneath it. Use the scute's own height field rather than
-    /// adding another layer of polygons or separate paint boundaries.
-    pub fn emit(&self, mesh: &mut Builder, color: Vec3, key: u64) {
+    /// A low-relief stone or keratin finish: light on the crown, shaded
+    /// around the bevel and beneath it. It adds no geometry or animated
+    /// state, and works on both supported and freely overlapping scutes.
+    fn paint(&self, mesh: &mut Builder, faces: Vec<[Vec3; 3]>, finish: ShellFinish) {
         let normal = self.normal.normalize_or(Vec3::Y);
-        let tone = 0.96 + 0.08 * rand(key, 17);
-        let finish = |point: Vec3| {
+        let tone = 0.96 + 0.08 * rand(finish.key, 17);
+        let pigment = |point: Vec3| {
             let height = (point - self.center).dot(normal);
             let crown = ease(height / self.rise.max(1e-6));
-            let rim = ease((height + self.thickness) / self.thickness.max(1e-6));
-            color * (tone * (0.68 + 0.07 * rim + 0.25 * crown))
+            let bevel = ease((height + self.thickness) / self.thickness.max(1e-6));
+            finish.rim.lerp(finish.crown, crown) * (tone * (0.68 + 0.07 * bevel + 0.25 * crown))
         };
-        for face in self.faces() {
-            mesh.tri_colors(face, face.map(finish));
+        for face in faces {
+            mesh.tri_colors(face, face.map(pigment));
         }
+    }
+
+    pub fn emit(&self, mesh: &mut Builder, finish: ShellFinish) {
+        self.paint(mesh, self.faces(), finish);
     }
 
     /// Follow a tightly curved support without lowering its raised crown.
     /// The shell recipe may still use a free overlapping edge elsewhere.
-    pub fn emit_seated(&self, mesh: &mut Builder, support: &crate::sdf::Sculpt, color: Vec3) {
+    pub fn emit_seated(
+        &self,
+        mesh: &mut Builder,
+        support: &crate::sdf::Sculpt,
+        finish: ShellFinish,
+    ) {
         let edge = |point: Vec3, normal: Vec3| {
             let at = support.onto(point + normal * 0.08, -normal);
             if support.distance(at).abs() <= 0.002 && at.distance(point) < 0.14 {
@@ -212,9 +246,7 @@ impl ShellPlate {
                 point
             }
         };
-        for face in self.faces_seated(edge) {
-            mesh.tri(face, color);
-        }
+        self.paint(mesh, self.faces_seated(edge), finish);
     }
 }
 
@@ -372,7 +404,14 @@ mod tests {
             );
             let original = plate.faces();
             let mut painted = Builder::default();
-            plate.emit(&mut painted, Vec3::splat(0.5), 7);
+            plate.emit(
+                &mut painted,
+                ShellFinish {
+                    crown: Vec3::splat(0.5),
+                    rim: Vec3::splat(0.5),
+                    key: 7,
+                },
+            );
             assert!(
                 painted.surface_triangles().eq(original.iter().copied()),
                 "the finish must preserve the original scute geometry"
@@ -388,6 +427,43 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn seated_scutes_share_raised_rim_to_crown_material_relief() {
+        let center = Vec3::new(0.0, 0.07, 0.0);
+        let radii = Vec3::new(0.265, 0.21, 0.205);
+        let mut skull = crate::sdf::Sculpt::default();
+        skull.add(crate::sdf::Shape::Ellipsoid(center, radii), 0.0);
+        for direction in [Vec3::Y, Vec3::new(0.5, 0.75, -0.15)] {
+            let plate = ShellPlate::on_ellipsoid(
+                center,
+                radii,
+                direction,
+                Vec2::new(0.115, 0.135),
+                0.025,
+                0.012,
+            );
+            let center_color = Vec3::new(0.46, 0.28, 0.34);
+            let mut actual = Builder::default();
+            plate.emit_seated(
+                &mut actual,
+                &skull,
+                ShellFinish {
+                    crown: center_color,
+                    rim: center_color,
+                    key: 7,
+                },
+            );
+            let mut flat = Builder::default();
+            for face in actual.surface_triangles() {
+                flat.tri(face, center_color);
+            }
+            assert!(
+                !actual.same_pigments(&flat),
+                "a seated plate should retain material relief rather than a flat pigment"
+            );
         }
     }
 

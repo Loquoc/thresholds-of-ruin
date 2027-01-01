@@ -14,7 +14,7 @@ fn palette(assets: &[&str]) -> Palette {
     palette
 }
 
-fn figure(model: CreatureModel) -> Actor {
+pub(super) fn figure(model: CreatureModel) -> Actor {
     Actor {
         airborne: false,
         appearance_seed: None,
@@ -709,4 +709,1740 @@ fn a_throw_has_an_open_hand_and_no_invented_bow() {
         );
         hero.wearing.shield = None;
     }
+}
+
+#[test]
+fn every_cast_fall_preserves_source_colors_and_reaches_the_floor() {
+    use std::collections::BTreeSet;
+    // Optional actual 32-pixel art review on both falling directions.
+    // This examines the shared projection; it is not a disclosure or
+    // corpse-spawning operation, nor a screenshot comparison gate.
+    let review = std::env::var_os("TOR_SPRITE_NATIVE_FALL_CAPTURE").map(std::path::PathBuf::from);
+    if let Some(dir) = &review {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    for portrait in PORTRAITS {
+        let tile = portrait.frame(Cycle::Idle, 0);
+        let colors: BTreeSet<_> = tile.0.into_iter().collect();
+        let count = tile.0.iter().filter(|&&p| p != 0).count();
+        for left in [false, true] {
+            assert_eq!(fall::pose(&tile, portrait.fall, 0, left), tile);
+            for phase in 1..=FALL_SETTLED {
+                let pose = fall::pose(&tile, portrait.fall, phase, left);
+                if let Some(dir) = &review {
+                    if matches!(portrait.name, "Hellhound" | "Beetle" | "Spider" | "Imp")
+                        && matches!(phase, 3 | FALL_SETTLED)
+                    {
+                        use crate::canvas::{Canvas, Rect};
+                        let mut c = Canvas::new(EDGE as i32, EDGE as i32);
+                        c.tile(&pose, Rect::new(0, 0, EDGE as i32, EDGE as i32));
+                        c.save(&dir.join(format!("{}-{left}-{phase}.png", portrait.name)))
+                            .unwrap();
+                    }
+                }
+                assert!(
+                    pose.0.iter().all(|p| colors.contains(p) || *p == 0),
+                    "{} phase {phase} invented a pixel color",
+                    portrait.name
+                );
+                let count_now = pose.0.iter().filter(|&&p| p != 0).count();
+                assert!(
+                    count_now * 3 >= count,
+                    "{} phase {phase} lost its body",
+                    portrait.name
+                );
+                if phase == FALL_SETTLED {
+                    let bottom = pose.0.iter().rposition(|&p| p != 0).unwrap() / EDGE;
+                    assert!(
+                        bottom == fall::FLOOR as usize,
+                        "{}: settled row {bottom}",
+                        portrait.name
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn known_corpse_uses_the_same_seeded_settled_body() {
+    use tor_protocol::AppearanceSeed;
+    for model in [
+        CreatureModel::Human,
+        CreatureModel::Humanoid,
+        CreatureModel::Quagga,
+        CreatureModel::Ghost,
+        CreatureModel::Hellhound,
+        CreatureModel::Beetle,
+        CreatureModel::Spider,
+        CreatureModel::Imp,
+    ] {
+        let mut a = figure(model);
+        for seed in [1, 2, 7] {
+            a.appearance_seed = Some(AppearanceSeed::from_digest([seed; 32]));
+            assert_eq!(
+                falling(&a, FALL_SETTLED),
+                corpse(model, a.appearance_seed, a.gender)
+            );
+        }
+    }
+    let mut a = figure(CreatureModel::Human);
+    a.wearing.weapons = [Some(ItemModel::Mace), None];
+    assert_eq!(falling(&a, 0), actor(&a, 0));
+    assert_ne!(
+        falling(&a, FALL_SETTLED),
+        corpse(a.model, a.appearance_seed, a.gender),
+        "fall carries visible equipment, the corpse item cannot invent it"
+    );
+}
+
+#[test]
+fn hobgoblin_retains_its_signature_materials_during_motion() {
+    // The concept's warm leather, dark hair, teal accent and olive cloth
+    // must read throughout a cycle, not only in the gallery still.
+    let mut hobgoblin = figure(CreatureModel::Hobgoblin);
+    let check = |tile: &Tile| {
+        for (name, ramp) in [
+            ("teal collar", &[0x12606d, 0x1b9291, 0x53d5b7][..]),
+            ("olive cloth", &[0x326643, 0x5b9943, 0x95c84d][..]),
+        ] {
+            assert!(
+                tile.0.iter().any(|pixel| ramp.contains(pixel)),
+                "missing {name} from a Hobgoblin pose"
+            );
+        }
+        // The topknot is dark rather than a uniformly steel helmet.
+        let top = tile.0.iter().position(|&p| p != 0).unwrap() / EDGE;
+        assert!(tile.0[top * EDGE..(top + 7) * EDGE]
+            .iter()
+            .any(|p| matches!(p, 0x21203a | 0x3f2230 | 0x6e3437)));
+    };
+    for phase in 0..2 {
+        check(&actor(&hobgoblin, phase));
+    }
+    for phase in 0..8 {
+        check(&walking(&hobgoblin, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            let bare = action(&hobgoblin, motion, phase, 1, 0);
+            check(&bare);
+            hobgoblin.wearing.weapons[0] = Some(ItemModel::Mace);
+            let held = action(&hobgoblin, motion, phase, 1, 0);
+            assert!(held != bare, "held equipment disappeared");
+            hobgoblin.wearing.weapons[0] = None;
+            assert!(action(&hobgoblin, motion, phase, 1, 0) == bare);
+        }
+    }
+}
+
+#[test]
+fn aquator_has_a_low_ridge_and_paired_contact_tendrils_across_poses() {
+    let aquator = figure(CreatureModel::Aquator);
+    let check = |tile: Tile| {
+        // The top of the amphibian silhouette belongs to its central
+        // dorsal ridge, not two raised antenna tips.
+        let top = tile.0.iter().position(|&p| p != 0).unwrap() / EDGE;
+        assert!(tile.0[top * EDGE..(top + 2) * EDGE]
+            .as_chunks::<EDGE>()
+            .0
+            .iter()
+            .all(|row| row[..7].iter().chain(&row[25..]).all(|&p| p == 0)));
+        // Both contact tips are orange and below the head; the cream
+        // lower jaw remains readable against the turquoise body.
+        let lower = &tile.0[(top + 12) * EDGE..];
+        for right in [false, true] {
+            assert!(
+                lower.iter().enumerate().any(|(i, p)| {
+                    (i % EDGE >= EDGE / 2) == right && matches!(p, 0xf36e3b | 0xffa641 | 0xc27342)
+                }),
+                "missing lower contact tip"
+            );
+        }
+        assert!(lower.iter().any(|p| matches!(p, 0xffd58e | 0xfff3bd)));
+    };
+    for phase in 0..2 {
+        check(actor(&aquator, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&aquator, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&aquator, motion, phase, 1, 0));
+        }
+    }
+}
+
+#[test]
+fn xeroc_retains_its_rocky_shell_and_visible_maw_across_poses() {
+    let xeroc = figure(CreatureModel::Xeroc);
+    let check = |tile: Tile| {
+        // Warm-edged mauve scutes, amber eyes, ivory fangs and a red
+        // mouth distinguish the true form from the green flytrap.
+        let top = tile.0.iter().position(|&p| p != 0).unwrap() / EDGE;
+        assert!(tile.0[top * EDGE..(top + 7) * EDGE]
+            .iter()
+            .any(|p| matches!(p, 0x504261 | 0x75628a | 0xac89a7)));
+        assert!(tile.0.iter().any(|p| matches!(p, 0xffa641 | 0xffcf54)));
+        assert!(tile.0.iter().any(|p| matches!(p, 0xfff7da | 0xdce6d7)));
+        let mouth_rows = tile
+            .0
+            .as_chunks::<EDGE>()
+            .0
+            .iter()
+            .filter(|row| {
+                row.iter()
+                    .any(|p| matches!(p, 0x541937 | 0x95203e | 0xcf333d))
+            })
+            .count();
+        assert!(mouth_rows >= 3);
+        mouth_rows
+    };
+    for phase in 0..2 {
+        check(actor(&xeroc, phase));
+    }
+    let mut maw = Vec::new();
+    for phase in 0..8 {
+        check(walking(&xeroc, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            let rows = check(action(&xeroc, motion, phase, 1, 0));
+            if motion == Motion::Melee {
+                maw.push(rows);
+            }
+        }
+    }
+    assert!(
+        *maw.iter().max().unwrap() > maw[0] + 2,
+        "the combat maw should visibly gape rather than translate a fixed grin"
+    );
+}
+
+#[test]
+fn emu_retains_cream_neck_and_copper_crest_across_motion() {
+    let emu = figure(CreatureModel::Emu);
+    let check = |tile: Tile| {
+        let eye = tile
+            .0
+            .iter()
+            .position(|p| matches!(p, 0xffcf54 | 0xffed98))
+            .expect("amber eye");
+        let eye_row = eye / EDGE;
+        let upper = &tile.0[..eye_row * EDGE];
+        assert!(
+            upper
+                .iter()
+                .any(|p| matches!(p, 0xc27342 | 0xe69858 | 0xffa641)),
+            "the copper crest must stay above the amber eye"
+        );
+        let neck = &tile.0[eye_row * EDGE..(eye_row + 9).min(EDGE) * EDGE];
+        assert!(
+            neck.iter()
+                .filter(|p| matches!(p, 0xa8c8d2 | 0xdce6d7 | 0xfff7da))
+                .count()
+                >= 8,
+            "the pale head and neck should remain legible across poses"
+        );
+    };
+    for phase in 0..2 {
+        check(actor(&emu, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&emu, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&emu, motion, phase, 1, 0));
+        }
+    }
+}
+
+#[test]
+fn troll_retains_ochre_skin_dark_topknot_and_tusks_across_poses() {
+    let mut troll = figure(CreatureModel::Troll);
+    let check = |tile: &Tile| {
+        let top = tile.0.iter().position(|&p| p != 0).unwrap() / EDGE;
+        let crest = &tile.0[top * EDGE..(top + 5) * EDGE];
+        assert!(
+            crest.iter().any(|p| matches!(p, 0x3f2230 | 0x6e3437)),
+            "a dark leather-brown topknot should remain above the face"
+        );
+        assert!(
+            tile.0
+                .iter()
+                .filter(|p| matches!(p, 0xe69858 | 0xe2c75d))
+                .count()
+                > 20,
+            "the ochre skin should be distinct from the leather gear"
+        );
+        assert!(
+            tile.0.iter().any(|p| matches!(p, 0xfff7da | 0xdce6d7)),
+            "the tusks should remain readable"
+        );
+    };
+    for phase in 0..2 {
+        check(&actor(&troll, phase));
+    }
+    for phase in 0..8 {
+        check(&walking(&troll, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            let bare = action(&troll, motion, phase, 1, 0);
+            check(&bare);
+            troll.wearing.weapons[0] = Some(ItemModel::Mace);
+            assert!(action(&troll, motion, phase, 1, 0) != bare);
+            troll.wearing.weapons[0] = None;
+        }
+    }
+}
+
+#[test]
+fn zombie_retains_ashen_skin_ragged_cloth_and_pale_eyes_across_motion() {
+    let zombie = figure(CreatureModel::Zombie);
+    let check = |tile: Tile| {
+        assert!(
+            !tile
+                .0
+                .iter()
+                .any(|p| matches!(p, 0x412765 | 0x7346a3 | 0xab71dc)),
+            "the original saturated violet garment should be replaced by ragged earth tones"
+        );
+        assert!(
+            tile.0
+                .iter()
+                .filter(|p| matches!(p, 0x6e3437 | 0x96513a | 0xc27342))
+                .count()
+                > 12,
+            "warm brown hair and ragged garments must remain readable"
+        );
+        assert!(
+            tile.0
+                .iter()
+                .any(|p| matches!(p, 0x666733 | 0xa1a045 | 0xf1f6aa)),
+            "the skin should retain its sickly olive highlight"
+        );
+        assert!(
+            tile.0.iter().any(|p| matches!(p, 0xfff7da | 0xdce6d7)),
+            "the pale eyes should remain visible"
+        );
+    };
+    for phase in 0..2 {
+        check(actor(&zombie, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&zombie, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&zombie, motion, phase, 1, 0));
+        }
+    }
+}
+
+#[test]
+fn black_unicorn_retains_violet_banded_horn_across_motion() {
+    let unicorn = figure(CreatureModel::BlackUnicorn);
+    let check = |tile: Tile| {
+        let top = tile.0.iter().position(|&p| p != 0).unwrap() / EDGE;
+        let horn = &tile.0[top * EDGE..(top + 6) * EDGE];
+        assert!(
+            horn.iter()
+                .any(|p| matches!(p, 0x7346a3 | 0xab71dc | 0xd59bfb))
+                && horn.iter().any(|p| matches!(p, 0xfff7da))
+                && !horn.iter().any(|p| matches!(p, 0xffcf54 | 0xffed98)),
+            "the black unicorn needs a violet horn with pale spiral bands"
+        );
+    };
+    for phase in 0..2 {
+        check(actor(&unicorn, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&unicorn, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&unicorn, motion, phase, 1, 0));
+        }
+    }
+}
+
+#[test]
+fn bat_retains_warm_fur_pale_ruff_and_dark_membranes_across_flight() {
+    let bat = figure(CreatureModel::Bat);
+    let check = |tile: Tile| {
+        assert!(
+            tile.0
+                .iter()
+                .any(|p| matches!(p, 0x96513a | 0xc27342 | 0xe69858))
+                && tile
+                    .0
+                    .iter()
+                    .any(|p| matches!(p, 0xffd58e | 0xffdfb4 | 0xfff3bd))
+                && tile
+                    .0
+                    .iter()
+                    .any(|p| matches!(p, 0x3f2230 | 0x541937 | 0x6e3437)),
+            "the bat needs russet fur and a pale ruff distinct from its dark wing membranes"
+        );
+        assert!(tile.0.iter().any(|p| matches!(p, 0xffed98 | 0xffcf54)));
+    };
+    for phase in 0..2 {
+        check(actor(&bat, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&bat, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&bat, motion, phase, 1, 0));
+        }
+    }
+}
+
+#[test]
+fn kestrel_retains_cream_breast_and_dark_primaries_across_motion() {
+    let kestrel = figure(CreatureModel::Kestrel);
+    let check = |tile: Tile| {
+        assert!(
+            tile.0.iter().any(|p| matches!(p, 0xffdfb4 | 0xfff3bd))
+                && tile.0.iter().any(|p| matches!(p, 0x343453 | 0x21203a))
+                && tile.0.iter().any(|p| matches!(p, 0x96513a | 0xc27342)),
+            "the kestrel needs a cream breast distinct from the russet and dark primary feathers"
+        );
+        assert!(tile.0.iter().any(|p| matches!(p, 0xffcf54 | 0xffed98)));
+    };
+    for phase in 0..2 {
+        check(actor(&kestrel, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&kestrel, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&kestrel, motion, phase, 1, 0));
+        }
+    }
+}
+
+#[test]
+fn wraith_retains_an_ashen_face_beneath_the_hood_during_motion() {
+    let wraith = figure(CreatureModel::Wraith);
+    let check = |tile: Tile| {
+        // Find the authored luminous eyes instead of assuming a fixed
+        // position: the head moves across the reach and strike poses.
+        let eyes: Vec<_> = tile
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(i, p)| i / EDGE < 20 && matches!(p, 0xd3f5fb | 0xaff4d1))
+            .map(|(i, _)| (i % EDGE, i / EDGE))
+            .collect();
+        assert!(!eyes.is_empty(), "the wraith's luminous eyes disappeared");
+        let eye_y = eyes.iter().map(|p| p.1).min().unwrap();
+        let left = eyes
+            .iter()
+            .filter(|p| p.1 == eye_y)
+            .map(|p| p.0)
+            .min()
+            .unwrap();
+        let mut face = 0;
+        for y in eye_y + 1..=eye_y + 3 {
+            for x in left.saturating_sub(1)..=(left + 5).min(EDGE - 1) {
+                if matches!(
+                    tile.0[y * EDGE + x],
+                    0x465575 | 0x748cb2 | 0xa8c8d2 | 0xdce6d7
+                ) {
+                    face += 1;
+                }
+            }
+        }
+        assert!(face >= 8, "the hood should reveal the wraith's ashen face");
+        assert!(tile.0.iter().any(|p| matches!(p, 0x12606d | 0x1b9291)));
+    };
+    for phase in 0..2 {
+        check(actor(&wraith, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&wraith, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&wraith, motion, phase, 1, 0));
+        }
+    }
+}
+
+#[test]
+fn griffin_retains_cream_ruff_and_teal_wings_during_motion() {
+    let griffin = figure(CreatureModel::Griffin);
+    let check = |tile: Tile| {
+        let upper = tile.0.as_chunks::<EDGE>().0.iter().take(20);
+        let ruff = upper
+            .clone()
+            .flat_map(|row| &row[EDGE / 2..])
+            .filter(|p| matches!(p, 0xffdfb4 | 0xfff7da | 0xfff3bd))
+            .count();
+        let wing = upper
+            .flat_map(|row| &row[..EDGE / 2])
+            .filter(|p| matches!(p, 0x12606d | 0x1b9291))
+            .count();
+        assert!(
+            ruff >= 30 && wing >= 25,
+            "the griffin needs a cream eagle ruff and distinct teal flight feathers"
+        );
+        assert!(tile.0.iter().any(|p| matches!(p, 0xffcf54 | 0xffed98)));
+    };
+    for phase in 0..2 {
+        check(actor(&griffin, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&griffin, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&griffin, motion, phase, 1, 0));
+        }
+    }
+}
+
+#[test]
+fn griffin_cast_lifts_its_head_without_a_melee_step() {
+    let griffin = figure(CreatureModel::Griffin);
+    // Check ground contact rather than matching a whole sprite. Each pair
+    // of feet stays at its baseline support while its head lifts to call.
+    let support = |tile: &Tile, band: std::ops::Range<usize>| {
+        (20..EDGE)
+            .rev()
+            .find(|y| band.clone().any(|x| tile.0[y * EDGE + x] != 0))
+            .unwrap()
+    };
+    let baseline = actor(&griffin, 0);
+    let planted = [support(&baseline, 4..11), support(&baseline, 14..22)];
+    let head_top = |tile: &Tile| {
+        (0..20)
+            .find(|y| {
+                (17..29).any(|x| matches!(tile.0[y * EDGE + x], 0xffdfb4 | 0xfff7da | 0xfff3bd))
+            })
+            .unwrap()
+    };
+    for phase in 0..8 {
+        let call = action(&griffin, Motion::Cast, phase, 1, 0);
+        assert_eq!(
+            [support(&call, 4..11), support(&call, 14..22)],
+            planted,
+            "the griffin's roar should not lift the forefeet as if striking"
+        );
+    }
+    let call = action(&griffin, Motion::Cast, 3, 1, 0);
+    assert!(head_top(&call) < head_top(&baseline));
+    let strike = action(&griffin, Motion::Melee, 3, 1, 0);
+    assert!(support(&strike, 14..22) < planted[1]);
+}
+
+#[test]
+fn medusa_retains_distinct_olive_skin_serpent_crown_and_garnet_gown() {
+    let medusa = figure(CreatureModel::Medusa);
+    let check = |tile: Tile| {
+        let upper = &tile.0[..18 * EDGE];
+        let lower = &tile.0[18 * EDGE..];
+        let olive = upper
+            .iter()
+            .filter(|p| matches!(p, 0x666733 | 0xa1a045 | 0xc4df62))
+            .count();
+        let scales = upper
+            .iter()
+            .filter(|p| matches!(p, 0x1c4337 | 0x326643 | 0x5b9943 | 0x95c84d))
+            .count();
+        let garnet = lower
+            .iter()
+            .filter(|p| matches!(p, 0x541937 | 0x95203e | 0xbc3f83))
+            .count();
+        assert!(
+            olive >= 20 && scales >= 50 && garnet >= 20,
+            "Medusa needs warm olive skin, a distinct green serpent crown and garnet fabric"
+        );
+        assert!(lower.iter().any(|p| matches!(p, 0xffcf54 | 0xffed98)));
+    };
+    for phase in 0..2 {
+        check(actor(&medusa, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&medusa, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&medusa, motion, phase, 1, 0));
+        }
+    }
+}
+
+#[test]
+fn nymph_retains_warm_hair_beneath_the_leaf_crown_through_motion() {
+    let nymph = figure(CreatureModel::Nymph);
+    let check = |tile: Tile| {
+        // Follow the moving face instead of asserting fixed hair pixels.
+        let eyes: Vec<_> = tile
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(i, p)| i / EDGE < 18 && i % EDGE >= 5 && i % EDGE < 27 && **p == 0xfff7da)
+            .map(|(i, _)| (i % EDGE, i / EDGE))
+            .collect();
+        assert_eq!(eyes.len(), 2);
+        let (left, eye_y) = eyes[0];
+        let (right, _) = eyes[1];
+        let mut locks = 0;
+        for y in eye_y.saturating_sub(3)..eye_y + 5 {
+            for x in left.saturating_sub(6)..(right + 5).min(EDGE) {
+                if (x + 2 <= left || x > right)
+                    && matches!(
+                        tile.0[y * EDGE + x],
+                        0x3f2230 | 0x6e3437 | 0x96513a | 0xc27342 | 0xe69858
+                    )
+                {
+                    locks += 1;
+                }
+            }
+        }
+        let foliage = tile.0[..eye_y.saturating_sub(3) * EDGE]
+            .iter()
+            .filter(|p| matches!(p, 0x1c4337 | 0x326643 | 0x5b9943 | 0x95c84d | 0xc4df62))
+            .count();
+        assert!(
+            locks >= 30 && foliage >= 20,
+            "the nymph needs warm hair separate from the leafy crown"
+        );
+    };
+    for phase in 0..2 {
+        check(actor(&nymph, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&nymph, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&nymph, motion, phase, 1, 0));
+        }
+    }
+}
+
+#[test]
+fn flytrap_retains_green_lobes_and_a_red_tooth_lined_maw() {
+    let plant = figure(CreatureModel::Flytrap);
+    let check = |tile: &Tile| {
+        let top = tile.0.iter().position(|&p| p != 0).unwrap() / EDGE;
+        let cap = &tile.0[top * EDGE..(top + 6) * EDGE];
+        assert!(
+            cap.iter()
+                .filter(|p| matches!(p, 0x1c4337 | 0x326643 | 0x5b9943 | 0x95c84d | 0xc4df62))
+                .count()
+                >= 35,
+            "the flytrap's outer lobe must read as green foliage"
+        );
+        let head = &tile.0[top * EDGE..(top + 14) * EDGE];
+        assert!(head
+            .iter()
+            .any(|p| matches!(p, 0x541937 | 0x95203e | 0xcf333d)));
+        assert!(head.iter().any(|p| matches!(p, 0xffd58e | 0xfff3bd)));
+    };
+    for phase in 0..2 {
+        check(&actor(&plant, phase));
+    }
+    let rooted_base = action(&plant, Motion::Melee, 0, 1, 0);
+    for phase in 0..8 {
+        check(&walking(&plant, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            let tile = action(&plant, motion, phase, 1, 0);
+            check(&tile);
+            if motion == Motion::Melee {
+                assert_eq!(&tile.0[25 * EDGE..], &rooted_base.0[25 * EDGE..]);
+            }
+        }
+    }
+}
+
+#[test]
+fn snake_retains_separated_gold_bands_on_green_coils_during_motion() {
+    let snake = figure(CreatureModel::Snake);
+    let gold = |p: u32| matches!(p, 0x666733 | 0xa1a045 | 0xe2c75d | 0xffeeae);
+    let green = |p: u32| matches!(p, 0x1c4337 | 0x326643 | 0x5b9943 | 0x95c84d | 0xc4df62);
+    let check = |tile: Tile| {
+        let body = &tile.0[24 * EDGE..];
+        assert!(
+            body.iter().filter(|p| gold(**p)).count() >= 25,
+            "snake coils should retain warm bands"
+        );
+        assert!(body.iter().filter(|p| green(**p)).count() >= 40);
+        // Three discrete bands should remain, rather than one large
+        // patch of yellow or a recolored rattle. Check the grounded coils,
+        // not a fixed head pixel that moves during the strike.
+        let groups = body
+            .as_chunks::<EDGE>()
+            .0
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .enumerate()
+                    .filter(|(i, p)| gold(**p) && (*i == 0 || !gold(row[*i - 1])))
+                    .count()
+            })
+            .max()
+            .unwrap();
+        assert!(groups >= 3);
+        assert!(tile.0.iter().any(|p| matches!(p, 0xffd58e | 0xfff3bd)));
+    };
+    for phase in 0..2 {
+        check(actor(&snake, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&snake, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&snake, motion, phase, 1, 0));
+        }
+    }
+}
+
+#[test]
+fn ice_monster_presents_a_floating_crystal_cluster_across_poses() {
+    let ice = figure(CreatureModel::Ice);
+    let check = |tile: Tile| {
+        // The floating ice recipe has a separate body and crystal arms,
+        // not boots on the standard sprite floor. Preserve that readable
+        // silhouette even when the creature reaches or changes direction.
+        assert!(
+            tile.0[28 * EDGE..].iter().all(|&p| p == 0),
+            "ice monster should hover instead of wearing a legged silhouette"
+        );
+        assert!(
+            tile.0
+                .iter()
+                .filter(|&&p| matches!(p, 0x6097e0 | 0x92daf0 | 0xd3f5fb))
+                .count()
+                >= 60
+        );
+        assert!(
+            tile.0
+                .iter()
+                .filter(|&&p| matches!(p, 0x243675 | 0x355fc0))
+                .count()
+                >= 25
+        );
+    };
+    for phase in 0..2 {
+        check(actor(&ice, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&ice, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&ice, motion, phase, 1, 0));
+        }
+    }
+}
+
+#[test]
+fn crystal_cluster_settles_into_separate_floor_shards() {
+    for seed in [
+        None,
+        Some(tor_protocol::AppearanceSeed::from_digest([7; 32])),
+    ] {
+        let mut ice = figure(CreatureModel::Ice);
+        ice.appearance_seed = seed;
+        let standing = actor(&ice, 0);
+        assert_eq!(falling(&ice, 0), standing);
+        let settled = falling(&ice, FALL_SETTLED);
+        assert_eq!(settled, corpse(ice.model, seed, ice.gender));
+        let mut pending = vec![false; EDGE * EDGE];
+        let mut sizes = Vec::new();
+        for i in 0..settled.0.len() {
+            if pending[i] || settled.0[i] == 0 {
+                continue;
+            }
+            let mut stack = vec![i];
+            let mut size = 0;
+            while let Some(j) = stack.pop() {
+                if pending[j] || settled.0[j] == 0 {
+                    continue;
+                }
+                pending[j] = true;
+                size += 1;
+                let (x, y) = ((j % EDGE) as i32, (j / EDGE) as i32);
+                for dy in -1..=1 {
+                    for dx in -1..=1 {
+                        let (x, y) = (x + dx, y + dy);
+                        if (0..EDGE as i32).contains(&x) && (0..EDGE as i32).contains(&y) {
+                            stack.push(y as usize * EDGE + x as usize);
+                        }
+                    }
+                }
+            }
+            sizes.push(size);
+        }
+        assert!(
+            sizes.iter().filter(|&&size| size >= 15).count() >= 3,
+            "crystal cluster needs a separate core and fallen hand shards: {sizes:?}"
+        );
+    }
+}
+
+#[test]
+fn jabberwock_retains_its_cream_chest_swept_horns_and_long_tail() {
+    let jabberwock = figure(CreatureModel::Jabberwock);
+    let check = |tile: Tile| {
+        // The green body, orange crown and cream underside distinguish the
+        // Jabberwock from other stocky beasts at actual play resolution.
+        let cream_chest = (12..22)
+            .flat_map(|y| (14..25).map(move |x| y * EDGE + x))
+            .filter(|&i| matches!(tile.0[i], 0xe2c75d | 0xffeeae | 0xa1a045))
+            .count();
+        assert!(
+            cream_chest >= 10,
+            "cream underside must read beneath the jaw: {cream_chest}"
+        );
+        let tail = (17..26)
+            .flat_map(|y| (0..8).map(move |x| y * EDGE + x))
+            .filter(|&i| matches!(tile.0[i], 0x1c4337 | 0x326643 | 0x5b9943))
+            .count();
+        assert!(tail >= 7, "long tapered tail: {tail}");
+        assert!(
+            (0..11)
+                .flat_map(|y| (9..28).map(move |x| y * EDGE + x))
+                .filter(|&i| matches!(tile.0[i], 0x96513a | 0xc27342 | 0xe69858))
+                .count()
+                >= 6
+        );
+    };
+    check(actor(&jabberwock, 0));
+    check(actor(&jabberwock, 1));
+    for frame in 0..8 {
+        check(walking(&jabberwock, frame, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&jabberwock, motion, frame, 1, 0));
+        }
+    }
+}
+
+#[test]
+fn yeti_retains_dark_slate_paws_ivory_claws_and_bright_eyes() {
+    let yeti = figure(CreatureModel::Yeti);
+    let check = |tile: Tile| {
+        let exposed = &tile.0[21 * EDGE..];
+        assert!(
+            exposed
+                .iter()
+                .filter(|&&p| matches!(p, 0x163552 | 0x12606d | 0x1b9291 | 0x53d5b7 | 0xaff4d1))
+                .count()
+                <= 2,
+            "exposed paws should read as dark slate, not glowing turquoise mittens"
+        );
+        assert!(
+            exposed.iter().filter(|&&p| p == 0xfff7da).count() >= 4,
+            "ivory claws should remain legible on the moving paws"
+        );
+        assert!(
+            tile.0[..21 * EDGE]
+                .iter()
+                .filter(|&&p| matches!(p, 0x53d5b7 | 0xaff4d1 | 0x92daf0))
+                .count()
+                >= 2,
+            "the face retains its luminous eyes"
+        );
+    };
+    for phase in 0..2 {
+        check(actor(&yeti, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&yeti, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&yeti, motion, phase, 1, 0));
+        }
+    }
+}
+
+#[test]
+fn rattlesnake_keeps_ochre_diamonds_and_a_pale_segmented_rattle_across_poses() {
+    let rattler = figure(CreatureModel::Rattlesnake);
+    let check = |tile: Tile| {
+        // Use the coil's visible left edge rather than hard-coding the
+        // walking body's position. The terminal rattle remains readable
+        // and warm, separate from the dark dorsal markings and red tongue.
+        let left = (26..30)
+            .flat_map(|y| (0..EDGE).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                matches!(
+                    tile.0[y * EDGE + x],
+                    0x666733
+                        | 0xa1a045
+                        | 0x3f2230
+                        | 0x6e3437
+                        | 0x96513a
+                        | 0xc27342
+                        | 0xe69858
+                        | 0xffd58e
+                )
+            })
+            .map(|(x, _)| x)
+            .min()
+            .expect("a coiled body");
+        let pale_tail = (17..24)
+            .flat_map(|y| ((left + 16)..EDGE).map(move |x| y * EDGE + x))
+            .filter(|&i| matches!(tile.0[i], 0xffd58e | 0xe69858))
+            .count();
+        assert!(
+            pale_tail >= 8,
+            "pale articulated rattle lost in the body pattern: {pale_tail}"
+        );
+        let marks = tile.0[24 * EDGE..29 * EDGE]
+            .iter()
+            .filter(|&&p| matches!(p, 0x3f2230 | 0x6e3437))
+            .count();
+        assert!(
+            marks >= 20,
+            "the dark diamonds should remain readable: {marks}"
+        );
+        assert!(tile.0.iter().any(|&p| matches!(p, 0x95203e | 0xcf333d)));
+    };
+    for phase in 0..2 {
+        check(actor(&rattler, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&rattler, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&rattler, motion, phase, 1, 0));
+        }
+    }
+}
+
+#[test]
+fn phantom_keeps_pale_spectral_eyes_and_luminous_robe_trim() {
+    let phantom = figure(CreatureModel::Phantom);
+    let check = |tile: Tile| {
+        // The native Phantom has ash-pale hair and face, luminous eyes,
+        // and a separate cyan trim on the violet robe.
+        let face = &tile.0[..14 * EDGE];
+        assert!(
+            face.iter().filter(|&&p| p == 0xd3f5fb).count() >= 3,
+            "the eye highlights should stay distinct from the pale face"
+        );
+        let robe = &tile.0[14 * EDGE..23 * EDGE];
+        assert!(
+            robe.iter()
+                .filter(|&&p| matches!(p, 0x12606d | 0x1b9291 | 0x53d5b7 | 0xaff4d1))
+                .count()
+                >= 8,
+            "the luminous robe trim and cuffs should remain readable"
+        );
+    };
+    for phase in 0..2 {
+        check(actor(&phantom, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&phantom, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&phantom, motion, phase, 1, 0));
+        }
+    }
+}
+
+#[test]
+fn quagga_retains_pale_neck_bands_stockings_and_chestnut_rump() {
+    let quagga = figure(CreatureModel::Quagga);
+    let check = |tile: Tile| {
+        let top = tile.0.iter().position(|&p| p != 0).unwrap() / EDGE;
+        let right = tile
+            .0
+            .iter()
+            .enumerate()
+            .filter(|&(_, &p)| p != 0)
+            .map(|(i, _)| i % EDGE)
+            .max()
+            .unwrap();
+        let at = |x, y| tile.0[y * EDGE + x];
+        let cream = |p| matches!(p, 0xffd58e | 0xfff3bd);
+        let rump = (top + 8..23.min(top + 20))
+            .flat_map(|y| (0..right - 17).map(move |x| (x, y)))
+            .filter(|&(x, y)| cream(at(x, y)))
+            .count();
+        let neck = (top + 3..top + 16)
+            .flat_map(|y| (right - 16..right - 6).map(move |x| (x, y)))
+            .filter(|&(x, y)| cream(at(x, y)))
+            .count();
+        assert!(
+            rump <= 5 && neck >= 24,
+            "pale neck stripes must not cover the chestnut rump: {neck}/{rump}"
+        );
+        // Stockings follow the actual hoof position, including the lifted
+        // forefoot in the attack, and do not require a fixed floor row.
+        let hooves: Vec<_> = (18..EDGE)
+            .flat_map(|y| (0..EDGE).map(move |x| (x as i32, y as i32)))
+            .filter(|&(x, y)| matches!(at(x as usize, y as usize), 0x21203a | 0x343453))
+            .collect();
+        let socks = (0..EDGE)
+            .flat_map(|y| (0..EDGE).map(move |x| (x as i32, y as i32)))
+            .filter(|&(x, y)| {
+                matches!(at(x as usize, y as usize), 0xe69858 | 0xffd58e | 0xfff3bd)
+                    && hooves.iter().any(|&(hx, hy)| {
+                        ((x - hx).abs() <= 1 && (1..=3).contains(&(hy - y)))
+                            || (hx > 15
+                                && hy < 26
+                                && (1..=3).contains(&(hx - x))
+                                && (hy - y).abs() <= 1)
+                    })
+            })
+            .count();
+        assert!(
+            socks >= 15,
+            "pale stockings lost from the moving legs: {socks}"
+        );
+    };
+    for phase in 0..2 {
+        check(actor(&quagga, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&quagga, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&quagga, motion, phase, 1, 0));
+        }
+    }
+}
+
+#[test]
+fn centaur_retains_a_distinct_rider_torso_harness_and_pale_stockings() {
+    let centaur = figure(CreatureModel::Centaur);
+    let check = |tile: Tile| {
+        let at = |x, y| tile.0[y * EDGE + x];
+        let (eye_x, eye_y) = tile.0[..16 * EDGE]
+            .iter()
+            .position(|&p| p == 0xfff7da)
+            .map(|i| (i % EDGE, i / EDGE))
+            .unwrap_or_else(|| {
+                // At the peak of a rearing strike the authored eye
+                // highlight disappears. Locate the rider by the visible
+                // body extent rather than imposing a new art requirement.
+                let top = tile.0.iter().position(|&p| p != 0).unwrap() / EDGE;
+                let right = tile
+                    .0
+                    .iter()
+                    .enumerate()
+                    .filter(|&(_, &p)| p != 0)
+                    .map(|(i, _)| i % EDGE)
+                    .max()
+                    .unwrap();
+                (right - 5, top + 6)
+            });
+        let torso = (eye_y + 2..eye_y + 11)
+            .flat_map(|y| (eye_x - 11..(eye_x + 5).min(EDGE)).map(move |x| (x, y)));
+        let skin = torso
+            .clone()
+            .filter(|&(x, y)| matches!(at(x, y), 0xc96c4d | 0xffa878 | 0xffdfb4))
+            .count();
+        let leather = torso
+            .filter(|&(x, y)| matches!(at(x, y), 0x3f2230 | 0x6e3437 | 0x96513a))
+            .count();
+        assert!(
+            skin >= 45 && leather >= 20,
+            "rider must read separately from the equine coat, skin {skin}, leather {leather}"
+        );
+        let hooves: Vec<_> = (18..EDGE)
+            .flat_map(|y| (0..EDGE).map(move |x| (x as i32, y as i32)))
+            .filter(|&(x, y)| matches!(at(x as usize, y as usize), 0x21203a | 0x343453))
+            .collect();
+        let socks = (0..EDGE)
+            .flat_map(|y| (0..EDGE).map(move |x| (x as i32, y as i32)))
+            .filter(|&(x, y)| {
+                matches!(at(x as usize, y as usize), 0xe69858 | 0xffd58e | 0xfff3bd)
+                    && hooves.iter().any(|&(hx, hy)| {
+                        ((x - hx).abs() <= 1 && (1..=3).contains(&(hy - y)))
+                            || (hx > 15
+                                && hy < 26
+                                && (1..=3).contains(&(hx - x))
+                                && (hy - y).abs() <= 1)
+                    })
+            })
+            .count();
+        assert!(
+            socks >= 15,
+            "pale stockings should follow the actual moving hooves: {socks}"
+        );
+    };
+    for phase in 0..2 {
+        check(actor(&centaur, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&centaur, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&centaur, motion, phase, 1, 0));
+        }
+    }
+}
+
+#[test]
+fn mounted_sprite_grips_follow_each_pose_without_inventing_other_hands() {
+    non_biped_grips(CreatureModel::Centaur);
+}
+
+#[test]
+fn drider_grips_follow_the_humanoid_hands_without_inventing_spider_grips() {
+    non_biped_grips(CreatureModel::Drider);
+}
+
+fn non_biped_grips(model: CreatureModel) {
+    use ItemModel::*;
+    let bare = figure(model);
+    let check = |draw: &dyn Fn(&Actor) -> Tile| {
+        let baseline = draw(&bare);
+        let mut armed = bare.clone();
+        armed.wearing.weapons[0] = Some(Spear);
+        let spear = draw(&armed);
+        let changed = |a: &Tile, b: &Tile| a.0.iter().zip(&b.0).filter(|(a, b)| a != b).count();
+        assert!(
+            changed(&baseline, &spear) >= 10,
+            "disclosed spear must be visible"
+        );
+        armed.wearing.weapons[0] = Some(Mace);
+        let mace = draw(&armed);
+        assert!(changed(&baseline, &mace) >= 8 && changed(&spear, &mace) >= 10);
+        armed.wearing.weapons[1] = Some(Dagger);
+        let dual = draw(&armed);
+        assert!(changed(&mace, &dual) >= 5);
+        armed.wearing.shield = Some(Shield);
+        let guarded = draw(&armed);
+        assert!(guarded != dual);
+        armed.wearing.weapons[1] = None;
+        assert!(guarded == draw(&armed), "shield owns the occupied grip");
+        armed.wearing.shield = None;
+        armed.wearing.weapons[0] = Some(Shortbow);
+        assert!(attire::has_bow(&armed), "{model:?}: actual bow grip");
+        assert!(changed(&baseline, &draw(&armed)) >= 8);
+        armed.model = CreatureModel::Snake;
+        assert!(
+            draw(&armed) == draw(&figure(CreatureModel::Snake)),
+            "no unsupported hands"
+        );
+    };
+    for beat in 0..2 {
+        check(&|who| actor(who, beat));
+    }
+    for phase in 0..8 {
+        check(&|who| walking(who, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(&|who| action(who, motion, phase, 1, 0));
+            let mut armed = bare.clone();
+            armed.wearing.weapons[0] = Some(Spear);
+            let mut left = action(&armed, motion, phase, -1, 0);
+            for row in left.0.as_chunks_mut::<EDGE>().0 {
+                row.reverse();
+            }
+            assert!(left == action(&armed, motion, phase, 1, 0));
+        }
+    }
+}
+
+#[test]
+fn mounted_shield_keeps_its_own_livery_and_the_bare_rider() {
+    use tor_protocol::livery::Livery;
+    let mut mounted = figure(CreatureModel::Centaur);
+    let bare = actor(&mounted, 0);
+    mounted.wearing.guard_livery = Some(Livery::ROYAL);
+    assert_eq!(bare, actor(&mounted, 0));
+    mounted.wearing.shield = Some(ItemModel::Shield);
+    mounted.wearing.shield_livery = Some(Livery::ROYAL);
+    let guarded = actor(&mounted, 0);
+    mounted.wearing.shield_livery = Some(Livery::CRIMSON);
+    assert_ne!(guarded, actor(&mounted, 0));
+    mounted.wearing.shield = None;
+    assert_eq!(bare, actor(&mounted, 0));
+}
+
+#[test]
+fn dragon_retains_wine_wing_membranes_warm_ridges_and_cream_breast() {
+    let dragon = figure(CreatureModel::Dragon);
+    let check = |tile: Tile| {
+        let occupied = tile
+            .0
+            .iter()
+            .enumerate()
+            .filter(|&(_, p)| *p != 0)
+            .map(|(i, _)| (i % EDGE, i / EDGE));
+        let left = occupied.clone().map(|(x, _)| x).min().unwrap();
+        let right = occupied.clone().map(|(x, _)| x).max().unwrap() + 1;
+        let top = occupied.map(|(_, y)| y).min().unwrap();
+        let wing = (top..(top + 17).min(EDGE))
+            .flat_map(|y| (left..(left + 15).min(EDGE)).map(move |x| y * EDGE + x));
+        let wine = wing
+            .clone()
+            .filter(|&i| matches!(tile.0[i], 0x541937 | 0x95203e))
+            .count();
+        let ridges = wing
+            .filter(|&i| matches!(tile.0[i], 0xf36e3b | 0xffa641 | 0xffcf54 | 0xffed98))
+            .count();
+        assert!(
+            ridges >= 10 && wine >= 4 * ridges,
+            "dark wing membranes need warm, readable ridges; membrane {wine}, ridges {ridges}"
+        );
+        let cream = (top + 12..(top + 25).min(EDGE))
+            .flat_map(|y| (right.saturating_sub(11)..right).map(move |x| y * EDGE + x))
+            .filter(|&i| matches!(tile.0[i], 0xffd58e | 0xfff3bd))
+            .count();
+        assert!(cream >= 10, "pale ventral plates lost: {cream}");
+    };
+    for phase in 0..2 {
+        check(actor(&dragon, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&dragon, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&dragon, motion, phase, 1, 0));
+        }
+    }
+}
+
+#[test]
+fn leprechaun_has_red_hair_a_violet_waistcoat_and_visible_reaching_hand() {
+    let leprechaun = figure(CreatureModel::Leprechaun);
+    let check = |tile: Tile| {
+        let top = tile.0.iter().position(|&p| p != 0).unwrap() / EDGE;
+        let eyes: Vec<_> = (5..24)
+            .flat_map(|y| (0..EDGE).map(move |x| (x, y)))
+            .filter(|&(x, y)| tile.0[y * EDGE + x] == 0xfff7da)
+            .collect();
+        let eye_y = eyes.iter().map(|&(_, y)| y).min().unwrap();
+        let eye_x = if eyes.len() == 1 {
+            let x = eyes[0].0;
+            if x > 20 {
+                x - 3
+            } else {
+                x + 3
+            }
+        } else {
+            eyes.iter().map(|&(x, _)| x).sum::<usize>() / eyes.len()
+        };
+        let red_hair = (top..(top + 7).min(EDGE))
+            .flat_map(|y| (8..28).map(move |x| y * EDGE + x))
+            .filter(|&i| matches!(tile.0[i], 0x95203e | 0xf36e3b | 0xffa641))
+            .count();
+        assert!(
+            red_hair >= 40,
+            "swept red hair must read above eyes: {red_hair}"
+        );
+        let vest = (eye_y + 4..(eye_y + 7).min(EDGE))
+            .flat_map(|y| (eye_x - 4..eye_x + 4).map(move |x| y * EDGE + x))
+            .filter(|&i| matches!(tile.0[i], 0x412765 | 0x7346a3 | 0xab71dc))
+            .count();
+        assert!(vest >= 6, "visible violet waistcoat: {vest}");
+    };
+    for phase in 0..2 {
+        check(actor(&leprechaun, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&leprechaun, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&leprechaun, motion, phase, 1, 0));
+        }
+    }
+    // The raised hand overlaps the previous hat silhouette. Restyling
+    // the hair must not erase the actual exposed fingertips of the pose.
+    let raised = action(&leprechaun, Motion::Cast, 2, 1, 0);
+    assert_eq!(raised.0[11 * EDGE + 23], 0xc96c4d);
+    assert_eq!(raised.0[11 * EDGE + 24], 0xffa878);
+}
+
+#[test]
+fn vampire_retains_the_native_crimson_vest_cape_lining_and_ashen_face() {
+    let vampire = figure(CreatureModel::Vampire);
+    let check = |tile: Tile| {
+        let top = tile.0.iter().position(|&p| p != 0).unwrap() / EDGE;
+        let mouth = top + 13;
+        let fangs: Vec<_> = (0..EDGE)
+            .filter(|&x| tile.0[mouth * EDGE + x] == 0xfff7da)
+            .collect();
+        let occupied = tile.0.iter().enumerate().filter(|&(_, p)| *p != 0);
+        let left = occupied.clone().map(|(i, _)| i % EDGE).min().unwrap();
+        let right = occupied.clone().map(|(i, _)| i % EDGE).max().unwrap() + 1;
+        let bottom = occupied.map(|(i, _)| i / EDGE).max().unwrap() + 1;
+        let center = if fangs.is_empty() {
+            (left + right) / 2
+        } else {
+            fangs.iter().sum::<usize>() / fangs.len()
+        };
+        let red = |p| matches!(p, 0x541937 | 0x95203e | 0xcf333d);
+        let face = (top..(mouth + 2).min(EDGE))
+            .flat_map(|y| (8..26).map(move |x| y * EDGE + x))
+            .filter(|&i| matches!(tile.0[i], 0x75628a | 0xac89a7))
+            .count();
+        let vest = (mouth + 2..(mouth + 9).min(EDGE))
+            .flat_map(|y| (center - 5..center + 6).map(move |x| y * EDGE + x))
+            .filter(|&i| red(tile.0[i]))
+            .count();
+        let lining = (mouth + 7..(bottom - 1).min(EDGE))
+            .flat_map(|y| (0..EDGE).map(move |x| (x, y)))
+            .filter(|&(x, y)| x.abs_diff(center) > 4 && red(tile.0[y * EDGE + x]))
+            .count();
+        assert!(
+            face >= 30 && vest >= 40 && lining >= 28,
+            "native ashen face/crimson vest/lining: {face}/{vest}/{lining}"
+        );
+        assert!(!fangs.is_empty(), "preserve the ivory fangs");
+    };
+    for phase in 0..2 {
+        check(actor(&vampire, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&vampire, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&vampire, motion, phase, 1, 0));
+        }
+    }
+}
+
+#[test]
+fn orc_keeps_olive_skin_and_brown_topknot_separate_from_red_regalia() {
+    let orc = figure(CreatureModel::Orc);
+    let check = |tile: Tile| {
+        let top = tile.0.iter().position(|&p| p != 0).unwrap() / EDGE;
+        let hair = (top..top + 4)
+            .flat_map(|y| (0..EDGE).map(move |x| y * EDGE + x))
+            .filter(|&i| matches!(tile.0[i], 0x3f2230 | 0x6e3437 | 0x96513a | 0xc27342))
+            .count();
+        let face = (top + 6..(top + 16).min(EDGE)).flat_map(|y| (5..29).map(move |x| y * EDGE + x));
+        let olive = face
+            .clone()
+            .filter(|&i| matches!(tile.0[i], 0x666733 | 0xa1a045))
+            .count();
+        let green = face
+            .filter(|&i| matches!(tile.0[i], 0x1c4337 | 0x95c84d))
+            .count();
+        assert!(
+            hair >= 14 && olive >= 65 && green >= 30,
+            "topknot/olive skin/green shadows and highlights: {hair}/{olive}/{green}"
+        );
+    };
+    for phase in 0..2 {
+        check(actor(&orc, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&orc, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&orc, motion, phase, 1, 0));
+        }
+    }
+}
+
+#[test]
+fn disclosed_body_variants_preserve_identity_across_poses() {
+    for model in [CreatureModel::Hobgoblin, CreatureModel::Vampire] {
+        variant_poses(model, false, false);
+        variant_poses(model, true, false);
+    }
+    for model in [CreatureModel::Ghost, CreatureModel::SolidGhost] {
+        variant_poses(model, false, true);
+    }
+}
+
+fn variant_poses(model: CreatureModel, bow: bool, male_variant: bool) {
+    use tor_protocol::AppearanceGender::{Female, Male, Neither};
+    let mut man = figure(model);
+    if bow {
+        man.wearing.weapons[0] = Some(ItemModel::Shortbow);
+        assert!(
+            attire::has_bow(&man),
+            "{model:?} must support actual bow art"
+        );
+    }
+    man.gender = Some(Male);
+    let mut woman = man.clone();
+    woman.gender = Some(Female);
+    let mut neither = man.clone();
+    neither.gender = Some(Neither);
+    let mut unknown = man.clone();
+    unknown.gender = None;
+    let check = |draw: &dyn Fn(&Actor) -> Tile| {
+        let baseline = draw(&man);
+        let neutral = draw(&unknown);
+        assert_eq!(draw(&neither), neutral);
+        if male_variant {
+            assert!(baseline != neutral, "{model:?}: disclosed male body");
+        } else {
+            assert_eq!(baseline, neutral);
+        }
+        let alternate = draw(&woman);
+        let changed = baseline
+            .0
+            .iter()
+            .zip(&alternate.0)
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(
+            changed >= 12,
+            "{model:?}: disclosed alternate body must actually change art: {changed}"
+        );
+        let mut renamed = woman.clone();
+        renamed.name = "An unrelated name".into();
+        renamed.hostile = !renamed.hostile;
+        assert_eq!(draw(&renamed), alternate);
+    };
+    for beat in 0..2 {
+        check(&|who| actor(who, beat));
+        check(&|who| resting(who, beat, -1, 0));
+    }
+    for phase in 0..8 {
+        check(&|who| walking(who, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(&|who| action(who, motion, phase, 1, 0));
+        }
+    }
+    assert_ne!(falling(&man, FALL_SETTLED), falling(&woman, FALL_SETTLED));
+}
+
+#[test]
+fn disclosed_body_variant_matches_its_settled_corpse_without_inventing_gender() {
+    for model in [CreatureModel::Hobgoblin, CreatureModel::Vampire] {
+        variant_corpse(model, false);
+    }
+    for model in [CreatureModel::Ghost, CreatureModel::SolidGhost] {
+        variant_corpse(model, true);
+    }
+}
+
+fn variant_corpse(model: CreatureModel, male_variant: bool) {
+    use tor_protocol::{
+        AppearanceGender::{Female, Male, Neither},
+        AppearanceSeed,
+    };
+    let mut who = figure(model);
+    who.appearance_seed = Some(AppearanceSeed::from_digest([71; 32]));
+    who.gender = Some(Female);
+    let female = corpse(who.model, who.appearance_seed, who.gender);
+    assert_eq!(falling(&who, FALL_SETTLED), female);
+    let male = corpse(who.model, who.appearance_seed, Some(Male));
+    assert!(female != male, "{model:?}: disclosed corpse bodies");
+    who.gender = Some(Male);
+    assert_eq!(falling(&who, FALL_SETTLED), male);
+    let neutral = corpse(who.model, who.appearance_seed, None);
+    assert_eq!(
+        corpse(who.model, who.appearance_seed, Some(Neither)),
+        neutral
+    );
+    if male_variant {
+        assert_ne!(male, neutral);
+        assert_ne!(female, neutral);
+    } else {
+        assert_eq!(male, neutral);
+    }
+}
+
+#[test]
+fn magic_eye_retains_the_central_glow_and_separate_ocular_stalks() {
+    let who = figure(CreatureModel::MagicEye);
+    let check = |tile: Tile| {
+        let mut tips = 0;
+        let mut stalks = 0;
+        let mut iris = 0;
+        for (i, &pixel) in tile.0.iter().enumerate() {
+            let (x, y) = (i % EDGE, i / EDGE);
+            let peripheral = !(8..24).contains(&x) || !(7..24).contains(&y);
+            if peripheral && matches!(pixel, 0xffcf54 | 0xffed98) {
+                tips += 1;
+            }
+            if matches!(pixel, 0x702059 | 0xbc3f83 | 0xfa78a9 | 0x541937 | 0x95203e) {
+                stalks += 1;
+            }
+            if !peripheral && matches!(pixel, 0xcf333d | 0xf36e3b | 0xffa641 | 0xffcf54 | 0xffed98)
+            {
+                iris += 1;
+            }
+        }
+        assert!(
+            tips >= 4 && stalks >= 100 && iris >= 30,
+            "separate ocular tips, magenta stalks and warm central iris: {tips}/{stalks}/{iris}"
+        );
+    };
+    for beat in 0..2 {
+        check(actor(&who, beat));
+    }
+    for phase in 0..8 {
+        check(walking(&who, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&who, motion, phase, 1, 0));
+        }
+    }
+    let gold = |tile: Tile| {
+        (7..24)
+            .flat_map(|y| (9..23).map(move |x| y * EDGE + x))
+            .filter(|&i| matches!(tile.0[i], 0xffa641 | 0xffcf54 | 0xffed98))
+            .count()
+    };
+    assert!(
+        gold(action(&who, Motion::Cast, 3, 1, 0)) > gold(action(&who, Motion::Cast, 0, 1, 0)) + 8,
+        "the redrawn center must still flash during the cue"
+    );
+}
+
+#[test]
+fn bile_demon_keeps_native_terracotta_body_horn_weights_and_gold_braces() {
+    let who = figure(CreatureModel::BileDemon);
+    let check = |tile: Tile| {
+        let top = tile.0.iter().position(|&p| p != 0).unwrap() / EDGE;
+        let mut skin = 0;
+        let mut belly = 0;
+        let mut ivory = 0;
+        let mut weights = 0;
+        let mut cuffs = 0;
+        for (i, &color) in tile.0.iter().enumerate() {
+            let (x, y) = (i % EDGE, i / EDGE);
+            if matches!(
+                color,
+                0x541937
+                    | 0x95203e
+                    | 0xcf333d
+                    | 0xf36e3b
+                    | 0x6e3437
+                    | 0x96513a
+                    | 0xc27342
+                    | 0xe69858
+            ) {
+                skin += 1;
+            }
+            if (8..25).contains(&x) && y >= top + 12 && color == 0xe69858 {
+                belly += 1;
+            }
+            if y < top + 7
+                && !(14..=18).contains(&x)
+                && matches!(color, 0xa8c8d2 | 0xdce6d7 | 0xfff7da)
+            {
+                ivory += 1;
+            }
+            if (top + 4..top + 13).contains(&y) && !(12..=20).contains(&x) && color == 0x465575 {
+                weights += 1;
+            }
+            if y >= top + 12 && matches!(color, 0xffcf54 | 0xffed98) {
+                cuffs += 1;
+            }
+        }
+        assert!(
+            skin >= 300 && belly >= 25 && ivory >= 12 && weights >= 4 && cuffs >= 3,
+            "native skin/belly/ivory/iron/gold landmarks: {skin}/{belly}/{ivory}/{weights}/{cuffs}"
+        );
+    };
+    for beat in 0..2 {
+        check(actor(&who, beat));
+    }
+    for phase in 0..8 {
+        check(walking(&who, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&who, motion, phase, 1, 0));
+        }
+    }
+}
+
+#[test]
+fn drider_keeps_the_native_warm_face_chitin_and_heraldic_platform() {
+    let who = figure(CreatureModel::Drider);
+    let check = |tile: Tile| {
+        let top = tile.0.iter().position(|&p| p != 0).unwrap() / EDGE;
+        let (mut chitin, mut face, mut panel, mut false_eyes, mut gold) = (0, 0, 0, 0, 0);
+        for (i, &color) in tile.0.iter().enumerate() {
+            let (x, y) = (i % EDGE, i / EDGE);
+            if y >= top + 12
+                && !(10..=22).contains(&x)
+                && matches!(
+                    color,
+                    0x3f2230 | 0x6e3437 | 0x96513a | 0xc27342 | 0xe69858 | 0xffd58e
+                )
+            {
+                chitin += 1;
+            }
+            if y < top + 13 && matches!(color, 0x96513a | 0xc27342 | 0xe69858 | 0xffd58e | 0xfdd7be)
+            {
+                face += 1;
+            }
+            if y >= top + 18
+                && (9..24).contains(&x)
+                && matches!(color, 0x702059 | 0xbc3f83 | 0x541937 | 0xc27342)
+            {
+                panel += 1;
+            }
+            if y >= top + 20
+                && (9..24).contains(&x)
+                && matches!(color, 0x95203e | 0xcf333d | 0xf36e3b | 0xffed98)
+            {
+                false_eyes += 1;
+            }
+            if y >= top + 12
+                && !(9..=24).contains(&x)
+                && matches!(color, 0xffcf54 | 0xffed98 | 0xe69858 | 0xffd58e)
+            {
+                gold += 1;
+            }
+        }
+        assert!(
+            chitin >= 60 && face >= 60 && panel >= 30 && false_eyes <= 8 && gold >= 2,
+            "warm legs/face/panel/old false-eye pigment/gold: {chitin}/{face}/{panel}/{false_eyes}/{gold}"
+        );
+    };
+    for beat in 0..2 {
+        check(actor(&who, beat));
+    }
+    for phase in 0..8 {
+        check(walking(&who, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&who, motion, phase, 1, 0));
+        }
+    }
+}
+
+#[test]
+fn magic_colossus_keeps_carved_sandstone_and_its_violet_keystone() {
+    let who = figure(CreatureModel::MagicColossus);
+    let check = |tile: Tile| {
+        let top = tile.0.iter().position(|&p| p != 0).unwrap() / EDGE;
+        let (mut stone, mut core, mut cap, mut obsolete_teal) = (0, 0, 0, 0);
+        for (i, &color) in tile.0.iter().enumerate() {
+            let (x, y) = (i % EDGE, i / EDGE);
+            if matches!(color, 0x574a40 | 0x8c7863 | 0xc5ad89 | 0xeedbc0) {
+                stone += 1;
+                cap += usize::from(y < top + 3);
+            }
+            if (10..=22).contains(&x)
+                && (8..=23).contains(&y)
+                && matches!(color, 0xab71dc | 0xd59bfb)
+            {
+                core += 1;
+            }
+            obsolete_teal += usize::from(matches!(color, 0x1b9291 | 0x53d5b7 | 0xaff4d1));
+        }
+        assert!(
+            stone >= 330 && core >= 12 && cap >= 18 && obsolete_teal == 0,
+            "carved body/violet core/low cap/old teal: {stone}/{core}/{cap}/{obsolete_teal}"
+        );
+    };
+    for beat in 0..2 {
+        check(actor(&who, beat));
+    }
+    for phase in 0..8 {
+        check(walking(&who, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&who, motion, phase, 1, 0));
+        }
+    }
+}
+
+/// Check the full authored motion palette, including poses that are not
+/// normally selected by the board for a particular creature.
+fn for_each_native_pose(model: CreatureModel, check: impl Fn(Tile)) {
+    let who = figure(model);
+    for beat in 0..2 {
+        check(actor(&who, beat));
+    }
+    for phase in 0..8 {
+        check(walking(&who, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&who, motion, phase, 1, 0));
+        }
+    }
+}
+
+fn assert_native_art_landmarks(model: CreatureModel, groups: &[(&[u32], usize, usize)]) {
+    for_each_native_pose(model, |tile| {
+        for (colors, low, high) in groups {
+            let count = tile.0.iter().filter(|p| colors.contains(p)).count();
+            assert!(
+                (*low..=*high).contains(&count),
+                "{model:?} palette landmarks: {colors:?}: {count} not in {low}..={high}"
+            );
+        }
+    });
+}
+
+#[test]
+fn tentacle_native_art_has_green_chitin_and_golden_hook() {
+    assert_native_art_landmarks(
+        CreatureModel::Tentacle,
+        &[
+            (&[0x1c4337, 0x326643, 0x5b9943, 0x95c84d], 140, usize::MAX),
+            (&[0x666733, 0xa1a045, 0xe2c75d, 0xffeeae], 22, usize::MAX),
+            (&[0x96513a, 0xe69858, 0xffd58e, 0xfff3bd], 20, usize::MAX),
+        ],
+    );
+}
+
+#[test]
+fn guardian_native_art_keeps_weathered_stone_and_teal_rune() {
+    assert_native_art_landmarks(
+        CreatureModel::Guardian,
+        &[
+            (&[0x574a40, 0x8c7863, 0xc5ad89, 0xeedbc0], 340, usize::MAX),
+            (&[0x326643, 0x5b9943, 0x95c84d], 30, usize::MAX),
+            (&[0x12606d, 0x1b9291, 0x53d5b7, 0xaff4d1], 20, usize::MAX),
+        ],
+    );
+}
+
+#[test]
+fn salamander_native_art_has_copper_scales_and_tan_throat() {
+    assert_native_art_landmarks(
+        CreatureModel::Salamander,
+        &[
+            (&[0x6e3437, 0xc96c4d, 0xf6874b, 0xe69858], 190, usize::MAX),
+            (&[0xffd58e, 0xffdfb4], 26, usize::MAX),
+            (&[0xffa641, 0xffcf54, 0xffed98], 0, 8),
+        ],
+    );
+}
+
+#[test]
+fn hellhound_native_art_keeps_warm_fur_and_both_ember_eye_cues() {
+    for_each_native_pose(CreatureModel::Hellhound, |tile| {
+        let (mut fur, mut far_glow, mut near_glow) = (0, 0, 0);
+        for (i, &color) in tile.0.iter().enumerate() {
+            let (x, y) = (i % EDGE, i / EDGE);
+            fur += usize::from(matches!(
+                color,
+                0x3f2230
+                    | 0x6e3437
+                    | 0x96513a
+                    | 0xc27342
+                    | 0xe69858
+                    | 0xffd58e
+                    | 0xfff3bd
+                    | 0x561f34
+                    | 0xc96c4d
+            ));
+            // A distinct warm eye cue on the upper/far muzzle, and a lower
+            // foreground eye and tooth group. These deliberately tolerate
+            // incidental pose motion rather than pinning individual pixels.
+            if (12..24).contains(&x) && y < 14 && color == 0xffed98 {
+                far_glow += 1;
+            }
+            if (20..30).contains(&x)
+                && (13..25).contains(&y)
+                && matches!(color, 0xffcf54 | 0xffed98 | 0xfff7da)
+            {
+                near_glow += 1;
+            }
+        }
+        assert!(
+            fur >= 260 && far_glow > 0 && near_glow >= 4,
+            "russet fur / far eye / near eye and teeth: {fur}/{far_glow}/{near_glow}"
+        );
+    });
+}
+
+#[test]
+fn beetle_native_art_keeps_a_bronze_shell_and_golden_eyes() {
+    assert_native_art_landmarks(
+        CreatureModel::Beetle,
+        &[
+            (&[0x3f2230, 0x6e3437, 0x96513a, 0xc27342], 180, usize::MAX),
+            (&[0xe69858, 0xffd58e, 0xfff3bd], 55, usize::MAX),
+            (&[0x243675, 0x355fc0, 0x6097e0, 0x92daf0], 0, 0),
+        ],
+    );
+}
+
+#[test]
+fn spider_native_art_preserves_wine_red_chitin_and_warm_eye_cluster() {
+    assert_native_art_landmarks(
+        CreatureModel::Spider,
+        &[
+            (
+                &[0x3f2230, 0x561f34, 0x95203e, 0xc96c4d, 0xffa878],
+                110,
+                usize::MAX,
+            ),
+            (&[0xf36e3b, 0xffa641, 0xffcf54, 0xffed98], 7, usize::MAX),
+            (&[0x412765, 0x7346a3], 15, usize::MAX),
+        ],
+    );
+}
+
+#[test]
+fn imp_native_art_preserves_terracotta_and_warm_face_highlights() {
+    assert_native_art_landmarks(
+        CreatureModel::Imp,
+        &[
+            (
+                &[0x3f2230, 0x6e3437, 0xc96c4d, 0xf6874b, 0xe69858],
+                140,
+                usize::MAX,
+            ),
+            (&[0xffcf54, 0xffed98, 0xffd58e, 0xfff3bd], 5, usize::MAX),
+        ],
+    );
 }

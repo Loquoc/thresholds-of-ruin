@@ -410,6 +410,141 @@ mod tests {
     }
 
     #[test]
+    fn fitted_apron_pins_and_retained_skirt_contact_survive_turning_recovery() {
+        use crate::creatures::skirt_contact_tests::spawn_fixture;
+        use std::time::Duration;
+        let mut failures = Vec::new();
+        for (wardrobe, build) in [
+            Wardrobe::SylvanDuelist,
+            Wardrobe::RoyalPrincess,
+            Wardrobe::RoyalBride,
+        ]
+        .into_iter()
+        .flat_map(|wardrobe| (0..3).map(move |build| (wardrobe, build)))
+        .chain([(Wardrobe::Maiden, 2), (Wardrobe::Pirate, 2)])
+        {
+            let mut look = Look::preview_adjusted(CreatureModel::Human, 42, |v| {
+                v.woman = true;
+                v.build = build;
+                v.hair = 2;
+                v.bust = 1;
+                v.figure = 1;
+                v.pattern = 1;
+            })
+            .dressed(wardrobe);
+            look.equipment.select("apron").unwrap();
+            let (mut world, root) = spawn_fixture(&look, 42);
+            let mut advance = crate::review_script::animation_schedule();
+            let mut previous_rejections = 0;
+            let mut worst = f32::NEG_INFINITY;
+            let mut samples = 0;
+            for tick in 0..=90 {
+                let dt = Duration::from_secs_f64(1.0 / 60.0);
+                world.resource_mut::<Time>().advance_by(if tick == 0 {
+                    Duration::ZERO
+                } else {
+                    dt
+                });
+                let velocity = match tick {
+                    2..=37 => Vec3::Z * 1.45,
+                    72.. => Vec3::X * 1.45,
+                    _ => Vec3::ZERO,
+                };
+                world.get_mut::<Transform>(root).unwrap().translation +=
+                    velocity * dt.as_secs_f32();
+                if tick == 38 {
+                    world.get_mut::<Anim>(root).unwrap().act(Move::Strike);
+                }
+                advance.run(&mut world);
+                let rig = world.get::<Rig>(root).unwrap();
+                let apron = &rig.aprons[0];
+                let rejected = apron.rejected();
+                previous_rejections = rejected;
+                if ![0, 20, 38, 70, 76, 78, 81, 84, 88, 90].contains(&tick) {
+                    continue;
+                }
+                let inverse = world
+                    .get::<GlobalTransform>(apron.entity)
+                    .unwrap()
+                    .affine()
+                    .inverse();
+                let meshes = world.resource::<Assets<Mesh>>();
+                let mesh = meshes.get(&apron.mesh).unwrap();
+                let VertexAttributeValues::Float32x3(vertices) =
+                    mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
+                else {
+                    panic!("actual apron vertices");
+                };
+                for (&point, rest) in vertices.iter().zip(&apron.rest) {
+                    if rest.y >= super::PIN_Y {
+                        assert_eq!(
+                            Vec3::from_array(point),
+                            *rest,
+                            "the authored waist is pinned"
+                        );
+                    }
+                }
+                let outer = triangles(&world, apron.entity, inverse);
+                if tick == 0 {
+                    let torso = triangles(&world, rig.joint(J::Torso).unwrap(), inverse);
+                    let mut root_gap = f32::NEG_INFINITY;
+                    let mut root_samples = 0;
+                    for x in [-0.04, 0.0, 0.04] {
+                        for y in [0.075, 0.085, 0.095] {
+                            let at = Vec2::new(x, y);
+                            if let (Some(front), Some(back)) = (
+                                torso
+                                    .iter()
+                                    .filter_map(|face| depth(*face, at))
+                                    .reduce(f32::max),
+                                outer
+                                    .iter()
+                                    .filter_map(|face| depth(*face, at))
+                                    .reduce(f32::min),
+                            ) {
+                                root_samples += 1;
+                                root_gap = root_gap.max(back - front);
+                            }
+                        }
+                    }
+                    eprintln!(
+                        "{wardrobe:?}/{build}: root gap={root_gap:.4} samples={root_samples}"
+                    );
+                }
+                let inner: Vec<_> = rig
+                    .skirt_layers
+                    .iter()
+                    .copied()
+                    .filter(|&entity| entity != apron.entity)
+                    .flat_map(|entity| triangles(&world, entity, inverse))
+                    .collect();
+                assert!(inner.len() > 100 && outer.len() > 100);
+                for tri in inner {
+                    for point in [tri[0], tri[1], tri[2], (tri[0] + tri[1] + tri[2]) / 3.0] {
+                        if point.y >= super::PIN_Y {
+                            continue;
+                        }
+                        if let Some(back) = outer
+                            .iter()
+                            .filter_map(|face| depth(*face, point.truncate()))
+                            .reduce(f32::min)
+                        {
+                            samples += 1;
+                            worst = worst.max(point.z - back);
+                        }
+                    }
+                }
+            }
+            eprintln!("{wardrobe:?}/{build}: rejected={previous_rejections} peak={worst:.4} samples={samples}");
+            assert!(samples > 500, "exercise actual overlapping skirt faces");
+            if previous_rejections != 0 || worst > -0.003 {
+                failures.push((wardrobe, build, previous_rejections, worst));
+            }
+        }
+        assert!(failures.is_empty(), "{failures:?}");
+    }
+
+    #[test]
     fn bounded_face_clipping_and_sparse_majorant_match_the_dense_oracles() {
         fn reference_clip(mut polygon: Vec<Vec3>, cloth: [Vec3; 3]) -> Vec<Vec3> {
             let winding = (cloth[1] - cloth[0])

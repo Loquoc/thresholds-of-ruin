@@ -159,6 +159,11 @@ impl PanelFit {
     }
 }
 
+/// The waist stays pinned, and the lower drape owns the hem.
+fn upper_band_weight(y: f32) -> f32 {
+    animation::ease((0.015 - y) / 0.035) * animation::ease((y + 0.15) / 0.06)
+}
+
 /// Compact upper-thigh contact uses the same composed limb profiles as
 /// shin fit. Neutral proxy overlap is removed to preserve the authored fit.
 struct UpperThighContact {
@@ -172,21 +177,20 @@ impl UpperThighContact {
         if point.z <= 0.0 {
             return 0.0;
         }
-        // The waist stays pinned, and ordinary thigh follow owns the hem.
-        animation::ease((0.015 - point.y) / 0.035) * animation::ease((point.y + 0.15) / 0.06)
+        upper_band_weight(point.y)
     }
 
     fn correction(
         &self,
         i: usize,
         point: Vec3,
-        forward: &super::visual_contact::ForwardProfile<'_>,
+        forward: &super::visual_contact::ProjectedProfile<'_>,
     ) -> f32 {
         let (weight, neutral) = self.samples[i];
         if weight == 0.0 {
             return 0.0;
         }
-        let overlap = forward.exit(point);
+        let overlap = forward.forward_exit(point);
         weight * (overlap - neutral).max(0.0)
     }
 }
@@ -208,6 +212,7 @@ pub(super) struct Panel {
     front_swing: Option<Vec<f32>>,
     wants_thigh_profiles: bool,
     upper_thigh: Option<UpperThighContact>,
+    radial_thigh: Option<std::sync::Arc<super::visual_contact::LimbProfiles>>,
     wants_shin_profiles: bool,
     shin_profiles: Option<std::sync::Arc<super::visual_contact::LimbProfiles>>,
 }
@@ -260,6 +265,7 @@ impl Panel {
             front_swing: None,
             wants_thigh_profiles: false,
             upper_thigh: None,
+            radial_thigh: None,
             wants_shin_profiles: false,
             shin_profiles: None,
         }
@@ -334,15 +340,23 @@ impl Panel {
         if !self.wants_thigh_profiles() {
             return;
         }
+        if self.leg_relief().is_some() {
+            self.radial_thigh = Some(profiles.clone());
+            return;
+        }
         let frames = roots.map(|root| Affine3A::from_translation(-root));
-        let forward = super::visual_contact::ForwardProfile::new(profiles, frames);
+        let forward = super::visual_contact::ProjectedProfile::new(profiles, frames);
         let samples = self
             .rest
             .iter()
             .map(|&p| {
                 let p = p * self.scale;
                 let weight = UpperThighContact::weight(p);
-                let overlap = if weight > 0.0 { forward.exit(p) } else { 0.0 };
+                let overlap = if weight > 0.0 {
+                    forward.forward_exit(p)
+                } else {
+                    0.0
+                };
                 (weight, overlap)
             })
             .collect();
@@ -350,6 +364,10 @@ impl Panel {
             profiles: profiles.clone(),
             samples,
         });
+    }
+
+    pub fn has_radial_thigh_contact(&self) -> bool {
+        self.radial_thigh.is_some()
     }
 
     pub fn wants_shin_profiles(&self) -> bool {
@@ -489,11 +507,11 @@ impl Panel {
             // Their additional change can be bounded separately from the
             // ordinary thigh deformation and the belt interpolation.
             let old = [left, right];
-            let prior = super::visual_contact::ForwardProfile::new(
+            let prior = super::visual_contact::ProjectedProfile::new(
                 &contact.profiles,
                 old.map(|leg| leg.inverse()),
             );
-            let forward = super::visual_contact::ForwardProfile::new(
+            let forward = super::visual_contact::ProjectedProfile::new(
                 &contact.profiles,
                 legs.map(|leg| leg.inverse()),
             );
@@ -586,6 +604,7 @@ fn follow(point: Vec3, roots: [Vec3; 2], legs: [Affine3A; 2]) -> Vec3 {
 /// the shin's sweep instead of applying the thigh's full rotation.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct ReliefLegs {
+    pub upper_strength: f32,
     pub knee_y: f32,
     pub ankle_y: f32,
     pub knee: [Vec3; 2],
@@ -627,12 +646,14 @@ impl ReliefLegs {
             (strength > 0.05).then_some(ShinPose { frames, strength })
         });
         let settled = Self {
+            upper_strength: self.upper_strength * remain,
             knee: self.knee.map(|d| d * remain),
             ankle: self.ankle.map(|d| d * remain),
             shin,
             ..self
         };
-        (settled.shin.is_some()
+        (settled.upper_strength > 0.05
+            || settled.shin.is_some()
             || settled
                 .knee
                 .into_iter()
@@ -696,6 +717,7 @@ pub(super) struct LegRelief {
     upper_span: f32,
     upper_gain: f32,
     lower_gain: f32,
+    hem_gain: f32,
     follow_at_rest: bool,
     knee_contact: Option<KneeContact>,
 }
@@ -709,6 +731,7 @@ impl LegRelief {
         upper_span: 0.120,
         upper_gain: 1.10,
         lower_gain: 1.04,
+        hem_gain: 1.04,
         follow_at_rest: false,
         knee_contact: None,
     };
@@ -717,6 +740,7 @@ impl LegRelief {
         upper_span: 0.115,
         upper_gain: 1.22,
         lower_gain: 1.10,
+        hem_gain: 1.10,
         follow_at_rest: false,
         knee_contact: None,
     };
@@ -755,7 +779,7 @@ impl LegRelief {
     /// pushing the whole hem outward with each long step.
     pub const fn with_hem_yield(self, gain: f32) -> Self {
         Self {
-            lower_gain: gain,
+            hem_gain: gain,
             ..self
         }
     }
@@ -773,9 +797,13 @@ impl LegRelief {
         let upper = animation::ease((-self.seam - point.y) / self.upper_span) * (1.0 - hanging);
         let side = animation::ease((out.x + 0.125) / 0.25);
         let near = pressure[0] * side + pressure[1] * (1.0 - side);
+        // The slit frees the lower hem, not the covered knee. Resolve its
+        // reduced drag over the actual knee-to-ankle span rather than
+        // attenuating the whole hanging panel as soon as it leaves the waist.
+        let lower_gain = self.lower_gain + (self.hem_gain - self.lower_gain) * shin;
         let moved = point
             + out
-                * (pressure[0].max(pressure[1]) * hanging * self.lower_gain
+                * (pressure[0].max(pressure[1]) * hanging * lower_gain
                     + near * upper * self.upper_gain);
         if let (Some(contact), Some(shin)) = (self.knee_contact, legs.shin) {
             shin.blend(moved, contact.clearance(moved, shin.frames))
@@ -783,6 +811,30 @@ impl LegRelief {
             moved
         }
     }
+}
+
+/// Translate all radial cloth layers by the change in their underlying
+/// support, rather than clamping their separate surfaces to the same radius.
+fn radial_upper_clearance(
+    authored: Vec3,
+    worn: Vec3,
+    neutral: &super::visual_contact::ProjectedProfile<'_>,
+    posed: &super::visual_contact::ProjectedProfile<'_>,
+    strength: f32,
+) -> Vec3 {
+    let weight = upper_band_weight(authored.y) * strength;
+    let out = authored.with_y(0.0).normalize_or_zero();
+    if weight == 0.0 || out == Vec3::ZERO {
+        return worn;
+    }
+    let before = neutral.radial_exit(authored.y, out);
+    if before <= 0.0 {
+        return worn;
+    }
+    let after = posed.radial_exit(authored.y, out);
+    let support = (after - before).max(0.0) * weight;
+    let existing = (worn - authored).dot(out);
+    worn + out * (support - existing).max(0.0)
 }
 
 fn radius(points: &[[f32; 3]], scale: Vec3) -> f32 {
@@ -844,7 +896,12 @@ pub(super) fn place(
             Affine3A::IDENTITY
         };
         let relief = relief.filter(|_| panel.leg_relief().is_some());
-        let key = if panel.motion != PanelMotion::Thigh {
+        let radial = panel
+            .radial_thigh
+            .as_ref()
+            .zip(relief)
+            .filter(|(_, r)| r.upper_strength > 0.0);
+        let key = if panel.motion != PanelMotion::Thigh && radial.is_none() {
             // A free relief panel restores its authored geometry after
             // travel. An anchored one also tracks its drape and torso frame.
             let frame = if relief.is_some() || panel.belt.is_some() {
@@ -873,8 +930,21 @@ pub(super) fn place(
         let thigh_contact = panel.upper_thigh.as_ref().map(|contact| {
             (
                 contact,
-                super::visual_contact::ForwardProfile::new(
+                super::visual_contact::ProjectedProfile::new(
                     &contact.profiles,
+                    legs.map(|leg| leg.inverse()),
+                ),
+            )
+        });
+        let radial = radial.map(|(profiles, relief)| {
+            (
+                relief.upper_strength,
+                super::visual_contact::ProjectedProfile::new(
+                    profiles,
+                    roots.map(|root| Affine3A::from_translation(-root)),
+                ),
+                super::visual_contact::ProjectedProfile::new(
+                    profiles,
                     legs.map(|leg| leg.inverse()),
                 ),
             )
@@ -900,6 +970,10 @@ pub(super) fn place(
                     _ if panel.belt.is_some() => transform.transform_point3(rest),
                     _ => return p.to_array(),
                 };
+                if let Some((strength, neutral, posed)) = &radial {
+                    let authored = transform.transform_point3(rest);
+                    worn = radial_upper_clearance(authored, worn, neutral, posed, *strength);
+                }
                 if let Some(weights) = swing_weights {
                     let side = thigh_blend(rest.x);
                     let swing = right_swing + (left_swing - right_swing) * side;
@@ -989,6 +1063,116 @@ pub(super) fn place(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn radial_upper_contact_republishes_for_changed_thigh_frames() {
+        let look = Look::preview_adjusted(CreatureModel::Human, 42, |v| {
+            v.woman = true;
+            v.build = 2;
+        })
+        .dressed(Wardrobe::Maiden);
+        let (_, mut rig, _, mut meshes) = rogue_tests::spawn_one(&look);
+        let roots = [rig.rest[J::LegL as usize], rig.rest[J::LegR as usize]];
+        let still = Affine3A::IDENTITY;
+        let neutral = roots.map(Affine3A::from_translation);
+        let posed = [
+            Affine3A::from_rotation_translation(Quat::from_rotation_x(-0.65), roots[0]),
+            neutral[1],
+        ];
+        let relief = ReliefLegs {
+            upper_strength: 1.0,
+            knee_y: -0.35,
+            ankle_y: -0.68,
+            knee: [Vec3::ZERO; 2],
+            ankle: [Vec3::ZERO; 2],
+            shin: None,
+        };
+        let panel = rig
+            .hip_garments
+            .iter_mut()
+            .find(|p| p.has_radial_thigh_contact())
+            .expect("actual fitted skirt's composed thigh support");
+        let fit = |panel: &mut Panel, meshes: &mut Assets<Mesh>, frames, tolerance| {
+            place(
+                std::slice::from_mut(panel),
+                roots,
+                frames,
+                still,
+                Some(relief),
+                |_| Some(still),
+                meshes,
+                tolerance,
+            )
+        };
+        fit(panel, &mut meshes, neutral, 0.0);
+        let before = positions(&meshes, &panel.mesh);
+        assert!(
+            matches!(fit(panel, &mut meshes, posed, 0.001), Fit::Published),
+            "different upper contact even with identical pressure landmarks"
+        );
+        let after = positions(&meshes, &panel.mesh);
+        assert!(before
+            .iter()
+            .zip(&after)
+            .any(|(a, b)| Vec3::from_array(*a).distance(Vec3::from_array(*b)) > 0.001));
+        assert!(matches!(fit(panel, &mut meshes, posed, 0.001), Fit::Reused));
+        panel.invalidate();
+        fit(panel, &mut meshes, posed, 0.0);
+        assert_eq!(
+            positions(&meshes, &panel.mesh),
+            after,
+            "fresh and paced fit agree"
+        );
+    }
+
+    #[test]
+    fn radial_upper_contact_preserves_authored_layer_gap_and_releases_on_settle() {
+        let look = Look::preview_adjusted(CreatureModel::Human, 42, |v| {
+            v.woman = true;
+            v.build = 2;
+        })
+        .dressed(Wardrobe::Maiden);
+        let (_, rig, _, _) = rogue_tests::spawn_one(&look);
+        let roots = [rig.rest[J::LegL as usize], rig.rest[J::LegR as usize]];
+        let profiles = rig
+            .hip_garments
+            .iter()
+            .find_map(|panel| panel.radial_thigh.as_ref())
+            .expect("composed thigh support");
+        let neutral = super::super::visual_contact::ProjectedProfile::new(
+            profiles,
+            roots.map(|root| Affine3A::from_translation(-root)),
+        );
+        let posed = super::super::visual_contact::ProjectedProfile::new(
+            profiles,
+            [
+                Affine3A::from_rotation_translation(Quat::from_rotation_x(-0.65), roots[0])
+                    .inverse(),
+                Affine3A::from_translation(-roots[1]),
+            ],
+        );
+        let mut changed = 0;
+        for row in -12..=2 {
+            for angle in (0..360).step_by(5) {
+                let (sin, cos) = (angle as f32).to_radians().sin_cos();
+                let ray = Vec3::new(cos, 0.0, sin);
+                let inner = ray * 0.18 + Vec3::Y * (row as f32 * 0.01);
+                let outer = inner + ray * 0.015;
+                let fit = |p, strength| radial_upper_clearance(p, p, &neutral, &posed, strength);
+                let a = fit(inner, 1.0);
+                let b = fit(outer, 1.0);
+                assert!((b - a - ray * 0.015).length() < 1e-5);
+                assert_eq!(fit(inner, 0.0), inner);
+                assert_eq!(
+                    radial_upper_clearance(inner, inner, &neutral, &neutral, 1.0),
+                    inner
+                );
+                assert!(fit(inner, 0.5).distance(inner.lerp(a, 0.5)) < 1e-5);
+                changed += usize::from(a.distance(inner) > 0.001);
+            }
+        }
+        assert!(changed > 10, "exercise real contact");
+    }
 
     #[test]
     fn painted_crease_fits_each_rest_point_once_and_preserves_split_vertices() {
@@ -1150,6 +1334,7 @@ mod tests {
         let original = vec![[0.1, 0.057, 0.12], [-0.1, 0.057, 0.12], [0.0, -0.5, 0.17]];
         let neutral = Affine3A::IDENTITY;
         let relief = ReliefLegs {
+            upper_strength: 0.0,
             knee_y: -0.35,
             ankle_y: -0.68,
             knee: [Vec3::Z * 0.13; 2],
@@ -1232,6 +1417,7 @@ mod tests {
             .with_belt_anchor(true);
         let still = Affine3A::IDENTITY;
         let pressure = ReliefLegs {
+            upper_strength: 0.0,
             knee_y: -0.35,
             ankle_y: -0.68,
             knee: [Vec3::Z * 0.2; 2],
@@ -1449,6 +1635,7 @@ mod tests {
         let profile = LegRelief::CLOSE;
         let weight = profile.pose_weight(0.0);
         let legs = ReliefLegs {
+            upper_strength: 0.0,
             knee_y: -0.35,
             ankle_y: -0.68,
             knee: [Vec3::Z * 0.129 * weight, Vec3::Z * 0.089 * weight],
@@ -1468,6 +1655,7 @@ mod tests {
         let before = [Affine3A::IDENTITY; 2];
         let now = [Affine3A::from_translation(Vec3::new(0.0, 0.0, 0.12)); 2];
         let idle = ReliefLegs {
+            upper_strength: 0.0,
             knee_y: -0.35,
             ankle_y: -0.68,
             knee: [Vec3::ZERO; 2],
@@ -1494,6 +1682,7 @@ mod tests {
     #[test]
     fn wraith_shroud_shares_pressure_without_lifting_or_moving_the_waist() {
         let neutral = ReliefLegs {
+            upper_strength: 0.0,
             knee_y: -0.35,
             ankle_y: -0.68,
             knee: [Vec3::ZERO; 2],
@@ -2272,4 +2461,38 @@ fn knee_contact_ray_exit_tracks_the_full_posed_shin_frame() {
         KneeContact::exit(beside, direction, center, radii, pose.inverse()),
         0.
     );
+}
+
+#[test]
+fn split_hem_yield_releases_below_the_knee_not_at_the_waist() {
+    let legs = ReliefLegs {
+        upper_strength: 0.0,
+        knee_y: -0.35,
+        ankle_y: -0.68,
+        knee: [Vec3::Z * 0.18; 2],
+        ankle: [Vec3::Z * 0.18; 2],
+        shin: None,
+    };
+    let closed = LegRelief::CLOSE;
+    let split = LegRelief::CLOSE_SPLIT;
+    // The upper body, waist and supported knee all use the same relief.
+    for y in [0.0, -0.12, legs.knee_y] {
+        let point = Vec3::new(0.12, y, 0.18);
+        assert_eq!(closed.clearance(point, legs), split.clearance(point, legs));
+    }
+    // The cut retains its freedom at the ankle and changes continuously
+    // across the shin instead of following a whole-panel gain.
+    let correction = |profile: LegRelief, y| {
+        let point = Vec3::new(0.12, y, 0.18);
+        profile.clearance(point, legs).distance(point)
+    };
+    let heel = correction(split, legs.ankle_y);
+    assert!(heel < correction(closed, legs.ankle_y) * 0.65);
+    let mut previous = correction(split, legs.knee_y);
+    for i in 1..=100 {
+        let y = legs.knee_y + (legs.ankle_y - legs.knee_y) * i as f32 / 100.0;
+        let displacement = correction(split, y);
+        assert!((displacement - previous).abs() < 0.005);
+        previous = displacement;
+    }
 }

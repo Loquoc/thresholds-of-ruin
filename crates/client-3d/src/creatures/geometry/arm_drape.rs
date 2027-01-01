@@ -18,27 +18,32 @@ impl DrapeProfile {
         build: f32,
         length: f32,
     ) -> Vec<Vec<Vec3>> {
+        // Every row hangs from the same fitted seam. Resolve its support once
+        // per angular column, not once per vertex of the free sheet.
+        let origin = Vec3::Y * (self.seat * length);
+        let columns: [_; 17] = std::array::from_fn(|col| {
+            let u = col as f32 / 16.0;
+            let angle = side * (PI * 0.58 + (u - 0.5) * 2.0 * self.half_angle);
+            let direction = Vec3::new(angle.sin(), 0.0, angle.cos());
+            let seat = surface_ray_hit(support, origin, direction, 0.006 * build, 0.3 * build)
+                .expect("upper-arm drape seam must have support");
+            let leaf = (PI * u).sin().max(0.0).powf(0.55);
+            (u, seat, leaf, (u * TAU * 3.0).sin())
+        });
         (0..=16)
             .map(|row| {
                 let v = row as f32 / 16.0;
-                (0..=16)
-                    .map(|col| {
-                        let u = col as f32 / 16.0;
-                        // Cloth hangs on the outer/back side, clear of the elbow and torso.
-                        let angle = side * (PI * 0.58 + (u - 0.5) * 2.0 * self.half_angle);
-                        let direction = Vec3::new(angle.sin(), 0.0, angle.cos());
-                        let origin = Vec3::Y * (self.seat * length);
-                        let seat =
-                            surface_ray_hit(support, origin, direction, 0.006 * build, 0.3 * build)
-                                .expect("upper-arm drape seam must have support");
-                        let leaf = (PI * u).sin().max(0.0).powf(0.55);
+                let spread = self.spread * (PI * v * 0.8).sin() * build;
+                let fullness = (PI * v).sin();
+                columns
+                    .iter()
+                    .map(|&(u, seat, leaf, fold)| {
                         let drop = self.length * (0.62 + 0.38 * leaf) * v * length;
-                        let spread = self.spread * (PI * v * 0.8).sin() * build;
-                        let folds = (u * TAU * 3.0).sin() * 0.007 * v * build;
+                        let folds = fold * 0.007 * v * build;
                         seat + Vec3::new(
                             side * spread * (0.35 + 0.9 * u),
                             -drop,
-                            (-0.07 * v + 0.12 * (u - 0.5) * (PI * v).sin()) * build + folds,
+                            (-0.07 * v + 0.12 * (u - 0.5) * fullness) * build + folds,
                         )
                     })
                     .collect()
@@ -121,6 +126,79 @@ pub(super) fn emit(
 #[cfg(test)]
 mod tests {
     use super::*;
+    // The former per-vertex ray construction is a reference only. Compare
+    // every coordinate bit, including the seam and hem used by the trim.
+    fn reference_grid(
+        profile: DrapeProfile,
+        support: &crate::sdf::Sculpt,
+        side: f32,
+        build: f32,
+        length: f32,
+    ) -> Vec<Vec<Vec3>> {
+        (0..=16)
+            .map(|row| {
+                let v = row as f32 / 16.0;
+                (0..=16)
+                    .map(|col| {
+                        let u = col as f32 / 16.0;
+                        // Cloth hangs on the outer/back side, clear of the elbow and torso.
+                        let angle = side * (PI * 0.58 + (u - 0.5) * 2.0 * profile.half_angle);
+                        let direction = Vec3::new(angle.sin(), 0.0, angle.cos());
+                        let origin = Vec3::Y * (profile.seat * length);
+                        let seat =
+                            surface_ray_hit(support, origin, direction, 0.006 * build, 0.3 * build)
+                                .expect("upper-arm drape seam must have support");
+                        let leaf = (PI * u).sin().max(0.0).powf(0.55);
+                        let drop = profile.length * (0.62 + 0.38 * leaf) * v * length;
+                        let spread = profile.spread * (PI * v * 0.8).sin() * build;
+                        let folds = (u * TAU * 3.0).sin() * 0.007 * v * build;
+                        seat + Vec3::new(
+                            side * spread * (0.35 + 0.9 * u),
+                            -drop,
+                            (-0.07 * v + 0.12 * (u - 0.5) * (PI * v).sin()) * build + folds,
+                        )
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn seam_fitted_once_matches_every_reference_vertex() {
+        use std::hint::black_box;
+        let profile = DrapeProfile {
+            seat: -0.13,
+            length: 0.73,
+            spread: 0.10,
+            half_angle: 0.85,
+        };
+        let mut fast = std::time::Duration::ZERO;
+        let mut reference = std::time::Duration::ZERO;
+        for side in [-1.0, 1.0] {
+            for build in [0.80, 0.94, 1.0, 1.10, 1.25] {
+                for length in [0.85, 1.0, 1.2] {
+                    for muscle in [0.94, 1.08] {
+                        let support = upper_arm_form(side, build, length, muscle, 0.94);
+                        let start = std::time::Instant::now();
+                        let a = black_box(reference_grid(profile, &support, side, build, length));
+                        reference += start.elapsed();
+                        let start = std::time::Instant::now();
+                        let b = black_box(profile.grid(&support, side, build, length));
+                        fast += start.elapsed();
+                        for (a, b) in a.iter().flatten().zip(b.iter().flatten()) {
+                            assert_eq!(
+                                a.to_array().map(f32::to_bits),
+                                b.to_array().map(f32::to_bits)
+                            );
+                        }
+                        assert_eq!(a.len(), b.len());
+                    }
+                }
+            }
+        }
+        eprintln!("60 drape grids: reference={reference:?} shared seam={fast:?}");
+    }
+
     #[test]
     fn opaque_drape_has_exact_opposite_winding_for_every_triangle() {
         let mut p = Parts::default();

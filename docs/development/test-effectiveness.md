@@ -4704,3 +4704,1266 @@ run in 1,088 exposed a harness race, not a production defect: the
 [queued transfer test](../../scripts/test_intention_process.py) sent a bystander's
 wait before that client had received the picture changed by a wizard teleport.
 It now asks for the current picture first; its assertions are unchanged.
+
+### Sprite death poses and observed corpse handoff
+
+The [fall witness](../../crates/client-sprite/src/cast/tests.rs) checks all
+64 authored cast designs with both fall directions: the original integer
+palette is preserved, sufficient opaque silhouette remains, and the finished
+pose reaches the common ground row. Fitting uses actual opaque pixels, not
+empty bounding-box corners; wide bodies and trailing forms therefore retain
+their readable silhouettes. The rendered living actor supplies the fall, but
+a known corpse item uses only its disclosed body appearance, not inferred
+equipment.
+
+The [board witnesses](../../crates/client-sprite/src/board/motion_tests.rs)
+exercise the retained player's delayed lethal impact and a departed body
+among multiple observed items. A unique new corpse with matching disclosed
+body evidence can replace its own pile slot during the fall; unknown,
+ambiguous, previously present, out-of-sight, and undisplayed fourth items
+cannot be claimed. At settlement the ordinary item draw order resumes
+without reflowing neighbouring slots. A corpse-free departure settles before
+dissolving during the existing playback window.
+
+All 296 native unit tests (45 board motion tests), 72 client integrations,
+and strict all-target Clippy passed. Local inspection covered all 64 cast
+designs in upright, mid-fall, and settled poses and 22 actual retained and
+crowded-pile board captures. The last refinement changed only the three
+captured settled-pile frames before playback expired; the retained-player
+captures were unchanged. These comparisons are visual review, not a
+pixel-equality CI gate. Native desktop process acceptance was not run
+because a local display was unavailable.
+
+### Sprite pickup retains exactly one visual owner
+
+The [ground handoff witnesses](../../crates/client-sprite/src/board/motion_tests.rs)
+reproduced both sides of a timing defect: a caught-up picture removed the
+item before the reach, while an older picture kept drawing it after the
+pickup. The board now restores the disclosed old floor icon until reach
+contact, then transfers presentation ownership to the moving item. The
+client retains the server's existing committed outcome sequence, exact
+source/result IDs and quantity in its work cues. An outstanding transfer
+only affects the visual ground layer until the picture covers that
+sequence; the interaction and inventory models remain authoritative.
+
+The focused cases exercise partial stacks, two identical-looking items,
+repeated outcomes, batched transfers, a picture covering only an earlier
+transfer, a later drop into the same exact floor stack, lost sight, and
+an unconfirmed intention. A caught-up picture following an earlier partial
+pickup retains only the known remainder until contact. The ordinary pile
+ordering is preserved before contact and the exact taken rows disappear
+at contact. The renderer never invents a source cell from an inventory
+row or guesses that an intended pickup succeeded.
+
+A [folded arrival witness](../../crates/client-sprite/src/board/motion_tests/travel.rs)
+also reproduced the reach interrupting an ordinary stride: the handoff
+occurred at 100 ms even though the observer arrived at 200 ms, and the
+retained-picture prop followed the old cell. The reach now starts at the
+observer's own presented arrival, with handoff at its contact; a longer
+unrelated creature's walk does not delay it. The item travels to the same
+presented hero anchor independently of the observer's coordinate frame.
+
+Local review of eight stationary and 30 arrival current/retained board
+frame pairs found the same single floor icon before contact, one moving
+item afterward, and no floor icon at completion. The arrival samples also
+include the longer bystander's route. These images are visual inspection,
+not a pixel-comparison CI requirement. All 301 Sprite unit tests (50 board
+motion tests), 72 client integrations, strict all-target Clippy, and 138
+shared-model tests including documentation examples passed. The shared
+production transport compiled in the Sprite integration build; seven
+3D compositor tests passed with the same work-cue change in the local 3D
+quality branch. A separate 3D build from the newer checkout exhausted local
+build space, and native desktop process acceptance was not run because a
+local display was unavailable. No server, wire-protocol or save-format change
+is needed.
+
+### Physical projectile presentation uses disclosed source evidence
+
+The shared [release resolver](../../crates/client-3d/model/src/projectile_presentation.rs)
+requires original pictured grips and the first disclosed flight leg. Both
+graphical clients use this evidence rather than guessing a launcher from
+equipment in a later picture. A thrown object uses a physical open-hand
+release without a magic accent; an ambiguous or vertical release can use
+a neutral brace. Hidden fragments continue their disclosed flight without
+inventing a visible launch. The source must still match the presented
+actor location and, for a launcher, the original grip.
+
+The Sprite board regression covers stable launch, later-equipped bow,
+throw beside a bow, swapped and moved launchers, ambiguity, and hidden
+origin. Local inspection of 28 board captures found the intended physical
+gestures and retained visible flight; 19 captures were unchanged by the
+final removal of magical release accents. All 303 Sprite native tests
+(52 board witnesses), 72 client integrations, strict all-target Clippy,
+and 140 shared-model tests including documentation examples passed.
+Three 3D presentation tests and five projectile projection tests passed
+with the same shared resolver and adapter in the local 3D quality branch.
+This is a client-only change, not a server, wire-protocol or save change.
+
+
+### Sprite concept identity across motion strips
+
+The Hobgoblin's two idle poses and five eight-frame motion strips were
+revised toward its approved Bold Storybook reference and the procedural 3D
+model, rather than attempting a downscaled 3D rendering. The existing
+silhouette, facial features, pose timing and equipment cutouts remain.
+The [cast witness](../../crates/client-sprite/src/cast/tests.rs) failed on
+the original missing collar material and checks signature materials and
+the removable held grip throughout the cycle. The
+[board witness](../../crates/client-sprite/src/board/motion_tests.rs) checks
+that movement and equipped melee remain animated; optionally set
+`TOR_SPRITE_CONCEPT_CAPTURE` for local board captures. Local inspection
+compared all 42 body frames at native and enlarged sizes and seven matched
+board captures of idle, walk and armed melee. The revised art retains its
+identity on the actual board. These comparisons are not pixel-equality
+CI requirements. All non-Hobgoblin atlas cells and palettes were preserved.
+All 305 Sprite unit tests and 72 integrations, strict all-target Clippy,
+formatting, documentation, architecture and CI-registry checks passed.
+The final lossless PNG encoding preserves the original sheet metadata and
+palette and slightly reduces all six sheet sizes.
+
+### Aquator sprite contact silhouette
+
+The Aquator's sprite now follows the concept's low amphibian silhouette,
+dark eyes, warm lower jaw, orange dorsal ridge and paired downward contact
+tendrils. All 42 poses retain the established body and limb motion; melee
+adds a directed visible tendril sweep rather than a projectile effect.
+The cast witness fails on the original raised antenna tips and checks the
+lower contact tips and cream jaw throughout the atlas. The generalized
+actual-board motion witness covers the walk and melee pose transitions.
+Seven local old/new board frame pairs and the subsequent contact-tip
+readability refinement were inspected; all seven Hobgoblin control frames
+and five Aquator non-contact frames remained identical in that refinement.
+The bright connective stem retains a readable physical connection to the
+orange tip against the actual floor. All six sheet sizes are slightly
+smaller and all other body and equipment cutouts remain unchanged.
+All 307 Sprite native tests (54 board witnesses), 72 integrations, strict
+all-target Clippy, formatting, documentation, architecture and CI-registry
+checks passed.
+
+### Xeroc sprite shell and articulated maw
+
+The Xeroc's true form now uses the concept's muted mauve rocky shell,
+warm plate edges and claws, amber eyes and deep red fanged maw. The squat
+body and existing foot motion remain; the angled opening visibly increases
+in the attack rather than simply moving a fixed horizontal grin. The
+cast witness fails on the original shell material and checks the signature
+materials and changing maw throughout the 42 poses. The actual-board
+motion witness covers idle, walk, windup, contact and recovery. Local
+visual inspection compared all 42 atlas poses and seven old/new board
+frames at gameplay scale; the contrast against the floor and adjacent
+Delver remains readable. These checks do not impose pixel-equality on
+artwork. Non-Xeroc atlas cells and equipment cutouts remain unchanged.
+All 309 Sprite native tests (55 board witnesses), 72 integrations, strict
+all-target Clippy, formatting, documentation, architecture and CI-registry
+checks passed.
+
+### Emu sprite head, crest and grounded gait
+
+The Emu now shares the concept and procedural model's pale head and neck,
+short copper crest, dark beak, orange plumage and slate legs. The sprite
+keeps the prior compact body and actual stride and forward peck poses.
+The cast witness fails on the missing crest of the earlier design and
+checks the crest and pale neck through all 42 poses. The board witness
+checks idle, walk and melee motion. Local visual comparison of the 42
+atlas poses and seven actual board pairs confirmed clear head and leg
+contrast against the floor and a recognizable peck motion without
+altering the foot trajectory. Other atlas cells and gear remain intact.
+These are visual review and semantic checks, not pixel-perfect gates.
+All 311 Sprite native tests (56 board witnesses), 72 integrations, strict
+all-target Clippy, formatting, documentation, architecture and CI-registry
+checks passed.
+
+### Troll sprite ochre skin and dark topknot
+
+The Troll's warm ochre skin, dark brown topknot, russet nose, pale tusks
+and dark leather now follow the approved creature design more closely.
+The large-limbed silhouette and existing arm and foot motion are retained.
+The cast witness fails on the original missing dark topknot and checks
+these recognizable features and independently composed held grips
+throughout all 42 poses. Local review of all atlas poses and seven actual
+board pairs, including an armed strike, confirmed readable skin, tusks,
+body silhouette and gear. Other atlas cells and gear sheets are unchanged;
+this is a visual and semantic review rather than a pixel-perfect gate.
+All 313 Sprite native tests (57 board witnesses), 72 integrations, strict
+all-target Clippy, formatting, documentation, architecture and CI-registry
+checks passed.
+
+### Zombie sprite ragged earth-tone garments and olive skin
+
+The Zombie now uses the reference's warm brown hair and ragged earth-tone
+garments with olive skin, pale eyes and sage highlights instead of the
+former saturated violet/teal palette. The existing hunched silhouette and
+walking, reaching and attack poses are retained. The cast witness fails
+on the older violet garment and checks the signature material and pale
+eyes throughout the 42 poses. Actual board inspection of seven old/new
+pairs and all enlarged/native atlas frames confirmed readable reach and
+body contrast against the floor. These are visual and semantic checks,
+not a pixel-perfect gate; all other atlas cells and gear remain intact.
+All 315 Sprite native tests (58 board witnesses), 72 integrations, strict
+all-target Clippy, formatting, documentation, architecture and CI-registry
+checks passed.
+
+### Black Unicorn sprite violet horn and mane
+
+The Black Unicorn's horn now has the reference's violet body and pale
+spiral bands, with lavender eyes and violet mane accents rather than
+bright gold and cyan. The charcoal coat, existing gait, silhouette and
+strike poses are retained; the white Unicorn and other atlas cells are
+unchanged. The cast witness failed on the old gold horn and checks the
+signature colors across all 42 poses. Local review of every atlas pose
+and seven actual board pairs verified that the horn and legs remain
+readable at gameplay scale. All 317 Sprite native tests (59 board
+witnesses), 72 integrations, strict all-target Clippy, formatting,
+documentation, architecture and CI-registry checks passed. This is a
+semantic and visual check, not a pixel-perfect regression gate.
+
+### Bat sprite russet fur and wing membranes
+
+The Bat's warm russet fur, pale chest ruff, bronze wing spars and dark
+maroon membranes now reflect the concept art and 3D model. Its existing
+flight profile, wing beats, bite and visible eyes are retained. The cast
+witness failed on the original violet body and verifies material
+separation and eyes across all 42 poses. Every native/enlarged art pose
+and seven actual board pairs were reviewed for contrast, readable flight
+and attack motion; the other atlas cells and gear sheets remain intact.
+All 319 Sprite native tests (60 board witnesses), 72 integrations, strict
+all-target Clippy, formatting, documentation, architecture and CI-registry
+checks passed. Visual inspection complements semantic checks without a
+pixel-perfect gate.
+
+### Kestrel sprite feather contrast
+
+The Kestrel has a mottled cream breast and darker primary-feather accents
+in keeping with its reference art and 3D model. The original russet
+wings, slate crown, gold beak and existing flight and talon-strike poses
+are retained. A cast witness failed on the original art and checks the
+separation of cream breast, dark primaries, russet feathers and gold
+beak across all 42 poses. All poses and seven actual board pairs were
+reviewed at gameplay scale: wing edges, face and strike remain legible.
+Non-target atlas cells and gear sheets remain unchanged. All 321 Sprite
+native tests (61 board witnesses), 72 integrations, strict all-target
+Clippy, formatting, documentation, architecture and CI-registry checks
+passed; no pixel-perfect gate was added.
+
+### Wraith sprite ashen face and charcoal mantle
+
+The Wraith now has an ashen face framed by its hood, a charcoal-slate
+mantle and teal sash and cuffs, closer to its concept and native 3D
+appearance. Its luminous eyes, pale hands, ragged outline, glide and
+reaching strike remain intact. A cast witness locates the moving eyes
+and checks for a visible face below them throughout all 42 poses; it
+failed on the original empty hood. Local visual review of every atlas
+pose and seven actual board pairs verified that the face and teal accents
+remain readable against dungeon terrain. Other atlas cells and gear are
+unchanged. All 323 Sprite native tests (62 board witnesses), 72 integrations,
+strict all-target Clippy, formatting, documentation, architecture and
+CI-registry checks passed; no pixel-perfect gate was introduced.
+
+### Griffin sprite cream ruff and teal flight feathers
+
+The Griffin now has a warm cream eagle ruff and covert highlights,
+contrasted teal flight feathers and a darker hooked bill closer to its
+concept and native 3D appearance. Its tawny hindbody, recognizable
+silhouette and existing gait and strike poses remain intact. A cast
+witness failed on the older blue ruff and checks the distinct warm and
+teal regions through all 42 poses. All poses and seven actual board pairs
+were inspected for readability, including the face and wing during
+strikes; the other atlas cells and gear sheets remain unchanged. All
+325 Sprite native tests (63 board witnesses), 72 integrations, strict
+all-target Clippy, formatting, documentation, architecture and CI-registry
+checks passed. No pixel-perfect gate was introduced.
+
+### Griffin casting and roar pose
+
+The Griffin's open-handed casting strip previously reused its melee
+lunge, including the raised forefeet. A distinct eight-frame roar now
+keeps the drawn feet at their resting supports, raises and tilts the
+head, opens the bill and fans the wing before returning to rest. The
+normal client timing and effect playback remain unchanged; neither the
+melee strip nor other atlas figures are modified. The support witness
+failed on the old raised forefeet and checks the planted support and
+head lift rather than exact pixels. A committed casting span and
+reported fear ability exercise the real board presentation. Three
+matched action frames were visually reviewed, with four unchanged
+idle/walk controls. All 327 Sprite native tests (64 board witnesses),
+72 integrations, strict all-target Clippy, formatting, documentation,
+architecture and CI-registry checks passed.
+
+### Medusa sprite olive skin and garnet regalia
+
+The Medusa's warm olive face and skin, green serpent crown and
+rose-garnet gown with gold filigree now have stronger material separation
+consistent with the native 3D model and concept. The crown's recognizable
+silhouette, eyes, garment motion and attack gestures remain intact. The
+cast witness failed on the older uniform green/purple art and checks the
+material families across all 42 poses. Seven actual board pairs, including
+a committed casting span with the disclosed Confusing Gaze result, were
+visually inspected alongside the full pose sheets. Other atlas targets
+and gear sheets are unchanged. All 329 Sprite native tests (65 board
+witnesses), 72 integrations, strict all-target Clippy, formatting,
+documentation, architecture and CI-registry checks passed.
+
+### Nymph sprite leaf crown and chestnut hair
+
+Warm chestnut hair now frames the Nymph's face under the existing leafy
+crown, better matching the native model while keeping the recognizable
+green silhouette, flower and leaf outfit. The material witness failed on
+the older green hair and checks hair and crown separation across all 42
+poses. Seven matched actual board captures and the full native-size and
+enlarged pose sheets were visually inspected against the native 3D
+reference. The change preserves motion, gear and unrelated atlas entries.
+All 331 Sprite native tests (66 board witnesses), 72 integrations, strict
+all-target Clippy, formatting, documentation, architecture and CI-registry
+checks passed.
+
+### Flytrap sprite green lobes and crimson maw
+
+The Flytrap now has green outer lobes, crimson inner lips and pale golden
+teeth, as in the concept art and native 3D model. The existing rooted
+silhouette, snap and recovery remain readable at gameplay scale. The
+atlas witness first failed on the old red cap, then checks the foliage
+and tooth-lined mouth across all 42 poses and stable roots during the
+bite. Four actual board pairs use a planted creature rather than an
+artificial walking span; all pose sheets and board captures were
+visually reviewed. Other atlas entries are unchanged. All 333 Sprite
+native tests (67 board witnesses), 72 integrations, strict all-target
+Clippy, formatting, documentation, architecture and CI-registry checks
+passed.
+
+### Snake sprite gold-and-green bands
+
+Warm gold bands now break up the Snake's green coils and neck, and its
+throat is cream, resembling the native 3D model and concept without
+altering the raised head, fangs, tongue or authored motion. The witness
+failed on the previously green coils and now checks distinct band
+groups, green tissue and pale throat through all 42 poses. Seven
+matched board captures and the complete pose sheets were visually
+reviewed. Other atlas entries, including Rattlesnake, are unchanged.
+All 335 Sprite native tests (68 board witnesses), 72 integrations, strict
+all-target Clippy, formatting, documentation, architecture and CI-registry
+checks passed.
+
+### Sprite planted and sliding motion support
+
+The shared presentation model identifies planted, sliding and free
+silhouettes from disclosed appearance, not gameplay anchoring. The
+Sprite compositor now separates cosmetic pose displacement from actual
+disclosed cell movement. Planted creatures bend and snap without sliding
+or hopping their ground anchor; sliding creatures retain horizontal
+anticipation and recoil without a whole-body hop. The same policy
+covers actions, reactions and walking while preserving the falling cue.
+The earlier directed-board regression reproduced whole-body motion
+during every tested bite, cast, reach, hurt and miss for Flytrap and
+Tentacle, plus reach/hurt hopping for all three serpents and walking bob
+during disclosed relocation. Both new board witnesses pass, retaining
+actual cell travel, pose animation, hurt flashes and miss feedback.
+All 150 matched actor/action frames were inspected; 25 Human controls
+and 75 unchanged frames across the other five actors remained
+identical. No gameplay, protocol or save change is involved.
+All 337 Sprite native tests (70 board witnesses), 72 integrations, 21
+shared-model native tests and 116 shared-model integrations, strict
+all-target Clippy, formatting, documentation, architecture and CI-registry
+checks passed.
+
+### Ice Monster floating crystal sprite
+
+The Ice Monster's sprite now depicts a suspended faceted cluster, independently
+articulating crystal hands and bright ice joints instead of a walking humanoid.
+The first-red art witness caught the old legged silhouette; all 42 poses now
+preserve the open space below the core, dark/light crystal material contrast
+and a visible contact gesture. The seven matched actual board frames include
+a directed Freezing Touch action. Full pose sheets and play-scale captures were
+visually reviewed against the native 3D model and concept; the brighter
+faceted version retained clearer motion and character than a further muted
+study. All other atlas entries are unchanged. All 339 Sprite native tests
+(71 board witnesses), 72 integrations, strict all-target Clippy, formatting,
+documentation, architecture and CI-registry checks passed.
+
+### Sprite crystal-cluster death
+
+The floating Ice Monster now settles as three separate crystal masses instead
+of tipping over as a single slab. The authored shard layout uses the shared
+fall projection with independent destinations, retaining the source palette,
+floor alignment, seeded corpse consistency and existing death/fade timing.
+A first-red cast witness found a single connected settled component; the new
+test requires three substantial components for both seeded and unseeded art.
+The actual board death without a corpse item was reviewed at ten matched
+ages: separated shards are readable through the fall and fade, and the
+board returns to the identical empty floor. The full cast retains its
+existing mass, source-color and floor contact checks. All 341 native tests,
+72 integrations, strict all-target Clippy, formatting, documentation,
+architecture and CI-registry checks passed.
+
+### Jabberwock sprite silhouette and rake
+
+The Jabberwock now shows the concept's long tail, swept orange horns,
+green reptilian body, contrasting cream underside and pronounced
+claw arms across its walk and action cycles. The earlier color witness
+failed on the small underside; the final art preserves the chest,
+tail and horn landmarks throughout all 42 authored poses. The actual
+board stride and claw-rake captures were compared at play scale. A
+slender profile study was superseded by the bulkier silhouette with
+clearer rake claws. Only the Jabberwock atlas entries changed. All
+343 Sprite native tests, 72 integrations, strict all-target Clippy,
+formatting, documentation, architecture and CI-registry checks passed.
+
+### Yeti exposed material and claws
+
+The Yeti keeps its original fur silhouette and action timing, while
+the exposed paws use the native model's dark slate material and
+small ivory claw highlights instead of luminous turquoise. The
+bright eyes remain on the face, with pale horn tips. The first-red
+material witness identified the turquoise mitten appearance. The
+revised test covers the material and eye/claw contrast across all
+42 authored poses; seven matched actual stride and claw-strike
+board frames were visually inspected against the original art.
+Only the Yeti's atlas entries changed. All 345 Sprite native tests,
+72 integrations, strict all-target Clippy, formatting, documentation,
+architecture and CI-registry checks passed.
+
+### Rattlesnake sprite markings
+
+The Rattlesnake retains its original coiled silhouette, bite and
+movement timing. Dark ochre dorsal marks and a pale segmented rattle
+distinguish it from the ordinary Snake at gameplay scale. The first-red
+art witness found only one pale rattle pixel; the revised witness
+checks contrast and rattle landmarks across all 42 authored poses.
+Seven matched actual board frames, including Venomous Bite, were
+visually inspected. Only the Rattlesnake's atlas entries changed.
+All 347 native tests, 72 integrations, strict all-target Clippy,
+formatting, documentation, architecture and CI-registry checks passed.
+
+### Phantom spectral material
+
+The Phantom's ash-pale face, luminous cyan eyes and contrasting
+violet robe with teal trim reflect the concept and native 3D model.
+The first-red color witness caught the older yellow eyes and lack of
+distinct robe trim. The revised witness checks the spectral highlights
+across all 42 authored poses. Seven matched actual glide and strike
+board frames were visually inspected. The silhouette and timing are
+unchanged, and only Phantom atlas entries changed. All 349 native
+tests, 72 integrations, strict all-target Clippy, formatting,
+documentation, architecture and CI-registry checks passed.
+
+### Quagga coat and moving stockings
+
+The Quagga retains its original quadruped movement and silhouette while
+replacing the mottled rump with a continuous chestnut coat, pale neck
+bands and light stockings that follow the actual moving hooves. The
+first-red witness caught the pale patches covering the rump; the
+revised art witness checks neck contrast, rump color and stocking
+landmarks across all 42 authored poses, including a lifted forefoot.
+Seven matched actual trot and rearing-strike board frames were visually
+inspected. Only the Quagga atlas entries changed. All 351 native tests,
+72 integrations, strict all-target Clippy, formatting, documentation,
+architecture and CI-registry checks passed.
+
+### Centaur rider and coat contrast
+
+The Centaur retains its original quadruped silhouette and movement,
+with warm visible rider skin separated from the dark harness and
+chestnut coat, golden hair accents and pale stockings. The first-red
+art witness identified the rider blending into the coat. The revised
+witness checks contrast and stocking landmarks across all 42 poses,
+including a rearing frame where the eye highlight is hidden. Seven
+matched actual unarmed board stride/strike captures were inspected;
+the separate spear-equipped witness revealed that the existing
+sprite equipment compositor omits Centaur grips, a separate
+attachment-layout gap not claimed fixed by this art change.
+All 353 native tests, 72 integrations, strict all-target Clippy,
+formatting, documentation, architecture and CI-registry checks passed.
+
+### Authored grip layouts independent of clothing
+
+The Centaur art review exposed a visible equipped spear which the
+Sprite compositor omitted. The old clothing-anchor classification made
+the body appear unable to hold any item. An independent authored grip
+layout now describes both wrist sockets in each resting, walking and
+action pose. The existing reference cutouts are fitted into that layout
+with palette-preserving nearest sampling. The resolved animation sheet
+selects the corresponding reference pose; unsupported body layouts do
+not acquire invented hands. Shields retain their own finish and own the
+occupied grip. Clothing coverage is unchanged.
+
+The first-red native and board tests reproduced the disappearing spear.
+Coverage now exercises both wrists throughout the 42 poses, distinct
+spear/mace/dual/shield appearances, the shield's independent livery,
+mirroring and a body without supported grips. The actual wide board
+review covers spear, two weapons, sword and shield, and bow across
+idle, walking and strike playback (28 captures). Of the 165 matching
+previous art-review captures, 162 were unchanged; only the three
+previously invisible Centaur spear strike frames changed. The wider
+capture avoids cropping the distant actor without changing game scale.
+This does not establish clothing or weapon fitting for other body plans.
+
+### Dragon wing and breast contrast
+
+The adult Dragon concept's dark red wing membranes, warm wing ridges
+and pale ventral plates remain distinct from the red scales in the
+sprite. The first-red witness measured 91 dark membrane pixels against
+46 warm highlights and no pale breast plates in the original idle art.
+The 42 authored poses now preserve readable dark membrane, a warm
+leading edge, and pale chest plates without changing the existing
+silhouette or motion strips. Fourteen paired actual board frames
+covered stride, melee and the disclosed Rogue breath-weapon action.
+Visual review confirmed that the wing reads separately from the body
+at play scale. All 193 other captured board controls were unchanged.
+Only the Dragon atlas cells changed. All 361 native tests, 72
+integrations, strict all-target Clippy and formatting passed.
+
+### Leprechaun red hair and native outfit
+
+The concept and native 3D outfit use swept red hair, a green coat,
+violet waistcoat, dark trousers and gilt belt. The original Sprite
+atlas used a tall green hat and purple trousers; the first-red witness
+found no red hair above the eyes. The reviewed art restores the red
+hairstyle and waistcoat while preserving the existing animated feet,
+coat and visible hands. In particular, the raised hand that overlaps
+the old brim remains visible in the casting frame. The native witness
+checks hair and vest contrast throughout all 42 authored poses plus
+the raised fingertips. Fourteen paired board captures covered walking,
+the disclosed gold-filching action and casting, and were visually
+inspected at play scale. All 207 earlier board controls remained
+unchanged, as did all non-Leprechaun atlas cells. All 363 native tests,
+72 integrations, strict all-target Clippy and formatting passed.
+
+### Vampire native regalia and complexion
+
+The Vampire concept and native model have an ashen complexion,
+crimson waistcoat and red cape lining over dark trousers. The first-red
+sprite witness found zero ash-colored face pixels and only five
+crimson waistcoat pixels in the original idle pose. The revised
+atlas uses the existing palette to distinguish the face, waistcoat
+and lining while retaining the ivory fangs, eyes and action silhouette.
+The native witness checks these landmarks across all 42 authored poses;
+fourteen paired actual board captures covered walking, Drain Vitality
+and casting. The locally inspected frames retain readable arms and
+cape movement. All 221 prior board controls and all non-Vampire
+atlas cells were unchanged. All 365 native tests, 72 integrations,
+strict all-target Clippy and formatting passed.
+
+### Orc olive complexion and brown topknot
+
+The Orc's warm olive midtones and brown topknot match the native
+storybook design and distinguish it from the greener Goblin. Its
+green shadows and highlights, ivory tusks, red regalia and authored
+stride remain intact. The first-red sprite witness found five brown
+topknot pixels and zero olive face pixels; the revised witness checks
+the three material landmarks across all 42 poses. Seven paired
+actual board frames through walking and an equipped sword strike
+were visually inspected. All 235 previous board controls and every
+non-Orc atlas cell remained unchanged. All 367 native tests, 72
+integrations, strict all-target Clippy and formatting passed.
+
+### Authored body variants follow disclosed appearance
+
+The female Hobgoblin's authored sprite variant carries the native
+model's short side ponytail, teal neckline, warm gold earrings and
+olive lower garment across the six existing pose cycles. A compact,
+lazily decoded sheet supplies body art before the shared individual
+appearance and equipment layers; it does not replace their ownership.
+Only an explicitly disclosed matching model and appearance gender
+select the variant. Absent gender, Neither, Male and other models
+retain their original art. Retained corpse art uses the disclosed
+corpse appearance rather than inferring sex or old equipment.
+
+The first-red tests reproduced identical male and female art and
+board frames. Native coverage checks all 42 poses, unaffected
+disclosures and matching settled corpse art; the board test exercises
+the actual witnessed death-to-retained-corpse transition. Fourteen
+matched wide board captures cover idle, walking and equipped sword
+strikes; seven male controls and 242 earlier board controls remain
+unchanged. Seven actual female falling/settled frames were also
+inspected locally. The face, readable hands, sword and action timing
+remain intact. All 371 native tests, 72 integrations, strict all-target
+Clippy and formatting passed.
+
+### Connected Sprite pickup at the actual presentation boundary
+
+The local headless integration witness drives a fresh, certified
+two-room game (seed 42) via the same native-independent Sprite Session,
+Game, shared network fold and Board painter used by the native window.
+It opts into Miscellaneous pickup without taking an underfoot item,
+walks away and returns, and witnesses exactly one carried item with
+no residual ground item in the settled picture. The sampled presentation
+sequence is idle, walk, reach, idle; all four arrival and eight reach
+poses were captured and visually inspected at gameplay scale. The
+stone remains on the floor until contact, then the pickup prop rises
+once and disappears. The live loopback check is optional and uses
+the existing integration target, not a separate binary or a
+pixel-perfect fixture. It is independent of the existing synthetic
+partial-stack, stale-picture and lost-sight witnesses.
+
+### Disclosed Vampire body art and equipped grip controls
+
+The female Vampire's alternate body sheet retains the pale face,
+fangs, crimson waistcoat and dark cloak while adding the native
+model's long dark locks, muted gold neckline and split skirt. The
+first-red witness found no female distinction. The shared selection
+and corpse witnesses now cover both authored body variants across
+all 42 poses, including absent and neutral disclosures. Equipped
+sword and Shortbow board witnesses exercise both sexes and both bow
+facings, without changing the shared grip composition.
+
+All 70 matched first-red board captures were compared locally: 28
+female sword, bow and falling poses changed as intended, and 42
+controls were unchanged. Fourteen additional female drain and cast
+poses were inspected against the earlier native Vampire controls;
+all 263 previous board captures remained unchanged. The actual
+walking, strikes, mirrored bows, drain, casting and settled corpse
+remain readable at gameplay scale. All 372 native tests, 72
+integrations, strict all-target Clippy and formatting passed. These
+local comparisons are review evidence, not a pixel-perfect CI gate.
+
+### Disclosed Ghost body art in both optical presentations
+
+The male and female Ghost and SolidGhost variants translate the
+native linen, beard or long pale hair, crossed cloth and trailing
+train into the existing sprite palette. Their original reaching
+gesture and the drifting, dithered lower train remain legless.
+The same lazy body-art selection uses only the resolved model and
+explicit appearance gender. Neither, absent gender and all other
+models retain their existing art; no plane rule or protocol change
+is needed.
+
+The first-red witnesses found identical disclosed bodies and
+settled corpses. All 42 authored poses are covered by the shared
+native body tests. The board witnesses exercise both bodies in
+both optics through glide and reach, plus witnessed falling and
+retained corpses. Of 119 matched first-red board captures, the
+35 intended body/fall changes were reviewed at play scale and the
+84 controls were unchanged. Seven additional solid ghost falling
+and settled frames were reviewed; all 326 earlier board captures
+were unchanged. All 373 native tests, 72 integrations, strict
+all-target Clippy and formatting passed. These captures are local
+review evidence, not a pixel-perfect CI gate.
+
+### Magic Eye stalks and a readable central flash
+
+The Magic Eye's rounded central iris remains the focal point throughout
+the existing hovering and flash cues. Six curling magenta stalks and
+small golden ocular tips translate the larger native model into
+readable 32-pixel art, rather than trying to fit every native spine.
+The first-red witness found no separate ocular tips or magenta stalks.
+The revised witness covers all 42 authored poses and checks that the
+central flash grows during the casting cue. The original PNG encoding,
+palette and transparency are retained; only the 42 Magic Eye atlas
+cells differ.
+
+Fourteen matched local board frames covered idle, glide and melee or
+casting cues. The same fourteen final wide board frames were inspected
+without the creature being clipped at the edge. The central flash,
+hovering clearance and action timing remain clear. All 368 previous
+board controls were unchanged. The living model remains airborne; this
+does not change corpse or death animation policy.
+
+The existing body-art board witness also supports optional capture on
+disclosed unlit terrain. Twenty-eight additional Ghost views (both
+disclosed bodies and both optical presentations through glide and
+reach) were compared to the same lit poses. The cool spectral and warm
+solid art remain readable, without revealing hidden terrain or needing
+a lighting rule change. All 375 native tests, 72 integrations, strict
+all-target Clippy and formatting passed; these images are local visual
+review, not a hosted or pixel-perfect gate.
+
+### Bile Demon native terracotta and weighted horns
+
+The broad Bile Demon now uses the native model's warm terracotta
+skin, lighter orange belly, paired ivory horns with iron weights
+and gold wrist braces. The rest and motion silhouettes stay
+recognizable, and the moving hands and braces remain readable
+against the belly. This is body art, not newly inferred equipment.
+
+The first-red witness measured 36 warm body pixels and no lighter
+belly, ivory horn or iron weight landmarks. All 42 revised poses
+retain the shared warm body, belly, ivory, iron and gold landmarks.
+Atlas encoding and all other cells are preserved. Seven matched
+actual board frames covered idle, stride, strike and recovery;
+all were inspected at play scale. All 410 previous board captures
+remained unchanged. All 377 native tests, 72 integrations, strict
+all-target Clippy and formatting passed.
+
+### Drider warm chitin and heraldic platform
+
+The Drider's copper face, warm hair and chitin, gold leg bands and
+maroon heraldic front panel follow the shared native body design.
+The panel replaces the misleading second glowing spider face;
+the one humanoid face and the existing multiple leg silhouette
+remain intact. The final palette lifts the visible leg bands for
+readability during motion, without changing the animation timing.
+
+The first-red witness measured no warm leg, face or heraldic
+landmarks, and 26 lower false-eye pixels. The revised witness
+covers all 42 poses and checks the face, chitin, heraldic panel
+and gold leg highlights. Seven matched actual wide board frames
+covered idle, stride, strike and recovery. A second local review
+compared the initial warm palette against the brighter final leg
+bands; all seven intended frames changed and remained readable.
+All 417 previous board controls were unchanged. Atlas palettes,
+encoding and all other cells are preserved. All 379 native tests,
+72 integrations, strict all-target Clippy and formatting passed.
+
+### Drider upper-body grip animation
+
+Driders have two humanoid hands above their arachnid platform. Their
+42 authored poses now define separate grip sockets in the same
+coordinates as the hands, using the shared compact gear transform
+already used for the Centaur rider. Equipment remains the disclosed
+held grip, not an inferred accessory; the spider legs do not acquire
+grips, and no incompatible delver clothing is added.
+
+The first-red native and actual board witnesses lost the disclosed
+spear entirely. The final witnesses exercise both articulated hands
+through idle, walk, melee, bow, cast and reach; weapon swaps, dual
+wield, shield priority, bow presence and mirrored motion; and the
+unsupported Snake control. All 42 authored Drider and Centaur socket
+pairs lie on their respective body art. The first fitting iteration
+passed the behavioural tests but made arrows too small and covered
+the face during raised weapon poses. Lower draw and strike sockets,
+and the shared three-quarter gear scale, keep weapons recognizable
+and preserve the facial expression.
+
+Thirty-five matched local board frames covered spear, dual wield,
+sword and shield, and both bow facings through idle, stride, contact
+and recovery. Seven additional unarmed motion pairs were reviewed
+to ensure the added arms do not replace the recognizable spider
+silhouette. All 417 other scene captures were unchanged. The six
+atlas files retain their existing palette, encoding and all other
+cells. The local review is not a pixel-perfect gate.
+All 382 native tests, 72 integrations (one optional live check
+ignored), strict all-target Clippy, formatting, documentation,
+architecture and CI registry checks passed.
+
+### Split skirt relief follows the covered knee
+
+The [actual turning mesh witness](../../crates/client-3d/src/creatures/skirt_contact_tests.rs)
+samples the radial extent of rendered leg and skirt triangles after an
+ordinary stop and 90-degree restart. The original Maiden result was
+97 mm of excess leg depth, with or without an apron. The slit was
+attenuating the entire hanging panel rather than only its free hem.
+The shared relief profile now retains its full lower-panel gain through
+the knee and eases to the authored hem gain along the actual knee-to-ankle
+span. An independent unit test checks equality with the closed profile
+through the knee, a free ankle hem and continuous release along the shin.
+Closed garments retain their original gain; no new collision query,
+mesh or per-outfit exception is involved.
+
+Thirty actual cases cover all three builds of Maiden, Tavern and Juliet
+with and without aprons, and Maiden's mirrored turn following a physical
+strike. The original worst Maiden case fell to 24 mm plain and 26 mm
+with apron; the expanded maximum was 29 mm near the upper hip, not the
+knee. All 343 selected native tests passed. Local review of 196 matched
+front and side frame pairs also covered Sarong, Pirate, the native female
+Vampire and Sylvan Duelist in attack recovery. The knee breakthrough is
+no longer visible in the matched Maiden views, and the split, layered
+hems, trim and embroidery remain recognizable. The 56 closed-dress
+control frames were unchanged. Scene-specific CPU drape timings varied
+in both directions; no frame-rate claim is made. Some existing upper-hip
+breakthrough remains in the fitted split outfits and is a separate
+upper-band fitting problem.
+
+### Upper skirt contact preserves the fitted layers
+
+The [upper-band actual mesh witness](../../crates/client-3d/src/creatures/skirt_contact_tests.rs)
+checks composed thigh and garment triangles at a turn out of a physical
+attack. The first red case set measured isolated upper-hip breakthrough
+in all 14 combinations of seven dress/skirt recipes with and without
+an apron, with a maximum of 52.4 mm in Sylvan Duelist. The radial relief
+now follows the change in the emitted thigh profile, subtracting the
+neutral support rather than clamping every fabric layer to the same
+surface. This preserves authored folds, layer thickness and waist
+attachment. The actual posed thigh frames participate in the fit reuse
+key, even when the ordinary knee-pressure landmarks are unchanged.
+An independent fixture checks fresh versus paced publication, equal
+translation of adjacent layers, neutral pose and release of contact.
+
+Across 42 actual cases (three builds, seven recipes, plain and apron),
+41 have no measured upper-band breakthrough and one Vampire case
+has 2.13 mm; original-build coverage counts are unchanged. Local review
+of 196 matched frame pairs retained garment silhouettes, split edges,
+trim, lining and apron while eliminating the conspicuous isolated
+upper-hip holes. This does not qualify the already-rejected Sylvan
+apron waist contact, whose rejection count is unchanged.
+
+A direct implementation added substantially more CPU work. The shared
+projected profile now bounds finite cylinders using their projected axis
+segment and perpendicular disk, with conservative numerical padding;
+rays that might intersect still run the original exact narrow phase.
+The same primitive serves the earlier forward-contact path. Exact
+unculled oracles cover 395,280 varied radial rays, forward rays,
+nonuniformly scaled and rotated frames, and near-tangent/cap cases.
+The optimized renderer produced identical local capture fingerprints
+to the directly evaluated candidate in all 196 views. In matched
+scene-specific drape CPU measurements, ordinary garments add roughly
+0.06–0.13 ms per rig step, and the Pirate case adds roughly 0.40 ms
+relative to the previous garment fix (rather than the initial
+0.99 ms); the Sylvan measurement varied in the opposite direction.
+These are not frame-rate measurements.
+All 348 selected native checks, strict Clippy, documentation, CI
+registry and the exact renderer passed.
+
+### Apron support includes the separate center insert
+
+The [actual apron turn witness](../../crates/client-3d/src/creatures/apron.rs)
+measures the rendered retained skirt against the apron back faces over
+walking, striking and restarting travel at a right angle. All three
+Sylvan Duelist builds initially rejected 18–21 contact fits and showed
+213–214 mm of retained cloth breakthrough. Diagnostics separated body
+and retained garment demands: no direct contact at the waist pins, but
+the omitted center insert required over 216 mm of displacement below
+the waist. That request propagated to a pinned node and the solver
+correctly rejected it, reverting the entire apron to its baseline.
+
+The static lower-layer sampler now visits the resolved shell **and**
+independently emitted center insert through the same cloth geometry
+path used by stacked skirt fitting. The caller still owns its own
+projection, trim reserve and sample density. No change to runtime
+contact constraints, pinned vertices, shape budget or per-frame work
+is needed.
+
+Eleven actual compositions cover all three builds of Sylvan Duelist,
+Royal Princess and Royal Bride and Maiden/Pirate controls. All eleven
+have zero rejected contacts and at least 4 mm clearance in the sampled
+overlapping retained cloth; authored pin-local positions stay exact.
+The three Sylvan overlap sample counts remain unchanged. Local review
+of 196 matched front/side views and 40 additional close profile/front
+views (including a retained-center mummy-wrapping composition) shows
+the apron now remains visible outside the Sylvan skirt through turns.
+Ordinary control silhouettes, royal trims, veil and wrapping tails
+remain recognizable. The existing offset of the independently attached
+apron waistband from the torso bib is still visible in profile and is
+a separate attachment problem, not resolved by this support change.
+Scene-specific CPU timings varied by outfit; no frame-rate improvement
+is claimed.
+
+All 349 selected native checks, strict Clippy, documentation, CI
+registry and the exact renderer passed.
+
+### Detached arm drapes resolve the seam once
+
+The fitted sheet hangs each row from the same 17 upper-arm support
+stations. The former construction repeated the same ray for all 289
+vertices per sleeve. Resolve those stations and column terms once;
+the fabric, double-sided winding, edge tubes and fitted cuff retain
+the same authored points. This applies to the native sheer Fairy
+shoulder drape and the opaque Sylvan duelist recipe without a species
+or material-specific cache.
+
+The original per-vertex query remains a test oracle: both arms, five
+build scales, three arm lengths and two muscle factors give 60 grids
+and 17,340 bit-exact position vectors. Isolated grid construction was
+25.11 ms before and 1.54 ms after across those 60 grids. Whole-arm
+construction logs varied with cloth and other geometry (including the
+unchanged male Fairy control); no whole-model or frame-rate speedup
+is claimed. All 84 selected native tests, strict Clippy, documentation,
+registry and exact renderer passed. Visual review of 64 matched local
+front/profile captures through walk and strike, including three builds
+of each sleeve recipe, male Fairy and equipped robe controls, confirmed
+unchanged silhouettes and trim. All matched captures were identical;
+pixel equality is evidence here, not a CI requirement. The outward
+rigid tail on the raised sleeve is a separate motion concern.
+
+### Fitted embroidery skips provably empty ray samples
+
+The shared planar support trace conservatively bounds the surface under
+each small authored motif tile, then skips only ray samples proved empty.
+Front and back projection retain the same scalar march, hit refinement,
+fallback, coverage, surface normals and thread topology. The existing
+cloak back trace uses the same primitive with its original bounds.
+
+An exact reference oracle for nine actual fitted motifs (Sylvan leaf,
+Cleric sun and Bard scroll across three builds) compared 176,800 triangle
+position vectors bit for bit. Fitted embroidery construction took
+538.53 ms before and 396.55 ms after in this isolated measurement.
+A second oracle covered 240 front/back hit, miss and outside-tile rays,
+with 7,151 reference versus 5,549 trace field evaluations, excluding
+trace-bound construction. Local review of 64 matched front/profile
+captures of ornate and Sylvan clothing, including a robe control, found
+identical geometry and visible trim. Whole torso-part construction
+varied by outfit: Sylvan builds were about 11–19% faster, while the robe
+control was slower in the matched runs. No frame-rate claim is made.
+All 144 selected native tests, strict Clippy, 20 documentation tests,
+CI registry and exact renderer passed. The final renderer reproduced
+all 64 local captures exactly; pixel equality is evidence, not a CI
+requirement.
+
+### Alternating ground-bird support survives attack recovery
+
+The [ground-bird recovery witness](../../crates/client-3d/src/creatures/strike_entry_tests.rs)
+measures actual presented ankle displacement, step impulse and support
+relative to ordinary travel and stationary completion. Grounded Bird
+and Emu reuse the shared alternating two-foot support handoff. The old
+pose provides the actual supporting and swinging ankle; the authored
+bird cadence determines swing phase. Completed stationary pecks simply
+enter ordinary travel. Kicks and existing travel retain support when a
+long update skips the overlap. Flying and four-foot rigs are not admitted.
+
+At 60 Hz the largest ankle step at action expiry fell from 159 to 83 mm
+for straight Emu recovery and 232 to 91 mm for a turn. The corresponding
+step impulses fell from 256 to 72 mm and 298 to 64 mm. Heavy and bite
+recoveries improved from 224 to 89 mm and 233 to 53 mm at expiry. A late
+30 Hz heavy turn improved from 110 to 68 mm. Three independent stationary
+peck starts retain their original motion across 20, 30 and 60 Hz, rather
+than restarting an unnecessary recovery swing. These are normalized
+rig-space measurements, not a claim of stationary feet throughout travel.
+
+The new witness covers eight actual poses and travel sequences. All 59
+matched local headless captures were inspected, with smoother ground
+contact during 60 Hz overlap. The 32 Kestrel control observations have
+identical composed joint transforms, and both 20 and 30 Hz late stationary
+peck capture sequences preserve their original transforms. No pixel
+comparison is a CI gate. Measured pose CPU per rig step was 13.1 to
+12.6 microseconds at 60 Hz, 18.7 to 16.9 at 20 Hz and 31.4 to 33.6
+at 30 Hz; these short renderer runs vary with load. No frame-rate
+improvement is claimed.
+
+All 484 selected related native checks passed, including the new
+ground-bird witness. The established library/test Clippy command passed
+with the existing type-complexity exception; unrestricted all-target
+Clippy still reports three unchanged render-profile type-complexity
+warnings. Documentation, CI registry and exact renderer checks passed.
+
+### Shared Xeroc scute relief and earthy bevel
+
+The seated-plate witness in
+[beast parts](../../crates/client-3d/src/creatures/geometry/beast_parts.rs)
+failed because the seated forehead scutes used flat pigment while free
+overlapping scutes had a crown-to-rim finish. The common finish now
+applies to both supported and overlapping geometry, with a restrained
+warm rim and slightly deeper mauve crown than soft flesh. The artist's
+palette is computed at mesh construction, not during animation. The
+existing geometry and poses remain unchanged.
+
+The [native Xeroc witnesses](../../crates/client-3d/src/creatures/geometry/xeroc_tests.rs)
+identify physical connected scutes, rather than an exact pigment, to check
+that the raised shell and seated brow rims remain supported with material
+relief. The maw, teeth, nails and interrupted ambush fall still pass.
+A broader set of 45 related native checks passed on the final candidate,
+including the eight focused Xeroc checks and shared scute witness, and
+the established library/test Clippy command passed with the existing
+type-complexity exception. The renderer built successfully.
+
+Local matched review of seven Xeroc ambush, interruption and fall poses
+confirmed unchanged actor joint transforms and camera frames. The warmer
+first study was too pale, so the final crown is muted instead. Seven
+Aquator corrosion control frames were unchanged. All comparisons were
+inspected visually, not installed as pixel-comparison CI gates. No
+frame-rate improvement is claimed.
+
+### Continuous painted cloth seams and salvaged linen
+
+The shared pigment band now feathers both edges of a sewn panel at mesh
+construction scale. The established vest facing, frayed mended linen and
+pieced skirt use the same material transition instead of abrupt pigment
+branches. The distinctive diagonal Zombie repair remains lighter than the
+surrounding cloth, with a neutral linen tone derived from the native tunic
+rather than a bright gold hem. No additional geometry or per-frame work
+is required, and the original damage markings are unchanged.
+
+The focused cloth witness first failed at a hard seam boundary. The final
+candidate preserves the light patch, dark seam core and base cloth,
+including the original native contrast criterion. Five focused checks
+and all 31 selected related native checks passed, with the established
+library/test Clippy command (existing type-complexity exception). The
+exact renderer built successfully. Six matched Zombie poses show the
+revised repair with identical actor and camera transforms; 28 Orc/Troll,
+Vampire and Hobgoblin control frames were unchanged. Review was local
+and visual, not a pixel-exact CI gate. Cold skirt construction remained
+near the prior timings in this small sample; no frame-rate improvement
+is claimed.
+
+### Flytrap leaf finish on the actual trap exterior
+
+The two lobe exteriors now share a normalized leaf-tissue finish with a
+broad central rib and tapered paired veins. This changes construction-time
+pigment alone: the red interior, teeth, lobe shape, root support and
+articulation are unchanged. The native surface witness initially measured
+negligible midvein contrast on the old upper lobe (-0.0002 relative to
+the base green); both actual lobes now pass its band-to-blade check.
+Eleven Flytrap and five shared beast-part native tests plus strict
+baseline-equivalent Clippy passed. Fifteen matched local strike, death
+and gameplay-distance captures were inspected, alongside six unchanged
+Snake controls. Camera and complete presented actor transforms matched
+through every pair. The visible veins add leaf character without
+reducing the bite cue; the pigment requires no per-frame computation.
+Cold model construction timings are noisy and do not imply an FPS win.
+
+### Continuous articulated serpent skin
+
+Snake and Rattlesnake use one closed, continuously weighted trunk instead
+of overlapping rigid body bands. Geometry and pigment share the same
+chain coordinates, and the sculpted head, jaw, fangs, tongue and rigid
+rattle retain their independent motion. Local joint pick proxies retain
+the shaped selection envelope without allowing broad dynamic skin
+culling bounds to select empty space. The generated geometry, loaded
+rig and reused stand-in tests verify connectivity, weights, remapped
+joints and pick bounds. An initial moving floor witness found a 15.9 mm
+penetration during death; the instantaneous rolling support envelope
+now passes the live slither, bite and three death variants on both
+recipes. Sixty-six actual matched local headless frames covering rest,
+bite, movement, warning, rolling and settled corpses were reviewed at
+profile, raised and play distances. The skin removes the visible ring
+seams while retaining the pattern and normal animation. Cold model
+part construction in the two matched strike samples went from 23 parts
+to five for Snake and eight for Rattlesnake; elapsed totals were
+39.4 to 33.7 ms and 42.6 to 40.3 ms respectively (single samples, not
+a frame-rate measurement). The broad serpent, loading, picking and
+all-model visibility checks passed, as did strict targeted Clippy,
+documentation, architecture and CI-registry checks.
+The broad native runs used the same production source before a test-only
+Clippy iterator cleanup. The final strict Clippy run and the exact
+production renderer passed. Two optional rebuilds of that focused
+test were terminated by the local execution environment (SIGKILL),
+rather than reporting a compiler diagnostic or test failure; the
+earlier successful native runs remain the behavioral evidence.
+
+### Directional body-coat locks
+
+The shared body-coat generator now produces slimmer, longer tapered
+locks with smoothly joined crest normals and continuous pigment, using
+the final deformed frame. The closed undercoat and lock roots retain
+volume, joint coverage and articulation. Previously none of the
+38 representative torso locks met the slender-profile witness. The
+revised actual lock tests cover torso and limb proportions, scaled
+geometry, closed winding and outward continuous crest normals.
+Yeti coverage, claws, all six body combinations, bounded mesh and
+warm-cache reuse pass. Thirty-three matched local rest, walk and
+heavy-strike renders were reviewed, including 12 unchanged Barbarian
+fur-trim controls. The body's broad armor-like diamonds give way to
+directional fur without adding triangles. Single sampled cold model
+construction totals were 43.0 to 42.4 ms and 46.2 to 39.8 ms;
+unique finished vertices fell from 30,575 to 24,254 and 31,482 to
+24,835 respectively, with identical emitted triangle counts. These
+are model-construction observations, not frame-rate measurements.
+The nine fur-part, five Yeti, 16 broader fur and three fringe checks
+passed, with strict targeted Clippy, documentation, architecture
+and CI-registry checks.
+
+### Jabberwock frill attachment
+
+The Jabberwock's lateral shoulder frills and head crest now seat
+against their own anatomical support, rather than nominal attachment
+positions. The shared surface attachment query preserves the isolated
+dorsal support and the head uses the existing sculpt support helper.
+The first-red witness measured buried shoulder frills and floating
+head roots; the revised witness checks actual mesh contact and visible
+exposure. The isolated torso-support, broader limb-part and Jabberwock
+tests and strict client Clippy passed. Forty-two matched local renders
+across rest, walking, rake and recovery from multiple angles were
+visually inspected: the shoulder fringe is visible and the facial
+frill stays connected, with unchanged action, joint and actor
+transforms. This is a construction-time correction, not an added
+per-frame operation.
+
+### Equine eye presentation
+
+The horse, Quagga and unicorns use a shared equine eye profile with a
+broader, flatter globe and horizontal painted pupil. The emissive
+unicorn variant retains its separate luminous iris. The first-red
+finished-mesh witness identified a vertically elongated horse pupil
+(14.6 mm wide by 21.1 mm high); the new profile checks the pupil in its
+actual tangent frame. All 15 related equine tests, both default
+animal-eye tests and strict client Clippy passed. Eighteen matched
+local rest and walk renders across the four equine models were
+visually inspected: the painted eyes read as less protruding, and
+the luminous eye remains visible. The ordinary eye profile and
+geometry topology are retained for other animals.
+
+### Equine closed-mouth crease
+
+The equine head sculpt now owns a bounded lip-crease pigment field
+from the corner of the mouth to the rounded muzzle. This gives the
+Horse, Quagga and unicorns a readable mouth without adding geometry
+or per-frame work. The first-red actual Horse mesh witness found
+zero dark crease vertices on either side. The positive witness now
+checks both sides and uses the same seated nostril evidence to
+distinguish the existing cavity from stray mouth pigment. The
+16 equine tests, three muzzle-part tests and strict client Clippy
+passed. Eighteen matched local renders preserve all actor and joint
+transforms; the mouth reads naturally in close views and the existing
+silhouette remains at play scale. The final shared-head refactor
+produced identical captures to the visually inspected candidate.
+
+### Quagga coat continuity at articulated joints
+
+The Quagga's neck root and rear head sample their parent's coat in the
+same authored rest coordinate frame, easing into the rising neck and
+forward face band recipes. The first-red overlap witness measured
+pigment discontinuities of 0.962 and 0.973; all four bilateral pattern
+choices now match across the tested root and rear-head overlaps.
+Quagga neck and head cache keys include the baked pattern and coat
+inputs; the warm-cache witness checks both correct reuse and exact
+fresh geometry for different pattern and shade choices. Ordinary
+equines retain their existing coat recipe and pose-independent cache.
+
+Both coat tests, 16 equine tests and strict client Clippy passed.
+Thirty-six matched local captures at rest and in stride, including
+all four Quagga patterns and ordinary/unicorn control models, were
+reviewed. The cheek bands follow the neck more naturally instead of
+ending abruptly at the head joint, while the chestnut rear coat,
+ventral markings, muzzle and eye remain recognizable. Eight control
+views without visible Quagga were identical; the four other
+horse/unicorn side views changed only in the background Quagga.
+Actor and joint transforms remain unchanged. All additional pigment
+sampling occurs during model construction, never animation playback.
+
+### Prepared linear chest side scales
+
+The two linear radius scales of each resolved chest are invariant
+for that body. Resolve the volume cube roots once instead of
+recomputing them on each coverage, fitting or pigment query. The
+same formula and arithmetic order preserve the resolved centers,
+radii and requested growth without adding per-frame work.
+
+A direct oracle compared 7,200 queries across five models, three
+builds, three side-volume choices, eight forms, five side factors
+and four growth values; all were exactly equal to the previous
+formula. Six focused and 98 related native tests passed, as did
+strict client Clippy and the native renderer build. The optional
+interleaved 500,000-query profile measured median 7.029 ms before
+and 2.981 ms after (about 58% less time in that isolated query).
+Three alternating cold-build samples of eight native dungeon
+models showed a mixed result: median summed construction time
+2,208 to 2,172 ms, with DarkAngel and DarkElf torso medians about
+5–7% lower, Drider about 4% higher and substantial run-to-run
+variation. This supports the inexpensive invariant query, not a
+claim of a significant total construction or frame-rate gain.
+Eight matched native survey images were visually inspected and
+three matched profiling images were also unchanged. The earlier
+visual geometry is preserved exactly; there is no pixel-perfect
+CI gate.
+
+### Consistent articulated carved-stone finish
+
+Guardian and Magic Colossus share parts of the block-built biped
+recipe, but their surface treatments communicate different histories.
+The Guardian retains weathering, moss and its teal rune. The Colossus
+uses the already-authored carved sandstone finish, retaining its
+layered shoulders and violet keystone. Centralizing selection of the
+stone finish at the resolved limb recipe keeps the arms, forearms,
+digits, ankle/foot and toes consistent with the carved mantle and
+girdle. This is a construction-time material choice, not a per-frame
+animation rule, and does not change gameplay or disclosure.
+
+The initial actual-mesh witness used the same sandstone pigment for
+both species and all three body builds. Each Colossus arm contained
+160 green vertices out of 4,011, and each foot contained 286 out of
+1,329. The weathered Guardian stayed a positive control. All 21
+related baseline controls passed. A local native renderer captured
+15 views per model spanning rest, stride, strike, recovery, dramatic
+fall and settled corpse. The baseline Colossus showed green moss at
+the feet and fingers while its other slabs appeared carved.
+
+The revised witness covers the hips as well as both articulated arm
+and foot chains. All three builds passed with no unintended green
+Colossus vertices. A separate narrow-slab comparison exercised 30
+size/key combinations and confirmed identical support triangles.
+All 23 focused tests passed, followed by 959 related native tests
+(12 intentionally ignored). The exact renderer captured the same
+15 views per model. In the revised Colossus, the sandstone feet and
+fingers now match the carved torso and armor, including at strike
+contact and on the floor after death. All 15 Guardian control views
+were unchanged. Both models retain exactly the same recorded actor,
+joint and held-object transforms throughout the matched captures.
+These local comparisons are review evidence, not a pixel-perfect
+CI gate.
+
+### Magic Colossus carved sandstone and violet keystone
+
+The Magic Colossus's low central cap and layered shoulders, warm
+sandstone blocks and violet chest crystal follow its native 3D model.
+The keystone is the only face; the old blue metal helmet, horns and
+teal core are replaced. The moving torso, fist and foot silhouettes
+still use their authored idle and action timing. Four restrained
+sandstone shades extend the shared indexed palette; all old palette
+entries, transparency, and cells outside the 42 Colossus poses are
+unchanged.
+
+The first-red landmark witness measured no sandstone, violet core or
+low cap pigments, and 28 old teal pixels. The revised witness covers
+all 42 authored poses. Seven matched actual wide board frames covered
+idle, stride, strike and recovery. A local review kept the broad
+stepped shoulders, distinct moving fists and readable violet keystone
+even during contact. The remaining 459 scene captures from the same
+recovered baseline were unchanged. The all-creature fall contract
+continues to require original colors, nonempty silhouettes and the
+settled floor anchor. Local scene comparisons are review evidence,
+not pixel-perfect CI gates.
+
+All 384 native tests passed. The cold machine restart necessitated
+rebuilding the locked native dependencies; the focused test profile
+used an unoptimized server, not a server performance measurement.
+All 72 integrations passed (one optional live check ignored), as did
+strict all-target Clippy, formatting, documentation, architecture,
+the CI contract registry and CI usage review.
+
+### Native-inspired Tentacle, Guardian and Salamander sprite surfaces
+
+The Tentacle retains its articulated stalk, fixed support and
+readable reach, with green chitin, pale segmented underside and a
+golden hook. The Guardian uses weathered sandstone, moss and a teal
+chest rune instead of blue metal; its coloring and central rune
+distinguish it from the clean carved Magic Colossus. The Salamander
+retains its original motion, bright eyes, tail and readable limbs
+with copper scales and a tan throat rather than the old fiery
+palette. All other atlas cells and palette entries are preserved.
+
+Three first-red landmark witnesses failed on the original art.
+The shared witness covers all 42 authored poses per model. Actual
+board comparisons covered 18 matched idle, stride and strike frames
+and 25 rooted Tentacle bite, cast, reach, hurt and miss frames. The
+revised artwork remains readable at play scale, including underneath
+hit flashes and spell cues. All 466 unrelated concept frames and
+125 unrelated rooted/sliding frames were unchanged. These local
+comparisons are inspection evidence, not a pixel-perfect CI gate.
+
+All 388 native tests and 72 integrations (one optional live check
+ignored), strict all-target Clippy, formatting, documentation,
+architecture, CI contract registry and usage review passed.
+
+### Native-inspired Hellhound, Beetle and Spider sprite surfaces
+
+The Hellhound keeps its ember cues and articulated gait, with a warm
+russet coat and discernible overlapping canine heads. The Beetle
+has a bronze shell, segmented highlights and dark legs; the Spider
+has red chitin, warm ocular highlights and muted violet outer legs.
+The silhouettes and motion remain distinct at normal play scale.
+Only the 42 authored poses per model change; all other atlas cells
+and existing palette entries are preserved.
+
+All three landmark witnesses failed on the original art and passed
+on the revised art. Matched native board review covered 21 wide
+frames and 48 small frames at 48 and 64 pixels, in both disclosed
+lit and unlit tiles. Twelve actual fall samples retain clear
+silhouettes and settled support. The other 484 wide frames, 32
+small frames and 150 rooted/sliding frames were unchanged. The
+fall contract and retained corpse handoff remain independent of
+the art. Local comparisons are inspection evidence, not a
+pixel-perfect CI gate.
+
+All 393 native tests and 72 integrations (one optional live check
+ignored) passed, together with strict all-target Clippy.
+
+### Native-inspired shared Imp sprite
+
+Both the generic devil and the explicit Imp resolve to the same
+body art. Native 3D reference review informed the warm terracotta
+and small warm facial highlights; the sprite keeps its stylized
+silhouette, expression and existing motion. A miner-apron and
+harness study was readable, but the shared body treatment was
+equally readable without permanently baking particular outfit
+pieces into both identities. No held tools or backpack are added.
+
+The palette witness failed on the original (seven warm pixels)
+and passed in all 42 authored poses. Matched board review covered
+16 actual lit/unlit frames at 48 and 64 pixels for each of the two
+studies. Seven additional wide stride and strike frames and four
+32-pixel fall samples confirmed the selected body remains readable.
+The shared settled-corpse identity test covers the Imp, also.
+All 505 earlier wide frames, 80 earlier small frames, 12 earlier
+fall samples and 150 rooted/sliding frames were unchanged. Local
+art review is not a pixel-perfect CI gate.
+
+All 394 native tests and 72 integrations (one optional live check
+ignored), strict all-target Clippy, formatting, documentation,
+architecture, CI contract registry and usage review passed.

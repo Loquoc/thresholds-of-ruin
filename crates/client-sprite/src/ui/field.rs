@@ -972,6 +972,8 @@ mod surface_tests {
         v.work.push(WorkCue::Took {
             item: original,
             result,
+            quantity: 1,
+            sequence: v.picture_sequence + 1,
         });
         g.receive(Box::new(v.clone()), 101);
         v.narration.clear();

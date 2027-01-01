@@ -118,6 +118,7 @@ mod bird;
 pub(in crate::creatures) use bird::*;
 mod quadruped;
 use quadruped::*;
+mod chain_skin;
 mod serpent;
 pub(in crate::creatures) use serpent::*;
 mod floater;
