@@ -4752,3 +4752,25 @@ production renderer passed. Two optional rebuilds of that focused
 test were terminated by the local execution environment (SIGKILL),
 rather than reporting a compiler diagnostic or test failure; the
 earlier successful native runs remain the behavioral evidence.
+
+### Directional body-coat locks
+
+The shared body-coat generator now produces slimmer, longer tapered
+locks with smoothly joined crest normals and continuous pigment, using
+the final deformed frame. The closed undercoat and lock roots retain
+volume, joint coverage and articulation. Previously none of the
+38 representative torso locks met the slender-profile witness. The
+revised actual lock tests cover torso and limb proportions, scaled
+geometry, closed winding and outward continuous crest normals.
+Yeti coverage, claws, all six body combinations, bounded mesh and
+warm-cache reuse pass. Thirty-three matched local rest, walk and
+heavy-strike renders were reviewed, including 12 unchanged Barbarian
+fur-trim controls. The body's broad armor-like diamonds give way to
+directional fur without adding triangles. Single sampled cold model
+construction totals were 43.0 to 42.4 ms and 46.2 to 39.8 ms;
+unique finished vertices fell from 30,575 to 24,254 and 31,482 to
+24,835 respectively, with identical emitted triangle counts. These
+are model-construction observations, not frame-rate measurements.
+The nine fur-part, five Yeti, 16 broader fur and three fringe checks
+passed, with strict targeted Clippy, documentation, architecture
+and CI-registry checks.
