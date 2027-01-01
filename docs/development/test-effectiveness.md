@@ -5172,3 +5172,26 @@ sprite equipment compositor omits Centaur grips, a separate
 attachment-layout gap not claimed fixed by this art change.
 All 353 native tests, 72 integrations, strict all-target Clippy,
 formatting, documentation, architecture and CI-registry checks passed.
+
+### Authored grip layouts independent of clothing
+
+The Centaur art review exposed a visible equipped spear which the
+Sprite compositor omitted. The old clothing-anchor classification made
+the body appear unable to hold any item. An independent authored grip
+layout now describes both wrist sockets in each resting, walking and
+action pose. The existing reference cutouts are fitted into that layout
+with palette-preserving nearest sampling. The resolved animation sheet
+selects the corresponding reference pose; unsupported body layouts do
+not acquire invented hands. Shields retain their own finish and own the
+occupied grip. Clothing coverage is unchanged.
+
+The first-red native and board tests reproduced the disappearing spear.
+Coverage now exercises both wrists throughout the 42 poses, distinct
+spear/mace/dual/shield appearances, the shield's independent livery,
+mirroring and a body without supported grips. The actual wide board
+review covers spear, two weapons, sword and shield, and bow across
+idle, walking and strike playback (28 captures). Of the 165 matching
+previous art-review captures, 162 were unchanged; only the three
+previously invisible Centaur spear strike frames changed. The wider
+capture avoids cropping the distant actor without changing game scale.
+This does not establish clothing or weapon fitting for other body plans.

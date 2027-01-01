@@ -28,9 +28,12 @@ fn activity(v: &View, kind: SpanKind) -> ActorSpan {
     }
 }
 fn frame(b: &mut Board, v: &View, ms: u64) -> Vec<u32> {
-    let mut c = Canvas::new(320, 144);
+    wide_frame(b, v, ms, 320)
+}
+fn wide_frame(b: &mut Board, v: &View, ms: u64, width: i32) -> Vec<u32> {
+    let mut c = Canvas::new(width, 144);
     let lens = Lens {
-        x: 160,
+        x: width / 2,
         y: 72,
         size: 72,
     };
@@ -1579,9 +1582,34 @@ fn concept_art_motion_review(
     ability: Option<(&str, &str)>,
     walking: bool,
 ) {
+    concept_art_motion_review_equipment(
+        model,
+        name,
+        posture,
+        ability,
+        walking,
+        320,
+        |actor, striking| {
+            if striking {
+                actor.wearing.weapons[0] = held;
+            }
+        },
+    );
+}
+
+fn concept_art_motion_review_equipment(
+    model: tor_client_3d_model::CreatureModel,
+    name: &str,
+    posture: ActivityPosture,
+    ability: Option<(&str, &str)>,
+    walking: bool,
+    width: i32,
+    configure: impl Fn(&mut model::Actor, bool),
+) {
     let mut before = stage();
     foe(&mut before);
     before.actors[1].model = model;
+    configure(&mut before.actors[1], false);
     before.actors[1].position = cell(if walking { 2 } else { 1 }, 0).position;
     let mut arrived = before.clone();
     arrived.actors[1].position = cell(1, 0).position;
@@ -1602,25 +1630,25 @@ fn concept_art_motion_review(
         if let Some(dir) = std::env::var_os("TOR_SPRITE_CONCEPT_CAPTURE") {
             let dir = std::path::PathBuf::from(dir);
             std::fs::create_dir_all(&dir).unwrap();
-            let mut c = Canvas::new(320, 144);
+            let mut c = Canvas::new(width, 144);
             c.pixels.copy_from_slice(pixels);
             c.save(&dir.join(format!("{name}-{label}.png"))).unwrap();
         }
     };
-    capture("idle", &frame(&mut b, &before, 0));
+    capture("idle", &wide_frame(&mut b, &before, 0, width));
     if walking {
         b.update(Some(&before), &arrived, 1000);
-        let early = frame(&mut b, &arrived, 1020);
-        let stride = frame(&mut b, &arrived, 1130);
+        let early = wide_frame(&mut b, &arrived, 1020, width);
+        let stride = wide_frame(&mut b, &arrived, 1130, width);
         assert!(changes(&early, &stride) > 90);
         capture("walk-start", &early);
         capture("walk-stride", &stride);
-        capture("walk-end", &frame(&mut b, &arrived, 1500));
+        capture("walk-end", &wide_frame(&mut b, &arrived, 1500, width));
     }
 
     let mut armed = arrived.clone();
     armed.activity.spans.clear();
-    armed.actors[1].wearing.weapons[0] = held;
+    configure(&mut armed.actors[1], true);
     let mut strike = activity(&armed, SpanKind::WindUp { posture });
     strike.actor = armed.actors[1].id;
     strike.strikes.push(StrikeMark {
@@ -1639,9 +1667,9 @@ fn concept_art_motion_review(
         });
     }
     b.update(Some(&arrived), &armed, 1800);
-    let wind = frame(&mut b, &armed, 1840);
-    let contact = frame(&mut b, &armed, 1950);
-    let recovery = frame(&mut b, &armed, 2060);
+    let wind = wide_frame(&mut b, &armed, 1840, width);
+    let contact = wide_frame(&mut b, &armed, 1950, width);
+    let recovery = wide_frame(&mut b, &armed, 2060, width);
     assert!(changes(&wind, &contact) > 90);
     assert!(changes(&contact, &recovery) > 90);
     capture("armed-wind-up", &wind);
@@ -1904,4 +1932,76 @@ fn centaur_art_remains_readable_during_trot_and_armed_or_unarmed_strike() {
         Some(ItemModel::Spear),
         "centaur-spear",
     );
+}
+
+#[test]
+fn disclosed_mounted_spear_is_not_lost_in_the_board_compositor() {
+    use tor_client_3d_model::{CreatureModel, ItemModel};
+    let mut bare = stage();
+    foe(&mut bare);
+    bare.actors[1].model = CreatureModel::Centaur;
+    let mut armed = bare.clone();
+    armed.actors[1].wearing.weapons[0] = Some(ItemModel::Spear);
+    let mut before = Board::default();
+    before.update(None, &bare, 0);
+    let mut after = Board::default();
+    after.update(None, &armed, 0);
+    assert!(
+        changes(&frame(&mut before, &bare, 0), &frame(&mut after, &armed, 0)) >= 20,
+        "a disclosed spear changes the Centaur's rendered pixels"
+    );
+}
+
+#[test]
+fn mounted_equipment_review_preserves_grips_through_movement_and_contact() {
+    use model::{CreatureModel, ItemModel, Wearing};
+    use tor_protocol::livery::Livery;
+    for (name, posture, wearing) in [
+        (
+            "centaur-held-spear",
+            ActivityPosture::Melee,
+            Wearing {
+                weapons: [Some(ItemModel::Spear), None],
+                ..Default::default()
+            },
+        ),
+        (
+            "centaur-dual",
+            ActivityPosture::Melee,
+            Wearing {
+                weapons: [Some(ItemModel::Mace), Some(ItemModel::Dagger)],
+                ..Default::default()
+            },
+        ),
+        (
+            "centaur-shield",
+            ActivityPosture::Melee,
+            Wearing {
+                weapons: [Some(ItemModel::LongSword), None],
+                shield: Some(ItemModel::Shield),
+                shield_livery: Some(Livery::ROYAL),
+                ..Default::default()
+            },
+        ),
+        (
+            "centaur-bow",
+            ActivityPosture::Ranged,
+            Wearing {
+                weapons: [Some(ItemModel::Shortbow), None],
+                ..Default::default()
+            },
+        ),
+    ] {
+        concept_art_motion_review_equipment(
+            CreatureModel::Centaur,
+            name,
+            posture,
+            None,
+            true,
+            480,
+            |who, _| {
+                who.wearing = wearing;
+            },
+        );
+    }
 }

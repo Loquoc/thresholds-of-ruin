@@ -14,7 +14,7 @@ fn palette(assets: &[&str]) -> Palette {
     palette
 }
 
-fn figure(model: CreatureModel) -> Actor {
+pub(super) fn figure(model: CreatureModel) -> Actor {
     Actor {
         airborne: false,
         appearance_seed: None,
@@ -1725,4 +1725,69 @@ fn centaur_retains_a_distinct_rider_torso_harness_and_pale_stockings() {
             check(action(&centaur, motion, phase, 1, 0));
         }
     }
+}
+
+#[test]
+fn mounted_sprite_grips_follow_each_pose_without_inventing_other_hands() {
+    use ItemModel::*;
+    let bare = figure(CreatureModel::Centaur);
+    let check = |draw: &dyn Fn(&Actor) -> Tile| {
+        let baseline = draw(&bare);
+        let mut armed = bare.clone();
+        armed.wearing.weapons[0] = Some(Spear);
+        let spear = draw(&armed);
+        let changed = |a: &Tile, b: &Tile| a.0.iter().zip(&b.0).filter(|(a, b)| a != b).count();
+        assert!(
+            changed(&baseline, &spear) >= 10,
+            "disclosed spear must be visible"
+        );
+        armed.wearing.weapons[0] = Some(Mace);
+        let mace = draw(&armed);
+        assert!(changed(&baseline, &mace) >= 8 && changed(&spear, &mace) >= 10);
+        armed.wearing.weapons[1] = Some(Dagger);
+        let dual = draw(&armed);
+        assert!(changed(&mace, &dual) >= 5);
+        armed.wearing.shield = Some(Shield);
+        let guarded = draw(&armed);
+        assert!(guarded != dual);
+        armed.wearing.weapons[1] = None;
+        assert!(guarded == draw(&armed), "shield owns the occupied grip");
+        armed.model = CreatureModel::Snake;
+        assert!(
+            draw(&armed) == draw(&figure(CreatureModel::Snake)),
+            "no unsupported hands"
+        );
+    };
+    for beat in 0..2 {
+        check(&|who| actor(who, beat));
+    }
+    for phase in 0..8 {
+        check(&|who| walking(who, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(&|who| action(who, motion, phase, 1, 0));
+            let mut armed = bare.clone();
+            armed.wearing.weapons[0] = Some(Spear);
+            let mut left = action(&armed, motion, phase, -1, 0);
+            for row in left.0.as_chunks_mut::<EDGE>().0 {
+                row.reverse();
+            }
+            assert!(left == action(&armed, motion, phase, 1, 0));
+        }
+    }
+}
+
+#[test]
+fn mounted_shield_keeps_its_own_livery_and_the_bare_rider() {
+    use tor_protocol::livery::Livery;
+    let mut mounted = figure(CreatureModel::Centaur);
+    let bare = actor(&mounted, 0);
+    mounted.wearing.guard_livery = Some(Livery::ROYAL);
+    assert_eq!(bare, actor(&mounted, 0));
+    mounted.wearing.shield = Some(ItemModel::Shield);
+    mounted.wearing.shield_livery = Some(Livery::ROYAL);
+    let guarded = actor(&mounted, 0);
+    mounted.wearing.shield_livery = Some(Livery::CRIMSON);
+    assert_ne!(guarded, actor(&mounted, 0));
+    mounted.wearing.shield = None;
+    assert_eq!(bare, actor(&mounted, 0));
 }

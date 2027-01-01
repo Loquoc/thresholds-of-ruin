@@ -6,7 +6,9 @@
 //! the cast. The smaller resting sheet only needs the five delver views.
 //! Both end with cutouts in attire::Piece order and alternate grips from
 //! Mace to Pouch for each view.
-use super::{actor, atlas, attire, body, Actor, Cursor, OnceLock, Tile, DELVER, EDGE};
+use super::{
+    actor, atlas, attire, body, grip_layout::GripCycle, Actor, Cursor, OnceLock, Tile, DELVER, EDGE,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Motion {
@@ -93,10 +95,18 @@ pub(super) enum Pose {
         sheet: &'static Sheet,
         facing: usize,
         phase: usize,
+        cycle: GripCycle,
     },
 }
 
 impl Pose {
+    pub(super) fn grip_frame(self) -> (GripCycle, usize) {
+        match self {
+            Self::Idle(frame) => (GripCycle::Idle, usize::from(frame) % 2),
+            Self::Directional { cycle, phase, .. } => (cycle, phase),
+        }
+    }
+
     pub(super) fn gear(self, piece: usize, offhand: bool) -> Tile {
         match self {
             Self::Idle(frame) => {
@@ -110,6 +120,7 @@ impl Pose {
                 sheet,
                 facing,
                 phase,
+                ..
             } => {
                 // Opposite hands move out of phase. Offhand cutouts have
                 // their own grip angles and follow the other wrist.
@@ -125,7 +136,14 @@ impl Pose {
     }
 }
 
-fn animate(who: &Actor, sheet: &'static Sheet, phase: u8, dx: i32, dy: i32) -> Tile {
+fn animate(
+    who: &Actor,
+    sheet: &'static Sheet,
+    cycle: GripCycle,
+    phase: u8,
+    dx: i32,
+    dy: i32,
+) -> Tile {
     let index = body(who.model, who.is_self);
     // The delver has five views (E, SE, S, NE, N), mirrored after dressing.
     // Other bodies have a single three-quarter view with the first set of grips.
@@ -155,6 +173,7 @@ fn animate(who: &Actor, sheet: &'static Sheet, phase: u8, dx: i32, dy: i32) -> T
                 sheet,
                 facing,
                 phase,
+                cycle,
             },
         );
     }
@@ -177,7 +196,7 @@ pub fn resting(who: &Actor, beat: u8, dx: i32, dy: i32) -> Tile {
     static REST: OnceLock<Sheet> = OnceLock::new();
     let sheet = REST
         .get_or_init(|| Sheet::decode(include_bytes!("../../assets/cast-rest.png"), 2, FACINGS));
-    animate(who, sheet, beat, dx, dy)
+    animate(who, sheet, GripCycle::Idle, beat, dx, dy)
 }
 
 fn walk_sheet() -> &'static Sheet {
@@ -204,7 +223,7 @@ pub fn walking(who: &Actor, phase: u8, dx: i32, dy: i32) -> Tile {
     if dx == 0 && dy == 0 {
         return actor(who, phase);
     }
-    animate(who, walk_sheet(), phase, dx, dy)
+    animate(who, walk_sheet(), GripCycle::Walk, phase, dx, dy)
 }
 
 /// Wind up through phase two, make contact at three and four, then recover.
@@ -212,19 +231,22 @@ pub fn action(who: &Actor, pose: Motion, phase: u8, dx: i32, dy: i32) -> Tile {
     static BOW: OnceLock<Sheet> = OnceLock::new();
     static SPELL: OnceLock<Sheet> = OnceLock::new();
     static REACH: OnceLock<Sheet> = OnceLock::new();
-    let sheet = match pose {
-        Motion::Melee => melee_sheet(),
-        Motion::Bow if attire::has_bow(who) => {
-            BOW.get_or_init(|| Sheet::read(include_bytes!("../../assets/cast-bow.png")))
-        }
+    let (sheet, cycle) = match pose {
+        Motion::Melee => (melee_sheet(), GripCycle::Melee),
+        Motion::Bow if attire::has_bow(who) => (
+            BOW.get_or_init(|| Sheet::read(include_bytes!("../../assets/cast-bow.png"))),
+            GripCycle::Bow,
+        ),
         // Thrown objects share the open-handed release. A bow and its arrow
         // only appear when a visible grip supplies the corresponding item.
-        Motion::Bow | Motion::Toss | Motion::Brace | Motion::Cast => {
-            SPELL.get_or_init(|| Sheet::read(include_bytes!("../../assets/cast-spell.png")))
-        }
-        Motion::Reach => {
-            REACH.get_or_init(|| Sheet::read(include_bytes!("../../assets/cast-reach.png")))
-        }
+        Motion::Bow | Motion::Toss | Motion::Brace | Motion::Cast => (
+            SPELL.get_or_init(|| Sheet::read(include_bytes!("../../assets/cast-spell.png"))),
+            GripCycle::Spell,
+        ),
+        Motion::Reach => (
+            REACH.get_or_init(|| Sheet::read(include_bytes!("../../assets/cast-reach.png"))),
+            GripCycle::Reach,
+        ),
     };
-    animate(who, sheet, phase, dx, dy)
+    animate(who, sheet, cycle, phase, dx, dy)
 }

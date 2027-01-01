@@ -9,6 +9,7 @@ use tor_client_3d_model::{Actor, CreatureModel};
 
 mod attire;
 mod fall;
+mod grip_layout;
 mod individual;
 mod motion;
 pub use attire::{swing, Swing};
