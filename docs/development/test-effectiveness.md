@@ -4958,3 +4958,17 @@ remain readable against dungeon terrain. Other atlas cells and gear are
 unchanged. All 323 Sprite native tests (62 board witnesses), 72 integrations,
 strict all-target Clippy, formatting, documentation, architecture and
 CI-registry checks passed; no pixel-perfect gate was introduced.
+
+### Griffin sprite cream ruff and teal flight feathers
+
+The Griffin now has a warm cream eagle ruff and covert highlights,
+contrasted teal flight feathers and a darker hooked bill closer to its
+concept and native 3D appearance. Its tawny hindbody, recognizable
+silhouette and existing gait and strike poses remain intact. A cast
+witness failed on the older blue ruff and checks the distinct warm and
+teal regions through all 42 poses. All poses and seven actual board pairs
+were inspected for readability, including the face and wing during
+strikes; the other atlas cells and gear sheets remain unchanged. All
+325 Sprite native tests (63 board witnesses), 72 integrations, strict
+all-target Clippy, formatting, documentation, architecture and CI-registry
+checks passed. No pixel-perfect gate was introduced.

@@ -1493,6 +1493,11 @@ fn wraith_art_remains_readable_during_glide_and_reaching_strike() {
     concept_art_motion(tor_client_3d_model::CreatureModel::Wraith, None, "wraith");
 }
 
+#[test]
+fn griffin_art_remains_readable_during_stride_and_strike() {
+    concept_art_motion(tor_client_3d_model::CreatureModel::Griffin, None, "griffin");
+}
+
 fn concept_art_motion(
     model: tor_client_3d_model::CreatureModel,
     held: Option<tor_client_3d_model::ItemModel>,

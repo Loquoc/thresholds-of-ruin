@@ -1129,3 +1129,34 @@ fn wraith_retains_an_ashen_face_beneath_the_hood_during_motion() {
         }
     }
 }
+
+#[test]
+fn griffin_retains_cream_ruff_and_teal_wings_during_motion() {
+    let griffin = figure(CreatureModel::Griffin);
+    let check = |tile: Tile| {
+        let upper = tile.0.as_chunks::<EDGE>().0.iter().take(20);
+        let ruff = upper
+            .clone()
+            .flat_map(|row| &row[EDGE / 2..])
+            .filter(|p| matches!(p, 0xffdfb4 | 0xfff7da | 0xfff3bd))
+            .count();
+        let wing = upper
+            .flat_map(|row| &row[..EDGE / 2])
+            .filter(|p| matches!(p, 0x12606d | 0x1b9291))
+            .count();
+        assert!(
+            ruff >= 30 && wing >= 25,
+            "the griffin needs a cream eagle ruff and distinct teal flight feathers"
+        );
+        assert!(tile.0.iter().any(|p| matches!(p, 0xffcf54 | 0xffed98)));
+    };
+    for phase in 0..2 {
+        check(actor(&griffin, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&griffin, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&griffin, motion, phase, 1, 0));
+        }
+    }
+}
