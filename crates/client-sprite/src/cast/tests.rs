@@ -2244,3 +2244,39 @@ fn drider_keeps_the_native_warm_face_chitin_and_heraldic_platform() {
         }
     }
 }
+
+#[test]
+fn magic_colossus_keeps_carved_sandstone_and_its_violet_keystone() {
+    let who = figure(CreatureModel::MagicColossus);
+    let check = |tile: Tile| {
+        let top = tile.0.iter().position(|&p| p != 0).unwrap() / EDGE;
+        let (mut stone, mut core, mut cap, mut obsolete_teal) = (0, 0, 0, 0);
+        for (i, &color) in tile.0.iter().enumerate() {
+            let (x, y) = (i % EDGE, i / EDGE);
+            if matches!(color, 0x574a40 | 0x8c7863 | 0xc5ad89 | 0xeedbc0) {
+                stone += 1;
+                cap += usize::from(y < top + 3);
+            }
+            if (10..=22).contains(&x)
+                && (8..=23).contains(&y)
+                && matches!(color, 0xab71dc | 0xd59bfb)
+            {
+                core += 1;
+            }
+            obsolete_teal += usize::from(matches!(color, 0x1b9291 | 0x53d5b7 | 0xaff4d1));
+        }
+        assert!(
+            stone >= 330 && core >= 12 && cap >= 18 && obsolete_teal == 0,
+            "carved body/violet core/low cap/old teal: {stone}/{core}/{cap}/{obsolete_teal}"
+        );
+    };
+    for beat in 0..2 {
+        check(actor(&who, beat));
+    }
+    for phase in 0..8 {
+        check(walking(&who, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&who, motion, phase, 1, 0));
+        }
+    }
+}

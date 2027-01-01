@@ -5433,3 +5433,32 @@ cells. The local review is not a pixel-perfect gate.
 All 382 native tests, 72 integrations (one optional live check
 ignored), strict all-target Clippy, formatting, documentation,
 architecture and CI registry checks passed.
+
+### Magic Colossus carved sandstone and violet keystone
+
+The Magic Colossus's low central cap and layered shoulders, warm
+sandstone blocks and violet chest crystal follow its native 3D model.
+The keystone is the only face; the old blue metal helmet, horns and
+teal core are replaced. The moving torso, fist and foot silhouettes
+still use their authored idle and action timing. Four restrained
+sandstone shades extend the shared indexed palette; all old palette
+entries, transparency, and cells outside the 42 Colossus poses are
+unchanged.
+
+The first-red landmark witness measured no sandstone, violet core or
+low cap pigments, and 28 old teal pixels. The revised witness covers
+all 42 authored poses. Seven matched actual wide board frames covered
+idle, stride, strike and recovery. A local review kept the broad
+stepped shoulders, distinct moving fists and readable violet keystone
+even during contact. The remaining 459 scene captures from the same
+recovered baseline were unchanged. The all-creature fall contract
+continues to require original colors, nonempty silhouettes and the
+settled floor anchor. Local scene comparisons are review evidence,
+not pixel-perfect CI gates.
+
+All 384 native tests passed. The cold machine restart necessitated
+rebuilding the locked native dependencies; the focused test profile
+used an unoptimized server, not a server performance measurement.
+All 72 integrations passed (one optional live check ignored), as did
+strict all-target Clippy, formatting, documentation, architecture,
+the CI contract registry and CI usage review.

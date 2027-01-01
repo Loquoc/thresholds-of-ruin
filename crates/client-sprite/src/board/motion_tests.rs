@@ -2462,3 +2462,17 @@ fn drider_grip_composition_uses_the_authored_upper_hands() {
     b.update(None, &armed, 0);
     assert!(changes(&frame(&mut a, &bare, 0), &frame(&mut b, &armed, 0)) >= 20);
 }
+
+#[test]
+fn magic_colossus_native_art_remains_readable_in_stride_and_strike() {
+    use model::CreatureModel;
+    concept_art_motion_review_equipment(
+        CreatureModel::MagicColossus,
+        "magic-colossus",
+        ActivityPosture::Melee,
+        None,
+        true,
+        480,
+        |_, _| {},
+    );
+}
