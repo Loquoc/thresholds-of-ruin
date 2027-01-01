@@ -4798,3 +4798,25 @@ and 140 shared-model tests including documentation examples passed.
 Three 3D presentation tests and five projectile projection tests passed
 with the same shared resolver and adapter in the local 3D quality branch.
 This is a client-only change, not a server, wire-protocol or save change.
+
+
+### Sprite concept identity across motion strips
+
+The Hobgoblin's two idle poses and five eight-frame motion strips were
+revised toward its approved Bold Storybook reference and the procedural 3D
+model, rather than attempting a downscaled 3D rendering. The existing
+silhouette, facial features, pose timing and equipment cutouts remain.
+The [cast witness](../../crates/client-sprite/src/cast/tests.rs) failed on
+the original missing collar material and checks signature materials and
+the removable held grip throughout the cycle. The
+[board witness](../../crates/client-sprite/src/board/motion_tests.rs) checks
+that movement and equipped melee remain animated; optionally set
+`TOR_SPRITE_CONCEPT_CAPTURE` for local board captures. Local inspection
+compared all 42 body frames at native and enlarged sizes and seven matched
+board captures of idle, walk and armed melee. The revised art retains its
+identity on the actual board. These comparisons are not pixel-equality
+CI requirements. All non-Hobgoblin atlas cells and palettes were preserved.
+All 305 Sprite unit tests and 72 integrations, strict all-target Clippy,
+formatting, documentation, architecture and CI-registry checks passed.
+The final lossless PNG encoding preserves the original sheet metadata and
+palette and slightly reduces all six sheet sizes.

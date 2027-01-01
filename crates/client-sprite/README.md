@@ -282,6 +282,24 @@ the retained-player death cue through the same board painter, optionally set
 `cargo test --locked --manifest-path crates/client-sprite/Cargo.toml --lib a_retained_dead_player_waits_for_the_authorized_hit`.
 The inspection captures are not pixel-perfect CI references.
 
+### Sprite art direction
+
+Prioritize a readable silhouette, expressive poses, clear action timing and
+deliberate pixel clusters at actual gameplay scale. Then translate the
+species-defining features of the
+[Bold Storybook references](../../docs/art/rogue-concepts/bold-storybook-2026-10-20/README.md)
+and procedural 3D cast into the sprite palette and proportions. Do not
+reduce a 3D render to a tiny bitmap or sacrifice clarity to exact fidelity.
+
+Keep the identity consistent through the two idle poses and the eight-frame
+walk, melee, bow, spell and reach strips. Maintain the established atlas
+order, dimensions, indexed palettes and gear cutouts. Review equipped
+grips and neighbouring creatures on the board, not just magnified portraits.
+For example, the Hobgoblin uses warm skin, prominent ears, dark topknot,
+leather, olive cloth and a teal accent rather than the older red-plumed
+steel silhouette. This is cosmetic art, not a statement about actual
+equipped armor.
+
 The sprite sheets contain original pixel artwork. See the
 [opening illustration prompt](assets/illustration.txt) and
 [Crimson Pro license](../client-3d/assets/ui/CrimsonPro-OFL.txt).

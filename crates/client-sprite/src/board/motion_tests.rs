@@ -1436,3 +1436,67 @@ fn a_retained_dead_player_waits_for_the_authorized_hit() {
     figure.settle_dead(&v.actors[0]);
     assert_eq!(figure.tile, cast::falling(&v.actors[0], cast::FALL_SETTLED));
 }
+
+#[test]
+fn hobgoblin_art_remains_readable_in_motion_and_with_a_grip() {
+    use tor_client_3d_model::{CreatureModel, ItemModel};
+    let mut before = stage();
+    foe(&mut before);
+    before.actors[1].model = CreatureModel::Hobgoblin;
+    before.actors[1].position = cell(2, 0).position;
+    let mut arrived = before.clone();
+    arrived.actors[1].position = cell(1, 0).position;
+    let mut step = activity(
+        &arrived,
+        SpanKind::Step {
+            from: Some(before.actors[1].position),
+            to: Some(arrived.actors[1].position),
+        },
+    );
+    step.actor = arrived.actors[1].id;
+    arrived.activity.spans.push((0, step));
+    let mut b = Board::default();
+    b.update(None, &before, 0);
+    let capture = |label: &str, pixels: &[u32]| {
+        if let Some(dir) = std::env::var_os("TOR_SPRITE_CONCEPT_CAPTURE") {
+            let dir = std::path::PathBuf::from(dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut c = Canvas::new(320, 144);
+            c.pixels.copy_from_slice(pixels);
+            c.save(&dir.join(format!("{label}.png"))).unwrap();
+        }
+    };
+    capture("idle", &frame(&mut b, &before, 0));
+    b.update(Some(&before), &arrived, 1000);
+    let early = frame(&mut b, &arrived, 1020);
+    let stride = frame(&mut b, &arrived, 1130);
+    assert!(changes(&early, &stride) > 90);
+    capture("walk-start", &early);
+    capture("walk-stride", &stride);
+    capture("walk-end", &frame(&mut b, &arrived, 1500));
+
+    let mut armed = arrived.clone();
+    armed.activity.spans.clear();
+    armed.actors[1].wearing.weapons[0] = Some(ItemModel::Mace);
+    let mut strike = activity(
+        &armed,
+        SpanKind::WindUp {
+            posture: ActivityPosture::Melee,
+        },
+    );
+    strike.actor = armed.actors[1].id;
+    strike.strikes.push(StrikeMark {
+        tick: 50,
+        ordinal: Some(0),
+    });
+    armed.activity.spans.push((1, strike));
+    b.update(Some(&arrived), &armed, 1800);
+    let wind = frame(&mut b, &armed, 1840);
+    let contact = frame(&mut b, &armed, 1950);
+    let recovery = frame(&mut b, &armed, 2060);
+    assert!(changes(&wind, &contact) > 90);
+    assert!(changes(&contact, &recovery) > 90);
+    capture("armed-wind-up", &wind);
+    capture("armed-contact", &contact);
+    capture("armed-recovery", &recovery);
+}

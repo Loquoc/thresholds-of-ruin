@@ -770,3 +770,41 @@ fn known_corpse_uses_the_same_seeded_settled_body() {
         "fall carries visible equipment, the corpse item cannot invent it"
     );
 }
+
+#[test]
+fn hobgoblin_retains_its_signature_materials_during_motion() {
+    // The concept's warm leather, dark hair, teal accent and olive cloth
+    // must read throughout a cycle, not only in the gallery still.
+    let mut hobgoblin = figure(CreatureModel::Hobgoblin);
+    let check = |tile: &Tile| {
+        for (name, ramp) in [
+            ("teal collar", &[0x12606d, 0x1b9291, 0x53d5b7][..]),
+            ("olive cloth", &[0x326643, 0x5b9943, 0x95c84d][..]),
+        ] {
+            assert!(
+                tile.0.iter().any(|pixel| ramp.contains(pixel)),
+                "missing {name} from a Hobgoblin pose"
+            );
+        }
+        // The topknot is dark rather than a uniformly steel helmet.
+        let top = tile.0.iter().position(|&p| p != 0).unwrap() / EDGE;
+        assert!(tile.0[top * EDGE..(top + 7) * EDGE]
+            .iter()
+            .any(|p| matches!(p, 0x21203a | 0x3f2230 | 0x6e3437)));
+    };
+    for phase in 0..2 {
+        check(&actor(&hobgoblin, phase));
+    }
+    for phase in 0..8 {
+        check(&walking(&hobgoblin, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            let bare = action(&hobgoblin, motion, phase, 1, 0);
+            check(&bare);
+            hobgoblin.wearing.weapons[0] = Some(ItemModel::Mace);
+            let held = action(&hobgoblin, motion, phase, 1, 0);
+            assert!(held != bare, "held equipment disappeared");
+            hobgoblin.wearing.weapons[0] = None;
+            assert!(action(&hobgoblin, motion, phase, 1, 0) == bare);
+        }
+    }
+}
