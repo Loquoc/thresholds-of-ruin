@@ -5042,3 +5042,25 @@ reviewed. Other atlas entries, including Rattlesnake, are unchanged.
 All 335 Sprite native tests (68 board witnesses), 72 integrations, strict
 all-target Clippy, formatting, documentation, architecture and CI-registry
 checks passed.
+
+### Sprite planted and sliding motion support
+
+The shared presentation model identifies planted, sliding and free
+silhouettes from disclosed appearance, not gameplay anchoring. The
+Sprite compositor now separates cosmetic pose displacement from actual
+disclosed cell movement. Planted creatures bend and snap without sliding
+or hopping their ground anchor; sliding creatures retain horizontal
+anticipation and recoil without a whole-body hop. The same policy
+covers actions, reactions and walking while preserving the falling cue.
+The earlier directed-board regression reproduced whole-body motion
+during every tested bite, cast, reach, hurt and miss for Flytrap and
+Tentacle, plus reach/hurt hopping for all three serpents and walking bob
+during disclosed relocation. Both new board witnesses pass, retaining
+actual cell travel, pose animation, hurt flashes and miss feedback.
+All 150 matched actor/action frames were inspected; 25 Human controls
+and 75 unchanged frames across the other five actors remained
+identical. No gameplay, protocol or save change is involved.
+All 337 Sprite native tests (70 board witnesses), 72 integrations, 21
+shared-model native tests and 116 shared-model integrations, strict
+all-target Clippy, formatting, documentation, architecture and CI-registry
+checks passed.

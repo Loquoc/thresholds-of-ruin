@@ -508,7 +508,29 @@ const CREATURE_RECIPES: &[(&str, CreatureModel)] = &[
     ("creature.vermin.insect.fly", CreatureModel::Fly),
 ];
 
+/// How the local artwork supports cosmetic movement above its actual cell.
+/// This classification neither authorizes nor prohibits server movement.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MotionSupport {
+    /// A stalk or tentacle bends above an immobile base.
+    Planted,
+    /// A body glides along the ground rather than hopping between steps.
+    Sliding,
+    /// Preserve ordinary anticipation, recoil and lift.
+    Free,
+}
+
 impl CreatureModel {
+    /// Motion support is determined by visible anatomy, not private
+    /// game state. Every disclosed cell change still moves the model.
+    pub const fn motion_support(self) -> MotionSupport {
+        match self {
+            Self::Flytrap | Self::Tentacle => MotionSupport::Planted,
+            Self::Serpent | Self::Snake | Self::Rattlesnake => MotionSupport::Sliding,
+            _ => MotionSupport::Free,
+        }
+    }
+
     /// Exact local authoring vocabulary. Live play must use the observer palette.
     pub fn named_recipe(name: &str) -> Option<Self> {
         CREATURE_RECIPES

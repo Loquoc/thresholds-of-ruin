@@ -1637,3 +1637,179 @@ fn concept_art_motion_review(
     capture("armed-contact", &contact);
     capture("armed-recovery", &recovery);
 }
+
+/// A stationary presentation may bend, snap or flash but must not slide
+/// its actual support through the ground. This tests the composed position
+/// (not just the independently authored atlas tile).
+#[test]
+fn rooted_and_sliding_sprite_support_respects_actions_and_reactions() {
+    use model::CreatureModel;
+    use tor_protocol::AbilityOutcome;
+
+    let mut violations = Vec::new();
+    let review = std::env::var_os("TOR_SPRITE_ROOTED_CAPTURE").map(std::path::PathBuf::from);
+    if let Some(dir) = &review {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    for (kind, rooted, grounded_slide) in [
+        (CreatureModel::Flytrap, true, false),
+        (CreatureModel::Tentacle, true, false),
+        (CreatureModel::Snake, false, true),
+        (CreatureModel::Rattlesnake, false, true),
+        (CreatureModel::Serpent, false, true),
+        (CreatureModel::Human, false, false),
+    ] {
+        for (name, posture, outcome, attacking) in [
+            (
+                "bite",
+                ActivityPosture::Melee,
+                AbilityOutcome::Applied,
+                true,
+            ),
+            (
+                "cast",
+                ActivityPosture::Casting,
+                AbilityOutcome::Applied,
+                true,
+            ),
+            (
+                "reach",
+                ActivityPosture::Other,
+                AbilityOutcome::Applied,
+                true,
+            ),
+            (
+                "hurt",
+                ActivityPosture::Melee,
+                AbilityOutcome::Applied,
+                false,
+            ),
+            ("miss", ActivityPosture::Melee, AbilityOutcome::Miss, false),
+        ] {
+            let mut old = stage();
+            let id = foe(&mut old);
+            old.actors[1].model = kind;
+            let mut v = old.clone();
+            let (caster, target) = if attacking {
+                (id, v.actors[0].id)
+            } else {
+                (v.actors[0].id, id)
+            };
+            if attacking {
+                let mut span = activity(&v, SpanKind::WindUp { posture });
+                span.actor = caster;
+                span.strikes.push(StrikeMark {
+                    tick: 50,
+                    ordinal: Some(0),
+                });
+                v.activity.spans.push((0, span));
+            }
+            v.events.push(Happening::Ability {
+                caster: Some(caster),
+                target: Some(target),
+                id: "basic_melee".into(),
+                name: "Attack".into(),
+                outcome,
+                strike: attacking.then_some(0),
+            });
+            if !attacking && outcome == AbilityOutcome::Applied {
+                v.events.push(Happening::Hurt(id));
+            }
+            let mut b = Board::default();
+            b.update(None, &old, 0);
+            let idle = frame(&mut b, &old, 0);
+            b.update(Some(&old), &v, 1000);
+            let mut moved = false;
+            let mut hopped = false;
+            let mut posed = false;
+            let mut previous_pose = None;
+            let mut flashed = false;
+            let mut changed = false;
+            for age in (20..=400).step_by(20) {
+                let pixels = frame(&mut b, &v, 1000 + age);
+                let figure = b.playback.figure(&v.actors[1], 72, 0);
+                moved |= figure.feet != (0, 0);
+                hopped |= figure.lift != 0;
+                posed |= previous_pose
+                    .as_ref()
+                    .is_some_and(|tile| tile != &figure.tile);
+                previous_pose = Some(figure.tile);
+                flashed |= figure.flash != 0;
+                changed |= changes(&pixels, &idle) > 50;
+                if [40, 120, 160, 220, 320].contains(&age) {
+                    if let Some(dir) = &review {
+                        let mut canvas = Canvas::new(320, 144);
+                        canvas.pixels = pixels;
+                        canvas
+                            .save(&dir.join(format!("{kind:?}-{name}-{age:03}.png")))
+                            .unwrap();
+                    }
+                }
+            }
+            assert!(changed, "{kind:?}/{name}: board should not freeze");
+            if attacking {
+                assert!(posed, "{kind:?}/{name}: action pose should remain animated");
+            } else if name == "hurt" {
+                assert!(flashed, "{kind:?}: hurt feedback should remain");
+            }
+            if (rooted || grounded_slide) && hopped {
+                violations.push(format!("{kind:?}/{name}: grounded support hopped"));
+            }
+            if moved == rooted {
+                violations.push(format!("{kind:?}/{name}: moved={moved}, rooted={rooted}"));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "rooted support translated: {}",
+        violations.join("; ")
+    );
+}
+
+#[test]
+fn rooted_and_sliding_sprite_support_preserves_disclosed_cell_relocation() {
+    use model::CreatureModel;
+    for kind in [
+        CreatureModel::Flytrap,
+        CreatureModel::Tentacle,
+        CreatureModel::Snake,
+        CreatureModel::Rattlesnake,
+        CreatureModel::Serpent,
+    ] {
+        let mut before = stage();
+        let id = foe(&mut before);
+        before.actors[1].model = kind;
+        before.actors[1].position = cell(2, 0).position;
+        let mut after = before.clone();
+        after.actors[1].position = cell(1, 0).position;
+        let mut step = activity(
+            &after,
+            SpanKind::Step {
+                from: Some(before.actors[1].position),
+                to: Some(after.actors[1].position),
+            },
+        );
+        step.actor = id;
+        after.activity.spans.push((0, step));
+        let mut b = Board::default();
+        b.update(None, &before, 0);
+        b.update(Some(&before), &after, 1000);
+        let mut displaced = false;
+        for age in (20..=400).step_by(20) {
+            frame(&mut b, &after, 1000 + age);
+            let figure = b.playback.figure(&after.actors[1], 72, 0);
+            displaced |= figure.feet.0 != 0;
+            assert_eq!(
+                figure.lift, 0,
+                "{kind:?}: actual relocation is not a bouncy walk"
+            );
+        }
+        assert!(
+            displaced,
+            "{kind:?}: actual disclosed movement must remain visible"
+        );
+        frame(&mut b, &after, 1800);
+        assert_eq!(b.playback.figure(&after.actors[1], 72, 0).feet, (0, 0));
+    }
+}

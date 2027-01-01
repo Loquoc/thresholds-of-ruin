@@ -91,6 +91,7 @@ impl Playback {
     pub(in crate::board) fn figure(&self, a: &Actor, size: i32, idle: u8) -> Figure {
         let t = self.presented;
         let mut feet = (0, 0);
+        let mut pose_offset = (0, 0);
         let mut lift = 0;
         let mut flash = 0;
         let mut gesture = None;
@@ -111,8 +112,8 @@ impl Playback {
             }[p as usize]
                 * size
                 / 32;
-            feet.0 += dx * stride;
-            feet.1 += dy * stride;
+            pose_offset.0 += dx * stride;
+            pose_offset.1 += dy * stride;
             if g.motion == Motion::Reach {
                 lift = -[0, 1, 2, 3, 3, 1, 0, 0][p as usize] * size / 32;
             }
@@ -140,21 +141,33 @@ impl Playback {
                     flash = [160, 100, 45, 0, 0, 0][p];
                     gesture = None;
                     feet = (0, 0);
+                    pose_offset = (0, 0);
                     falling = true;
                 }
                 Response::Hurt => {
                     let n = [2, 4, 3, 2, 1, 0][p] * size / 32;
-                    feet.0 += n * reaction.dir.0;
-                    feet.1 += n * reaction.dir.1;
+                    pose_offset.0 += n * reaction.dir.0;
+                    pose_offset.1 += n * reaction.dir.1;
                     lift += n / 2;
                     flash = [190, 165, 95, 50, 15, 0][p];
                 }
                 Response::Miss => {
                     let n = [1, 3, 4, 3, 2, 0][p] * size / 32;
-                    feet.0 -= n * reaction.dir.1;
-                    feet.1 += n * reaction.dir.0;
+                    pose_offset.0 -= n * reaction.dir.1;
+                    pose_offset.1 += n * reaction.dir.0;
                 }
             }
+        }
+        // Keep disclosed displacement separate from cosmetic motion.
+        // Planted art bends without moving its base; sliding art moves
+        // without a whole-body hop. Falling already supplies its own lift.
+        let support = a.model.motion_support();
+        if support != model::MotionSupport::Planted {
+            feet.0 += pose_offset.0;
+            feet.1 += pose_offset.1;
+        }
+        if support != model::MotionSupport::Free && !falling {
+            lift = 0;
         }
         Figure {
             tile,
