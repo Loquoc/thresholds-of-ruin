@@ -440,8 +440,54 @@ impl Playback {
             }
             let mut copy = previous.clone();
             copy.position = here.position;
-            self.fallen.insert(id, copy);
+            // Only newly disclosed, uniquely matching physical appearance
+            // evidence can bind a corpse item to this departed actor.
+            // Existing piles and missing/ambiguous seeds stay independent.
+            let corpse = copy.appearance_seed.and_then(|seed| {
+                let mut candidates = v
+                    .items
+                    .iter()
+                    .filter(|item| item.position == here.position)
+                    .enumerate()
+                    .filter(|(_, item)| {
+                        item.model == model::ItemModel::Corpse
+                            && copy.model != model::CreatureModel::Placeholder
+                            && item.corpse_model == copy.model
+                            && item.corpse_seed == Some(seed)
+                            && item.corpse_gender == copy.gender
+                            && !old.items.iter().any(|before| before.id == item.id)
+                    });
+                let (slot, found) = candidates.next()?;
+                // A corpse beyond the displayed pile slots has no visible
+                // settled icon to hand off to. Do not invent one.
+                (candidates.next().is_none() && slot < crate::board::PILE_OFFSETS.len())
+                    .then_some(CorpsePlacement { id: found.id, slot })
+            });
+            self.fallen.insert(
+                id,
+                Departed {
+                    actor: copy,
+                    corpse,
+                },
+            );
             positions.insert(id, here.position);
+        }
+        // A single corpse cannot represent more than one departed body.
+        let mut claim_counts = BTreeMap::new();
+        for id in self
+            .fallen
+            .values()
+            .filter_map(|fallen| fallen.corpse.map(|corpse| corpse.id))
+        {
+            *claim_counts.entry(id).or_insert(0usize) += 1;
+        }
+        for fallen in self.fallen.values_mut() {
+            if fallen
+                .corpse
+                .is_some_and(|corpse| claim_counts[&corpse.id] != 1)
+            {
+                fallen.corpse = None;
+            }
         }
         let mut targets = BTreeMap::new();
         for e in &v.events {

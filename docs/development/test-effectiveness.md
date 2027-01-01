@@ -4704,3 +4704,32 @@ run in 1,088 exposed a harness race, not a production defect: the
 [queued transfer test](../../scripts/test_intention_process.py) sent a bystander's
 wait before that client had received the picture changed by a wizard teleport.
 It now asks for the current picture first; its assertions are unchanged.
+
+### Sprite death poses and observed corpse handoff
+
+The [fall witness](../../crates/client-sprite/src/cast/tests.rs) checks all
+64 authored cast designs with both fall directions: the original integer
+palette is preserved, sufficient opaque silhouette remains, and the finished
+pose reaches the common ground row. Fitting uses actual opaque pixels, not
+empty bounding-box corners; wide bodies and trailing forms therefore retain
+their readable silhouettes. The rendered living actor supplies the fall, but
+a known corpse item uses only its disclosed body appearance, not inferred
+equipment.
+
+The [board witnesses](../../crates/client-sprite/src/board/motion_tests.rs)
+exercise the retained player's delayed lethal impact and a departed body
+among multiple observed items. A unique new corpse with matching disclosed
+body evidence can replace its own pile slot during the fall; unknown,
+ambiguous, previously present, out-of-sight, and undisplayed fourth items
+cannot be claimed. At settlement the ordinary item draw order resumes
+without reflowing neighbouring slots. A corpse-free departure settles before
+dissolving during the existing playback window.
+
+All 296 native unit tests (45 board motion tests), 72 client integrations,
+and strict all-target Clippy passed. Local inspection covered all 64 cast
+designs in upright, mid-fall, and settled poses and 22 actual retained and
+crowded-pile board captures. The last refinement changed only the three
+captured settled-pile frames before playback expired; the retained-player
+captures were unchanged. These comparisons are visual review, not a
+pixel-equality CI gate. Native desktop process acceptance was not run
+because a local display was unavailable.

@@ -723,3 +723,193 @@ fn lethal_flight_lands_before_the_old_body_dissolves() {
         assert!(!b.sample(&v).impact);
     }
 }
+
+#[test]
+fn witnessed_corpse_waits_for_the_fall_without_hiding_other_piles() {
+    use tor_protocol::{AppearanceSeed, ItemClass, ItemTarget};
+    let mut old = stage();
+    let target = foe(&mut old);
+    let a = old.actors.last_mut().unwrap();
+    a.model = model::CreatureModel::Human;
+    let seed = AppearanceSeed::from_digest([8; 32]);
+    a.appearance_seed = Some(seed);
+    let at = a.position;
+    let gender = a.gender;
+    let item = |id: u8, appearance| model::GroundItem {
+        id: ItemTarget::from_digest([id; 32]),
+        position: at,
+        name: "corpse".into(),
+        description: String::new(),
+        model: model::ItemModel::Corpse,
+        surface: Default::default(),
+        corpse_model: model::CreatureModel::Human,
+        corpse_seed: appearance,
+        corpse_gender: gender,
+        class: ItemClass::Corpse,
+        quantity: 1,
+        reachable: true,
+    };
+    let existing = item(1, Some(seed));
+    old.items.push(existing.clone());
+    let match_item = item(2, Some(seed));
+    let unrelated = item(3, Some(AppearanceSeed::from_digest([9; 32])));
+    let mut v = stage();
+    v.items = vec![existing.clone(), match_item.clone(), unrelated.clone()];
+    v.events.push(Happening::Died(target));
+    let mut b = Board::default();
+    b.update(None, &old, 0);
+    b.update(Some(&old), &v, 1000);
+    assert_eq!(b.playback.corpse_replacement_slot(match_item.id), Some(1));
+    assert!(b.playback.corpse_replacement_slot(existing.id).is_none());
+    assert!(b.playback.corpse_replacement_slot(unrelated.id).is_none());
+    let start = frame(&mut b, &v, 1000);
+    // Inspect actual local board output without making screenshots a CI gate.
+    let review = std::env::var_os("TOR_SPRITE_FALL_CAPTURE").map(std::path::PathBuf::from);
+    if let Some(dir) = &review {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    for t in (1020..=1200).step_by(20) {
+        let pixels = frame(&mut b, &v, t);
+        if let Some(dir) = &review {
+            if t % 40 == 0 {
+                let mut image = Canvas::new(320, 144);
+                image.pixels.clone_from(&pixels);
+                image
+                    .save(&dir.join(format!("departed-{:04}.png", t - 1000)))
+                    .unwrap();
+            }
+        }
+    }
+    let fall = frame(&mut b, &v, 1220);
+    assert!(
+        changes(&start, &fall) > 50,
+        "departed body must move during its fall"
+    );
+    assert!(
+        b.playback.corpse_replacement_slot(match_item.id).is_none(),
+        "the settled corpse must return to ordinary pile draw order before playback expires"
+    );
+    for t in (1240..=1400).step_by(20) {
+        let pixels = frame(&mut b, &v, t);
+        if let Some(dir) = &review {
+            if t % 40 == 0 {
+                let mut image = Canvas::new(320, 144);
+                image.pixels.clone_from(&pixels);
+                image
+                    .save(&dir.join(format!("departed-{:04}.png", t - 1000)))
+                    .unwrap();
+            }
+        }
+    }
+    assert!(b.playback.corpse_replacement_slot(match_item.id).is_none());
+
+    // The same appearance might occur more than once. Never guess which
+    // new pile item belongs to a departure when the witness is ambiguous.
+    v.items.push(item(4, Some(seed)));
+    b.update(Some(&old), &v, 2000);
+    assert!(b.playback.corpse_replacement_slot(match_item.id).is_none());
+    assert!(b
+        .playback
+        .corpse_replacement_slot(ItemTarget::from_digest([4; 32]))
+        .is_none());
+
+    // Even an exact item beyond the displayed pile has no icon to replace.
+    v.items = vec![
+        existing.clone(),
+        unrelated.clone(),
+        item(6, None),
+        match_item.clone(),
+    ];
+    b.update(Some(&old), &v, 2500);
+    assert!(b.playback.corpse_replacement_slot(match_item.id).is_none());
+
+    // Missing appearance evidence and lost sight do not authorize hiding.
+    v.items = vec![item(5, None)];
+    b.update(Some(&old), &v, 3000);
+    assert!(b
+        .playback
+        .corpse_replacement_slot(ItemTarget::from_digest([5; 32]))
+        .is_none());
+    v.items = vec![match_item.clone()];
+    v.visible.retain(|c| c.position != at);
+    b.update(Some(&old), &v, 4000);
+    assert!(b.playback.corpse_replacement_slot(match_item.id).is_none());
+
+    // An undisclosed body uses a generic corpse icon, not a modeled handoff.
+    old.actors.last_mut().unwrap().model = model::CreatureModel::Placeholder;
+    let mut unknown = match_item.clone();
+    unknown.corpse_model = model::CreatureModel::Placeholder;
+    v.items = vec![unknown];
+    v.visible.push(cell(at.x, at.y));
+    b.update(Some(&old), &v, 5000);
+    assert!(b.playback.corpse_replacement_slot(match_item.id).is_none());
+}
+
+#[test]
+fn a_retained_dead_player_waits_for_the_authorized_hit() {
+    use tor_protocol::{
+        AbilityOutcome, EffectAppearance, EffectCue, EffectDelivery, EffectPresentation,
+        EffectTiming,
+    };
+    let mut old = stage();
+    let caster = foe(&mut old);
+    let id = old.actors[0].id;
+    let mut v = old.clone();
+    v.hud.dead = true;
+    v.events.push(Happening::Effect {
+        caster: Some(caster),
+        source: None,
+        ability: None,
+        tick: 20,
+        timing: EffectTiming::Instant,
+        presentation: EffectPresentation::neutral(EffectAppearance::Missile),
+        object_model: None,
+        delivery: EffectDelivery::Projectile,
+        cue: EffectCue::Physical,
+        segments: vec![vec![cell(1, 0).position, v.feet]],
+    });
+    v.events.push(Happening::Ability {
+        caster: Some(caster),
+        target: Some(id),
+        id: "throw".into(),
+        name: "Throw".into(),
+        outcome: AbilityOutcome::Applied,
+        strike: None,
+    });
+    v.events.push(Happening::Died(id));
+    let mut b = Board::default();
+    b.update(None, &old, 0);
+    b.update(Some(&old), &v, 1000);
+    assert!(b.playback.death_pending(id));
+    assert!(!b.playback.figure(&v.actors[0], 72, 0).falling);
+    let before = frame(&mut b, &v, 1000);
+    // Optional local inspection of real board pixels; never required by CI.
+    let review = std::env::var_os("TOR_SPRITE_FALL_CAPTURE").map(std::path::PathBuf::from);
+    if let Some(dir) = &review {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let mut fell = false;
+    for age in (20..1000).step_by(20) {
+        let drawn = frame(&mut b, &v, 1000 + age);
+        if let Some(dir) = &review {
+            if age % 80 == 0 {
+                let mut image = Canvas::new(320, 144);
+                image.pixels.clone_from(&drawn);
+                image
+                    .save(&dir.join(format!("retained-{age:04}.png")))
+                    .unwrap();
+            }
+        }
+        if b.sample(&v).impact {
+            let figure = b.playback.figure(&v.actors[0], 72, 0);
+            assert!(!b.playback.death_pending(id));
+            assert!(figure.falling);
+            fell |= changes(&before, &drawn) > 50;
+        }
+    }
+    assert!(fell, "the retained body must visibly fall");
+    assert!(!b.playback.death_pending(id));
+    let mut figure = b.playback.figure(&v.actors[0], 72, 0);
+    figure.settle_dead(&v.actors[0]);
+    assert_eq!(figure.tile, cast::falling(&v.actors[0], cast::FALL_SETTLED));
+}

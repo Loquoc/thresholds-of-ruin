@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 use tor_client_3d_model::{Actor, CreatureModel};
 
 mod attire;
+mod fall;
 mod individual;
 mod motion;
 pub use attire::{swing, Swing};
@@ -26,6 +27,7 @@ const DELVER: usize = 0;
 pub(crate) struct Portrait {
     pub name: &'static str,
     strip: usize,
+    fall: fall::Layout,
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -46,7 +48,7 @@ impl Portrait {
 /// vocabulary must also give it a sprite. The numbers are the artist's sheet
 /// order, independent of how the other client arranges its models.
 macro_rules! roster {
-    ($($cell:literal $model:ident $name:literal),+ $(,)?) => {
+    ($($cell:literal $model:ident $name:literal $layout:ident),+ $(,)?) => {
         #[cfg(test)]
         const MODELS: &[CreatureModel] = &[$(CreatureModel::$model,)+];
 
@@ -56,9 +58,15 @@ macro_rules! roster {
             }
         }
 
+        fn fall_layout(model: CreatureModel) -> fall::Layout {
+            match model {
+                $(CreatureModel::$model => fall::Layout::$layout,)+
+            }
+        }
+
         pub(crate) const PORTRAITS: &[Portrait] = &[
-            Portrait { name: "Delver", strip: DELVER },
-            $(Portrait { name: $name, strip: $cell },)+
+            Portrait { name: "Delver", strip: DELVER, fall: fall::Layout::Upright },
+            $(Portrait { name: $name, strip: $cell, fall: fall::Layout::$layout },)+
         ];
 
         /// All local designs for art review, independent of a live game.
@@ -69,22 +77,22 @@ macro_rules! roster {
 }
 
 roster! {
-    1 Human "Human", 2 Humanoid "Wanderer", 3 Scout "Scout",
-    4 Sentinel "Sentinel", 5 RedSentinel "Red sentinel", 6 BlueSentinel "Blue sentinel", 7 Mage "Mage",
-    8 RedMage "Red mage", 9 DarkElf "Dark elf", 10 Leprechaun "Leprechaun", 11 Nymph "Nymph",
-    12 Medusa "Medusa", 13 Fairy "Fairy", 14 DarkAngel "Dark angel", 15 Centaur "Centaur",
-    16 Goblin "Goblin", 17 Hobgoblin "Hobgoblin", 18 Orc "Orc", 19 Troll "Troll",
-    20 Giant "Giant", 21 Yeti "Yeti", 22 Guardian "Guardian", 23 MagicColossus "Magic colossus",
-    24 Skeleton "Skeleton", 25 Zombie "Zombie", 26 Vampire "Vampire", 27 Ghost "Ghost",
-    28 SolidGhost "Solid ghost", 29 Phantom "Phantom", 30 Wraith "Wraith", 31 Wisp "Wisp",
-    32 Bird "Bird", 33 Emu "Emu", 34 Kestrel "Kestrel", 35 Bat "Bat",
-    36 Equine "Horse", 37 Quagga "Quagga", 38 Unicorn "Unicorn", 39 BlackUnicorn "Black unicorn",
-    40 Griffin "Griffin", 41 Dragon "Dragon", 42 DragonWhelp "Dragon whelp", 43 Jabberwock "Jabberwock",
-    44 Hellhound "Hellhound", 45 Salamander "Salamander", 46 Ice "Ice monster", 47 Aquator "Aquator",
-    48 Beetle "Beetle", 49 Firefly "Firefly", 50 Fly "Fly", 51 Spider "Spider",
-    52 Drider "Drider", 53 Serpent "Serpent", 54 Snake "Snake", 55 Rattlesnake "Rattlesnake",
-    56 HornedReaper "Horned reaper", 57 Imp "Imp", 58 BileDemon "Bile demon", 59 MagicEye "Magic eye",
-    60 Tentacle "Tentacle", 61 Flytrap "Venus flytrap", 62 Xeroc "Xeroc", 63 Placeholder "Unknown figure",
+    1 Human "Human" Upright, 2 Humanoid "Wanderer" Upright, 3 Scout "Scout" Upright,
+    4 Sentinel "Sentinel" Upright, 5 RedSentinel "Red sentinel" Upright, 6 BlueSentinel "Blue sentinel" Upright, 7 Mage "Mage" Upright,
+    8 RedMage "Red mage" Upright, 9 DarkElf "Dark elf" Upright, 10 Leprechaun "Leprechaun" Upright, 11 Nymph "Nymph" Upright,
+    12 Medusa "Medusa" Upright, 13 Fairy "Fairy" Trailing, 14 DarkAngel "Dark angel" Upright, 15 Centaur "Centaur" Broad,
+    16 Goblin "Goblin" Upright, 17 Hobgoblin "Hobgoblin" Upright, 18 Orc "Orc" Upright, 19 Troll "Troll" Upright,
+    20 Giant "Giant" Upright, 21 Yeti "Yeti" Upright, 22 Guardian "Guardian" Upright, 23 MagicColossus "Magic colossus" Upright,
+    24 Skeleton "Skeleton" Upright, 25 Zombie "Zombie" Upright, 26 Vampire "Vampire" Upright, 27 Ghost "Ghost" Trailing,
+    28 SolidGhost "Solid ghost" Trailing, 29 Phantom "Phantom" Trailing, 30 Wraith "Wraith" Trailing, 31 Wisp "Wisp" Trailing,
+    32 Bird "Bird" Upright, 33 Emu "Emu" Upright, 34 Kestrel "Kestrel" Trailing, 35 Bat "Bat" Trailing,
+    36 Equine "Horse" Broad, 37 Quagga "Quagga" Broad, 38 Unicorn "Unicorn" Broad, 39 BlackUnicorn "Black unicorn" Broad,
+    40 Griffin "Griffin" Broad, 41 Dragon "Dragon" Broad, 42 DragonWhelp "Dragon whelp" Broad, 43 Jabberwock "Jabberwock" Upright,
+    44 Hellhound "Hellhound" Broad, 45 Salamander "Salamander" Broad, 46 Ice "Ice monster" Upright, 47 Aquator "Aquator" Broad,
+    48 Beetle "Beetle" Broad, 49 Firefly "Firefly" Trailing, 50 Fly "Fly" Trailing, 51 Spider "Spider" Broad,
+    52 Drider "Drider" Broad, 53 Serpent "Serpent" Trailing, 54 Snake "Snake" Trailing, 55 Rattlesnake "Rattlesnake" Trailing,
+    56 HornedReaper "Horned reaper" Upright, 57 Imp "Imp" Upright, 58 BileDemon "Bile demon" Broad, 59 MagicEye "Magic eye" Trailing,
+    60 Tentacle "Tentacle" Trailing, 61 Flytrap "Venus flytrap" Trailing, 62 Xeroc "Xeroc" Trailing, 63 Placeholder "Unknown figure" Upright,
 }
 
 fn atlas(index: usize, frame: u8) -> &'static Tile {
@@ -138,4 +146,44 @@ pub fn actor(actor: &Actor, frame: u8) -> Tile {
         attire::dress(&mut tile, actor, motion::Pose::Idle(frame));
     }
     tile
+}
+
+/// The last settled fall sample is shared by the board and art review.
+pub(crate) const FALL_SETTLED: u8 = fall::LAST;
+pub(crate) const FALL_FLOOR_ROW: i32 = fall::FLOOR;
+
+fn fall_left(seed: Option<tor_protocol::AppearanceSeed>) -> bool {
+    seed.is_some_and(|seed| individual::design(seed) & 1 != 0)
+}
+
+/// Reuse the already disclosed body and equipment, without inventing a
+/// corpse or changing any living artwork.
+pub(crate) fn falling(who: &Actor, phase: u8) -> Tile {
+    fall::pose(
+        &actor(who, 0),
+        fall_layout(who.model),
+        phase,
+        fall_left(who.appearance_seed),
+    )
+}
+
+/// Settled artwork for an actual observed corpse item. The disclosed
+/// appearance seed may preserve its dye; no prior equipment is inferred.
+pub(crate) fn corpse(model: CreatureModel, seed: Option<tor_protocol::AppearanceSeed>) -> Tile {
+    let mut tile = sprite(model, false, 0);
+    individual::paint_body(&mut tile, model, seed);
+    fall::pose(&tile, fall_layout(model), FALL_SETTLED, fall_left(seed))
+}
+
+/// A sample of the shared fall for independent pixel-art review.
+pub fn death_gallery(phase: u8) -> Vec<(&'static str, Tile)> {
+    PORTRAITS
+        .iter()
+        .map(|p| {
+            (
+                p.name,
+                fall::pose(&p.frame(Cycle::Idle, 0), p.fall, phase, false),
+            )
+        })
+        .collect()
 }

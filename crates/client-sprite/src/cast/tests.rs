@@ -710,3 +710,63 @@ fn a_throw_has_an_open_hand_and_no_invented_bow() {
         hero.wearing.shield = None;
     }
 }
+
+#[test]
+fn every_cast_fall_preserves_source_colors_and_reaches_the_floor() {
+    use std::collections::BTreeSet;
+    for portrait in PORTRAITS {
+        let tile = portrait.frame(Cycle::Idle, 0);
+        let colors: BTreeSet<_> = tile.0.into_iter().collect();
+        let count = tile.0.iter().filter(|&&p| p != 0).count();
+        for left in [false, true] {
+            assert_eq!(fall::pose(&tile, portrait.fall, 0, left), tile);
+            for phase in 1..=FALL_SETTLED {
+                let pose = fall::pose(&tile, portrait.fall, phase, left);
+                assert!(
+                    pose.0.iter().all(|p| colors.contains(p) || *p == 0),
+                    "{} phase {phase} invented a pixel color",
+                    portrait.name
+                );
+                let count_now = pose.0.iter().filter(|&&p| p != 0).count();
+                assert!(
+                    count_now * 3 >= count,
+                    "{} phase {phase} lost its body",
+                    portrait.name
+                );
+                if phase == FALL_SETTLED {
+                    let bottom = pose.0.iter().rposition(|&p| p != 0).unwrap() / EDGE;
+                    assert!(
+                        bottom == fall::FLOOR as usize,
+                        "{}: settled row {bottom}",
+                        portrait.name
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn known_corpse_uses_the_same_seeded_settled_body() {
+    use tor_protocol::AppearanceSeed;
+    for model in [
+        CreatureModel::Human,
+        CreatureModel::Humanoid,
+        CreatureModel::Quagga,
+        CreatureModel::Ghost,
+    ] {
+        let mut a = figure(model);
+        for seed in [1, 2, 7] {
+            a.appearance_seed = Some(AppearanceSeed::from_digest([seed; 32]));
+            assert_eq!(falling(&a, FALL_SETTLED), corpse(model, a.appearance_seed));
+        }
+    }
+    let mut a = figure(CreatureModel::Human);
+    a.wearing.weapons = [Some(ItemModel::Mace), None];
+    assert_eq!(falling(&a, 0), actor(&a, 0));
+    assert_ne!(
+        falling(&a, FALL_SETTLED),
+        corpse(a.model, a.appearance_seed),
+        "fall carries visible equipment, the corpse item cannot invent it"
+    );
+}

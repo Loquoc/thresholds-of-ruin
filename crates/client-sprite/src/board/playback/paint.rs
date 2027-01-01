@@ -12,6 +12,7 @@ pub(in crate::board) struct Figure {
     pub feet: Offset,
     pub lift: i32,
     pub flash: u32,
+    pub falling: bool,
     gesture: Option<(Gesture, u8)>,
     swing: cast::Swing,
     recovery: Option<u8>,
@@ -95,7 +96,7 @@ impl Playback {
         if !a.is_self {
             feet = self.displacement(a.id, t, size);
         }
-        let tile = if let Some(act) = self.act(a.id, t) {
+        let mut tile = if let Some(act) = self.act(a.id, t) {
             let p = act.phase(t);
             let g = act.gesture;
             let (dx, dy) = g.dir;
@@ -123,10 +124,22 @@ impl Playback {
         } else {
             cast::actor(a, idle)
         };
+        let mut falling = false;
         if let Some(reaction) = self.reaction(a.id, t) {
             let p = reaction.time.phase(t, 6) as usize;
             match reaction.kind {
-                Response::Hurt | Response::Fallen => {
+                Response::Fallen => {
+                    let phase = reaction.time.phase(t, 10);
+                    tile = cast::falling(a, phase);
+                    let rise = if a.airborne { size / 7 } else { 0 };
+                    lift = rise * i32::from(cast::FALL_SETTLED.saturating_sub(phase))
+                        / i32::from(cast::FALL_SETTLED);
+                    flash = [160, 100, 45, 0, 0, 0][p];
+                    gesture = None;
+                    feet = (0, 0);
+                    falling = true;
+                }
+                Response::Hurt => {
                     let n = [2, 4, 3, 2, 1, 0][p] * size / 32;
                     feet.0 += n * reaction.dir.0;
                     feet.1 += n * reaction.dir.1;
@@ -145,11 +158,12 @@ impl Playback {
             feet,
             lift,
             flash,
+            falling,
             gesture,
             swing: cast::swing(a),
             recovery: self
                 .recovery
-                .filter(|w| a.is_self && w.active(t))
+                .filter(|w| a.is_self && !falling && w.active(t))
                 .map(|w| w.phase(t, 16)),
         }
     }
@@ -180,10 +194,37 @@ impl Playback {
         }
         tile
     }
+    /// A retained dead player must not settle before the delayed hit lands.
+    pub(in crate::board) fn death_pending(&self, id: Id) -> bool {
+        self.responses.get(&id).is_some_and(|track| {
+            track
+                .iter()
+                .any(|r| r.kind == Response::Fallen && self.presented < r.time.start)
+        })
+    }
+
+    pub(in crate::board) fn corpse_replacement_slot(
+        &self,
+        item: tor_protocol::ItemTarget,
+    ) -> Option<usize> {
+        self.fallen.iter().find_map(|(id, fallen)| {
+            let corpse = fallen.corpse.filter(|corpse| corpse.id == item)?;
+            self.responses
+                .get(id)?
+                .iter()
+                .any(|r| {
+                    r.kind == Response::Fallen
+                        && r.time.phase(self.presented, 10) < cast::FALL_SETTLED
+                })
+                .then_some(corpse.slot)
+        })
+    }
+
     pub(in crate::board) fn draw_departed(&self, c: &mut Canvas, lens: Lens) {
         let t = self.presented;
         let size = lens.size;
-        for (id, a) in &self.fallen {
+        for (id, fallen) in &self.fallen {
+            let a = &fallen.actor;
             let Some(response) = self
                 .responses
                 .get(id)
@@ -196,26 +237,63 @@ impl Playback {
             }
             let (x, y) = lens.pixel(a.position);
             let phase = response.time.phase(t, 10);
-            let mut tile = cast::actor(a, 0);
-            if phase >= 2 {
-                // Scatter the upper pixels first, leaving a few flecks
-                // at the feet above the new ground items.
+            if fallen.corpse.is_some() && phase >= cast::FALL_SETTLED {
+                // At settlement the actual pile owns its ordinary draw order.
+                // Continuing to overpaint the slot would change the overlap
+                // with neighbouring items when playback finally expires.
+                continue;
+            }
+            let mut tile = cast::falling(a, phase);
+            if fallen.corpse.is_none() && phase > cast::FALL_SETTLED {
+                // Settle first, then fade only when no matching corpse
+                // item supplies the settled artwork.
                 for (i, pixel) in tile.0.iter_mut().enumerate() {
                     let n = i as u32;
                     let noise = n.wrapping_mul(0x9e3779b9).rotate_left(7) % 7;
-                    if noise + (n / 32) / 10 < u32::from(phase - 1) {
+                    if noise < u32::from(phase - cast::FALL_SETTLED) * 2 {
                         *pixel = 0;
                     }
                 }
             }
-            let lift = if a.airborne { size / 7 } else { 0 };
-            let top = y - size / 2 - size / 12 - lift + i32::from(phase) * size / 78;
-            c.paint(
-                &tile,
-                Rect::new(x - size / 2, top, size, size),
-                LIGHT,
-                if response.time.active(t) { 155 } else { 0 },
-            );
+            let lift = if a.airborne {
+                size / 7 * i32::from(cast::FALL_SETTLED.saturating_sub(phase))
+                    / i32::from(cast::FALL_SETTLED)
+            } else {
+                0
+            };
+            let top = y - size / 2 - size / 12 - lift;
+            let mut r = Rect::new(x - size / 2, top, size, size);
+            let mut color = LIGHT;
+            let mut tint = if response.time.active(t) {
+                [155, 110, 70, 30, 0, 0, 0, 0, 0, 0][phase as usize]
+            } else {
+                0
+            };
+            if let Some(corpse) = fallen.corpse {
+                // The actual item is smaller than a living figure. Ease
+                // towards its common ground anchor rather than popping
+                // from a full-size fall to a miniature at the handoff.
+                let progress = i32::from(phase.min(cast::FALL_SETTLED));
+                let total = i32::from(cast::FALL_SETTLED);
+                let end_x = crate::board::pile_x(x, size, corpse.slot).unwrap_or(x);
+                let center_x = x + (end_x - x) * progress / total;
+                let end = crate::board::corpse_rect(end_x, y, size);
+                let initial_floor = top + size * cast::FALL_FLOOR_ROW / 32;
+                let end_floor = end.y + end.h * cast::FALL_FLOOR_ROW / 32;
+                let width = size + (end.w - size) * progress / total;
+                let floor = initial_floor + (end_floor - initial_floor) * progress / total;
+                r = Rect::new(
+                    center_x - width / 2,
+                    floor - width * cast::FALL_FLOOR_ROW / 32,
+                    width,
+                    width,
+                );
+                if phase >= 4 {
+                    color = INK;
+                    tint = (60 * progress / total) as u32;
+                }
+            }
+            c.paint(&tile, r, color, tint);
         }
     }
     pub(in crate::board) fn draw_effects(&self, c: &mut Canvas, lens: Lens, v: &View) {
@@ -312,6 +390,16 @@ impl Playback {
     }
 }
 impl Figure {
+    pub(in crate::board) fn settle_dead(&mut self, a: &Actor) {
+        self.tile = cast::falling(a, cast::FALL_SETTLED);
+        self.feet = (0, 0);
+        self.lift = 0;
+        self.flash = 0;
+        self.falling = true;
+        self.gesture = None;
+        self.recovery = None;
+    }
+
     pub fn accent(&self, c: &mut Canvas, x: i32, y: i32, size: i32) {
         if let Some(phase) = self.recovery {
             // Three staggered mint glints rise past the shoulders. Use the

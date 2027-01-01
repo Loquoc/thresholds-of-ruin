@@ -127,6 +127,17 @@ struct HealthPulse {
     shown: Option<u64>,
 }
 
+#[derive(Clone, Copy)]
+struct CorpsePlacement {
+    id: tor_protocol::ItemTarget,
+    slot: usize,
+}
+
+struct Departed {
+    actor: Actor,
+    corpse: Option<CorpsePlacement>,
+}
+
 #[derive(Default)]
 pub(super) struct Playback {
     // A later revision of an existing compositor span may close it, or add
@@ -137,7 +148,7 @@ pub(super) struct Playback {
     prepared: BTreeMap<Id, Gesture>,
     hint: Option<Gesture>,
     headings: BTreeMap<Id, Offset>,
-    fallen: BTreeMap<Id, Actor>,
+    fallen: BTreeMap<Id, Departed>,
     camera: Option<(Window, Offset)>,
     pub(super) tracked: bool,
     stride_limit: u64,

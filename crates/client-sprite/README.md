@@ -276,6 +276,12 @@ To inspect all cosmetic recipes outside a game, run the following command.
 cargo run --locked --manifest-path crates/client-sprite/Cargo.toml --example atlas -- .local/sprite-art
 ```
 
+The gallery includes living, mid-fall and settled creature art. To review
+the retained-player death cue through the same board painter, optionally set
+`TOR_SPRITE_FALL_CAPTURE` to a local output directory and run
+`cargo test --locked --manifest-path crates/client-sprite/Cargo.toml --lib a_retained_dead_player_waits_for_the_authorized_hit`.
+The inspection captures are not pixel-perfect CI references.
+
 The sprite sheets contain original pixel artwork. See the
 [opening illustration prompt](assets/illustration.txt) and
 [Crimson Pro license](../client-3d/assets/ui/CrimsonPro-OFL.txt).

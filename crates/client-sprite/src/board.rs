@@ -113,6 +113,25 @@ pub(crate) fn goal_star(c: &mut Canvas, x: i32, y: i32, radius: i32, shade: u32)
     }
 }
 
+/// The first three observed items reserve display slots even while a
+/// presentation temporarily replaces one of them.
+const PILE_OFFSETS: [i32; 3] = [0, -1, 1];
+
+fn pile_x(x: i32, size: i32, slot: usize) -> Option<i32> {
+    PILE_OFFSETS.get(slot).map(|offset| x + offset * size / 7)
+}
+
+/// A known corpse rests on the same floor row as its fall presentation.
+fn corpse_rect(x: i32, y: i32, size: i32) -> Rect {
+    let w = size * 2 / 3;
+    Rect::new(
+        x - w / 2,
+        y + size / 3 - w * cast::FALL_FLOOR_ROW / 32,
+        w,
+        w,
+    )
+}
+
 // Keep the threat symbol separate from the figure's clothing. The red rim
 // identifies an enemy even when the centre changes with injury.
 fn threat_badge(c: &mut Canvas, r: Rect, injury: Option<Injury>) {
@@ -575,25 +594,32 @@ impl Board {
             if !bounds.has((x, y)) {
                 continue;
             }
-            let count = piles.entry((x, y)).or_insert(0);
-            if *count < 3 {
-                let px = x + ([0, -1, 1][*count]) * size / 7;
+            let count = piles.entry(item.position).or_insert(0);
+            let slot = *count;
+            *count += 1;
+            if self.playback.corpse_replacement_slot(item.id).is_some() {
+                continue;
+            }
+            if let Some(px) = pile_x(x, size, slot) {
                 c.ellipse(px, y + size / 5, size / 4, size / 11, INK, 148);
                 let tile = if item.model == model::ItemModel::Corpse
                     && item.corpse_model != model::CreatureModel::Placeholder
                 {
-                    cast::sprite(item.corpse_model, false, 0)
+                    cast::corpse(item.corpse_model, item.corpse_seed)
                 } else {
                     icons::finished(item.model, item.surface)
                 };
                 let w = size * 2 / 3;
                 if item.model == model::ItemModel::Corpse {
-                    c.paint(&tile, Rect::new(px - w / 2, y, w, w / 2), INK, 110)
+                    if item.corpse_model == model::CreatureModel::Placeholder {
+                        c.paint(&tile, Rect::new(px - w / 2, y, w, w / 2), INK, 110)
+                    } else {
+                        c.paint(&tile, corpse_rect(px, y, size), INK, 60)
+                    }
                 } else {
                     c.tile(&tile, Rect::new(px - w / 2, y - w / 2, w, w))
                 }
             }
-            *count += 1;
         }
         for effect in &v.public_effects {
             effects::draw(
@@ -623,7 +649,10 @@ impl Board {
                 y -= dy;
             }
             let phase = beat.wrapping_add((x / size + y / size) as u8);
-            let figure = self.playback.figure(a, size, phase);
+            let mut figure = self.playback.figure(a, size, phase);
+            if a.is_self && v.hud.dead && !figure.falling && !self.playback.death_pending(a.id) {
+                figure.settle_dead(a);
+            }
             x += figure.feet.0;
             y += figure.feet.1;
             if !bounds.has((x, y)) {
@@ -636,7 +665,7 @@ impl Board {
                 c.ellipse(x, base, half - 6, size / 9 - 2, INK, 214);
             }
             let lift = figure.lift
-                + if a.airborne {
+                + if a.airborne && !figure.falling {
                     size / 7 + (phase as i32 & 1) * 2
                 } else {
                     0
@@ -644,17 +673,17 @@ impl Board {
             let r = Rect::new(x - half, y - half - size / 12 - lift, size, size);
             c.paint(&figure.tile, r, 0xffefe1, figure.flash);
             figure.accent(c, x, y - size / 12 - lift, size);
-            if a.hostile {
+            if a.hostile && !figure.falling {
                 // Keep the badge inside its actual hit tile. An airborne
                 // creature may float over the edge of the row above it.
                 threat_badge(c, Rect::new(x - half, y - half, size, size), a.injury);
             }
             let (cell_x, cell_y) = lens.xy(x, y);
-            if piles.contains_key(&lens.pixel(Position {
+            if piles.contains_key(&Position {
                 x: cell_x,
                 y: cell_y,
                 z: a.position.z,
-            })) {
+            }) {
                 c.ellipse(x + size / 3, base, 9, 9, INK, 218);
                 c.tile(
                     &icons::icon(Icon::Take),
