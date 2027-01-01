@@ -10,7 +10,7 @@ mod stack_tests;
 
 #[cfg(test)]
 #[path = "scare_item_tests.rs"]
-mod scare_tests;
+pub(crate) mod scare_tests;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

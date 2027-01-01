@@ -1510,6 +1510,7 @@ fn queued_data_only_self_heal_round_trips_and_executes_identically() {
     document.abilities.push(AbilityDef {
         effect_visual: crate::rules::EffectVisual::Neutral,
         effect_style: None,
+        sound: None,
         cancellable: false,
         interaction: crate::rules::Interaction::NonHostile,
         invocation: Default::default(),

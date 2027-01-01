@@ -116,6 +116,8 @@ fn noise(value: sp::HeardNoise) -> p::HeardNoise {
         sp::HeardNoise::DoorOpening => p::HeardNoise::DoorOpening,
         sp::HeardNoise::DoorClosing => p::HeardNoise::DoorClosing,
         sp::HeardNoise::Cry => p::HeardNoise::Cry,
+        sp::HeardNoise::Ability => p::HeardNoise::Ability,
+        sp::HeardNoise::Crumbling => p::HeardNoise::Crumbling,
     }
 }
 

@@ -378,7 +378,8 @@ up already cursed units crumbles them instead of adding them to inventory. Curse
 is homogeneous per-unit stack state: splitting, merging, dropping and save/restore
 preserve it. Ordinary remove-curse can clear carried Scare curse, after which the
 next ground pickup curses those units again. This is the selected adaptation's
-explicit pickup rule, not a claim that every NetHack edition behaves identically.
+explicit pickup rule, not a claim that every NetHack edition behaves identically. A
+crumbling scroll makes a [faint sound](ai.md#sound).
 
 The [living-dungeon process contracts](../../scripts/test_living_dungeon_process.py)
 cover ordinary scroll behavior and source-free recovery. Test ownership is not a

@@ -556,7 +556,7 @@ impl Game {
             candidate.commit_lair_sleep(id)?;
         }
         candidate.sync_actor_lifecycle(id)?;
-        candidate.emit_action_sounds(id, &prepared.kind, shout)?;
+        candidate.emit_action_sounds(id, &prepared.kind, &additional_outcomes, shout)?;
         let outcome = candidate.finish_action(prepared, &additional_outcomes)?;
         candidate.reconcile_passive_discovery()?;
         candidate.reconcile_awareness()?;
@@ -612,12 +612,14 @@ impl Game {
     }
 
     /// The sounds a committed action makes: an alarm shout when the actor
-    /// first engaged a foe, footsteps into the cell it moved to, and a door
-    /// it opened or closed. Attacks make their sound as they resolve.
+    /// first engaged a foe, footsteps into the cell it moved to, a door it
+    /// opened or closed, and an item that crumbled as it picked it up. Attacks
+    /// and abilities make their sound as they resolve.
     fn emit_action_sounds(
         &mut self,
         id: ActorId,
         kind: &OutcomeKind,
+        additional: &[OutcomeKind],
         shout: bool,
     ) -> Result<(), GameError> {
         let Some(actor) = self.actors.get(&id).filter(|actor| actor.alive()) else {
@@ -628,6 +630,10 @@ impl Game {
         let loudness = actor.footstep_loudness();
         if shout {
             self.emit_sound(id, at, crate::sound::Sound::Shout)?;
+        }
+        let crumbled = |kind: &OutcomeKind| matches!(kind, OutcomeKind::Crumbled { .. });
+        if crumbled(kind) || additional.iter().any(crumbled) {
+            self.emit_sound(id, at, crate::sound::Sound::Crumbling)?;
         }
         match *kind {
             OutcomeKind::Moved { from, to } if to == at && !silent => {

@@ -464,7 +464,8 @@ retains the original source-only finding and its subsequent confirmation.
 
 ## Sound
 
-Creatures hear fights, footsteps, doors and alarm shouts
+Creatures hear fights, footsteps, doors, alarm shouts, loud abilities and
+crumbling items
 ([sound.rs](../../crates/simulation/src/sound.rs)). A sound carries from one
 cell by axis steps over physical geometry, through portals and rotated links
 but not abstract stairs ([`World::sound_field`](../../crates/world/src/sound.rs)).
@@ -475,23 +476,32 @@ effective Awareness 5 to 8 or two from 9:
 | Sound | Loudness | Made by | Heeded by |
 | --- | ---: | --- | --- |
 | Attack | 6 | A hostile ability, from the attacker's cell and, if it reaches, the impact cell | Every eligible listener, as before |
-| Door | 5 | An actor opening or closing a door; script door effects are silent | Listeners hostile to the actor that moved it |
+| Door | 5 | A door opening or closing, moved by an actor or a [script](scripting.md#effects) | Listeners hostile to the actor that moved it; every eligible listener if a script did |
 | Footsteps | 1 to 4 | A committed move, unless the mover flies, hovers, is stationary or has continual Stealth | Listeners hostile to the mover |
 | Shout | 10 | An AI actor with `alarm` when it first engages a foe | The shouter's allies: same faction, neither hostile to the other |
+| Ability | 1 to 10, authored | An ability whose definition has a [`sound`](creature-rules.md#shared-ability-rules), from its user's cell | Listeners hostile to its user |
+| Crumbling | 2 | A cursed [Scare Monster scroll](magic-items.md) turning to dust as someone picks it up | Listeners hostile to whoever picked it up |
 
 Footsteps carry 3 steps from a medium body, 2 from a tiny or small one and 4
 from a large or bigger one. One or two ranks of Stealth take away a step and
 three or more take away two, but a step always carries at least to the next cell.
 Size and rank are read as the move commits; nothing is rolled.
 
+An ability sounds once each time it goes off: with its first strike, a ray's
+release or a projectile's flight, whether or not it strikes anything. Its sound
+is separate from an attack's noise, so a hostile ability makes both. Arrows and
+darts that break do so as they hit, which the attack already makes heard from
+the same cell, so they add no sound.
+
 A heeding listener that is awake installs an anonymous alert at the sound's
 cell; for an attack it prefers the attacker's cell to the impact. A listener
 never learns who made a sound, only where. The hostility and alliance filters
 stand for a creature knowing its own kind's tread; they convey no identity.
 
-A naturally sleeping listener rolls its own hearing check for a heard attack or
-door and, if it passes, wakes with the alert. A shout wakes allies without a
-check. Footsteps never wake a sleeper.
+A naturally sleeping listener rolls its own hearing check for a heard attack,
+door or ability at least 5 loud and, if it passes, wakes with the alert. A shout
+wakes allies without a check. Footsteps, quieter abilities and crumbling items
+never wake a sleeper.
 
 Alerts go to mean creatures and to any creature whose species keeps the
 default `investigate`, so passive creatures walk over to look; they still
@@ -518,18 +528,20 @@ doors it read are unchanged.
 A player's character hears the same sounds by the same rule
 ([hearing.rs](../../crates/simulation/src/hearing.rs)). When it hears one and
 sees nobody who made it, its player is told the kind of sound (footsteps,
-fighting, a door opening or closing, or a cry) and the way it came: one of eight
+fighting, a door opening or closing, a cry, a strange noise for an ability, or
+something crumbling) and the way it came: one of eight
 directions in the character's own frame, above, below, or nearby when no one way
 led to it. The message never says who made the sound or how far away it was, and
 the way is that of the first step along the sound's path, so a noise around a
 corner is heard from the corner.
 
-- An ally's footsteps, doors and cries are not reported; its fights are.
-- Doors and cries are always reported.
+- Of an ally's sounds, only its fights are reported.
+- A door that a script moves is reported unless the character sees the door.
+- Doors, cries, abilities and crumbling items are always reported.
 - Footsteps and fighting go on, so they are reported when they break a quiet
   spell of 1,000 ticks, or the species' `memory_ticks` if shorter. A fight that
   has just begun is reported even over other noise. A species with no memory
-  hears only doors and cries.
+  is told of every sound but these two.
 - A sleeping character hears nothing. A blind one sees no maker, so it is told of
   every sound that reaches it under these rules.
 - Hearing something takes no time and interrupts nothing.

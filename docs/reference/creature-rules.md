@@ -1107,6 +1107,11 @@ ordinary previews expose timing/counts, while privileged authored-source
 inspection and historical observations remain canonical.
 Current save fields are required; omission is not an old-save compatibility path.
 
+An ability may author `sound`, a whole number from 1 to 10: how many steps it is
+[heard](ai.md#sound) from its user's cell each time it goes off, besides any
+attack's own noise. Omission means it makes no sound of its own. Devices that
+use the ability make the same sound.
+
 Actor-target and self-step preparation freezes one bounded ordered strike plan.
 Earlier queue admission stores the request, not the plan. Each ability authors strikes
 or selects the current melee source. Every strike-source variant is a named,

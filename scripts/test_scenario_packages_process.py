@@ -5,9 +5,13 @@ import os
 import re
 import shutil
 import subprocess
+import tomllib
 import unittest
 
+from arena_matrix import toml_source
+from perceived_facts import told
 from process_harness import ProcessTestCase, ROOT, TOKEN, WIZARD_TOKEN, content_ids
+from ruleset_sources import load_rules
 
 
 def subject_build(name, corpse_identity):
@@ -216,6 +220,65 @@ class ScenarioPackageProcesses(ProcessTestCase):
         self.server(scenario=package, seed=None)
         player, restored = self.client()
         self.assertEqual(restored["state"]["observation"]["combat"], view["combat"])
+        player.stop()
+
+    def test_authored_ability_sounds_and_script_doors_are_heard_around_a_corner(self):
+        package = self.directory / "sounds"
+        shutil.copytree(ROOT / "scenarios/tests/interactions", package)
+        rules = load_rules(package / "rules.toml", self.bin / ("tor-scenario" + self.suffix))
+        rules["abilities"].append({
+            "id": "chant", "name": "Chant", "tags": [], "basic_attack": False, "sound": 4,
+            "interaction": "non_hostile", "timing": {"source": {"kind": "fixed", "prepare": 100, "recover": 100}},
+            "reach": {"kind": "self_only"}, "strikes": {"kind": "authored", "strikes": [{
+                "offset": 0, "on_success": [{"kind": "heal", "amount": {"kind": "fixed", "amount": 1}}],
+                "on_failure": [], "descriptors": [], "riders": []}]},
+            "ai": {"priority": 1, "hostile": False, "minimum_resource_percent": 0, "range_preference": "any"}})
+        (package / "rules.toml").write_text(toml_source(rules), encoding="utf-8", newline="\n")
+        manifest = tomllib.loads((package / "scenario.toml").read_text(encoding="utf-8"))
+        manifest["creatures"]["species"]["figure"]["modifiers"].append(
+            {"scope": "always", "op": {"kind": "grant_ability", "ability": "chant"}})
+        manifest["scripting"] = {"scripts": ["scripts/sounds.luau"], "hooks": [
+            {"on": "waited", "handler": "sounds.open"},
+            {"on": "heard", "anchor": "1/start", "handler": "sounds.note"}]}
+        (package / "scenario.toml").write_text(toml_source(manifest), encoding="utf-8", newline="\n")
+        (package / "scripts/sounds.luau").write_text(
+            "local sounds = {}\n\nfunction sounds.open(ctx, facts)\n"
+            "    ctx:set_door(ctx:anchor(\"1/gate\"), true)\nend\n\n"
+            "function sounds.note(ctx, facts)\n    for _, fact in facts do\n"
+            "        ctx:message(`{fact.sound} {fact.volume} {fact.actor ~= nil}`)\n"
+            "    end\nend\n\nreturn sounds\n", encoding="utf-8", newline="\n")
+        # Walls hide the door at (3, 0), which lies five steps around them.
+        (package / "regions/1.toml").write_text(
+            'id = 1\nname = "Bend"\nsize = [5, 3, 2]\nchamber = true\n'
+            'walls = [[2, 0, 0], [2, 0, 1], [2, 1, 0], [2, 1, 1]]\n'
+            'anchors = { start = [1, 1, 0], gate = [3, 0, 0] }\n'
+            'doors = [{ id = 1, at = [3, 0, 0], open = false, height = 2 }]\n',
+            encoding="utf-8", newline="\n")
+        result = subprocess.run([self.bin / ("tor-scenario" + self.suffix), "validate", package],
+                                capture_output=True, text=True, encoding="utf-8", timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.server(scenario=package)
+        player, initial = self.client()
+
+        def heard():
+            facts = []
+            for line in player.transcript:
+                message = (json.loads(line).get("message") or {}) if line.startswith("{") else {}
+                body = (message.get("update") or {}).get("body") or {}
+                if body.get("type") == "outcome":
+                    facts.extend(told(body["facts"]["facts"]))
+            return [(fact["perceived"]["sound"], fact["perceived"]["way"]) if fact["kind"] == "perceived"
+                    else fact["segments"][0]["text"] for fact in facts]
+
+        self.assertIsNone(self.act(player, {"type": "wait"}).get("error"))
+        opened = [("door_opening", "south"), "door 0 false"]
+        self.assertCountEqual(heard(), opened)
+        self.assertIsNone(self.act(player, {"type": "use_ability", "id": "chant", "invocation": {
+            "aim": {"kind": "actor_target", "target": initial["state"]["observation"]["self_target"]},
+            "weapon": {"kind": "default"}}}).get("error"))
+        # Its user is not told of its own noise; the script hears it in full.
+        self.frame(player, lambda frame: "ability 4 true" in heard())
+        self.assertCountEqual(heard(), [*opened, "ability 4 true"])
         player.stop()
 
     def test_crlf_validation_survives_lf_checkout_and_crlf_saved_restart(self):

@@ -66,6 +66,14 @@ fn each_perception_keeps_its_own_words() {
             "You hear a cry nearby.",
         ),
         (
+            heard(HeardNoise::Ability, SoundWay::East),
+            "You hear a strange noise to the east.",
+        ),
+        (
+            heard(HeardNoise::Crumbling, SoundWay::West),
+            "You hear something crumble to the west.",
+        ),
+        (
             magic(MagicVoice::Laughter, true, false),
             "You hear a burst of laughter nearby.",
         ),

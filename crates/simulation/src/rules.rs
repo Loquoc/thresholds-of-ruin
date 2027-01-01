@@ -703,6 +703,10 @@ pub fn read_effect_style<'de, D: serde::Deserializer<'de>>(
 pub struct AbilityDef {
     pub effect_visual: EffectVisual,
     pub effect_style: Option<String>,
+    /// How many steps the ability is heard from its user's cell each time it
+    /// goes off, besides any attack's noise. Unset makes no sound of its own.
+    #[serde(default)]
+    pub sound: Option<u8>,
     #[serde(default)]
     pub cancellable: bool,
     pub interaction: Interaction,
@@ -750,6 +754,8 @@ impl<'de> serde::Deserialize<'de> for AbilityDef {
             #[serde(default, deserialize_with = "read_effect_style")]
             effect_style: Option<String>,
             #[serde(default)]
+            sound: Option<u8>,
+            #[serde(default)]
             cancellable: bool,
             interaction: Interaction,
             id: AbilityId,
@@ -774,6 +780,7 @@ impl<'de> serde::Deserialize<'de> for AbilityDef {
         Ok(Self {
             effect_visual: fields.effect_visual,
             effect_style: fields.effect_style,
+            sound: fields.sound,
             cancellable: fields.cancellable,
             interaction: fields.interaction,
             invocation: fields.invocation,
@@ -2017,6 +2024,11 @@ fn validate_ability(
     bound(
         effect_style_valid(d.effect_style.as_deref()),
         "ability_effect_style",
+    )?;
+    bound(
+        d.sound
+            .is_none_or(|loudness| (1..=crate::sound::MAX_ABILITY_LOUDNESS).contains(&loudness)),
+        "ability_sound",
     )?;
     let detects = match &d.strikes {
         StrikeSource::Authored { strikes } => strikes

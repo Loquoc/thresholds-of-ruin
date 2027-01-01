@@ -24,17 +24,17 @@ live; additional narrowing needs evidence that the affected contracts stay cover
 
 ## Current compatibility
 
-**Current formats:** protocol **98**, save format **116**, scenario format **39**,
+**Current formats:** protocol **99**, save format **117**, scenario format **39**,
 ruleset **`interactions-v75`**, scenario validator **`tor-scenario-53`**.
-Unsupported identities are rejected rather than migrated. Save format 116
-records what characters perceived as typed facts instead of sentences; finish
-existing format-115 games with the
-[format-115 build](https://github.com/Loquoc/thresholds-of-ruin/blob/61165f6140505baa8434db3fce3cb78a3b200f95/README.md#play-from-source). Scenario format 39
+Unsupported identities are rejected rather than migrated. Save format 117
+records each ability's authored `sound`; finish existing format-116 games with
+the [format-116 build](https://github.com/Loquoc/thresholds-of-ruin/blob/fc874bc32be5acbbb3709fea563a0b9490accbce/README.md#play-from-source).
+Scenario format 39
 supports named item recipes, accepts the `investigate`, `alarm`,
 `group_tactics`, judgment, home, `lookahead` and `hoard` behavior fields, each
 with a default, the creature script hooks, faction `relations` and region
 actors' `pack`, `home` and `patrol`, generated creature `groups` and the
-`ctx:set_pack` effect. Protocol 98 sends
+`ctx:set_pack` effect. Protocol 99 sends
 [perceptions](reference/protocol.md#perceptions) as typed facts that clients put
 into words, including the sounds a character hears. It also marks the condition a
 [bear trap holds a character with](reference/protocol.md#personal-condition-disclosure).
@@ -47,7 +47,7 @@ Finish existing format-114 games with the
 
 For other older saves, see [earlier compatibility cutovers](compatibility-history.md).
 
-Independent compiled inputs are RulesInput **28**, ContentPackage **44** and
+Independent compiled inputs are RulesInput **29**, ContentPackage **45** and
 RegionInput **12**. Physical TORB/TORJ/TORR/TORH/TORP/TORS/TORC framing is **8**; rooms **2**,
 grid-rooms **1** and world-family **1** are unchanged. The arena run report is
 **`tor-arena-run-v7`**. Other guides link here instead of duplicating version lists.

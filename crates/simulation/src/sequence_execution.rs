@@ -395,8 +395,10 @@ impl Game {
             Work::Escape { .. } => unreachable!("Escape has a distinct atomic completion"),
             Work::Respec { .. } => unreachable!("respec has a distinct atomic completion"),
             Work::UseAbility { .. } => {
-                if resolved.plan.as_ray().is_some() {
+                let used_at = self.actors[&id].location;
+                if let Some(ray) = resolved.plan.as_ray() {
                     self.resolve_prepared_ray(&resolved)?;
+                    self.emit_ability_sound(id, used_at, &ray.ability)?;
                     self.push_event(
                         CombatEvent::SequenceEnded {
                             actor: id,
@@ -433,6 +435,9 @@ impl Game {
                     }
                 }
                 self.finish_combat_diagnostic(diagnostic, outcome);
+                if !resolved.has_prefix() {
+                    self.emit_ability_sound(id, used_at, &plan.ability)?;
+                }
                 if next.is_none() {
                     self.push_event(
                         CombatEvent::SequenceEnded {
@@ -488,8 +493,10 @@ impl Game {
                         None
                     };
                 let self_outcome = if launched {
-                    if resolved.plan.as_ray().is_some() {
+                    if let Some(ray) = resolved.plan.as_ray() {
+                        let used_at = self.actors[&id].location;
                         self.resolve_prepared_ray(&resolved)?;
+                        self.emit_ability_sound(id, used_at, &ray.ability)?;
                         None
                     } else {
                         // The shared charge transaction is already settled.
