@@ -1277,3 +1277,38 @@ fn nymph_retains_warm_hair_beneath_the_leaf_crown_through_motion() {
         }
     }
 }
+
+#[test]
+fn flytrap_retains_green_lobes_and_a_red_tooth_lined_maw() {
+    let plant = figure(CreatureModel::Flytrap);
+    let check = |tile: &Tile| {
+        let top = tile.0.iter().position(|&p| p != 0).unwrap() / EDGE;
+        let cap = &tile.0[top * EDGE..(top + 6) * EDGE];
+        assert!(
+            cap.iter()
+                .filter(|p| matches!(p, 0x1c4337 | 0x326643 | 0x5b9943 | 0x95c84d | 0xc4df62))
+                .count()
+                >= 35,
+            "the flytrap's outer lobe must read as green foliage"
+        );
+        let head = &tile.0[top * EDGE..(top + 14) * EDGE];
+        assert!(head
+            .iter()
+            .any(|p| matches!(p, 0x541937 | 0x95203e | 0xcf333d)));
+        assert!(head.iter().any(|p| matches!(p, 0xffd58e | 0xfff3bd)));
+    };
+    for phase in 0..2 {
+        check(&actor(&plant, phase));
+    }
+    let rooted_base = action(&plant, Motion::Melee, 0, 1, 0);
+    for phase in 0..8 {
+        check(&walking(&plant, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            let tile = action(&plant, motion, phase, 1, 0);
+            check(&tile);
+            if motion == Motion::Melee {
+                assert_eq!(&tile.0[25 * EDGE..], &rooted_base.0[25 * EDGE..]);
+            }
+        }
+    }
+}

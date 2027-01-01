@@ -5015,3 +5015,17 @@ reference. The change preserves motion, gear and unrelated atlas entries.
 All 331 Sprite native tests (66 board witnesses), 72 integrations, strict
 all-target Clippy, formatting, documentation, architecture and CI-registry
 checks passed.
+
+### Flytrap sprite green lobes and crimson maw
+
+The Flytrap now has green outer lobes, crimson inner lips and pale golden
+teeth, as in the concept art and native 3D model. The existing rooted
+silhouette, snap and recovery remain readable at gameplay scale. The
+atlas witness first failed on the old red cap, then checks the foliage
+and tooth-lined mouth across all 42 poses and stable roots during the
+bite. Four actual board pairs use a planted creature rather than an
+artificial walking span; all pose sheets and board captures were
+visually reviewed. Other atlas entries are unchanged. All 333 Sprite
+native tests (67 board witnesses), 72 integrations, strict all-target
+Clippy, formatting, documentation, architecture and CI-registry checks
+passed.

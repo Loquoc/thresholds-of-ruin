@@ -1525,6 +1525,18 @@ fn nymph_art_remains_readable_during_stride_and_reach() {
     concept_art_motion(tor_client_3d_model::CreatureModel::Nymph, None, "nymph");
 }
 
+#[test]
+fn flytrap_art_remains_readable_during_rooted_bite() {
+    concept_art_motion_review(
+        tor_client_3d_model::CreatureModel::Flytrap,
+        None,
+        "flytrap",
+        ActivityPosture::Melee,
+        None,
+        false,
+    );
+}
+
 fn concept_art_motion(
     model: tor_client_3d_model::CreatureModel,
     held: Option<tor_client_3d_model::ItemModel>,
@@ -1540,21 +1552,34 @@ fn concept_art_motion_with_posture(
     posture: ActivityPosture,
     ability: Option<(&str, &str)>,
 ) {
+    concept_art_motion_review(model, held, name, posture, ability, true);
+}
+
+fn concept_art_motion_review(
+    model: tor_client_3d_model::CreatureModel,
+    held: Option<tor_client_3d_model::ItemModel>,
+    name: &str,
+    posture: ActivityPosture,
+    ability: Option<(&str, &str)>,
+    walking: bool,
+) {
     let mut before = stage();
     foe(&mut before);
     before.actors[1].model = model;
-    before.actors[1].position = cell(2, 0).position;
+    before.actors[1].position = cell(if walking { 2 } else { 1 }, 0).position;
     let mut arrived = before.clone();
     arrived.actors[1].position = cell(1, 0).position;
-    let mut step = activity(
-        &arrived,
-        SpanKind::Step {
-            from: Some(before.actors[1].position),
-            to: Some(arrived.actors[1].position),
-        },
-    );
-    step.actor = arrived.actors[1].id;
-    arrived.activity.spans.push((0, step));
+    if walking {
+        let mut step = activity(
+            &arrived,
+            SpanKind::Step {
+                from: Some(before.actors[1].position),
+                to: Some(arrived.actors[1].position),
+            },
+        );
+        step.actor = arrived.actors[1].id;
+        arrived.activity.spans.push((0, step));
+    }
     let mut b = Board::default();
     b.update(None, &before, 0);
     let capture = |label: &str, pixels: &[u32]| {
@@ -1567,13 +1592,15 @@ fn concept_art_motion_with_posture(
         }
     };
     capture("idle", &frame(&mut b, &before, 0));
-    b.update(Some(&before), &arrived, 1000);
-    let early = frame(&mut b, &arrived, 1020);
-    let stride = frame(&mut b, &arrived, 1130);
-    assert!(changes(&early, &stride) > 90);
-    capture("walk-start", &early);
-    capture("walk-stride", &stride);
-    capture("walk-end", &frame(&mut b, &arrived, 1500));
+    if walking {
+        b.update(Some(&before), &arrived, 1000);
+        let early = frame(&mut b, &arrived, 1020);
+        let stride = frame(&mut b, &arrived, 1130);
+        assert!(changes(&early, &stride) > 90);
+        capture("walk-start", &early);
+        capture("walk-stride", &stride);
+        capture("walk-end", &frame(&mut b, &arrived, 1500));
+    }
 
     let mut armed = arrived.clone();
     armed.activity.spans.clear();
