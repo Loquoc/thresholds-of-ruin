@@ -37,8 +37,8 @@ fn equine_cache_shares_rigid_parts_without_recoloring_or_linking_poses() {
             )
         };
         let (mut world, first, mut library, mut meshes) = spawn_one(&look(0, 0, 2));
-        for shade in [2, 4] {
-            let other = look(2, 1, shade);
+        for (pattern, shade) in [(1, 2), (1, 4), (0, 2)] {
+            let other = look(2, pattern, shade);
             let parent = world.spawn(Transform::default()).id();
             let mut queue = bevy::ecs::world::CommandQueue::default();
             let second = spawn(
@@ -95,8 +95,10 @@ fn equine_cache_shares_rigid_parts_without_recoloring_or_linking_poses() {
                 let same = match j {
                     J::Body => false,
                     J::HoofFL | J::HoofBR => true,
-                    J::Neck => species == CreatureModel::Quagga || shade == 2,
-                    J::Snout | J::Tail => shade == 2,
+                    J::Neck | J::Snout => {
+                        shade == 2 && (species != CreatureModel::Quagga || pattern == 0)
+                    }
+                    J::Tail => shade == 2,
                     _ => species == CreatureModel::BlackUnicorn || shade == 2,
                 };
                 assert_eq!(reused, same, "{species:?} {j:?} shade {shade}");

@@ -4819,3 +4819,26 @@ passed. Eighteen matched local renders preserve all actor and joint
 transforms; the mouth reads naturally in close views and the existing
 silhouette remains at play scale. The final shared-head refactor
 produced identical captures to the visually inspected candidate.
+
+### Quagga coat continuity at articulated joints
+
+The Quagga's neck root and rear head sample their parent's coat in the
+same authored rest coordinate frame, easing into the rising neck and
+forward face band recipes. The first-red overlap witness measured
+pigment discontinuities of 0.962 and 0.973; all four bilateral pattern
+choices now match across the tested root and rear-head overlaps.
+Quagga neck and head cache keys include the baked pattern and coat
+inputs; the warm-cache witness checks both correct reuse and exact
+fresh geometry for different pattern and shade choices. Ordinary
+equines retain their existing coat recipe and pose-independent cache.
+
+Both coat tests, 16 equine tests and strict client Clippy passed.
+Thirty-six matched local captures at rest and in stride, including
+all four Quagga patterns and ordinary/unicorn control models, were
+reviewed. The cheek bands follow the neck more naturally instead of
+ending abruptly at the head joint, while the chestnut rear coat,
+ventral markings, muzzle and eye remain recognizable. Eight control
+views without visible Quagga were identical; the four other
+horse/unicorn side views changed only in the background Quagga.
+Actor and joint transforms remain unchanged. All additional pigment
+sampling occurs during model construction, never animation playback.
