@@ -1500,6 +1500,19 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         player.maps[player.depth].visited.add("unknown-east")
         self.assertEqual(player.choose(turn), (Move(Direction.WEST), "explore"))
 
+    def test_exploration_prefers_the_open_end_of_a_hall_to_a_walled_one(self):
+        hall = [tile(x, 0) for x in range(-3, 4)]
+        walls = [{**tile(x, y), "wall": True} for x, y in ((-3, 1), (-3, -1))]
+        for cells, direction in ((hall, Direction.WEST), (hall + walls, Direction.EAST)):
+            turn = player_turn(cells)
+            player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+            player.observe(turn)
+            memory = player.maps[player.depth]
+            memory.visited.update(memory.cells.keys() - {"-3,0", "3,0"})
+            # Both ends are as far away and as likely to lead to the stairs.
+            with unittest.mock.patch("rogue_player.frontier_scores", return_value={"-3,0": 9.0, "3,0": 9.0}):
+                self.assertEqual(player._toward_useful_unexplored(turn, memory), Move(direction))
+
     def test_position_study_drains_world_writes_during_long_campaigns(self):
         from tempfile import TemporaryDirectory
         from unittest.mock import call

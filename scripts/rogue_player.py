@@ -2527,7 +2527,9 @@ class Adventurer:
                 else:
                     beyond = frontier_scores(memory, here[0], reachable)
                     farthest = max(beyond.values(), default=0.0)
-                    extra = {key: FRONTIER_DISTANCE_WEIGHT * beyond.get(key, farthest) for key in reachable if beyond}
+                    # An edge with more unknown sides shows more for the same walk.
+                    extra = {key: FRONTIER_DISTANCE_WEIGHT * beyond.get(key, farthest) + len(memory.adjacent(key))
+                             for key in reachable if beyond}
                 if extra:
                     best = min(reachable, key=lambda key: (costs[key] / 10 + extra[key], key))
                     if step := memory.toward_avoiding_traps(turn, {best}, avoid=avoid):

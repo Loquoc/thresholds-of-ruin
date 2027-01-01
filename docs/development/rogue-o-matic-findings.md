@@ -4641,3 +4641,30 @@ circling below half Health. A trial also started it whenever the nearby foes' st
 
 None of the four seed sets showed a gain, so the change was dropped. Circling postpones a fight that the bot still has to
 win, and few games reached a position where the two rules differed.
+
+### Preferring edges with more unknown sides
+
+While looking for the stairs, the bot weighs the walk to each unexplored edge against the distance from there to the
+rooms that may hold them. It ignored how much an edge could show. An open square at the end of a hall reveals more than a
+corner with two known walls. Each known side now counts as one extra step.
+
+A floor simulator played the same 1,200 generated floors with each version, without monsters. Exploration took
+715 ± 91 fewer ticks on floor 6 and 713 ± 396 fewer on floor 16.
+
+| Measure, same 480 seeds | Before | After |
+| --- | --- | --- |
+| Mean deepest floor (paired difference +0.45 ± 0.28) | 8.6 | 9.0 |
+| Exploration ticks per floor, floors 1–5 | 22,960 | 22,289 |
+| Floors 6–10 | 32,401 | 30,457 |
+| Floors 11–15 | 34,498 | 31,822 |
+| Floors 16 and deeper | 21,737 | 17,944 |
+| Dead by floor 3 | 125 | 119 |
+| Reached floor 12 | 129 | 143 |
+| Amulets | 4 | 9 |
+| Victories | 4 | 5 |
+
+The four seed sets gave −0.10, −0.12, +1.78 and +0.23 floors, so most of the gain in depth comes from one set and may be
+luck. The time saved is the firmer result, and the change stays for that.
+
+The simulator also rejected another idea. Weighting the nearest likely room more heavily than the average looked better
+on the floors used to choose the setting and gained nothing on new ones.
