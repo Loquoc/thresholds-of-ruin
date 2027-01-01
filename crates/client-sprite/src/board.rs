@@ -589,7 +589,13 @@ impl Board {
             echoes::draw(self, v, c, lens, beat);
         }
         let mut piles = BTreeMap::new();
-        for item in &v.items {
+        let ground = self.playback.ground_rows(v);
+        for item in v
+            .items
+            .iter()
+            .filter(|_| ground.is_none())
+            .chain(ground.iter().flatten().copied())
+        {
             let (x, y) = lens.pixel(item.position);
             if !bounds.has((x, y)) {
                 continue;

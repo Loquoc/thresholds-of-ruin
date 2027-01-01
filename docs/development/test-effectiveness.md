@@ -4733,3 +4733,46 @@ captured settled-pile frames before playback expired; the retained-player
 captures were unchanged. These comparisons are visual review, not a
 pixel-equality CI gate. Native desktop process acceptance was not run
 because a local display was unavailable.
+
+### Sprite pickup retains exactly one visual owner
+
+The [ground handoff witnesses](../../crates/client-sprite/src/board/motion_tests.rs)
+reproduced both sides of a timing defect: a caught-up picture removed the
+item before the reach, while an older picture kept drawing it after the
+pickup. The board now restores the disclosed old floor icon until reach
+contact, then transfers presentation ownership to the moving item. The
+client retains the server's existing committed outcome sequence, exact
+source/result IDs and quantity in its work cues. An outstanding transfer
+only affects the visual ground layer until the picture covers that
+sequence; the interaction and inventory models remain authoritative.
+
+The focused cases exercise partial stacks, two identical-looking items,
+repeated outcomes, batched transfers, a picture covering only an earlier
+transfer, a later drop into the same exact floor stack, lost sight, and
+an unconfirmed intention. A caught-up picture following an earlier partial
+pickup retains only the known remainder until contact. The ordinary pile
+ordering is preserved before contact and the exact taken rows disappear
+at contact. The renderer never invents a source cell from an inventory
+row or guesses that an intended pickup succeeded.
+
+A [folded arrival witness](../../crates/client-sprite/src/board/motion_tests/travel.rs)
+also reproduced the reach interrupting an ordinary stride: the handoff
+occurred at 100 ms even though the observer arrived at 200 ms, and the
+retained-picture prop followed the old cell. The reach now starts at the
+observer's own presented arrival, with handoff at its contact; a longer
+unrelated creature's walk does not delay it. The item travels to the same
+presented hero anchor independently of the observer's coordinate frame.
+
+Local review of eight stationary and 30 arrival current/retained board
+frame pairs found the same single floor icon before contact, one moving
+item afterward, and no floor icon at completion. The arrival samples also
+include the longer bystander's route. These images are visual inspection,
+not a pixel-comparison CI requirement. All 301 Sprite unit tests (50 board
+motion tests), 72 client integrations, strict all-target Clippy, and 138
+shared-model tests including documentation examples passed. The shared
+production transport compiled in the Sprite integration build; seven
+3D compositor tests passed with the same work-cue change in the local 3D
+quality branch. A separate 3D build from the newer checkout exhausted local
+build space, and native desktop process acceptance was not run because a
+local display was unavailable. No server, wire-protocol or save-format change
+is needed.

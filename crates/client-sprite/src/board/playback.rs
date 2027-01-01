@@ -8,9 +8,11 @@ use tor_client_3d_model::{self as model, Actor, Cmd, Happening, View};
 use tor_client_common::compositor::{ActorSpan, SpanKind};
 use tor_protocol::{ActorTarget as Id, Position};
 mod combat;
+mod ground;
 mod paint;
 mod travel;
 use combat::Gesture;
+use ground::{GroundOrigin, GroundTransfers};
 
 type Offset = (i32, i32);
 
@@ -112,6 +114,7 @@ struct Prop {
     surface: model::ItemSurface,
     usage: Use,
     side: i32,
+    ground: Option<GroundOrigin>,
 }
 struct Reaction {
     time: Window,
@@ -160,6 +163,7 @@ pub(super) struct Playback {
     responses: BTreeMap<Id, Vec<Reaction>>,
     bursts: Vec<(u64, effects::Burst)>,
     prop: Option<Prop>,
+    ground: GroundTransfers,
     recovery: Option<Window>,
     health: Option<HealthPulse>,
     door: Option<Position>,
@@ -201,6 +205,9 @@ impl Playback {
         } else {
             self.presented + gap.min(60)
         }
+    }
+    pub(super) fn ground_rows<'a>(&'a self, v: &'a View) -> Option<Vec<&'a model::GroundItem>> {
+        self.ground.rows(v, self.presented)
     }
     pub(super) fn last_draw(&self) -> u64 {
         self.last
@@ -246,6 +253,7 @@ impl Playback {
         self.fallen.clear();
         self.bursts.clear();
         self.prop = None;
+        self.ground.finish();
         self.recovery = None;
         self.door = None;
     }

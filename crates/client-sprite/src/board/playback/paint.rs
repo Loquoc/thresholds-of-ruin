@@ -307,6 +307,10 @@ impl Playback {
             use tor_protocol::ItemWorkKind::*;
             let (cx, cy) = lens.pixel(v.feet);
             let size = lens.size;
+            let (dx, dy) = self.camera(self.last, size);
+            // The retained picture can lag the walking body. Props target
+            // the same presented hero anchor as the figure, not old feet.
+            let (cx, cy) = (cx - dx, cy - dy);
             let kind = prop.usage;
             let tick = prop.time.phase(t, 10) as i32;
             let p = if matches!(kind, Use::Drop) {
@@ -314,14 +318,26 @@ impl Playback {
             } else {
                 tick
             };
-            let (x, y, width, color) = match kind {
-                Use::Take | Use::Drop => (
+            let (x, y, width, color) = match (kind, prop.ground) {
+                (Use::Take, Some(origin)) => {
+                    let (gx, gy) = lens.pixel(origin.at);
+                    let gx = crate::board::pile_x(gx, size, origin.slot).unwrap_or(gx);
+                    let end_x = cx + prop.side * size / 24;
+                    let end_y = cy - size * 3 / 4;
+                    (
+                        gx + (end_x - gx) * p / 9,
+                        gy + (end_y - gy) * p / 9,
+                        size * (16 - p) / 24,
+                        GOLD,
+                    )
+                }
+                (Use::Take | Use::Drop, _) => (
                     cx + prop.side * (10 - p) * size / 24,
                     cy - size * p / 12,
                     size * (14 - p) / 24,
                     GOLD,
                 ),
-                Use::Handle(work) => {
+                (Use::Handle(work), _) => {
                     let raise = 5 - (p - 5).abs();
                     let high = match work {
                         Drink | Eat => 10,

@@ -374,3 +374,143 @@ fn newly_disclosed_masonry_emerges_gradually_even_when_the_picture_is_late() {
     assert_eq!(tile_brightness(&c, lens, wall.position), light[5]);
     assert!(!b.animated(550));
 }
+
+#[test]
+fn auto_pickup_waits_for_the_presented_arrival_before_reaching() {
+    use model::{ItemModel, ItemSurface, WorkCue};
+    let mut old = stage();
+    old.picture_sequence = 20;
+    let mut item = crate::tests::observed_view(crate::tests::skills::aid())
+        .items
+        .remove(0);
+    item.model = ItemModel::Potion;
+    item.surface = ItemSurface::Potion(4);
+    item.position = cell(1, 0).position;
+    item.quantity = 1;
+    let id = item.id;
+    old.items.push(item);
+    let mut violations = Vec::new();
+    for (retained, bystander) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut old = old.clone();
+        let mover = if bystander {
+            old.visible = (-5..=3).map(|x| cell(x, 0)).collect();
+            let id = foe(&mut old);
+            old.actors[1].position = cell(-1, 0).position;
+            Some(id)
+        } else {
+            None
+        };
+        let mut v = old.clone();
+        own(&mut v, 0, 21, East);
+        if retained {
+            v.picture_current = false;
+        } else {
+            shift(&mut v, 1, 0, 22);
+            v.items.clear();
+        }
+        if let Some(mover) = mover {
+            // The unrelated three-leg route is still active when the
+            // observer has already arrived and picked up the item.
+            mob(&mut v, mover, 1, 23, (-2, 0), (-3, 0));
+            mob(&mut v, mover, 2, 24, (-3, 0), (-4, 0));
+            mob(&mut v, mover, 3, 25, (-4, 0), (-5, 0));
+            if !retained {
+                v.picture_sequence = 26;
+                v.actors[1].position = cell(-5, 0).position;
+            }
+        }
+        v.work = vec![WorkCue::Took {
+            item: id,
+            result: id,
+            quantity: 1,
+            sequence: 22,
+        }];
+        let mut b = Board::default();
+        let mut c = Canvas::new(480, 240);
+        b.update(None, &old, 0);
+        sample(&mut b, &old, &mut c, 0);
+        b.update(Some(&old), &v, 1000);
+        let mut first_reach = None;
+        let mut removed = None;
+        for age in (0..=560).step_by(20) {
+            let lens = sample(&mut b, &v, &mut c, 1000 + age);
+            let ground = b
+                .playback
+                .ground_rows(&v)
+                .unwrap_or_else(|| v.items.iter().collect());
+            let pose = b.sample(&v).pose;
+            if bystander && age == 480 {
+                assert!(
+                    b.presenting(1000 + age),
+                    "bystander route must outlast the observer's reach"
+                );
+            }
+            let source = if retained {
+                cell(1, 0).position
+            } else {
+                cell(0, 0).position
+            };
+            let hero = b.hero_pixel(&v, lens, 1000 + age);
+            if pose == "reach" {
+                first_reach.get_or_insert(age);
+            }
+            if ground.iter().all(|item| item.id != id) {
+                removed.get_or_insert(age);
+            }
+            if age < 200 && pose != "walk" {
+                violations.push(format!(
+                    "retained={retained}, bystander={bystander}, {age}ms: arrival gait interrupted by {pose}"
+                ));
+            }
+            if age >= 200 && lens.pixel(source) != hero {
+                violations.push(format!(
+                    "retained={retained}, bystander={bystander}, {age}ms: arrived body and source diverge"
+                ));
+            }
+            if let Some(dir) = std::env::var_os("TOR_SPRITE_PICKUP_ARRIVAL_CAPTURE") {
+                if age % 40 == 0 {
+                    let dir = std::path::PathBuf::from(dir);
+                    std::fs::create_dir_all(&dir).unwrap();
+                    c.save(&dir.join(format!(
+                        "{}-{age:04}.png",
+                        match (retained, bystander) {
+                            (true, true) => "retained-bystander",
+                            (false, true) => "current-bystander",
+                            (true, false) => "retained",
+                            (false, false) => "current",
+                        }
+                    )))
+                    .unwrap();
+                }
+            }
+        }
+        if first_reach != Some(200) || removed != Some(300) {
+            violations.push(format!("retained={retained}, bystander={bystander}: reach={first_reach:?}, handoff={removed:?}, expected arrival 200 and contact 300"));
+        }
+        let mut caught = v.clone();
+        if retained {
+            shift(&mut caught, 1, 0, if bystander { 26 } else { 23 });
+            caught.items.clear();
+            if bystander {
+                caught.actors[1].position = cell(-5, 0).position;
+            }
+        }
+        caught.activity.spans.clear();
+        caught.work.clear();
+        b.update(Some(&v), &caught, 1700);
+        sample(&mut b, &caught, &mut c, 1700);
+        if b.sample(&caught).pose != "idle" || b.playback.ground_rows(&caught).is_some() {
+            violations.push(format!(
+                "retained={retained}, bystander={bystander}: reconciliation replayed arrival/pickup"
+            ));
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "{}",
+        violations.join(
+            "
+"
+        )
+    );
+}

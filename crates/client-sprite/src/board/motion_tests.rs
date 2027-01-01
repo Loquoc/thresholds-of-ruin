@@ -401,6 +401,309 @@ fn hand_effects(old: &View, v: &View) -> Vec<u32> {
 }
 
 #[test]
+fn a_confirmed_pickup_hands_the_ground_sprite_to_the_reach() {
+    use model::{ItemModel, ItemSurface, WorkCue};
+
+    let mut old = stage();
+    let mut potion = crate::tests::observed_view(crate::tests::skills::aid())
+        .items
+        .remove(0);
+    potion.model = ItemModel::Potion;
+    potion.surface = ItemSurface::Potion(4);
+    potion.position = cell(1, 0).position;
+    potion.quantity = 1;
+    let id = potion.id;
+    old.items.push(potion);
+    let mut fresh = stage();
+    fresh.picture_sequence = old.picture_sequence + 1;
+    fresh.work.push(WorkCue::Took {
+        item: id,
+        result: id,
+        quantity: 1,
+        sequence: old.picture_sequence + 1,
+    });
+    let mut stale = old.clone();
+    stale.picture_current = false;
+    stale.work = fresh.work.clone();
+
+    let mut reference = Board::default();
+    reference.update(None, &old, 0);
+    let standing = frame(&mut reference, &old, 0);
+    reference = Board::default();
+    reference.update(None, &fresh, 0);
+    let empty = frame(&mut reference, &fresh, 0);
+    let region = |a: &[u32], b: &[u32]| {
+        (0..144)
+            .flat_map(|y| (202..262).map(move |x| y * 320 + x))
+            .filter(|&i| a[i] != b[i])
+            .count()
+    };
+    assert!(
+        region(&standing, &empty) > 50,
+        "fixture needs visible ground art"
+    );
+    let mut violations = Vec::new();
+    for (label, v) in [("current", &fresh), ("retained", &stale)] {
+        let mut board = Board::default();
+        board.update(None, &old, 0);
+        board.update(Some(&old), v, 1000);
+        let early = frame(&mut board, v, 1000);
+        if region(&early, &standing) != 0 {
+            violations.push(format!("{label}: ground item vanishes before reach"));
+        }
+        for age in (20..=340).step_by(20) {
+            let pixels = frame(&mut board, v, 1000 + age);
+            if age % 40 == 0 {
+                if let Some(dir) = std::env::var_os("TOR_SPRITE_PICKUP_CAPTURE") {
+                    let dir = std::path::PathBuf::from(dir);
+                    std::fs::create_dir_all(&dir).unwrap();
+                    let mut image = Canvas::new(320, 144);
+                    image.pixels.clone_from(&pixels);
+                    image
+                        .save(&dir.join(format!("{label}-{age:04}.png")))
+                        .unwrap();
+                }
+            }
+        }
+        let late = frame(&mut board, v, 1360);
+        if region(&late, &empty) != 0 {
+            violations.push(format!("{label}: picked item remains on floor after reach"));
+        }
+    }
+    assert!(violations.is_empty(), "{}", violations.join("\n"));
+}
+
+#[test]
+fn ground_transfer_projection_keeps_partials_and_reconciles_by_outcome_sequence() {
+    use model::{ItemModel, WorkCue};
+    use tor_protocol::ItemTarget;
+
+    let mut old = stage();
+    old.picture_sequence = 100;
+    let mut potion = crate::tests::observed_view(crate::tests::skills::aid())
+        .items
+        .remove(0);
+    potion.model = ItemModel::Potion;
+    potion.position = cell(1, 0).position;
+    potion.quantity = 3;
+    let id = potion.id;
+    let mut twin = potion.clone();
+    twin.id = ItemTarget::from_digest([131; 32]);
+    let twin_id = twin.id;
+    old.items = vec![potion, twin];
+    let take = |quantity, sequence| WorkCue::Took {
+        item: id,
+        result: id,
+        quantity,
+        sequence,
+    };
+    let rows = |b: &Board, v: &View| {
+        b.playback
+            .ground_rows(v)
+            .unwrap_or_else(|| v.items.iter().collect())
+            .into_iter()
+            .map(|i| i.id)
+            .collect::<Vec<_>>()
+    };
+    let advance = |b: &mut Board, v: &View, start: u64| {
+        for age in (0..=400).step_by(40) {
+            frame(b, v, start + age);
+        }
+    };
+    let mut b = Board::default();
+    b.update(None, &old, 0);
+    let mut v = old.clone();
+    v.picture_current = false;
+    v.work = vec![take(1, 101)];
+    b.update(Some(&old), &v, 1000);
+    advance(&mut b, &v, 1000);
+    assert_eq!(rows(&b, &v), [id, twin_id], "partial stack must remain");
+    let first = v.clone();
+    // Re-present the same outcome: it must not debit or animate again.
+    v.work = vec![take(1, 101)];
+    b.update(Some(&first), &v, 1500);
+    advance(&mut b, &v, 1500);
+    assert_eq!(rows(&b, &v), [id, twin_id]);
+    assert_eq!(b.sample(&v).pose, "idle");
+    // A second confirmed transfer consumes the exact remaining original.
+    let prior = v.clone();
+    v.work = vec![take(2, 103)];
+    b.update(Some(&prior), &v, 2000);
+    assert_eq!(rows(&b, &v), [id, twin_id], "keep until contact");
+    advance(&mut b, &v, 2000);
+    assert_eq!(
+        rows(&b, &v),
+        [twin_id],
+        "only exact original fully consumed"
+    );
+    let prior = v.clone();
+    v.work.clear();
+    b.update(Some(&prior), &v, 2500);
+    assert_eq!(
+        rows(&b, &v),
+        [twin_id],
+        "stale outcome stays hidden after playback"
+    );
+    // A newer picture covers the first take, not the second. Its reduced
+    // stack is still consumed by the outstanding second transfer.
+    let prior = v.clone();
+    v.picture_sequence = 102;
+    v.items[0].quantity = 2;
+    b.update(Some(&prior), &v, 2600);
+    assert_eq!(rows(&b, &v), [twin_id]);
+    // A committed drop into the same exact floor stack reverses that debit.
+    let prior = v.clone();
+    v.work = vec![WorkCue::Dropped {
+        item: id,
+        result: id,
+        quantity: 1,
+        sequence: 104,
+    }];
+    b.update(Some(&prior), &v, 2700);
+    advance(&mut b, &v, 2700);
+    assert_eq!(rows(&b, &v), [id, twin_id], "known remainder returns");
+    // Once a picture covers all transfers the renderer follows it, including
+    // a reappearing exact ID with no outstanding debits.
+    let prior = v.clone();
+    v.picture_sequence = 105;
+    v.picture_current = true;
+    v.items[0].quantity = 1;
+    v.work.clear();
+    b.update(Some(&prior), &v, 3200);
+    assert_eq!(rows(&b, &v), [id, twin_id]);
+    assert!(b.playback.ground_rows(&v).is_none());
+}
+
+#[test]
+fn a_caught_up_picture_does_not_erase_the_remainder_of_an_older_partial_pickup_early() {
+    use model::WorkCue;
+    let mut old = stage();
+    old.picture_sequence = 100;
+    let mut item = crate::tests::observed_view(crate::tests::skills::aid())
+        .items
+        .remove(0);
+    item.position = cell(1, 0).position;
+    item.quantity = 3;
+    let id = item.id;
+    old.items.push(item);
+    let take = |quantity, sequence| WorkCue::Took {
+        item: id,
+        result: id,
+        quantity,
+        sequence,
+    };
+    let rows = |b: &Board, v: &View| {
+        b.playback
+            .ground_rows(v)
+            .unwrap_or_else(|| v.items.iter().collect())
+            .into_iter()
+            .map(|i| i.id)
+            .collect::<Vec<_>>()
+    };
+    let mut b = Board::default();
+    b.update(None, &old, 0);
+    let mut retained = old.clone();
+    retained.picture_current = false;
+    retained.work = vec![take(1, 101)];
+    b.update(Some(&old), &retained, 1000);
+    for age in (0..=300).step_by(20) {
+        frame(&mut b, &retained, 1000 + age);
+    }
+    assert_eq!(rows(&b, &retained), [id]);
+    let mut caught = stage();
+    caught.picture_sequence = 103;
+    caught.work = vec![take(2, 102)];
+    b.update(Some(&retained), &caught, 1400);
+    assert_eq!(
+        rows(&b, &caught),
+        [id],
+        "the remaining old stack must survive until contact"
+    );
+    for age in (0..=300).step_by(20) {
+        frame(&mut b, &caught, 1400 + age);
+    }
+    assert!(rows(&b, &caught).is_empty());
+}
+
+#[test]
+fn a_batch_pickup_reserves_the_old_pile_until_contact_but_never_restores_lost_sight() {
+    use model::{ItemModel, WorkCue};
+    use tor_protocol::ItemTarget;
+
+    let mut old = stage();
+    old.picture_sequence = 20;
+    let mut first = crate::tests::observed_view(crate::tests::skills::aid())
+        .items
+        .remove(0);
+    first.model = ItemModel::Potion;
+    first.position = cell(1, 0).position;
+    first.quantity = 1;
+    let mut middle = first.clone();
+    middle.id = ItemTarget::from_digest([131; 32]);
+    let mut last = first.clone();
+    last.id = ItemTarget::from_digest([132; 32]);
+    let ids = [first.id, middle.id, last.id];
+    old.items = vec![first, middle.clone(), last];
+    let took = |item| WorkCue::Took {
+        item,
+        result: item,
+        quantity: 1,
+        sequence: 21,
+    };
+    let rows = |b: &Board, v: &View| {
+        b.playback
+            .ground_rows(v)
+            .unwrap_or_else(|| v.items.iter().collect())
+            .into_iter()
+            .map(|i| i.id)
+            .collect::<Vec<_>>()
+    };
+    for retained in [false, true] {
+        let mut v = old.clone();
+        if retained {
+            v.picture_current = false;
+        } else {
+            v.picture_sequence = 21;
+            v.items = vec![middle.clone()];
+        }
+        v.work = vec![took(ids[0]), took(ids[2])];
+        let mut b = Board::default();
+        b.update(None, &old, 0);
+        b.update(Some(&old), &v, 1000);
+        assert_eq!(rows(&b, &v), ids, "old three pile slots before contact");
+        for age in (0..=300).step_by(20) {
+            frame(&mut b, &v, 1000 + age);
+        }
+        assert_eq!(rows(&b, &v), [ids[1]], "only the unselected twin remains");
+    }
+    let mut unseen = stage();
+    unseen.picture_sequence = 21;
+    unseen.visible.retain(|c| c.position != cell(1, 0).position);
+    unseen.work = vec![took(ids[0])];
+    let mut b = Board::default();
+    b.update(None, &old, 0);
+    b.update(Some(&old), &unseen, 1000);
+    assert!(
+        rows(&b, &unseen).is_empty(),
+        "no old item restored outside current sight"
+    );
+
+    let mut b = Board::default();
+    b.update(None, &old, 0);
+    b.intend(&old, &Cmd::Take(ids[0]));
+    let mut rejected = old.clone();
+    rejected.picture_sequence = 21;
+    b.update(Some(&old), &rejected, 1000);
+    frame(&mut b, &rejected, 1200);
+    assert_eq!(
+        rows(&b, &rejected),
+        ids,
+        "intention alone never removes items"
+    );
+    assert_eq!(b.sample(&rejected).pose, "idle");
+}
+
+#[test]
 fn a_picked_up_potion_keeps_its_color_on_the_side_that_was_reached() {
     use model::{ItemModel, ItemSurface, WorkCue};
     let render = |x, finish| {
@@ -414,7 +717,12 @@ fn a_picked_up_potion_keeps_its_color_on_the_side_that_was_reached() {
         let item = potion.id;
         old.items.push(potion);
         let mut v = stage();
-        v.work.push(WorkCue::Took { item, result: item });
+        v.work.push(WorkCue::Took {
+            item,
+            result: item,
+            quantity: 1,
+            sequence: old.picture_sequence + 1,
+        });
         hand_effects(&old, &v)
     };
     for x in [-1, 1] {
@@ -441,7 +749,12 @@ fn using_and_dropping_the_last_bottle_keep_the_finish_from_the_pack() {
     let id = old.inventory[0].id;
     old.inventory[0].model = ItemModel::Potion;
     for cue in [
-        WorkCue::Dropped(id),
+        WorkCue::Dropped {
+            item: id,
+            result: id,
+            quantity: 1,
+            sequence: old.picture_sequence + 1,
+        },
         WorkCue::Handling(ItemWorkKind::Drink, id),
     ] {
         let mut v = stage();

@@ -294,23 +294,52 @@ impl Playback {
     }
 
     fn transfers(&mut self, old: &View, v: &View) {
-        let Some(hero) = v.actors.iter().find(|a| a.is_self) else {
+        let hero = v.actors.iter().find(|a| a.is_self);
+        // The observer's own presented arrival owns a following reach.
+        // Other creatures may still be walking; their tracks cannot delay it.
+        let arrival = hero
+            .and_then(|hero| self.walks.get(&hero.id))
+            .and_then(|walks| walks.last())
+            .map_or(0, |walk| walk.time.end);
+        let reach = Window::at(arrival, 260);
+        // The same contact clock owns both the reaching body and floor icon.
+        let contact = hero
+            .and_then(|hero| self.strike_time(hero.id, None))
+            .unwrap_or(reach.start + 100)
+            .max(if arrival > 0 { reach.start + 100 } else { 0 });
+        self.ground.begin(old, v, contact);
+        let Some(hero) = hero else {
+            self.ground.finish();
             return;
         };
         // Pick up and Drop can be instant actions with no work span.
         for cue in &v.work {
+            if !self.ground.is_new(*cue) {
+                continue;
+            }
             let mut dir = (0, 0);
             let mut shape = None;
+            let mut ground_origin = None;
             match *cue {
-                model::WorkCue::Took { item, result } => {
-                    if let Some(ground) = old.items.iter().find(|i| i.id == item) {
-                        dir = delta(old.feet, ground.position);
+                model::WorkCue::Took {
+                    item,
+                    result,
+                    sequence,
+                    ..
+                } => {
+                    if let Some((ground, origin)) =
+                        self.ground.pickup_source(old, v, item, sequence)
+                    {
+                        let (dx, dy) = self.displacement(hero.id, contact, 1);
+                        let (x, y) = delta(v.feet, origin.at);
+                        dir = (x.saturating_sub(dx), y.saturating_sub(dy));
                         shape = Some((ground.model, ground.surface, Use::Take));
+                        ground_origin = Some(origin);
                     } else if let Some(carried) = v.inventory.iter().find(|i| i.id == result) {
                         shape = Some((carried.model, carried.surface, Use::Take));
                     }
                 }
-                model::WorkCue::Dropped(id) => {
+                model::WorkCue::Dropped { item: id, .. } => {
                     shape = old
                         .inventory
                         .iter()
@@ -341,8 +370,8 @@ impl Playback {
                 self.pose(
                     hero.id,
                     Act {
-                        time: Window::at(0, 260),
-                        contact: 100,
+                        time: reach,
+                        contact,
                         ordinal: None,
                         gesture: Gesture::new(Motion::Reach, dir),
                         preparing: false,
@@ -352,13 +381,18 @@ impl Playback {
             // Transfers can combine several items. One representative piece
             // is enough for the hand gesture. Inventory is always authoritative.
             if let Some((model, surface, usage)) = shape.filter(|_| self.prop.is_none()) {
-                let time = Window::at(35, 240);
+                let time = if matches!(usage, Use::Take) {
+                    Window::at(contact, 175)
+                } else {
+                    Window::at(arrival + 35, 240)
+                };
                 self.prop = Some(Prop {
                     time,
                     model,
                     surface,
                     usage,
                     side: if dir.0 < 0 { -1 } else { 1 },
+                    ground: ground_origin,
                 });
                 self.keep(time.end);
             }

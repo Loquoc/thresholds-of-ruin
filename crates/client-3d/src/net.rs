@@ -554,7 +554,7 @@ fn picture_event(connection: &Connection, message: &ServerMessage) -> Option<Eve
                     .into_iter()
                     .cloned()
                     .collect();
-            picture.work = tor_client_3d_model::work_cues(facts);
+            picture.work = tor_client_3d_model::work_cues(facts, update.cursor.sequence);
             picture
                 .events
                 .extend(tor_client_3d_model::outcome_happenings(

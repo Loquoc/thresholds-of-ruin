@@ -17,10 +17,18 @@ pub enum WorkCue {
     Took {
         item: ItemTarget,
         result: ItemTarget,
+        quantity: u64,
+        /// Sequence of the committed outcome, not the retained picture.
+        sequence: u64,
     },
-    Dropped(ItemTarget),
+    Dropped {
+        item: ItemTarget,
+        result: ItemTarget,
+        quantity: u64,
+        sequence: u64,
+    },
 }
-pub fn work_cues(facts: &OutcomeFacts) -> Vec<WorkCue> {
+pub fn work_cues(facts: &OutcomeFacts, sequence: u64) -> Vec<WorkCue> {
     use WorkCue::*;
     let mut cues = Vec::new();
     for fact in &facts.facts {
@@ -43,19 +51,49 @@ pub fn work_cues(facts: &OutcomeFacts) -> Vec<WorkCue> {
                 }
             }
             Event::DoorChanged { door, .. } => cues.push(Door(*door)),
-            Event::Taken { item, result, .. } => cues.push(Took {
+            Event::Taken {
+                item,
+                result,
+                quantity,
+            } => cues.push(Took {
                 item: *item,
                 result: *result,
+                quantity: *quantity,
+                sequence,
             }),
-            Event::Dropped { item, .. } => cues.push(Dropped(*item)),
+            Event::Dropped {
+                item,
+                result,
+                quantity,
+            } => cues.push(Dropped {
+                item: *item,
+                result: *result,
+                quantity: *quantity,
+                sequence,
+            }),
             Event::BatchTransferred { effects } => {
                 for effect in effects.rows() {
                     match effect {
-                        ItemTransferEffect::Taken { item, result, .. } => cues.push(Took {
+                        ItemTransferEffect::Taken {
+                            item,
+                            result,
+                            quantity,
+                        } => cues.push(Took {
                             item: *item,
                             result: *result,
+                            quantity: *quantity,
+                            sequence,
                         }),
-                        ItemTransferEffect::Dropped { item, .. } => cues.push(Dropped(*item)),
+                        ItemTransferEffect::Dropped {
+                            item,
+                            result,
+                            quantity,
+                        } => cues.push(Dropped {
+                            item: *item,
+                            result: *result,
+                            quantity: *quantity,
+                            sequence,
+                        }),
                         ItemTransferEffect::Crumbled { .. } => {}
                     }
                 }
@@ -105,14 +143,81 @@ mod tests {
             ],
         };
         assert_eq!(
-            work_cues(&facts),
+            work_cues(&facts, 17),
             vec![
-                WorkCue::Took { item, result },
+                WorkCue::Took {
+                    item,
+                    result,
+                    quantity: 1,
+                    sequence: 17
+                },
                 WorkCue::Handling(ItemWorkKind::Drink, result),
                 WorkCue::Ability {
                     target,
                     basic: false
                 }
+            ]
+        );
+    }
+    #[test]
+    fn batch_transfer_cues_preserve_sequence_source_result_and_quantity() {
+        use tor_protocol::ItemTransferEffects;
+        let a = ItemTarget::from_digest([1; 32]);
+        let b = ItemTarget::from_digest([2; 32]);
+        let c = ItemTarget::from_digest([3; 32]);
+        let take = ItemTransferEffects::new(vec![
+            ItemTransferEffect::Taken {
+                item: a,
+                result: c,
+                quantity: 2,
+            },
+            ItemTransferEffect::Taken {
+                item: b,
+                result: c,
+                quantity: 5,
+            },
+        ])
+        .unwrap();
+        let action = |event| OutcomeFact::OwnAction {
+            event,
+            name: None,
+            basic_attack: false,
+            underfoot: None,
+        };
+        let facts = OutcomeFacts {
+            self_target: ActorTarget::from_digest([1; 32]),
+            actor_names: Vec::new(),
+            status: None,
+            facts: vec![
+                action(Event::BatchTransferred { effects: take }),
+                action(Event::Dropped {
+                    item: c,
+                    result: a,
+                    quantity: 3,
+                }),
+            ],
+        };
+        assert_eq!(
+            work_cues(&facts, 42),
+            [
+                WorkCue::Took {
+                    item: a,
+                    result: c,
+                    quantity: 2,
+                    sequence: 42
+                },
+                WorkCue::Took {
+                    item: b,
+                    result: c,
+                    quantity: 5,
+                    sequence: 42
+                },
+                WorkCue::Dropped {
+                    item: c,
+                    result: a,
+                    quantity: 3,
+                    sequence: 42
+                },
             ]
         );
     }
