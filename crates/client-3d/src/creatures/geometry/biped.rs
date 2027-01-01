@@ -2664,11 +2664,18 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
                 surface.emit(&mut p.matte);
                 return;
             }
-            let m = if metal { &mut p.metal } else { &mut p.matte };
             if blocky {
-                stone(m, Vec3::Y * -0.16, Vec3::new(0.085, 0.17, 0.085), sleeve, 8);
+                StoneFinish::for_model(l.model).emit_on(
+                    p,
+                    Vec3::Y * -0.16,
+                    Vec3::new(0.085, 0.17, 0.085),
+                    sleeve,
+                    8,
+                    metal,
+                );
                 return;
             }
+            let m = if metal { &mut p.metal } else { &mut p.matte };
             if furry {
                 fur_parts::Coat::hanging_limb(
                     body.elbow().length(),
@@ -2829,7 +2836,7 @@ fn arms(kit: &mut Kit, figure: &Figure, torso: Entity) {
             kit.attach(lower, Transform::IDENTITY, "runic-bracer", |p| {
                 dungeon_parts::runic_guard(p, l, 0.295, 0.148);
                 for digit in 0..4 {
-                    stone(
+                    carved_stone(
                         &mut p.stone,
                         Vec3::new((digit as f32 - 1.5) * 0.056, -0.364, 0.098),
                         Vec3::new(0.026, 0.057, 0.034),
@@ -3262,7 +3269,7 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
             if blocky {
                 if l.model == CreatureModel::MagicColossus {
                     for i in 0..3 {
-                        stone(
+                        carved_stone(
                             &mut p.stone,
                             Vec3::new((i as f32 - 1.) * 0.076, -0.428, 0.188),
                             Vec3::new(0.036, 0.042, 0.062),
@@ -3273,8 +3280,8 @@ fn legs(kit: &mut Kit, figure: &Figure, hips: Entity) {
                 }
                 // The same stone foot, now articulated at the ankle
                 // so its broad sole can stay level during support.
-                stone(
-                    &mut p.matte,
+                StoneFinish::for_model(l.model).emit(
+                    p,
                     Vec3::new(0.0, -0.43, 0.05),
                     Vec3::new(0.105, 0.045, 0.16),
                     boot,

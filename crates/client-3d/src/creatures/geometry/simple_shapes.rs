@@ -1,5 +1,60 @@
 use super::*;
 
+/// Selects the actual surface finish for an articulated stone body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StoneFinish {
+    Weathered,
+    Carved,
+}
+
+impl StoneFinish {
+    pub(super) fn for_model(model: CreatureModel) -> Self {
+        match model {
+            CreatureModel::MagicColossus => Self::Carved,
+            _ => Self::Weathered,
+        }
+    }
+
+    pub(super) fn emit(self, p: &mut Parts, center: Vec3, half: Vec3, color: Vec3, key: u64) {
+        self.emit_on(p, center, half, color, key, false);
+    }
+
+    // The weathered Guardian retains its original material for an
+    // equipped upper arm. Carved stone uses the same mineral surface
+    // as the rest of its body, even at the fingers and sole.
+    pub(super) fn emit_on(
+        self,
+        p: &mut Parts,
+        center: Vec3,
+        half: Vec3,
+        color: Vec3,
+        key: u64,
+        weathered_metal: bool,
+    ) {
+        match self {
+            Self::Carved => carved_stone(&mut p.stone, center, half, color, key),
+            Self::Weathered => stone(
+                if weathered_metal {
+                    &mut p.metal
+                } else {
+                    &mut p.matte
+                },
+                center,
+                half,
+                color,
+                key,
+            ),
+        }
+    }
+}
+
+pub(super) fn carved_stone(b: &mut Builder, center: Vec3, half: Vec3, tint: Vec3, key: u64) {
+    b.slab(center, half, Quat::IDENTITY, key, 0.06, &|dir, at| {
+        let vein = (at.x * 37. + at.z * 21. + at.y * 53. + key as f32).sin();
+        tint * (0.91 + dir.y * 0.09 + vein * 0.056)
+    });
+}
+
 /// A weathered stone slab: softly bevelled mineral layers, weathering
 /// and moss that settles on upward-facing surfaces.
 pub(super) fn stone(b: &mut Builder, center: Vec3, half: Vec3, color: Vec3, key: u64) {
@@ -116,6 +171,30 @@ fn stone_finish(color: Vec3, key: u64, dir: Vec3, at: Vec3) -> Vec3 {
 #[cfg(test)]
 mod stone_tests {
     use super::*;
+
+    #[test]
+    fn carved_stone_preserves_narrow_slab_support() {
+        let color = Vec3::new(0.74, 0.65, 0.51);
+        // Structural support, not pigment, must survive the material
+        // change. These dimensions span the existing thin armor slabs
+        // and small articulated digit and ankle roots.
+        for half in [
+            Vec3::new(0.026, 0.057, 0.034),
+            Vec3::new(0.036, 0.042, 0.062),
+            Vec3::new(0.105, 0.045, 0.16),
+            Vec3::new(0.085, 0.17, 0.085),
+            Vec3::new(0.27, 0.061, 0.18),
+        ] {
+            for key in [1, 8, 9, 13, 45, 64] {
+                let center = Vec3::new(0.02, -0.15, 0.1);
+                let mut weathered = Builder::default();
+                let mut carved = Builder::default();
+                stone(&mut weathered, center, half, color, key);
+                carved_stone(&mut carved, center, half, color, key);
+                assert!(weathered.surface_triangles().eq(carved.surface_triangles()));
+            }
+        }
+    }
 
     #[test]
     fn shared_stone_finish_changes_smoothly_without_changing_slab_geometry() {

@@ -1879,7 +1879,7 @@ pub(super) fn runic_guard(p: &mut Parts, l: &Look, span: f32, width: f32) {
         let t = i as f32 / 3.;
         let r = width * (1. - 0.17 * t);
         let at = V::Y * (-span * (t + 0.16));
-        cut_stone(
+        carved_stone(
             &mut p.stone,
             at,
             V::new(r, span * 0.158, r),
@@ -1907,7 +1907,7 @@ pub(super) fn runic_guard(p: &mut Parts, l: &Look, span: f32, width: f32) {
 pub(super) fn stone_face(p: &mut Parts, l: &Look) {
     // Keep the head socket for aim and attachments. The core is the only face.
     for (k, y, width) in [(91, 0.005, 0.181), (92, 0.061, 0.121)] {
-        cut_stone(
+        carved_stone(
             &mut p.stone,
             V::Y * y,
             V::new(width, 0.04, 0.132),
@@ -1917,13 +1917,6 @@ pub(super) fn stone_face(p: &mut Parts, l: &Look) {
     }
     p.gold
         .prism(V::Y * 0.028, V::Y * 0.047, 0.166, 0.169, 8, GILT, 0.);
-}
-
-fn cut_stone(b: &mut Builder, center: V, half: V, tint: V, key: u64) {
-    b.slab(center, half, Quat::IDENTITY, key, 0.06, &|dir, at| {
-        let vein = (at.x * 37. + at.z * 21. + at.y * 53. + key as f32).sin();
-        tint * (0.91 + dir.y * 0.09 + vein * 0.056)
-    });
 }
 
 /// Authored in the local horn geometry frame. A species with no compatible
@@ -2075,7 +2068,7 @@ pub(super) fn extras(kit: &mut Kit, l: &Look, hips: Entity, torso: Entity) {
                         let t = k as f32;
                         let c = V::new(s * (0.329 + t * 0.027), 0.233 - t * 0.077, -0.15);
                         let r = 0.13 + t * 0.015;
-                        cut_stone(
+                        carved_stone(
                             &mut p.stone,
                             c,
                             V::new(r, 0.05, r * 1.32),
@@ -2101,7 +2094,7 @@ pub(super) fn extras(kit: &mut Kit, l: &Look, hips: Entity, torso: Entity) {
                 for i in 0..8 {
                     let a = TAU * i as f32 / 8.;
                     let d = V::new(a.cos(), a.sin(), 0.);
-                    cut_stone(
+                    carved_stone(
                         &mut p.stone,
                         d * 0.147,
                         V::new(0.064, 0.061, 0.074),

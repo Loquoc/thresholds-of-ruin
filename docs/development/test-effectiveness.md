@@ -4868,3 +4868,38 @@ Eight matched native survey images were visually inspected and
 three matched profiling images were also unchanged. The earlier
 visual geometry is preserved exactly; there is no pixel-perfect
 CI gate.
+
+### Consistent articulated carved-stone finish
+
+Guardian and Magic Colossus share parts of the block-built biped
+recipe, but their surface treatments communicate different histories.
+The Guardian retains weathering, moss and its teal rune. The Colossus
+uses the already-authored carved sandstone finish, retaining its
+layered shoulders and violet keystone. Centralizing selection of the
+stone finish at the resolved limb recipe keeps the arms, forearms,
+digits, ankle/foot and toes consistent with the carved mantle and
+girdle. This is a construction-time material choice, not a per-frame
+animation rule, and does not change gameplay or disclosure.
+
+The initial actual-mesh witness used the same sandstone pigment for
+both species and all three body builds. Each Colossus arm contained
+160 green vertices out of 4,011, and each foot contained 286 out of
+1,329. The weathered Guardian stayed a positive control. All 21
+related baseline controls passed. A local native renderer captured
+15 views per model spanning rest, stride, strike, recovery, dramatic
+fall and settled corpse. The baseline Colossus showed green moss at
+the feet and fingers while its other slabs appeared carved.
+
+The revised witness covers the hips as well as both articulated arm
+and foot chains. All three builds passed with no unintended green
+Colossus vertices. A separate narrow-slab comparison exercised 30
+size/key combinations and confirmed identical support triangles.
+All 23 focused tests passed, followed by 959 related native tests
+(12 intentionally ignored). The exact renderer captured the same
+15 views per model. In the revised Colossus, the sandstone feet and
+fingers now match the carved torso and armor, including at strike
+contact and on the floor after death. All 15 Guardian control views
+were unchanged. Both models retain exactly the same recorded actor,
+joint and held-object transforms throughout the matched captures.
+These local comparisons are review evidence, not a pixel-perfect
+CI gate.

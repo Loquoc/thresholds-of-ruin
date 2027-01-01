@@ -8,7 +8,7 @@ use crate::creatures::outfit::{
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Surface {
-    Stone(Vec3),
+    Stone(Vec3, StoneFinish),
     Bare(Vec3),
     Bone(Vec3),
     Sleeve(Vec3),
@@ -112,7 +112,7 @@ impl Plan {
     pub fn resolve(look: &Look, outfit: &Outfit) -> Self {
         if look.style == Style::Guardian {
             return Self {
-                surface: Surface::Stone(look.skin),
+                surface: Surface::Stone(look.skin, StoneFinish::for_model(look.model)),
                 cuff: None,
                 bracelet: None,
                 fur: None,
@@ -288,16 +288,16 @@ impl Plan {
         let length = body.arm_length;
         let glove_under_cloth_bell = self.glove_under_cloth_bell();
         match self.surface {
-            Surface::Stone(skin) => {
-                stone(
-                    &mut p.matte,
+            Surface::Stone(skin, finish) => {
+                finish.emit(
+                    p,
                     Vec3::Y * -0.15,
                     Vec3::new(0.075, 0.15, 0.075),
                     skin * 0.9,
                     9,
                 );
-                stone(
-                    &mut p.matte,
+                finish.emit(
+                    p,
                     Vec3::Y * -0.34,
                     Vec3::new(0.105, 0.085, 0.105),
                     skin,

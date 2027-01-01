@@ -149,7 +149,7 @@ fn stone_early_return_and_metal_plus_fur_are_preserved() {
     outfit.trimmings.bracelets = Some(Vec3::Z);
     look.style = Style::Guardian;
     let stone = Plan::resolve(&look, &outfit);
-    assert_eq!(stone.surface, Surface::Stone(look.skin));
+    assert_eq!(stone.surface, Surface::Stone(look.skin, StoneFinish::Weathered));
     assert!(
         stone.cuff.is_none()
             && stone.bracelet.is_none()
@@ -437,7 +437,7 @@ fn ordinary_cloth_bells_cover_gloves_without_retargeting_other_layers() {
     for surface in [
         Surface::Metal(Vec3::ONE),
         Surface::NoOrganicBase,
-        Surface::Stone(Vec3::ONE),
+        Surface::Stone(Vec3::ONE, StoneFinish::Weathered),
     ] {
         assert!(!Plan { surface, ..plan }.glove_under_cloth_bell());
     }
