@@ -1353,3 +1353,40 @@ fn snake_retains_separated_gold_bands_on_green_coils_during_motion() {
         }
     }
 }
+
+#[test]
+fn ice_monster_presents_a_floating_crystal_cluster_across_poses() {
+    let ice = figure(CreatureModel::Ice);
+    let check = |tile: Tile| {
+        // The floating ice recipe has a separate body and crystal arms,
+        // not boots on the standard sprite floor. Preserve that readable
+        // silhouette even when the creature reaches or changes direction.
+        assert!(
+            tile.0[28 * EDGE..].iter().all(|&p| p == 0),
+            "ice monster should hover instead of wearing a legged silhouette"
+        );
+        assert!(
+            tile.0
+                .iter()
+                .filter(|&&p| matches!(p, 0x6097e0 | 0x92daf0 | 0xd3f5fb))
+                .count()
+                >= 60
+        );
+        assert!(
+            tile.0
+                .iter()
+                .filter(|&&p| matches!(p, 0x243675 | 0x355fc0))
+                .count()
+                >= 25
+        );
+    };
+    for phase in 0..2 {
+        check(actor(&ice, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&ice, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&ice, motion, phase, 1, 0));
+        }
+    }
+}

@@ -1542,6 +1542,17 @@ fn snake_art_remains_readable_during_coiled_motion_and_bite() {
     concept_art_motion(tor_client_3d_model::CreatureModel::Snake, None, "snake");
 }
 
+#[test]
+fn ice_monster_art_remains_readable_through_its_freezing_touch() {
+    concept_art_motion_with_posture(
+        tor_client_3d_model::CreatureModel::Ice,
+        None,
+        "ice",
+        ActivityPosture::Melee,
+        Some(("rogue.freezing_touch", "Freezing Touch")),
+    );
+}
+
 fn concept_art_motion(
     model: tor_client_3d_model::CreatureModel,
     held: Option<tor_client_3d_model::ItemModel>,

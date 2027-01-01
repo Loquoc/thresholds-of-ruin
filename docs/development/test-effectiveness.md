@@ -5064,3 +5064,17 @@ All 337 Sprite native tests (70 board witnesses), 72 integrations, 21
 shared-model native tests and 116 shared-model integrations, strict
 all-target Clippy, formatting, documentation, architecture and CI-registry
 checks passed.
+
+### Ice Monster floating crystal sprite
+
+The Ice Monster's sprite now depicts a suspended faceted cluster, independently
+articulating crystal hands and bright ice joints instead of a walking humanoid.
+The first-red art witness caught the old legged silhouette; all 42 poses now
+preserve the open space below the core, dark/light crystal material contrast
+and a visible contact gesture. The seven matched actual board frames include
+a directed Freezing Touch action. Full pose sheets and play-scale captures were
+visually reviewed against the native 3D model and concept; the brighter
+faceted version retained clearer motion and character than a further muted
+study. All other atlas entries are unchanged. All 339 Sprite native tests
+(71 board witnesses), 72 integrations, strict all-target Clippy, formatting,
+documentation, architecture and CI-registry checks passed.
