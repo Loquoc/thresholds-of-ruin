@@ -4856,3 +4856,19 @@ artwork. Non-Xeroc atlas cells and equipment cutouts remain unchanged.
 All 309 Sprite native tests (55 board witnesses), 72 integrations, strict
 all-target Clippy, formatting, documentation, architecture and CI-registry
 checks passed.
+
+### Emu sprite head, crest and grounded gait
+
+The Emu now shares the concept and procedural model's pale head and neck,
+short copper crest, dark beak, orange plumage and slate legs. The sprite
+keeps the prior compact body and actual stride and forward peck poses.
+The cast witness fails on the missing crest of the earlier design and
+checks the crest and pale neck through all 42 poses. The board witness
+checks idle, walk and melee motion. Local visual comparison of the 42
+atlas poses and seven actual board pairs confirmed clear head and leg
+contrast against the floor and a recognizable peck motion without
+altering the foot trajectory. Other atlas cells and gear remain intact.
+These are visual review and semantic checks, not pixel-perfect gates.
+All 311 Sprite native tests (56 board witnesses), 72 integrations, strict
+all-target Clippy, formatting, documentation, architecture and CI-registry
+checks passed.

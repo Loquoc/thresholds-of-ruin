@@ -888,3 +888,40 @@ fn xeroc_retains_its_rocky_shell_and_visible_maw_across_poses() {
         "the combat maw should visibly gape rather than translate a fixed grin"
     );
 }
+
+#[test]
+fn emu_retains_cream_neck_and_copper_crest_across_motion() {
+    let emu = figure(CreatureModel::Emu);
+    let check = |tile: Tile| {
+        let eye = tile
+            .0
+            .iter()
+            .position(|p| matches!(p, 0xffcf54 | 0xffed98))
+            .expect("amber eye");
+        let eye_row = eye / EDGE;
+        let upper = &tile.0[..eye_row * EDGE];
+        assert!(
+            upper
+                .iter()
+                .any(|p| matches!(p, 0xc27342 | 0xe69858 | 0xffa641)),
+            "the copper crest must stay above the amber eye"
+        );
+        let neck = &tile.0[eye_row * EDGE..(eye_row + 9).min(EDGE) * EDGE];
+        assert!(
+            neck.iter()
+                .filter(|p| matches!(p, 0xa8c8d2 | 0xdce6d7 | 0xfff7da))
+                .count()
+                >= 8,
+            "the pale head and neck should remain legible across poses"
+        );
+    };
+    for phase in 0..2 {
+        check(actor(&emu, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&emu, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&emu, motion, phase, 1, 0));
+        }
+    }
+}

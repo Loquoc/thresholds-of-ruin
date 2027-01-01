@@ -1453,6 +1453,11 @@ fn xeroc_art_remains_readable_through_its_open_maw_strike() {
     concept_art_motion(tor_client_3d_model::CreatureModel::Xeroc, None, "xeroc");
 }
 
+#[test]
+fn emu_art_keeps_its_crest_and_neck_during_walk_and_peck() {
+    concept_art_motion(tor_client_3d_model::CreatureModel::Emu, None, "emu");
+}
+
 fn concept_art_motion(
     model: tor_client_3d_model::CreatureModel,
     held: Option<tor_client_3d_model::ItemModel>,
