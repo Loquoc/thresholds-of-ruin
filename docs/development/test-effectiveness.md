@@ -4072,6 +4072,8 @@ A thirty-first [left spent arrows lying near foes that were already dead](rogue-
 The arrow fixtures covered guards that lived and guards that died on the way, but not warnings left over from the fight itself.
 The maintainer saw it while watching the bot play. The new regressions kill the last guard beside the arrows, and check that a
 death lifts only the dangers that foe caused.
+The same fault in [exploration](rogue-o-matic-findings.md#exploring-past-foes-that-are-already-dead) was found by looking for
+other users of those warnings.
 
 A simulation test pinned a defect on purpose: it required [see invisible to need a lit square](server-bugs.md#see-invisible-never-revealed-a-phantom-in-rogue).
 Recorded games in which the potion never revealed a phantom exposed it. Fixing it left one stale fixture,

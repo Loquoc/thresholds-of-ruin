@@ -571,6 +571,7 @@ class Adventurer:
                     for warnings in (self.danger_until, self.hostile_cells_until, self.supplies_guarded_until):
                         warnings.pop(key, None)
                     self.warnings_earned.pop(key, None)
+                    self.dangers_since_growth.discard(key)
 
     def observe_combat(self, turn: Turn, report: CombatReport) -> None:
         here = turn.cell

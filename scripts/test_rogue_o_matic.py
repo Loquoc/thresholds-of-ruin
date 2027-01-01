@@ -2980,6 +2980,8 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         self.assertEqual(set(player.danger_until), {"0", "1"})
         player.observe(player_turn(hall, tick=200), CombatReport("player", ({"type": "died", "actor": "far"},)))
         self.assertEqual((set(player.hostile_cells_until), set(player.danger_until)), (set(), {"1"}))
+        # Exploration keeps avoiding only what is still unexplained, without waiting for the map to grow.
+        self.assertEqual(player.dangers_since_growth, {"1"})
 
     def test_returning_archer_remembers_which_of_two_piles_was_interrupted(self):
         player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=2)

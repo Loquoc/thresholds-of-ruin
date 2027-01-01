@@ -4689,3 +4689,23 @@ elsewhere. The trial required two meetings.
 Neither change moved the results of whole games. Both together gave −0.01 ± 0.31 floors over all 480 seeds, with four
 victories each way. Forgetting dead foes stays because it corrects a visible mistake at no measurable cost. The second
 change was dropped because it made the bot no more direct.
+
+### Exploring past foes that are already dead
+
+Exploration had the same fault as [arrow recovery](#leaving-spent-arrows-after-the-fight). It avoids every square that
+carried a warning since the map last grew, and it kept doing so after the foe was dead. A death now lifts those squares too.
+
+| Measure, same 480 seeds | Before | After |
+| --- | --- | --- |
+| Mean deepest floor (paired difference +0.28 ± 0.26) | 8.9 | 9.1 |
+| Dead by floor 3 | 110 | 112 |
+| Reached floor 12 | 130 | 139 |
+| Amulets | 8 | 10 |
+| Victories | 4 | 5 |
+
+The four seed sets gave +0.68, +0.21, −0.40 and +0.64 floors. Time spent searching for hidden doors fell by 6% to 14% a
+floor, while time spent exploring barely changed. The gain in depth may be luck. The change stays because it corrects a
+mistake at no measurable cost.
+
+The "before" column is the bot with the two previous changes. Against the version without them it gained
++0.28 ± 0.31 floors on the same seeds.
