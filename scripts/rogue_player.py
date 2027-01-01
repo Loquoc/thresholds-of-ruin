@@ -232,6 +232,10 @@ class StairCrossings:
         return None
 
 
+def seen_to_die(report: CombatReport) -> set[str]:
+    return {event["actor"] for event in report.records() if event.get("type") == "died" and event.get("actor")}
+
+
 @dataclass
 class Adventurer:
     retrieval_depth: int
@@ -297,6 +301,7 @@ class Adventurer:
     attempted_room_light: set[int] = field(default_factory=set)
     previous_losses: RestorableLosses | None = None
     danger_until: dict[str, int] = field(default_factory=dict)
+    warning_sources: dict[str, set[str | None]] = field(default_factory=dict, kw_only=True)
     hostile_cells_until: dict[str, int] = field(default_factory=dict)
     # Dangerous squares met since the map last grew. Exploring must not turn back to them before it finds new ground.
     dangers_since_growth: set[str] = field(default_factory=set)
@@ -377,13 +382,16 @@ class Adventurer:
         self.potion_trials.observe(turn)
         self.scroll_trials.observe(turn)
         self.expire_danger_warnings(turn.tick)
-        self.warn_of(self.supplies_guarded_until, guarded_supply_cells(turn), turn.tick)
+        guarded = guarded_supply_cells(turn)
+        self.warn_of(self.supplies_guarded_until, guarded, turn.tick)
+        self.blame(guarded, {foe.target for foe in turn.hostiles})
         if self.travel_times.entered_at is None:
             self.travel_times.entered_at = turn.tick
         self.meals.observe(turn)
         report = turn.recent_combat if combat is None else combat
         self.observe_food_guards(turn, report)
         self.arrow_recovery.observe(turn, report)
+        self.forget_dead_dangers(report)
         self.wand_trials.observe(turn, report.outgoing)
         self.opponents.observe_player(turn)
         self.observe_footwork(turn, report)
@@ -541,6 +549,28 @@ class Adventurer:
                 expired = [key for key, deadline in warnings.items() if deadline <= tick]
                 for key in expired:
                     del warnings[key]
+        for key in self.warning_sources.keys() - self.danger_until.keys() - self.hostile_cells_until.keys() - (
+                self.supplies_guarded_until.keys()):
+            del self.warning_sources[key]
+
+    def blame(self, squares: Iterable[str], sources: Set[str | None]) -> None:
+        """Remember which foes a warning is about. None stands for a danger that no death can lift."""
+        for key in squares:
+            self.warning_sources.setdefault(key, set()).update(sources)
+
+    def forget_dead_dangers(self, report: CombatReport) -> None:
+        """Lift each warning once every foe behind it has been seen to die, so that the player need not wait it out."""
+        dead = seen_to_die(report)
+        if not dead:
+            return
+        for key, sources in list(self.warning_sources.items()):
+            if sources & dead:
+                sources -= dead
+                if not sources:
+                    del self.warning_sources[key]
+                    for warnings in (self.danger_until, self.hostile_cells_until, self.supplies_guarded_until):
+                        warnings.pop(key, None)
+                    self.warnings_earned.pop(key, None)
 
     def observe_combat(self, turn: Turn, report: CombatReport) -> None:
         here = turn.cell
@@ -579,11 +609,17 @@ class Adventurer:
                     self.unseen_flights += 1
                 self.last_unseen_attack = here.key, turn.tick
             if turn.hostiles or unseen_attack or (injury_from_incoming and incoming):
-                self.danger_until[here.key] = turn.tick + RECENT_DANGER_TICKS
+                attackers = {foe.target for foe in turn.hostiles} | {event.caster for event in incoming}
+                attackers -= seen_to_die(report)
+                if unseen_attack or attackers:
+                    self.danger_until[here.key] = turn.tick + RECENT_DANGER_TICKS
+                    self.blame({here.key}, {None} if unseen_attack else attackers)
         if turn.hostiles:
             self.last_hostile_tick = turn.tick
-            self.warn_of(self.hostile_cells_until,
-                         {cell.key for foe in turn.hostiles for cell in turn.cells_of(foe)}, turn.tick)
+            for foe in turn.hostiles:
+                squares = {cell.key for cell in turn.cells_of(foe)}
+                self.warn_of(self.hostile_cells_until, squares, turn.tick)
+                self.blame(squares, {foe.target})
         if not turn.hostiles:
             self.scroll_trials.tried_in_encounter = False
             if self.last_unseen_attack is None or turn.tick >= self.last_unseen_attack[1] + 400:
@@ -644,6 +680,7 @@ class Adventurer:
         """Avoid the square behind a refused step for a while. An unseen body is probably in the way."""
         if (target := turn.cell_at(action.direction.offset)) is not None:
             self.danger_until[target.key] = turn.tick + REFUSED_STEP_TICKS
+            self.blame({target.key}, {None})
 
     def admitted(self, turn: Turn, action: Action, receipt: Result | None = None,
                  *, reason: str | None = None) -> None:
