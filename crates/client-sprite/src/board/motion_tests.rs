@@ -2018,3 +2018,22 @@ fn dragon_art_remains_readable_in_stride_and_breath() {
         true,
     );
 }
+
+#[test]
+fn leprechaun_art_remains_readable_during_stride_and_raised_hand_motion() {
+    use model::CreatureModel;
+    concept_art_motion_with_posture(
+        CreatureModel::Leprechaun,
+        None,
+        "leprechaun",
+        ActivityPosture::Melee,
+        Some(("filch_gold", "Filch Gold")),
+    );
+    concept_art_motion_with_posture(
+        CreatureModel::Leprechaun,
+        None,
+        "leprechaun-cast",
+        ActivityPosture::Casting,
+        None,
+    );
+}

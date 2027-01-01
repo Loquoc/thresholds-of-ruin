@@ -5210,3 +5210,19 @@ Visual review confirmed that the wing reads separately from the body
 at play scale. All 193 other captured board controls were unchanged.
 Only the Dragon atlas cells changed. All 361 native tests, 72
 integrations, strict all-target Clippy and formatting passed.
+
+### Leprechaun red hair and native outfit
+
+The concept and native 3D outfit use swept red hair, a green coat,
+violet waistcoat, dark trousers and gilt belt. The original Sprite
+atlas used a tall green hat and purple trousers; the first-red witness
+found no red hair above the eyes. The reviewed art restores the red
+hairstyle and waistcoat while preserving the existing animated feet,
+coat and visible hands. In particular, the raised hand that overlaps
+the old brim remains visible in the casting frame. The native witness
+checks hair and vest contrast throughout all 42 authored poses plus
+the raised fingertips. Fourteen paired board captures covered walking,
+the disclosed gold-filching action and casting, and were visually
+inspected at play scale. All 207 earlier board controls remained
+unchanged, as did all non-Leprechaun atlas cells. All 363 native tests,
+72 integrations, strict all-target Clippy and formatting passed.

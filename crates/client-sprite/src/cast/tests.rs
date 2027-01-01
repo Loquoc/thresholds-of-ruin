@@ -1834,3 +1834,53 @@ fn dragon_retains_wine_wing_membranes_warm_ridges_and_cream_breast() {
         }
     }
 }
+
+#[test]
+fn leprechaun_has_red_hair_a_violet_waistcoat_and_visible_reaching_hand() {
+    let leprechaun = figure(CreatureModel::Leprechaun);
+    let check = |tile: Tile| {
+        let top = tile.0.iter().position(|&p| p != 0).unwrap() / EDGE;
+        let eyes: Vec<_> = (5..24)
+            .flat_map(|y| (0..EDGE).map(move |x| (x, y)))
+            .filter(|&(x, y)| tile.0[y * EDGE + x] == 0xfff7da)
+            .collect();
+        let eye_y = eyes.iter().map(|&(_, y)| y).min().unwrap();
+        let eye_x = if eyes.len() == 1 {
+            let x = eyes[0].0;
+            if x > 20 {
+                x - 3
+            } else {
+                x + 3
+            }
+        } else {
+            eyes.iter().map(|&(x, _)| x).sum::<usize>() / eyes.len()
+        };
+        let red_hair = (top..(top + 7).min(EDGE))
+            .flat_map(|y| (8..28).map(move |x| y * EDGE + x))
+            .filter(|&i| matches!(tile.0[i], 0x95203e | 0xf36e3b | 0xffa641))
+            .count();
+        assert!(
+            red_hair >= 40,
+            "swept red hair must read above eyes: {red_hair}"
+        );
+        let vest = (eye_y + 4..(eye_y + 7).min(EDGE))
+            .flat_map(|y| (eye_x - 4..eye_x + 4).map(move |x| y * EDGE + x))
+            .filter(|&i| matches!(tile.0[i], 0x412765 | 0x7346a3 | 0xab71dc))
+            .count();
+        assert!(vest >= 6, "visible violet waistcoat: {vest}");
+    };
+    for phase in 0..2 {
+        check(actor(&leprechaun, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&leprechaun, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&leprechaun, motion, phase, 1, 0));
+        }
+    }
+    // The raised hand overlaps the previous hat silhouette. Restyling
+    // the hair must not erase the actual exposed fingertips of the pose.
+    let raised = action(&leprechaun, Motion::Cast, 2, 1, 0);
+    assert_eq!(raised.0[11 * EDGE + 23], 0xc96c4d);
+    assert_eq!(raised.0[11 * EDGE + 24], 0xffa878);
+}
