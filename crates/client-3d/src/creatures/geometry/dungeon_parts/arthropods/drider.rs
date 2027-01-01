@@ -133,19 +133,11 @@ fn abdomen(p: &mut Parts, r: f32) {
         widths.push(Vec2::new(w, w * 1.13).max(Vec2::splat(0.004)));
     }
     p.chitin.tube(&centers, &widths, 48, &|dir, _, t| {
-        let u = dir.x.abs();
-        let bar = t - 0.21 * (u * 3.35).sin();
-        let stripe = (bar - 0.33)
-            .abs()
-            .min((bar - 0.543).abs())
-            .min((bar - 0.753).abs());
-        let spine = (u - 0.071) * 0.66;
-        let border = if dir.z < 0. {
-            spine.min(stripe - 0.053 + u * 0.021)
+        let light = if dir.z < 0. {
+            branching_bars(dir.x.abs(), t)
         } else {
-            1.
+            0.
         };
-        let light = (0.53 - border * 36.).clamp(0., 1.);
         CARAPACE.lerp(TOBACCO, light) * (0.73 + t * 0.5)
     });
 }

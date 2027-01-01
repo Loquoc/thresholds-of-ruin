@@ -4903,3 +4903,30 @@ were unchanged. Both models retain exactly the same recorded actor,
 joint and held-object transforms throughout the matched captures.
 These local comparisons are review evidence, not a pixel-perfect
 CI gate.
+
+### Dorsal pigment on the native Spider abdomen
+
+The smooth Spider abdomen previously contributed only its original
+pigment. A shared branching dorsal motif now uses the Spider's
+wine-red palette while retaining its own ellipsoid and the
+Drider's existing shell geometry and palette. The ventral surface
+remains unmarked; no geometry or per-frame work is added.
+
+The emitted-mesh witness samples the actual storybook-scaled body
+in its normalized recipe coordinates. All six sex/build variants
+initially had zero painted and 30 plain dorsal samples; the
+revision has 18 painted, 12 plain, and the same 45 unmarked
+ventral samples in every variant. Exact original triangles are
+preserved at both abdomen sizes and four blob resolutions,
+including the actual 9-by-16 creature resolution.
+
+Both focused tests and the broader 988 related native tests
+(12 intentionally ignored) passed, along with strict Clippy.
+Fourteen matched local front/elevated views of resting, walking,
+attacking, falling and settled Hellhound, Beetle and Spider
+showed the altered area confined to the Spider's abdomen. Ten
+Drider control views were unchanged, as were the recorded actor,
+joint and held-object transforms in all 24 matched views. The
+subtle dorsal marking remains visible without changing the
+leg support or body silhouette. Local comparisons are review
+evidence, not pixel-perfect CI gates.
