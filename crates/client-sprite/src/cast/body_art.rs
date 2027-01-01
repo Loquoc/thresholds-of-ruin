@@ -39,30 +39,63 @@ fn decode(bytes: &'static [u8]) -> Vec<Tile> {
     tiles
 }
 
+/// One authored body/optics combination; cache the decoded frames only
+/// when that presentation is actually disclosed.
+struct BodyArt {
+    bytes: &'static [u8],
+    frames: OnceLock<Vec<Tile>>,
+}
+
+impl BodyArt {
+    const fn new(bytes: &'static [u8]) -> Self {
+        Self {
+            bytes,
+            frames: OnceLock::new(),
+        }
+    }
+
+    fn frame(&self, cycle: PoseCycle, phase: usize) -> Tile {
+        let frames = self.frames.get_or_init(|| decode(self.bytes));
+        let (row, count) = match cycle {
+            PoseCycle::Idle => (0, 2),
+            PoseCycle::Walk => (1, 8),
+            PoseCycle::Melee => (2, 8),
+            PoseCycle::Bow => (3, 8),
+            PoseCycle::Spell => (4, 8),
+            PoseCycle::Reach => (5, 8),
+        };
+        frames[row * COLUMNS + phase % count].clone()
+    }
+}
+
 pub(super) fn variant(
     model: CreatureModel,
     gender: Option<AppearanceGender>,
     cycle: PoseCycle,
     phase: usize,
 ) -> Option<Tile> {
-    static HOBGOBLIN_FEMALE: OnceLock<Vec<Tile>> = OnceLock::new();
-    static VAMPIRE_FEMALE: OnceLock<Vec<Tile>> = OnceLock::new();
-    let frames = match (model, gender) {
-        (CreatureModel::Hobgoblin, Some(AppearanceGender::Female)) => HOBGOBLIN_FEMALE
-            .get_or_init(|| decode(include_bytes!("../../assets/hobgoblin-female.png"))),
-        (CreatureModel::Vampire, Some(AppearanceGender::Female)) => {
-            VAMPIRE_FEMALE.get_or_init(|| decode(include_bytes!("../../assets/vampire-female.png")))
-        }
+    use AppearanceGender::{Female, Male};
+    use CreatureModel::{Ghost, Hobgoblin, SolidGhost, Vampire};
+
+    static HOBGOBLIN_FEMALE: BodyArt =
+        BodyArt::new(include_bytes!("../../assets/hobgoblin-female.png"));
+    static VAMPIRE_FEMALE: BodyArt =
+        BodyArt::new(include_bytes!("../../assets/vampire-female.png"));
+    static GHOST_MALE: BodyArt = BodyArt::new(include_bytes!("../../assets/ghost-male.png"));
+    static GHOST_FEMALE: BodyArt = BodyArt::new(include_bytes!("../../assets/ghost-female.png"));
+    static SOLID_GHOST_MALE: BodyArt =
+        BodyArt::new(include_bytes!("../../assets/solid-ghost-male.png"));
+    static SOLID_GHOST_FEMALE: BodyArt =
+        BodyArt::new(include_bytes!("../../assets/solid-ghost-female.png"));
+    let art = match (model, gender) {
+        (Hobgoblin, Some(Female)) => &HOBGOBLIN_FEMALE,
+        (Vampire, Some(Female)) => &VAMPIRE_FEMALE,
+        (Ghost, Some(Male)) => &GHOST_MALE,
+        (Ghost, Some(Female)) => &GHOST_FEMALE,
+        (SolidGhost, Some(Male)) => &SOLID_GHOST_MALE,
+        (SolidGhost, Some(Female)) => &SOLID_GHOST_FEMALE,
         // Unknown and explicit Neither never acquire invented body detail.
         _ => return None,
     };
-    let (row, count) = match cycle {
-        PoseCycle::Idle => (0, 2),
-        PoseCycle::Walk => (1, 8),
-        PoseCycle::Melee => (2, 8),
-        PoseCycle::Bow => (3, 8),
-        PoseCycle::Spell => (4, 8),
-        PoseCycle::Reach => (5, 8),
-    };
-    Some(frames[row * COLUMNS + phase % count].clone())
+    Some(art.frame(cycle, phase))
 }

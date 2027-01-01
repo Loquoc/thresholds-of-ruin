@@ -5314,3 +5314,26 @@ walking, strikes, mirrored bows, drain, casting and settled corpse
 remain readable at gameplay scale. All 372 native tests, 72
 integrations, strict all-target Clippy and formatting passed. These
 local comparisons are review evidence, not a pixel-perfect CI gate.
+
+### Disclosed Ghost body art in both optical presentations
+
+The male and female Ghost and SolidGhost variants translate the
+native linen, beard or long pale hair, crossed cloth and trailing
+train into the existing sprite palette. Their original reaching
+gesture and the drifting, dithered lower train remain legless.
+The same lazy body-art selection uses only the resolved model and
+explicit appearance gender. Neither, absent gender and all other
+models retain their existing art; no plane rule or protocol change
+is needed.
+
+The first-red witnesses found identical disclosed bodies and
+settled corpses. All 42 authored poses are covered by the shared
+native body tests. The board witnesses exercise both bodies in
+both optics through glide and reach, plus witnessed falling and
+retained corpses. Of 119 matched first-red board captures, the
+35 intended body/fall changes were reviewed at play scale and the
+84 controls were unchanged. Seven additional solid ghost falling
+and settled frames were reviewed; all 326 earlier board captures
+were unchanged. All 373 native tests, 72 integrations, strict
+all-target Clippy and formatting passed. These captures are local
+review evidence, not a pixel-perfect CI gate.

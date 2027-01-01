@@ -320,7 +320,12 @@ unsupported disclosures keep the base sprite. The authored poses must
 preserve the existing attachment layout, so individual colors, worn
 gear and held grips still compose independently. Retained corpses
 use their own disclosed appearance. Test the full alternate pose
-cycle, equipped motion and death-to-corpse transition at board scale.
+cycle, equipped motion where supported and death-to-corpse transition at
+board scale. Ghosts with disclosed male or female appearances have pale
+linen, a bearded or veiled face and one tapered, legless train. The male
+and female shapes retain their reach and glide in the cool spectral and
+warmer solid palettes; the shared resolved model selects the optics.
+Unknown and Neither retain the neutral ghost art.
 
 The sprite sheets contain original pixel artwork. See the
 [opening illustration prompt](assets/illustration.txt) and

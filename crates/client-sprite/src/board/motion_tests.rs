@@ -2149,11 +2149,17 @@ fn witnessed_alternate_body_and_retained_corpse_share_disclosed_gender() {
         (model::CreatureModel::Hobgoblin, "hobgoblin"),
         (model::CreatureModel::Vampire, "vampire"),
     ] {
-        variant_retained_corpse(species, label);
+        variant_retained_corpse(species, label, false);
+    }
+    for (species, label) in [
+        (model::CreatureModel::Ghost, "ghost"),
+        (model::CreatureModel::SolidGhost, "solid-ghost"),
+    ] {
+        variant_retained_corpse(species, label, true);
     }
 }
 
-fn variant_retained_corpse(species: model::CreatureModel, label: &str) {
+fn variant_retained_corpse(species: model::CreatureModel, label: &str, male_variant: bool) {
     use tor_protocol::{
         AppearanceGender::{Female, Male, Neither},
         AppearanceSeed, ItemClass, ItemTarget,
@@ -2218,8 +2224,14 @@ fn variant_retained_corpse(species: model::CreatureModel, label: &str) {
     let female = draw_corpse(Some(Female));
     let male = draw_corpse(Some(Male));
     assert!(changes(&female, &male) >= 12);
-    assert_eq!(draw_corpse(None), male);
-    assert_eq!(draw_corpse(Some(Neither)), male);
+    let neutral = draw_corpse(None);
+    assert_eq!(draw_corpse(Some(Neither)), neutral);
+    if male_variant {
+        assert!(changes(&male, &neutral) >= 12);
+        assert!(changes(&female, &neutral) >= 12);
+    } else {
+        assert_eq!(neutral, male);
+    }
 }
 
 #[test]
@@ -2241,5 +2253,51 @@ fn disclosed_vampire_bow_poses_preserve_the_grip_in_both_directions() {
                 },
             );
         }
+    }
+}
+
+#[test]
+fn disclosed_ghosts_retain_readable_glide_and_reach_in_both_optics() {
+    use model::CreatureModel;
+    use tor_protocol::AppearanceGender::{Female, Male, Neither};
+    let species = [
+        (CreatureModel::Ghost, "ghost"),
+        (CreatureModel::SolidGhost, "solid-ghost"),
+    ];
+    for (kind, label) in species {
+        for (name, gender) in [("male", Male), ("female", Female)] {
+            concept_art_motion_review_equipment(
+                kind,
+                &format!("{label}-{name}"),
+                ActivityPosture::Melee,
+                None,
+                true,
+                480,
+                |actor, _| actor.gender = Some(gender),
+            );
+        }
+    }
+    let draw = |kind, gender| {
+        let mut v = stage();
+        foe(&mut v);
+        v.actors[1].model = kind;
+        v.actors[1].gender = gender;
+        let mut b = Board::default();
+        b.update(None, &v, 0);
+        frame(&mut b, &v, 0)
+    };
+    for (kind, _) in species {
+        let male = draw(kind, Some(Male));
+        let female = draw(kind, Some(Female));
+        let neutral = draw(kind, None);
+        assert_eq!(draw(kind, Some(Neither)), neutral);
+        assert!(changes(&male, &female) >= 20, "{kind:?}: disclosed bodies");
+        assert!(changes(&male, &neutral) >= 20);
+        assert!(changes(&female, &neutral) >= 20);
+    }
+    for gender in [Male, Female] {
+        let spectral = draw(CreatureModel::Ghost, Some(gender));
+        let solid = draw(CreatureModel::SolidGhost, Some(gender));
+        assert!(changes(&spectral, &solid) >= 20);
     }
 }

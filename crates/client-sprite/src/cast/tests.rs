@@ -1972,12 +1972,15 @@ fn orc_keeps_olive_skin_and_brown_topknot_separate_from_red_regalia() {
 #[test]
 fn disclosed_body_variants_preserve_identity_across_poses() {
     for model in [CreatureModel::Hobgoblin, CreatureModel::Vampire] {
-        variant_poses(model, false);
-        variant_poses(model, true);
+        variant_poses(model, false, false);
+        variant_poses(model, true, false);
+    }
+    for model in [CreatureModel::Ghost, CreatureModel::SolidGhost] {
+        variant_poses(model, false, true);
     }
 }
 
-fn variant_poses(model: CreatureModel, bow: bool) {
+fn variant_poses(model: CreatureModel, bow: bool, male_variant: bool) {
     use tor_protocol::AppearanceGender::{Female, Male, Neither};
     let mut man = figure(model);
     if bow {
@@ -1996,8 +1999,13 @@ fn variant_poses(model: CreatureModel, bow: bool) {
     unknown.gender = None;
     let check = |draw: &dyn Fn(&Actor) -> Tile| {
         let baseline = draw(&man);
-        assert_eq!(draw(&neither), baseline);
-        assert_eq!(draw(&unknown), baseline);
+        let neutral = draw(&unknown);
+        assert_eq!(draw(&neither), neutral);
+        if male_variant {
+            assert!(baseline != neutral, "{model:?}: disclosed male body");
+        } else {
+            assert_eq!(baseline, neutral);
+        }
         let alternate = draw(&woman);
         let changed = baseline
             .0
@@ -2030,11 +2038,14 @@ fn variant_poses(model: CreatureModel, bow: bool) {
 #[test]
 fn disclosed_body_variant_matches_its_settled_corpse_without_inventing_gender() {
     for model in [CreatureModel::Hobgoblin, CreatureModel::Vampire] {
-        variant_corpse(model);
+        variant_corpse(model, false);
+    }
+    for model in [CreatureModel::Ghost, CreatureModel::SolidGhost] {
+        variant_corpse(model, true);
     }
 }
 
-fn variant_corpse(model: CreatureModel) {
+fn variant_corpse(model: CreatureModel, male_variant: bool) {
     use tor_protocol::{
         AppearanceGender::{Female, Male, Neither},
         AppearanceSeed,
@@ -2045,7 +2056,18 @@ fn variant_corpse(model: CreatureModel) {
     let female = corpse(who.model, who.appearance_seed, who.gender);
     assert_eq!(falling(&who, FALL_SETTLED), female);
     let male = corpse(who.model, who.appearance_seed, Some(Male));
-    assert_ne!(female, male);
-    assert_eq!(corpse(who.model, who.appearance_seed, None), male);
-    assert_eq!(corpse(who.model, who.appearance_seed, Some(Neither)), male);
+    assert!(female != male, "{model:?}: disclosed corpse bodies");
+    who.gender = Some(Male);
+    assert_eq!(falling(&who, FALL_SETTLED), male);
+    let neutral = corpse(who.model, who.appearance_seed, None);
+    assert_eq!(
+        corpse(who.model, who.appearance_seed, Some(Neither)),
+        neutral
+    );
+    if male_variant {
+        assert_ne!(male, neutral);
+        assert_ne!(female, neutral);
+    } else {
+        assert_eq!(male, neutral);
+    }
 }
