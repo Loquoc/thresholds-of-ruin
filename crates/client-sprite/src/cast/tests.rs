@@ -2071,3 +2071,50 @@ fn variant_corpse(model: CreatureModel, male_variant: bool) {
         assert_eq!(male, neutral);
     }
 }
+
+#[test]
+fn magic_eye_retains_the_central_glow_and_separate_ocular_stalks() {
+    let who = figure(CreatureModel::MagicEye);
+    let check = |tile: Tile| {
+        let mut tips = 0;
+        let mut stalks = 0;
+        let mut iris = 0;
+        for (i, &pixel) in tile.0.iter().enumerate() {
+            let (x, y) = (i % EDGE, i / EDGE);
+            let peripheral = !(8..24).contains(&x) || !(7..24).contains(&y);
+            if peripheral && matches!(pixel, 0xffcf54 | 0xffed98) {
+                tips += 1;
+            }
+            if matches!(pixel, 0x702059 | 0xbc3f83 | 0xfa78a9 | 0x541937 | 0x95203e) {
+                stalks += 1;
+            }
+            if !peripheral && matches!(pixel, 0xcf333d | 0xf36e3b | 0xffa641 | 0xffcf54 | 0xffed98)
+            {
+                iris += 1;
+            }
+        }
+        assert!(
+            tips >= 4 && stalks >= 100 && iris >= 30,
+            "separate ocular tips, magenta stalks and warm central iris: {tips}/{stalks}/{iris}"
+        );
+    };
+    for beat in 0..2 {
+        check(actor(&who, beat));
+    }
+    for phase in 0..8 {
+        check(walking(&who, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&who, motion, phase, 1, 0));
+        }
+    }
+    let gold = |tile: Tile| {
+        (7..24)
+            .flat_map(|y| (9..23).map(move |x| y * EDGE + x))
+            .filter(|&i| matches!(tile.0[i], 0xffa641 | 0xffcf54 | 0xffed98))
+            .count()
+    };
+    assert!(
+        gold(action(&who, Motion::Cast, 3, 1, 0)) > gold(action(&who, Motion::Cast, 0, 1, 0)) + 8,
+        "the redrawn center must still flash during the cue"
+    );
+}

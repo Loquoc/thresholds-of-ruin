@@ -1626,7 +1626,26 @@ fn concept_art_motion_review_equipment_facing(
     (width, side): (i32, i32),
     configure: impl Fn(&mut model::Actor, bool),
 ) {
-    let mut before = stage();
+    concept_art_motion_review_staged(
+        model,
+        name,
+        posture,
+        ability,
+        walking,
+        (width, side, stage()),
+        configure,
+    );
+}
+
+fn concept_art_motion_review_staged(
+    model: tor_client_3d_model::CreatureModel,
+    name: &str,
+    posture: ActivityPosture,
+    ability: Option<(&str, &str)>,
+    walking: bool,
+    (width, side, mut before): (i32, i32, View),
+    configure: impl Fn(&mut model::Actor, bool),
+) {
     foe(&mut before);
     before.actors[1].model = model;
     configure(&mut before.actors[1], false);
@@ -2275,6 +2294,25 @@ fn disclosed_ghosts_retain_readable_glide_and_reach_in_both_optics() {
                 480,
                 |actor, _| actor.gender = Some(gender),
             );
+            // Optional local art review on equally disclosed but unlit
+            // terrain. Do not infer visibility from illumination.
+            if std::env::var_os("TOR_SPRITE_CONCEPT_CAPTURE").is_some() {
+                let mut unlit = stage();
+                for cell in &mut unlit.visible {
+                    if cell.position != unlit.feet {
+                        cell.lit = false;
+                    }
+                }
+                concept_art_motion_review_staged(
+                    kind,
+                    &format!("{label}-{name}-unlit"),
+                    ActivityPosture::Melee,
+                    None,
+                    true,
+                    (480, 1, unlit),
+                    |actor, _| actor.gender = Some(gender),
+                );
+            }
         }
     }
     let draw = |kind, gender| {
@@ -2299,5 +2337,24 @@ fn disclosed_ghosts_retain_readable_glide_and_reach_in_both_optics() {
         let spectral = draw(CreatureModel::Ghost, Some(gender));
         let solid = draw(CreatureModel::SolidGhost, Some(gender));
         assert!(changes(&spectral, &solid) >= 20);
+    }
+}
+
+#[test]
+fn magic_eye_art_remains_readable_in_hover_and_flash() {
+    use model::CreatureModel;
+    for (label, posture) in [
+        ("magic-eye", ActivityPosture::Melee),
+        ("magic-eye-cast", ActivityPosture::Casting),
+    ] {
+        concept_art_motion_review_equipment(
+            CreatureModel::MagicEye,
+            label,
+            posture,
+            None,
+            true,
+            480,
+            |_, _| {},
+        );
     }
 }

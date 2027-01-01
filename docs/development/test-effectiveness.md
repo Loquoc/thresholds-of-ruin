@@ -5337,3 +5337,31 @@ and settled frames were reviewed; all 326 earlier board captures
 were unchanged. All 373 native tests, 72 integrations, strict
 all-target Clippy and formatting passed. These captures are local
 review evidence, not a pixel-perfect CI gate.
+
+### Magic Eye stalks and a readable central flash
+
+The Magic Eye's rounded central iris remains the focal point throughout
+the existing hovering and flash cues. Six curling magenta stalks and
+small golden ocular tips translate the larger native model into
+readable 32-pixel art, rather than trying to fit every native spine.
+The first-red witness found no separate ocular tips or magenta stalks.
+The revised witness covers all 42 authored poses and checks that the
+central flash grows during the casting cue. The original PNG encoding,
+palette and transparency are retained; only the 42 Magic Eye atlas
+cells differ.
+
+Fourteen matched local board frames covered idle, glide and melee or
+casting cues. The same fourteen final wide board frames were inspected
+without the creature being clipped at the edge. The central flash,
+hovering clearance and action timing remain clear. All 368 previous
+board controls were unchanged. The living model remains airborne; this
+does not change corpse or death animation policy.
+
+The existing body-art board witness also supports optional capture on
+disclosed unlit terrain. Twenty-eight additional Ghost views (both
+disclosed bodies and both optical presentations through glide and
+reach) were compared to the same lit poses. The cool spectral and warm
+solid art remain readable, without revealing hidden terrain or needing
+a lighting rule change. All 375 native tests, 72 integrations, strict
+all-target Clippy and formatting passed; these images are local visual
+review, not a hosted or pixel-perfect gate.
