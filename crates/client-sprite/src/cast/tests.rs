@@ -714,6 +714,13 @@ fn a_throw_has_an_open_hand_and_no_invented_bow() {
 #[test]
 fn every_cast_fall_preserves_source_colors_and_reaches_the_floor() {
     use std::collections::BTreeSet;
+    // Optional actual 32-pixel art review on both falling directions.
+    // This examines the shared projection; it is not a disclosure or
+    // corpse-spawning operation, nor a screenshot comparison gate.
+    let review = std::env::var_os("TOR_SPRITE_NATIVE_FALL_CAPTURE").map(std::path::PathBuf::from);
+    if let Some(dir) = &review {
+        std::fs::create_dir_all(dir).unwrap();
+    }
     for portrait in PORTRAITS {
         let tile = portrait.frame(Cycle::Idle, 0);
         let colors: BTreeSet<_> = tile.0.into_iter().collect();
@@ -722,6 +729,17 @@ fn every_cast_fall_preserves_source_colors_and_reaches_the_floor() {
             assert_eq!(fall::pose(&tile, portrait.fall, 0, left), tile);
             for phase in 1..=FALL_SETTLED {
                 let pose = fall::pose(&tile, portrait.fall, phase, left);
+                if let Some(dir) = &review {
+                    if matches!(portrait.name, "Hellhound" | "Beetle" | "Spider")
+                        && matches!(phase, 3 | FALL_SETTLED)
+                    {
+                        use crate::canvas::{Canvas, Rect};
+                        let mut c = Canvas::new(EDGE as i32, EDGE as i32);
+                        c.tile(&pose, Rect::new(0, 0, EDGE as i32, EDGE as i32));
+                        c.save(&dir.join(format!("{}-{left}-{phase}.png", portrait.name)))
+                            .unwrap();
+                    }
+                }
                 assert!(
                     pose.0.iter().all(|p| colors.contains(p) || *p == 0),
                     "{} phase {phase} invented a pixel color",
@@ -754,6 +772,9 @@ fn known_corpse_uses_the_same_seeded_settled_body() {
         CreatureModel::Humanoid,
         CreatureModel::Quagga,
         CreatureModel::Ghost,
+        CreatureModel::Hellhound,
+        CreatureModel::Beetle,
+        CreatureModel::Spider,
     ] {
         let mut a = figure(model);
         for seed in [1, 2, 7] {
@@ -2283,17 +2304,8 @@ fn magic_colossus_keeps_carved_sandstone_and_its_violet_keystone() {
 
 /// Check the full authored motion palette, including poses that are not
 /// normally selected by the board for a particular creature.
-fn assert_native_art_landmarks(model: CreatureModel, groups: &[(&[u32], usize, usize)]) {
+fn for_each_native_pose(model: CreatureModel, check: impl Fn(Tile)) {
     let who = figure(model);
-    let check = |tile: Tile| {
-        for (colors, low, high) in groups {
-            let count = tile.0.iter().filter(|p| colors.contains(p)).count();
-            assert!(
-                (*low..=*high).contains(&count),
-                "{model:?} palette landmarks: {colors:?}: {count} not in {low}..={high}"
-            );
-        }
-    };
     for beat in 0..2 {
         check(actor(&who, beat));
     }
@@ -2303,6 +2315,18 @@ fn assert_native_art_landmarks(model: CreatureModel, groups: &[(&[u32], usize, u
             check(action(&who, motion, phase, 1, 0));
         }
     }
+}
+
+fn assert_native_art_landmarks(model: CreatureModel, groups: &[(&[u32], usize, usize)]) {
+    for_each_native_pose(model, |tile| {
+        for (colors, low, high) in groups {
+            let count = tile.0.iter().filter(|p| colors.contains(p)).count();
+            assert!(
+                (*low..=*high).contains(&count),
+                "{model:?} palette landmarks: {colors:?}: {count} not in {low}..={high}"
+            );
+        }
+    });
 }
 
 #[test]
@@ -2337,6 +2361,72 @@ fn salamander_native_art_has_copper_scales_and_tan_throat() {
             (&[0x6e3437, 0xc96c4d, 0xf6874b, 0xe69858], 190, usize::MAX),
             (&[0xffd58e, 0xffdfb4], 26, usize::MAX),
             (&[0xffa641, 0xffcf54, 0xffed98], 0, 8),
+        ],
+    );
+}
+
+#[test]
+fn hellhound_native_art_keeps_warm_fur_and_both_ember_eye_cues() {
+    for_each_native_pose(CreatureModel::Hellhound, |tile| {
+        let (mut fur, mut far_glow, mut near_glow) = (0, 0, 0);
+        for (i, &color) in tile.0.iter().enumerate() {
+            let (x, y) = (i % EDGE, i / EDGE);
+            fur += usize::from(matches!(
+                color,
+                0x3f2230
+                    | 0x6e3437
+                    | 0x96513a
+                    | 0xc27342
+                    | 0xe69858
+                    | 0xffd58e
+                    | 0xfff3bd
+                    | 0x561f34
+                    | 0xc96c4d
+            ));
+            // A distinct warm eye cue on the upper/far muzzle, and a lower
+            // foreground eye and tooth group. These deliberately tolerate
+            // incidental pose motion rather than pinning individual pixels.
+            if (12..24).contains(&x) && y < 14 && color == 0xffed98 {
+                far_glow += 1;
+            }
+            if (20..30).contains(&x)
+                && (13..25).contains(&y)
+                && matches!(color, 0xffcf54 | 0xffed98 | 0xfff7da)
+            {
+                near_glow += 1;
+            }
+        }
+        assert!(
+            fur >= 260 && far_glow > 0 && near_glow >= 4,
+            "russet fur / far eye / near eye and teeth: {fur}/{far_glow}/{near_glow}"
+        );
+    });
+}
+
+#[test]
+fn beetle_native_art_keeps_a_bronze_shell_and_golden_eyes() {
+    assert_native_art_landmarks(
+        CreatureModel::Beetle,
+        &[
+            (&[0x3f2230, 0x6e3437, 0x96513a, 0xc27342], 180, usize::MAX),
+            (&[0xe69858, 0xffd58e, 0xfff3bd], 55, usize::MAX),
+            (&[0x243675, 0x355fc0, 0x6097e0, 0x92daf0], 0, 0),
+        ],
+    );
+}
+
+#[test]
+fn spider_native_art_preserves_wine_red_chitin_and_warm_eye_cluster() {
+    assert_native_art_landmarks(
+        CreatureModel::Spider,
+        &[
+            (
+                &[0x3f2230, 0x561f34, 0x95203e, 0xc96c4d, 0xffa878],
+                110,
+                usize::MAX,
+            ),
+            (&[0xf36e3b, 0xffa641, 0xffcf54, 0xffed98], 7, usize::MAX),
+            (&[0x412765, 0x7346a3], 15, usize::MAX),
         ],
     );
 }

@@ -2496,3 +2496,106 @@ fn native_art_followup_remains_readable_in_rooted_and_walking_strikes() {
         );
     }
 }
+
+#[test]
+fn native_hound_and_arthropods_remain_readable_in_motion() {
+    use model::CreatureModel;
+    for (model, label) in [
+        (CreatureModel::Hellhound, "hellhound-native"),
+        (CreatureModel::Beetle, "beetle-native"),
+        (CreatureModel::Spider, "spider-native"),
+    ] {
+        concept_art_motion_review_equipment(
+            model,
+            label,
+            ActivityPosture::Melee,
+            None,
+            true,
+            480,
+            |_, _| {},
+        );
+    }
+}
+
+/// Compare creature silhouettes at the two ordinary gameplay cell sizes.
+/// The local capture is optional; motion must remain visible at both sizes
+/// on equally disclosed lit and unlit terrain, independently of the enlarged
+/// review boards.
+#[test]
+fn native_art_has_readable_motion_at_gameplay_sizes() {
+    use model::CreatureModel;
+    let output = std::env::var_os("TOR_SPRITE_SMALL_ART_CAPTURE").map(std::path::PathBuf::from);
+    if let Some(dir) = &output {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    for creature in [
+        CreatureModel::Guardian,
+        CreatureModel::MagicColossus,
+        CreatureModel::Hellhound,
+        CreatureModel::Beetle,
+        CreatureModel::Spider,
+    ] {
+        for (lit, lighting) in [(true, "lit"), (false, "unlit")] {
+            let mut before = stage();
+            for cell in &mut before.visible {
+                if cell.position != before.feet {
+                    cell.lit = lit;
+                }
+            }
+            let actor = foe(&mut before);
+            before.actors[1].model = creature;
+            let mut armed = before.clone();
+            let mut strike = activity(
+                &armed,
+                SpanKind::WindUp {
+                    posture: ActivityPosture::Melee,
+                },
+            );
+            strike.actor = actor;
+            strike.strikes.push(StrikeMark {
+                tick: 50,
+                ordinal: Some(0),
+            });
+            armed.activity.spans.push((1, strike));
+            for size in [48, 64] {
+                let mut board = Board::default();
+                board.update(None, &before, 0);
+                let draw = |b: &mut Board, view: &View, at, label: &str| {
+                    let width = 7 * size;
+                    let mut canvas = Canvas::new(width, 2 * size);
+                    b.draw(
+                        view,
+                        &mut canvas,
+                        Lens {
+                            x: width / 2,
+                            y: size,
+                            size,
+                        },
+                        at,
+                        None,
+                        false,
+                    );
+                    if let Some(dir) = &output {
+                        canvas
+                            .save(&dir.join(format!("{creature:?}-{size}-{lighting}-{label}.png")))
+                            .unwrap();
+                    }
+                    canvas.pixels
+                };
+                draw(&mut board, &before, 0, "idle");
+                board.update(Some(&before), &armed, 1000);
+                let wind = draw(&mut board, &armed, 1040, "wind");
+                let contact = draw(&mut board, &armed, 1150, "contact");
+                let recovery = draw(&mut board, &armed, 1260, "recovery");
+                assert!(
+                    changes(&wind, &contact) > 40,
+                    "{creature:?} / {size} / {lighting}: contact"
+                );
+                assert!(
+                    changes(&contact, &recovery) > 40,
+                    "{creature:?} / {size} / {lighting}: recovery"
+                );
+            }
+        }
+    }
+}

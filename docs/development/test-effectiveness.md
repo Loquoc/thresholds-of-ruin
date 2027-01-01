@@ -5486,3 +5486,26 @@ comparisons are inspection evidence, not a pixel-perfect CI gate.
 All 388 native tests and 72 integrations (one optional live check
 ignored), strict all-target Clippy, formatting, documentation,
 architecture, CI contract registry and usage review passed.
+
+### Native-inspired Hellhound, Beetle and Spider sprite surfaces
+
+The Hellhound keeps its ember cues and articulated gait, with a warm
+russet coat and discernible overlapping canine heads. The Beetle
+has a bronze shell, segmented highlights and dark legs; the Spider
+has red chitin, warm ocular highlights and muted violet outer legs.
+The silhouettes and motion remain distinct at normal play scale.
+Only the 42 authored poses per model change; all other atlas cells
+and existing palette entries are preserved.
+
+All three landmark witnesses failed on the original art and passed
+on the revised art. Matched native board review covered 21 wide
+frames and 48 small frames at 48 and 64 pixels, in both disclosed
+lit and unlit tiles. Twelve actual fall samples retain clear
+silhouettes and settled support. The other 484 wide frames, 32
+small frames and 150 rooted/sliding frames were unchanged. The
+fall contract and retained corpse handoff remain independent of
+the art. Local comparisons are inspection evidence, not a
+pixel-perfect CI gate.
+
+All 393 native tests and 72 integrations (one optional live check
+ignored) passed, together with strict all-target Clippy.
