@@ -5,7 +5,7 @@
 //! Every recipe composes the same sculpting helpers, joints and Storybook
 //! proportions as the rest of the cast. Nothing here decides what the server
 //! has not disclosed: a bat is drawn on the wing because it is a bat.
-use super::beast_parts::{FangArc, LeafBlade, ShellPlate};
+use super::beast_parts::{FangArc, LeafBlade, ShellFinish, ShellPlate};
 use super::feather_parts::{root_on_support, vane};
 use super::membrane_parts::{ArticulatedFan, MembraneFan, SpokeSkin};
 use super::ornament_parts::leaf;
@@ -2860,6 +2860,17 @@ fn aquator_body(p: &mut Parts, l: &Look) {
     }
 }
 
+fn xeroc_shell_finish(look: &Look, key: u64) -> ShellFinish {
+    // The rigid scutes are slightly deeper than the soft flesh. A muted
+    // warm bevel retains a rocky edge without washing out the mauve crown.
+    let crown = look.skin * 0.88;
+    ShellFinish {
+        crown,
+        rim: crown.lerp(look.cloth, 0.22),
+        key,
+    }
+}
+
 fn xeroc_body(p: &mut Parts, l: &Look) {
     // The connected under-shell supports a few overlapping, thick scutes.
     // Pigment alone cannot establish the silhouette of an armored creature.
@@ -2891,7 +2902,10 @@ fn xeroc_body(p: &mut Parts, l: &Look) {
                 0.035,
                 0.018,
             )
-            .emit(&mut p.matte, plate * 1.08, row as u64 * 3 + column as u64);
+            .emit(
+                &mut p.matte,
+                xeroc_shell_finish(l, row as u64 * 3 + column as u64),
+            );
         }
     }
     p.matte.blob(
@@ -3479,7 +3493,7 @@ fn xeroc_head(p: &mut Parts, l: &Look) {
         count: 11,
     }
     .emit(&mut p.matte, BONE);
-    for angle in [-0.65f32, 0.0, 0.65] {
+    for (i, angle) in [-0.65f32, 0.0, 0.65].into_iter().enumerate() {
         ShellPlate::on_ellipsoid(
             Vec3::new(0.0, 0.07, 0.0),
             Vec3::new(0.265, 0.21, 0.205),
@@ -3488,7 +3502,7 @@ fn xeroc_head(p: &mut Parts, l: &Look) {
             0.025,
             0.012,
         )
-        .emit_seated(&mut p.matte, &skull, plate * 1.08);
+        .emit_seated(&mut p.matte, &skull, xeroc_shell_finish(l, 9 + i as u64));
     }
     animal_eyes(p, frames, 0.036, Vec3::new(0.96, 0.78, 0.12), plate, None);
 }

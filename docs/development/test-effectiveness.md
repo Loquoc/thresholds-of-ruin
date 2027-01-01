@@ -4658,3 +4658,30 @@ ground-bird witness. The established library/test Clippy command passed
 with the existing type-complexity exception; unrestricted all-target
 Clippy still reports three unchanged render-profile type-complexity
 warnings. Documentation, CI registry and exact renderer checks passed.
+
+### Shared Xeroc scute relief and earthy bevel
+
+The seated-plate witness in
+[beast parts](../../crates/client-3d/src/creatures/geometry/beast_parts.rs)
+failed because the seated forehead scutes used flat pigment while free
+overlapping scutes had a crown-to-rim finish. The common finish now
+applies to both supported and overlapping geometry, with a restrained
+warm rim and slightly deeper mauve crown than soft flesh. The artist's
+palette is computed at mesh construction, not during animation. The
+existing geometry and poses remain unchanged.
+
+The [native Xeroc witnesses](../../crates/client-3d/src/creatures/geometry/xeroc_tests.rs)
+identify physical connected scutes, rather than an exact pigment, to check
+that the raised shell and seated brow rims remain supported with material
+relief. The maw, teeth, nails and interrupted ambush fall still pass.
+A broader set of 45 related native checks passed on the final candidate,
+including the eight focused Xeroc checks and shared scute witness, and
+the established library/test Clippy command passed with the existing
+type-complexity exception. The renderer built successfully.
+
+Local matched review of seven Xeroc ambush, interruption and fall poses
+confirmed unchanged actor joint transforms and camera frames. The warmer
+first study was too pale, so the final crown is muted instead. Seven
+Aquator corrosion control frames were unchanged. All comparisons were
+inspected visually, not installed as pixel-comparison CI gates. No
+frame-rate improvement is claimed.

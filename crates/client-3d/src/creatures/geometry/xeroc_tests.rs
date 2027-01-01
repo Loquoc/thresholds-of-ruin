@@ -122,6 +122,37 @@ fn xeroc_lower_fangs_emerge_above_the_mouth_pad_across_the_lip() {
     );
 }
 
+fn connected_faces(faces: &[PaintedFace]) -> Vec<Vec<PaintedFace>> {
+    let key = |p: Vec3| p.to_array().map(|v| (v * 100_000.0).round() as i32);
+    let mut at_vertex: BTreeMap<[i32; 3], Vec<usize>> = BTreeMap::new();
+    for (i, (tri, _)) in faces.iter().enumerate() {
+        for p in tri {
+            at_vertex.entry(key(*p)).or_default().push(i);
+        }
+    }
+    let mut seen = BTreeSet::new();
+    let mut groups = Vec::new();
+    for start in 0..faces.len() {
+        if !seen.insert(start) {
+            continue;
+        }
+        let mut pending = vec![start];
+        let mut component = Vec::new();
+        while let Some(i) = pending.pop() {
+            component.push(faces[i]);
+            for p in faces[i].0 {
+                for next in &at_vertex[&key(p)] {
+                    if seen.insert(*next) {
+                        pending.push(*next);
+                    }
+                }
+            }
+        }
+        groups.push(component);
+    }
+    groups
+}
+
 #[test]
 fn xeroc_shell_has_broad_raised_overlapping_armor_masses() {
     let look = Look::of(CreatureModel::Xeroc, 42);
@@ -133,40 +164,18 @@ fn xeroc_shell_has_broad_raised_overlapping_armor_masses() {
         !faces.is_empty(),
         "Xeroc needs physical shell plates, not painted seams"
     );
-    let key = |p: Vec3| p.to_array().map(|v| (v * 100_000.0).round() as i32);
-    let mut at_vertex: BTreeMap<[i32; 3], Vec<usize>> = BTreeMap::new();
-    for (i, (tri, _)) in faces.iter().enumerate() {
-        for p in tri {
-            at_vertex.entry(key(*p)).or_default().push(i);
-        }
-    }
-    let mut seen = BTreeSet::new();
     let mut broad = 0;
     let mut left = 0;
     let mut right = 0;
     let mut graded = 0;
-    for start in 0..faces.len() {
-        if !seen.insert(start) {
-            continue;
-        }
-        let mut pending = vec![start];
-        let mut points = Vec::new();
-        let mut brightness = (f32::INFINITY, 0.0_f32);
-        while let Some(i) = pending.pop() {
-            points.extend(faces[i].0);
-            for c in faces[i].1 {
-                let value = c.length();
-                brightness.0 = brightness.0.min(value);
-                brightness.1 = brightness.1.max(value);
-            }
-            for p in faces[i].0 {
-                for next in &at_vertex[&key(p)] {
-                    if seen.insert(*next) {
-                        pending.push(*next);
-                    }
-                }
-            }
-        }
+    for component in connected_faces(&faces) {
+        let points: Vec<_> = component.iter().flat_map(|f| f.0).collect();
+        let brightness = component
+            .iter()
+            .flat_map(|f| f.1)
+            .fold((f32::INFINITY, 0.0_f32), |(low, high), c| {
+                (low.min(c.length()), high.max(c.length()))
+            });
         let (low, high) = bounds(&points);
         let size = high - low;
         // Exclude the much larger connected shell support and underside.
@@ -182,8 +191,10 @@ fn xeroc_shell_has_broad_raised_overlapping_armor_masses() {
             right += usize::from((low.x + high.x) * 0.5 > 0.03);
         }
     }
-    assert!(broad >= 5 && left >= 2 && right >= 2,
-        "shell plates must cover both shoulders and flanks: broad={broad}, left/right={left}/{right}");
+    assert!(
+        broad >= 5 && left >= 2 && right >= 2,
+        "shell plates must cover both shoulders and flanks: broad={broad}, left/right={left}/{right}"
+    );
     assert_eq!(
         graded, broad,
         "raised scutes need a visible rim-to-crown pigment gradient"
@@ -194,19 +205,43 @@ fn xeroc_shell_has_broad_raised_overlapping_armor_masses() {
 fn xeroc_forehead_scute_rims_follow_the_curved_skull_instead_of_floating() {
     let look = Look::of(CreatureModel::Xeroc, 42);
     let (world, rig, _, meshes) = spawn_one(&look);
-    let faces = painted_faces(
-        &world,
-        &meshes,
-        rig.joint(J::Head).unwrap(),
-        look.skin * 1.08,
-    );
+    let faces = direct_faces(&world, &meshes, rig.joint(J::Head).unwrap());
     let proportion = storybook_part(Plan::Quadruped, J::Head);
+    // Scutes are broad closed raised components, not a pigment constant.
+    // Filter the independent component geometry rather than teeth or eyes.
+    let plates: Vec<_> = connected_faces(&faces)
+        .into_iter()
+        .filter(|component| {
+            let points: Vec<_> = component
+                .iter()
+                .flat_map(|f| f.0)
+                .map(|p| p / proportion)
+                .collect();
+            let (low, high) = bounds(&points);
+            let size = high - low;
+            size.x.max(size.z) > 0.12 && size.x.max(size.z) < 0.40 && size.y > 0.01 && low.y > 0.04
+        })
+        .collect();
+    assert_eq!(plates.len(), 3, "forehead retains three physical scutes");
+    for plate in &plates {
+        let (low, high) = plate
+            .iter()
+            .flat_map(|f| f.1)
+            .fold((f32::INFINITY, 0.0_f32), |(low, high), c| {
+                (low.min(c.length()), high.max(c.length()))
+            });
+        assert!(
+            high - low > 0.025,
+            "seated scute needs raised material relief"
+        );
+    }
     let skull = Ellipsoid(Vec3::new(0.0, 0.07, 0.0), Vec3::new(0.265, 0.21, 0.205));
     // Test the front rims, not their raised crowns (which are behind the
     // brow). An open scute should not appear to float above the face.
-    let forward_rims: Vec<_> = faces
+    let forward_rims: Vec<_> = plates
         .into_iter()
         .flatten()
+        .flat_map(|face| face.0)
         .map(|p| p / proportion)
         .filter(|p| p.z > 0.045 && p.y > 0.14)
         .collect();
