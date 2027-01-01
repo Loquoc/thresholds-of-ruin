@@ -825,9 +825,17 @@ defaults. The remaining open decisions take the proposed values:
   proposal, a message gives no distance, and footsteps and fighting are reported
   once per quiet spell rather than at every step or blow. The server sends a
   typed fact rather than a sentence, and every other built-in line became one
-  with it ([perceptions](../reference/protocol.md#perceptions)): protocol 98 and
-  save format 116. The scenario format and ruleset stay.
+  with it ([perceptions](../reference/protocol.md#perceptions)),
+  which changed the protocol and save format. The scenario format and ruleset
+  stay.
   [AI commands cost 1.4% more](../development/performance.md#footstep-loudness-hearing-messages-and-typed-perceptions-december-30-2026)
   at the median, within the 5% budget.
-- Still open from the delivered steps: script door effects are silent, no
-  ability has an authored `sound`, and breaking items make no sound.
+- **Script doors, ability sounds and breaking items (area 1):** implemented.
+  Doors that scripts move are heard like any other; nobody is to blame for them,
+  so every eligible listener heeds them. An ability may author a `sound` of 1 to
+  10 steps, heard once a use besides any attack's noise. No shipped ability has
+  one yet. Nothing in the engine shatters a potion, and an arrow or dart breaks
+  only on a hit that is already heard from the same cell, so the one break that
+  was silent is a cursed Scare Monster scroll crumbling. It carries 2 steps, not
+  the proposed 6, since dust is not as loud as a fight. Players get a message for
+  each. Protocol 99 and save format 117; the scenario format and ruleset stay.

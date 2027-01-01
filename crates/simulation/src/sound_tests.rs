@@ -1,14 +1,17 @@
 //! Sound and alarms through captured attacks, ordinary actions and AI turns.
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
+use std::sync::Mutex;
 
 use tor_world::{Extent, Location, Position, Region, RegionId, World};
 
-use super::{footstep_loudness, Sound, ATTACK_LOUDNESS};
+use super::{footstep_loudness, Sound, ATTACK_LOUDNESS, WAKE_LOUDNESS};
 use crate::attributes::Skill;
 use crate::behavior::Disposition;
+use crate::content_ids::AbilityId;
 use crate::creatures::{CreatureSize, DisplacementProfile, Species};
 use crate::natural_rest::LairRest;
+use crate::scripting::*;
 use crate::test_creatures;
 use crate::{Action, ActorId, Direction, Game};
 
@@ -164,6 +167,131 @@ pub(crate) fn sleep(game: &mut Game, id: ActorId) {
     let anchor = game.actors[&id].location;
     game.actors.get_mut(&id).unwrap().natural_rest = Some(LairRest::new(anchor, 1, 42));
     assert!(game.naturally_asleep(id));
+}
+
+/// Give `ability` an authored sound in this game's rules.
+pub(crate) fn author_sound(game: &mut Game, ability: &AbilityId, loudness: u8) {
+    let mut document = game.content.rules().document().clone();
+    let definition = document.abilities.iter_mut().find(|a| a.id == *ability);
+    definition.unwrap().sound = Some(loudness);
+    let mut content = (*game.content).clone();
+    content.rules = crate::rules::Ruleset::validate(document).unwrap();
+    game.content = std::sync::Arc::new(content);
+}
+
+/// A script that records every sound reaching one cell.
+#[derive(Default)]
+pub(crate) struct Ear(Mutex<Vec<FactSubject>>);
+
+impl HookHost for Ear {
+    fn dispatch(
+        &self,
+        view: ScriptView<'_>,
+        call: HookCall<'_>,
+        _budget: &mut WorkBudget,
+    ) -> Result<HookOutput, FailureReason> {
+        let facts = call.facts.iter().map(|fact| fact.subject.clone());
+        self.0.lock().unwrap().extend(facts);
+        Ok(HookOutput {
+            effects: vec![],
+            rng: view.state().rng(),
+        })
+    }
+}
+
+impl Ear {
+    pub(crate) fn at(game: &mut Game, cell: Location) -> std::sync::Arc<Self> {
+        game.install_scripts(ScriptSetup {
+            handlers: 1,
+            schema: VariableSchema::default(),
+            bindings: vec![Binding {
+                kind: HookKind::Heard,
+                key: FilterKey::Cell(cell),
+                actors: ActorClass::Any,
+                handler: HandlerId(0),
+                owner: None,
+                once: false,
+            }],
+            defaults: vec![],
+        })
+        .unwrap();
+        let ear = std::sync::Arc::new(Self::default());
+        game.set_hook_host(HookPort::new(ear.clone()));
+        ear
+    }
+
+    /// Where each sound of this kind heard since the last call came from,
+    /// and its volume at the ear.
+    pub(crate) fn heard(&self, game: &mut Game, kind: HeardSound) -> Vec<(Location, u8)> {
+        game.settle_script_hooks().unwrap();
+        std::mem::take(&mut *self.0.lock().unwrap())
+            .into_iter()
+            .filter_map(|fact| match fact {
+                FactSubject::Heard {
+                    from,
+                    sound,
+                    volume,
+                    ..
+                } if sound == kind => Some((from, volume)),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn an_ability_is_heard_as_far_as_its_authored_sound_by_listeners_hostile_to_its_user() {
+    let ability = AbilityId::new("brace_for_impact").unwrap();
+    let mut game = room(false, 0, None);
+    let hero = spawn(&mut game, 1, 0, "hero", "unit_subject");
+    let near = spawn(&mut game, 9, 0, "guard", "unit_subject");
+    let far = spawn(&mut game, 9, 1, "guard", "unit_subject");
+    let friend = spawn(&mut game, 3, 4, "neutral", "unit_subject");
+    begin(&mut game, hero, &[near, far, friend]);
+    let silent = game.clone();
+    game.emit_ability_sound(hero, at(1, 0), &ability).unwrap();
+    assert_eq!(game, silent, "no authored sound");
+    author_sound(&mut game, &ability, 8);
+    game.emit_ability_sound(hero, at(1, 0), &ability).unwrap();
+    assert_eq!(alert(&game, near), Some(at(1, 0)), "eight steps away");
+    assert_eq!(alert(&game, far), None, "nine steps away");
+    assert_eq!(alert(&game, friend), None, "not hostile to the user");
+}
+
+#[test]
+fn a_quiet_ability_never_disturbs_a_sleeper_and_a_loud_one_may_wake_it() {
+    let ability = AbilityId::new("brace_for_impact").unwrap();
+    let mut base = room(false, 0, None);
+    let hero = spawn(&mut base, 2, 2, "hero", "unit_subject");
+    let sleeper = spawn(&mut base, 4, 2, "guard", "unit_subject");
+    begin(&mut base, hero, &[sleeper]);
+    sleep(&mut base, sleeper);
+    for (loudness, expected) in [
+        (WAKE_LOUDNESS - 1, BTreeSet::from([false])),
+        (WAKE_LOUDNESS, BTreeSet::from([false, true])),
+    ] {
+        author_sound(&mut base, &ability, loudness);
+        let woken: BTreeSet<_> = (0..64)
+            .map(|seed| {
+                let mut trial = base.clone();
+                trial.draws = crate::draws::Draws::new(seed);
+                trial.emit_ability_sound(hero, at(2, 2), &ability).unwrap();
+                !trial.naturally_asleep(sleeper)
+            })
+            .collect();
+        assert_eq!(woken, expected, "loudness {loudness}");
+    }
+}
+
+#[test]
+fn an_authored_ability_sound_carries_one_to_ten_steps() {
+    let document = test_creatures::ruleset().document().clone();
+    for (loudness, accepted) in [(0, false), (1, true), (10, true), (11, false), (255, false)] {
+        let mut document = document.clone();
+        document.abilities[0].sound = Some(loudness);
+        let result = crate::rules::Ruleset::validate(document);
+        assert_eq!(result.is_ok(), accepted, "{loudness}");
+    }
 }
 
 #[test]

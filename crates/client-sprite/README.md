@@ -282,6 +282,18 @@ the retained-player death cue through the same board painter, optionally set
 `cargo test --locked --manifest-path crates/client-sprite/Cargo.toml --lib a_retained_dead_player_waits_for_the_authorized_hit`.
 The inspection captures are not pixel-perfect CI references.
 
+For a connected local board review without a desktop display, the ignored
+integration witness starts a fresh loopback server and drives the same
+native-independent Session and Game as the window:
+
+```sh
+TOR_SPRITE_LIVE_PICKUP_CAPTURE=.local/live-pickup \
+  cargo test --locked --manifest-path crates/client-sprite/Cargo.toml --test it actual_auto_pickup_presents_one_transfer -- --ignored
+```
+
+It checks the actual arrival, reach and inventory result; capture files are
+optional local visual evidence, not committed screenshots or a hosted CI gate.
+
 ### Sprite art direction
 
 Prioritize a readable silhouette, expressive poses, clear action timing and

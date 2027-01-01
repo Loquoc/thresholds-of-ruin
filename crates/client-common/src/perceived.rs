@@ -114,6 +114,8 @@ fn heard(sound: HeardNoise) -> &'static str {
         HeardNoise::DoorOpening => "a door open",
         HeardNoise::DoorClosing => "a door close",
         HeardNoise::Cry => "a cry",
+        HeardNoise::Ability => "a strange noise",
+        HeardNoise::Crumbling => "something crumble",
     }
 }
 

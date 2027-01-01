@@ -361,7 +361,7 @@ extension paired.
 The first frame authenticates and declares a frontend label:
 
 ```json client-message
-{"type":"hello","protocol":98,"token":"<session token>","frontend":"text"}
+{"type":"hello","protocol":99,"token":"<session token>","frontend":"text"}
 ```
 
 The server sends `welcome` with the authenticated user, authorized actor IDs, and
@@ -690,7 +690,7 @@ picture or sound instead; the shared English is in
 
 | `perceived.kind` | Other fields | Meaning |
 | --- | --- | --- |
-| `heard` | `sound`, `way` | [Footsteps, fighting, a door or a cry](ai.md#what-characters-hear) out of sight, and the way it came |
+| `heard` | `sound`, `way` | [A sound](ai.md#what-characters-hear) out of sight: `footsteps`, `fighting`, `door_opening`, `door_closing`, `cry`, `ability` or `crumbling`, and the way it came |
 | `magic_sound` | `sound`, `nearby`, `distorted` | The laughter or wail of a scroll the observer read |
 | `reading` | `effect`, `distorted` | What a scroll did to its reader, as felt or seen |
 | `hands_charged` | `seen`, `distorted` | The observer's hands took a charge |

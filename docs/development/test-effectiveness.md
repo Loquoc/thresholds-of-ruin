@@ -5277,3 +5277,19 @@ unchanged. Seven actual female falling/settled frames were also
 inspected locally. The face, readable hands, sword and action timing
 remain intact. All 371 native tests, 72 integrations, strict all-target
 Clippy and formatting passed.
+
+### Connected Sprite pickup at the actual presentation boundary
+
+The local headless integration witness drives a fresh, certified
+two-room game (seed 42) via the same native-independent Sprite Session,
+Game, shared network fold and Board painter used by the native window.
+It opts into Miscellaneous pickup without taking an underfoot item,
+walks away and returns, and witnesses exactly one carried item with
+no residual ground item in the settled picture. The sampled presentation
+sequence is idle, walk, reach, idle; all four arrival and eight reach
+poses were captured and visually inspected at gameplay scale. The
+stone remains on the floor until contact, then the pickup prop rises
+once and disappears. The live loopback check is optional and uses
+the existing integration target, not a separate binary or a
+pixel-perfect fixture. It is independent of the existing synthetic
+partial-stack, stale-picture and lost-sight witnesses.

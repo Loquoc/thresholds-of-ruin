@@ -221,4 +221,51 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn crumbled_items_never_become_carried_pickup_props() {
+        use tor_protocol::ItemTransferEffects;
+        let crumble = ItemTarget::from_digest([1; 32]);
+        let take = ItemTarget::from_digest([2; 32]);
+        let result = ItemTarget::from_digest([3; 32]);
+        let action = |event| OutcomeFact::OwnAction {
+            event,
+            name: None,
+            basic_attack: false,
+            underfoot: None,
+        };
+        let mut facts = OutcomeFacts {
+            self_target: ActorTarget::from_digest([4; 32]),
+            actor_names: Vec::new(),
+            status: None,
+            facts: vec![action(Event::Crumbled {
+                item: crumble,
+                quantity: 1,
+            })],
+        };
+        assert!(work_cues(&facts, 40).is_empty());
+        facts.facts = vec![action(Event::BatchTransferred {
+            effects: ItemTransferEffects::new(vec![
+                ItemTransferEffect::Taken {
+                    item: take,
+                    result,
+                    quantity: 2,
+                },
+                ItemTransferEffect::Crumbled {
+                    item: crumble,
+                    quantity: 1,
+                },
+            ])
+            .unwrap(),
+        })];
+        assert_eq!(
+            work_cues(&facts, 41),
+            [WorkCue::Took {
+                item: take,
+                result,
+                quantity: 2,
+                sequence: 41,
+            }]
+        );
+    }
 }
