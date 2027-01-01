@@ -2529,13 +2529,17 @@ fn native_art_has_readable_motion_at_gameplay_sizes() {
     if let Some(dir) = &output {
         std::fs::create_dir_all(dir).unwrap();
     }
-    for creature in [
-        CreatureModel::Guardian,
-        CreatureModel::MagicColossus,
-        CreatureModel::Hellhound,
-        CreatureModel::Beetle,
-        CreatureModel::Spider,
-        CreatureModel::Imp,
+    use tor_protocol::AppearanceGender::{Female, Male};
+    for (creature, gender, appearance) in [
+        (CreatureModel::Guardian, None, "Guardian"),
+        (CreatureModel::MagicColossus, None, "MagicColossus"),
+        (CreatureModel::Hellhound, None, "Hellhound"),
+        (CreatureModel::Beetle, None, "Beetle"),
+        (CreatureModel::Spider, None, "Spider"),
+        (CreatureModel::Imp, None, "Imp"),
+        (CreatureModel::DarkAngel, None, "DarkAngel-neutral"),
+        (CreatureModel::DarkAngel, Some(Male), "DarkAngel-male"),
+        (CreatureModel::DarkAngel, Some(Female), "DarkAngel-female"),
     ] {
         for (lit, lighting) in [(true, "lit"), (false, "unlit")] {
             let mut before = stage();
@@ -2546,6 +2550,7 @@ fn native_art_has_readable_motion_at_gameplay_sizes() {
             }
             let actor = foe(&mut before);
             before.actors[1].model = creature;
+            before.actors[1].gender = gender;
             let mut armed = before.clone();
             let mut strike = activity(
                 &armed,
@@ -2579,7 +2584,7 @@ fn native_art_has_readable_motion_at_gameplay_sizes() {
                     );
                     if let Some(dir) = &output {
                         canvas
-                            .save(&dir.join(format!("{creature:?}-{size}-{lighting}-{label}.png")))
+                            .save(&dir.join(format!("{appearance}-{size}-{lighting}-{label}.png")))
                             .unwrap();
                     }
                     canvas.pixels
@@ -2591,13 +2596,43 @@ fn native_art_has_readable_motion_at_gameplay_sizes() {
                 let recovery = draw(&mut board, &armed, 1260, "recovery");
                 assert!(
                     changes(&wind, &contact) > 40,
-                    "{creature:?} / {size} / {lighting}: contact"
+                    "{appearance} / {size} / {lighting}: contact"
                 );
                 assert!(
                     changes(&contact, &recovery) > 40,
-                    "{creature:?} / {size} / {lighting}: recovery"
+                    "{appearance} / {size} / {lighting}: recovery"
                 );
             }
         }
     }
+}
+
+#[test]
+fn darkangel_disclosed_body_forms_preserve_armed_motion_and_corpse() {
+    use model::{CreatureModel, ItemModel};
+    use tor_protocol::AppearanceGender::{Female, Male};
+    for (label, gender) in [
+        ("neutral", None),
+        ("male", Some(Male)),
+        ("female", Some(Female)),
+    ] {
+        for (name, posture, held) in [
+            ("sword", ActivityPosture::Melee, ItemModel::LongSword),
+            ("bow", ActivityPosture::Ranged, ItemModel::Shortbow),
+        ] {
+            concept_art_motion_review_equipment(
+                CreatureModel::DarkAngel,
+                &format!("darkangel-{label}-{name}"),
+                posture,
+                None,
+                true,
+                480,
+                |actor, _| {
+                    actor.gender = gender;
+                    actor.wearing.weapons[0] = Some(held);
+                },
+            );
+        }
+    }
+    variant_retained_corpse(CreatureModel::DarkAngel, "darkangel", true);
 }

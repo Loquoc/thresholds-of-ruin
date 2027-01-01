@@ -5533,3 +5533,29 @@ art review is not a pixel-perfect CI gate.
 All 394 native tests and 72 integrations (one optional live check
 ignored), strict all-target Clippy, formatting, documentation,
 architecture, CI contract registry and usage review passed.
+
+### Native-inspired Dark Angel body art
+
+The neutral body, disclosed male body and disclosed female body
+share the animated wing and lower-body silhouette. The plum and
+wine-red feather treatment, copper diadem, lavender skin and red
+waist panel echo the native 3D regalia. A harness and a dark
+cuirass with distinct hair framing differentiate the disclosed
+forms. Unknown and Neither remain the neutral appearance. Held
+swords and bows retain their previously authored grip paths.
+
+First-red witnesses covered the missing wine-red wing pigment,
+the missing disclosed body distinction, and the retained corpse
+handoff. The initial revision left one composed pose with only
+10 differing pixels between the two disclosed forms; refining
+the female face and hair framing satisfied the original 12-pixel
+witness without changing the equipment path. Actual local review
+covered 42 matched wide stride and armed strike frames, seven
+lit retained-corpse frames including the settled item, and 48
+small lit/unlit frames of the three body forms. All 512 unrelated
+wide, 96 small, 16 fall and 150 rooted/sliding captures were
+unchanged. These are local art comparisons, not pixel-perfect CI
+gates.
+
+All 397 native tests and 72 integrations (one optional live check
+ignored), strict all-target Clippy and scoped formatting passed.

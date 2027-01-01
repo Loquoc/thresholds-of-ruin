@@ -2032,7 +2032,7 @@ fn variant_poses(model: CreatureModel, bow: bool, male_variant: bool) {
     neither.gender = Some(Neither);
     let mut unknown = man.clone();
     unknown.gender = None;
-    let check = |draw: &dyn Fn(&Actor) -> Tile| {
+    let check = |pose: &str, draw: &dyn Fn(&Actor) -> Tile| {
         let baseline = draw(&man);
         let neutral = draw(&unknown);
         assert_eq!(draw(&neither), neutral);
@@ -2050,7 +2050,7 @@ fn variant_poses(model: CreatureModel, bow: bool, male_variant: bool) {
             .count();
         assert!(
             changed >= 12,
-            "{model:?}: disclosed alternate body must actually change art: {changed}"
+            "{model:?}/{pose}/bow={bow}: disclosed alternate body must actually change art: {changed}"
         );
         let mut renamed = woman.clone();
         renamed.name = "An unrelated name".into();
@@ -2058,13 +2058,17 @@ fn variant_poses(model: CreatureModel, bow: bool, male_variant: bool) {
         assert_eq!(draw(&renamed), alternate);
     };
     for beat in 0..2 {
-        check(&|who| actor(who, beat));
-        check(&|who| resting(who, beat, -1, 0));
+        check(&format!("idle {beat}"), &|who| actor(who, beat));
+        check(&format!("resting {beat} left"), &|who| {
+            resting(who, beat, -1, 0)
+        });
     }
     for phase in 0..8 {
-        check(&|who| walking(who, phase, 1, 0));
+        check(&format!("walk {phase}"), &|who| walking(who, phase, 1, 0));
         for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
-            check(&|who| action(who, motion, phase, 1, 0));
+            check(&format!("{motion:?} {phase}"), &|who| {
+                action(who, motion, phase, 1, 0)
+            });
         }
     }
     assert_ne!(falling(&man, FALL_SETTLED), falling(&woman, FALL_SETTLED));
@@ -2443,6 +2447,33 @@ fn imp_native_art_preserves_terracotta_and_warm_face_highlights() {
                 usize::MAX,
             ),
             (&[0xffcf54, 0xffed98, 0xffd58e, 0xfff3bd], 5, usize::MAX),
+        ],
+    );
+}
+
+#[test]
+fn darkangel_disclosed_native_body_forms_are_distinct_across_poses() {
+    variant_poses(CreatureModel::DarkAngel, false, true);
+    variant_poses(CreatureModel::DarkAngel, true, true);
+    variant_corpse(CreatureModel::DarkAngel, true);
+}
+
+#[test]
+fn darkangel_native_wings_keep_plum_and_wine_red_feathers() {
+    assert_native_art_landmarks(
+        CreatureModel::DarkAngel,
+        &[
+            (
+                &[0x541937, 0x95203e, 0xcf333d, 0x702059, 0xbc3f83],
+                35,
+                usize::MAX,
+            ),
+            (&[0x412765, 0x7346a3, 0xab71dc], 130, usize::MAX),
+            (
+                &[0xc27342, 0xe69858, 0xffd58e, 0xffcf54, 0xffed98],
+                12,
+                usize::MAX,
+            ),
         ],
     );
 }
