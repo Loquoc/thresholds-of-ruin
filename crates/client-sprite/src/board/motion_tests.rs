@@ -1868,3 +1868,8 @@ fn jabberwock_art_remains_readable_during_stride_and_claw_rake() {
         "jabberwock",
     );
 }
+
+#[test]
+fn yeti_art_remains_readable_through_stride_and_claw_strike() {
+    concept_art_motion(tor_client_3d_model::CreatureModel::Yeti, None, "yeti");
+}

@@ -5106,3 +5106,17 @@ slender profile study was superseded by the bulkier silhouette with
 clearer rake claws. Only the Jabberwock atlas entries changed. All
 343 Sprite native tests, 72 integrations, strict all-target Clippy,
 formatting, documentation, architecture and CI-registry checks passed.
+
+### Yeti exposed material and claws
+
+The Yeti keeps its original fur silhouette and action timing, while
+the exposed paws use the native model's dark slate material and
+small ivory claw highlights instead of luminous turquoise. The
+bright eyes remain on the face, with pale horn tips. The first-red
+material witness identified the turquoise mitten appearance. The
+revised test covers the material and eye/claw contrast across all
+42 authored poses; seven matched actual stride and claw-strike
+board frames were visually inspected against the original art.
+Only the Yeti's atlas entries changed. All 345 Sprite native tests,
+72 integrations, strict all-target Clippy, formatting, documentation,
+architecture and CI-registry checks passed.

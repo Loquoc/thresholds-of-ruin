@@ -1472,3 +1472,40 @@ fn jabberwock_retains_its_cream_chest_swept_horns_and_long_tail() {
         }
     }
 }
+
+#[test]
+fn yeti_retains_dark_slate_paws_ivory_claws_and_bright_eyes() {
+    let yeti = figure(CreatureModel::Yeti);
+    let check = |tile: Tile| {
+        let exposed = &tile.0[21 * EDGE..];
+        assert!(
+            exposed
+                .iter()
+                .filter(|&&p| matches!(p, 0x163552 | 0x12606d | 0x1b9291 | 0x53d5b7 | 0xaff4d1))
+                .count()
+                <= 2,
+            "exposed paws should read as dark slate, not glowing turquoise mittens"
+        );
+        assert!(
+            exposed.iter().filter(|&&p| p == 0xfff7da).count() >= 4,
+            "ivory claws should remain legible on the moving paws"
+        );
+        assert!(
+            tile.0[..21 * EDGE]
+                .iter()
+                .filter(|&&p| matches!(p, 0x53d5b7 | 0xaff4d1 | 0x92daf0))
+                .count()
+                >= 2,
+            "the face retains its luminous eyes"
+        );
+    };
+    for phase in 0..2 {
+        check(actor(&yeti, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&yeti, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&yeti, motion, phase, 1, 0));
+        }
+    }
+}
