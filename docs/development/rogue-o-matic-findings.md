@@ -4625,3 +4625,19 @@ measurable cost.
 The first comparison showed 99 changed games. Its baseline came from the old client, whose
 [shifting cell names](#two-games-that-split-without-a-cause) also change routes. Played again on the corrected client,
 74 of those 99 matched the new version exactly.
+
+### Circling whenever one attack could kill
+
+Many early deaths came from trading blows with a hobgoblin at 4–8 Health, although its strongest hit takes 8. Leading such
+a foe around open ground cost about 0.01 Health a step in the recorded games, against 0.69 for a blow. The bot starts
+circling below half Health. A trial also started it whenever the nearby foes' strongest attacks could kill at once.
+
+| Measure, same 480 seeds | Before | Trial |
+| --- | --- | --- |
+| Mean deepest floor (paired difference −0.02 ± 0.05) | 8.6 | 8.6 |
+| Dead by floor 3 | 125 | 127 |
+| Reached floor 12 | 129 | 127 |
+| Victories | 4 | 4 |
+
+None of the four seed sets showed a gain, so the change was dropped. Circling postpones a fight that the bot still has to
+win, and few games reached a position where the two rules differed.
