@@ -4820,3 +4820,22 @@ All 305 Sprite unit tests and 72 integrations, strict all-target Clippy,
 formatting, documentation, architecture and CI-registry checks passed.
 The final lossless PNG encoding preserves the original sheet metadata and
 palette and slightly reduces all six sheet sizes.
+
+### Aquator sprite contact silhouette
+
+The Aquator's sprite now follows the concept's low amphibian silhouette,
+dark eyes, warm lower jaw, orange dorsal ridge and paired downward contact
+tendrils. All 42 poses retain the established body and limb motion; melee
+adds a directed visible tendril sweep rather than a projectile effect.
+The cast witness fails on the original raised antenna tips and checks the
+lower contact tips and cream jaw throughout the atlas. The generalized
+actual-board motion witness covers the walk and melee pose transitions.
+Seven local old/new board frame pairs and the subsequent contact-tip
+readability refinement were inspected; all seven Hobgoblin control frames
+and five Aquator non-contact frames remained identical in that refinement.
+The bright connective stem retains a readable physical connection to the
+orange tip against the actual floor. All six sheet sizes are slightly
+smaller and all other body and equipment cutouts remain unchanged.
+All 307 Sprite native tests (54 board witnesses), 72 integrations, strict
+all-target Clippy, formatting, documentation, architecture and CI-registry
+checks passed.

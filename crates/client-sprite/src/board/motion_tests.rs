@@ -1440,9 +1440,22 @@ fn a_retained_dead_player_waits_for_the_authorized_hit() {
 #[test]
 fn hobgoblin_art_remains_readable_in_motion_and_with_a_grip() {
     use tor_client_3d_model::{CreatureModel, ItemModel};
+    concept_art_motion(CreatureModel::Hobgoblin, Some(ItemModel::Mace), "hobgoblin");
+}
+
+#[test]
+fn aquator_art_remains_readable_through_its_contact_sweep() {
+    concept_art_motion(tor_client_3d_model::CreatureModel::Aquator, None, "aquator");
+}
+
+fn concept_art_motion(
+    model: tor_client_3d_model::CreatureModel,
+    held: Option<tor_client_3d_model::ItemModel>,
+    name: &str,
+) {
     let mut before = stage();
     foe(&mut before);
-    before.actors[1].model = CreatureModel::Hobgoblin;
+    before.actors[1].model = model;
     before.actors[1].position = cell(2, 0).position;
     let mut arrived = before.clone();
     arrived.actors[1].position = cell(1, 0).position;
@@ -1463,7 +1476,7 @@ fn hobgoblin_art_remains_readable_in_motion_and_with_a_grip() {
             std::fs::create_dir_all(&dir).unwrap();
             let mut c = Canvas::new(320, 144);
             c.pixels.copy_from_slice(pixels);
-            c.save(&dir.join(format!("{label}.png"))).unwrap();
+            c.save(&dir.join(format!("{name}-{label}.png"))).unwrap();
         }
     };
     capture("idle", &frame(&mut b, &before, 0));
@@ -1477,7 +1490,7 @@ fn hobgoblin_art_remains_readable_in_motion_and_with_a_grip() {
 
     let mut armed = arrived.clone();
     armed.activity.spans.clear();
-    armed.actors[1].wearing.weapons[0] = Some(ItemModel::Mace);
+    armed.actors[1].wearing.weapons[0] = held;
     let mut strike = activity(
         &armed,
         SpanKind::WindUp {

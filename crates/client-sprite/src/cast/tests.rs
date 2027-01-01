@@ -808,3 +808,39 @@ fn hobgoblin_retains_its_signature_materials_during_motion() {
         }
     }
 }
+
+#[test]
+fn aquator_has_a_low_ridge_and_paired_contact_tendrils_across_poses() {
+    let aquator = figure(CreatureModel::Aquator);
+    let check = |tile: Tile| {
+        // The top of the amphibian silhouette belongs to its central
+        // dorsal ridge, not two raised antenna tips.
+        let top = tile.0.iter().position(|&p| p != 0).unwrap() / EDGE;
+        assert!(tile.0[top * EDGE..(top + 2) * EDGE]
+            .as_chunks::<EDGE>()
+            .0
+            .iter()
+            .all(|row| row[..7].iter().chain(&row[25..]).all(|&p| p == 0)));
+        // Both contact tips are orange and below the head; the cream
+        // lower jaw remains readable against the turquoise body.
+        let lower = &tile.0[(top + 12) * EDGE..];
+        for right in [false, true] {
+            assert!(
+                lower.iter().enumerate().any(|(i, p)| {
+                    (i % EDGE >= EDGE / 2) == right && matches!(p, 0xf36e3b | 0xffa641 | 0xc27342)
+                }),
+                "missing lower contact tip"
+            );
+        }
+        assert!(lower.iter().any(|p| matches!(p, 0xffd58e | 0xfff3bd)));
+    };
+    for phase in 0..2 {
+        check(actor(&aquator, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&aquator, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&aquator, motion, phase, 1, 0));
+        }
+    }
+}
