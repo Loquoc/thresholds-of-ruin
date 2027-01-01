@@ -1229,3 +1229,51 @@ fn medusa_retains_distinct_olive_skin_serpent_crown_and_garnet_gown() {
         }
     }
 }
+
+#[test]
+fn nymph_retains_warm_hair_beneath_the_leaf_crown_through_motion() {
+    let nymph = figure(CreatureModel::Nymph);
+    let check = |tile: Tile| {
+        // Follow the moving face instead of asserting fixed hair pixels.
+        let eyes: Vec<_> = tile
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(i, p)| i / EDGE < 18 && i % EDGE >= 5 && i % EDGE < 27 && **p == 0xfff7da)
+            .map(|(i, _)| (i % EDGE, i / EDGE))
+            .collect();
+        assert_eq!(eyes.len(), 2);
+        let (left, eye_y) = eyes[0];
+        let (right, _) = eyes[1];
+        let mut locks = 0;
+        for y in eye_y.saturating_sub(3)..eye_y + 5 {
+            for x in left.saturating_sub(6)..(right + 5).min(EDGE) {
+                if (x + 2 <= left || x > right)
+                    && matches!(
+                        tile.0[y * EDGE + x],
+                        0x3f2230 | 0x6e3437 | 0x96513a | 0xc27342 | 0xe69858
+                    )
+                {
+                    locks += 1;
+                }
+            }
+        }
+        let foliage = tile.0[..eye_y.saturating_sub(3) * EDGE]
+            .iter()
+            .filter(|p| matches!(p, 0x1c4337 | 0x326643 | 0x5b9943 | 0x95c84d | 0xc4df62))
+            .count();
+        assert!(
+            locks >= 30 && foliage >= 20,
+            "the nymph needs warm hair separate from the leafy crown"
+        );
+    };
+    for phase in 0..2 {
+        check(actor(&nymph, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&nymph, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&nymph, motion, phase, 1, 0));
+        }
+    }
+}

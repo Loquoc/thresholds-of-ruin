@@ -1520,6 +1520,11 @@ fn medusa_art_remains_readable_during_stride_and_gaze() {
     );
 }
 
+#[test]
+fn nymph_art_remains_readable_during_stride_and_reach() {
+    concept_art_motion(tor_client_3d_model::CreatureModel::Nymph, None, "nymph");
+}
+
 fn concept_art_motion(
     model: tor_client_3d_model::CreatureModel,
     held: Option<tor_client_3d_model::ItemModel>,

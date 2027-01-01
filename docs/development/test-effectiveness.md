@@ -5002,3 +5002,16 @@ visually inspected alongside the full pose sheets. Other atlas targets
 and gear sheets are unchanged. All 329 Sprite native tests (65 board
 witnesses), 72 integrations, strict all-target Clippy, formatting,
 documentation, architecture and CI-registry checks passed.
+
+### Nymph sprite leaf crown and chestnut hair
+
+Warm chestnut hair now frames the Nymph's face under the existing leafy
+crown, better matching the native model while keeping the recognizable
+green silhouette, flower and leaf outfit. The material witness failed on
+the older green hair and checks hair and crown separation across all 42
+poses. Seven matched actual board captures and the full native-size and
+enlarged pose sheets were visually inspected against the native 3D
+reference. The change preserves motion, gear and unrelated atlas entries.
+All 331 Sprite native tests (66 board witnesses), 72 integrations, strict
+all-target Clippy, formatting, documentation, architecture and CI-registry
+checks passed.
