@@ -1594,3 +1594,65 @@ fn phantom_keeps_pale_spectral_eyes_and_luminous_robe_trim() {
         }
     }
 }
+
+#[test]
+fn quagga_retains_pale_neck_bands_stockings_and_chestnut_rump() {
+    let quagga = figure(CreatureModel::Quagga);
+    let check = |tile: Tile| {
+        let top = tile.0.iter().position(|&p| p != 0).unwrap() / EDGE;
+        let right = tile
+            .0
+            .iter()
+            .enumerate()
+            .filter(|&(_, &p)| p != 0)
+            .map(|(i, _)| i % EDGE)
+            .max()
+            .unwrap();
+        let at = |x, y| tile.0[y * EDGE + x];
+        let cream = |p| matches!(p, 0xffd58e | 0xfff3bd);
+        let rump = (top + 8..23.min(top + 20))
+            .flat_map(|y| (0..right - 17).map(move |x| (x, y)))
+            .filter(|&(x, y)| cream(at(x, y)))
+            .count();
+        let neck = (top + 3..top + 16)
+            .flat_map(|y| (right - 16..right - 6).map(move |x| (x, y)))
+            .filter(|&(x, y)| cream(at(x, y)))
+            .count();
+        assert!(
+            rump <= 5 && neck >= 24,
+            "pale neck stripes must not cover the chestnut rump: {neck}/{rump}"
+        );
+        // Stockings follow the actual hoof position, including the lifted
+        // forefoot in the attack, and do not require a fixed floor row.
+        let hooves: Vec<_> = (18..EDGE)
+            .flat_map(|y| (0..EDGE).map(move |x| (x as i32, y as i32)))
+            .filter(|&(x, y)| matches!(at(x as usize, y as usize), 0x21203a | 0x343453))
+            .collect();
+        let socks = (0..EDGE)
+            .flat_map(|y| (0..EDGE).map(move |x| (x as i32, y as i32)))
+            .filter(|&(x, y)| {
+                matches!(at(x as usize, y as usize), 0xe69858 | 0xffd58e | 0xfff3bd)
+                    && hooves.iter().any(|&(hx, hy)| {
+                        ((x - hx).abs() <= 1 && (1..=3).contains(&(hy - y)))
+                            || (hx > 15
+                                && hy < 26
+                                && (1..=3).contains(&(hx - x))
+                                && (hy - y).abs() <= 1)
+                    })
+            })
+            .count();
+        assert!(
+            socks >= 15,
+            "pale stockings lost from the moving legs: {socks}"
+        );
+    };
+    for phase in 0..2 {
+        check(actor(&quagga, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&quagga, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&quagga, motion, phase, 1, 0));
+        }
+    }
+}

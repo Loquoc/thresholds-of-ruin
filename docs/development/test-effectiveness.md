@@ -5144,3 +5144,16 @@ board frames were visually inspected. The silhouette and timing are
 unchanged, and only Phantom atlas entries changed. All 349 native
 tests, 72 integrations, strict all-target Clippy, formatting,
 documentation, architecture and CI-registry checks passed.
+
+### Quagga coat and moving stockings
+
+The Quagga retains its original quadruped movement and silhouette while
+replacing the mottled rump with a continuous chestnut coat, pale neck
+bands and light stockings that follow the actual moving hooves. The
+first-red witness caught the pale patches covering the rump; the
+revised art witness checks neck contrast, rump color and stocking
+landmarks across all 42 authored poses, including a lifted forefoot.
+Seven matched actual trot and rearing-strike board frames were visually
+inspected. Only the Quagga atlas entries changed. All 351 native tests,
+72 integrations, strict all-target Clippy, formatting, documentation,
+architecture and CI-registry checks passed.
