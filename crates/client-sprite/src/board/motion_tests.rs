@@ -1483,6 +1483,11 @@ fn bat_art_remains_readable_during_flight_and_bite() {
     concept_art_motion(tor_client_3d_model::CreatureModel::Bat, None, "bat");
 }
 
+#[test]
+fn kestrel_art_remains_readable_during_flight_and_talon_strike() {
+    concept_art_motion(tor_client_3d_model::CreatureModel::Kestrel, None, "kestrel");
+}
+
 fn concept_art_motion(
     model: tor_client_3d_model::CreatureModel,
     held: Option<tor_client_3d_model::ItemModel>,

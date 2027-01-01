@@ -1060,3 +1060,26 @@ fn bat_retains_warm_fur_pale_ruff_and_dark_membranes_across_flight() {
         }
     }
 }
+
+#[test]
+fn kestrel_retains_cream_breast_and_dark_primaries_across_motion() {
+    let kestrel = figure(CreatureModel::Kestrel);
+    let check = |tile: Tile| {
+        assert!(
+            tile.0.iter().any(|p| matches!(p, 0xffdfb4 | 0xfff3bd))
+                && tile.0.iter().any(|p| matches!(p, 0x343453 | 0x21203a))
+                && tile.0.iter().any(|p| matches!(p, 0x96513a | 0xc27342)),
+            "the kestrel needs a cream breast distinct from the russet and dark primary feathers"
+        );
+        assert!(tile.0.iter().any(|p| matches!(p, 0xffcf54 | 0xffed98)));
+    };
+    for phase in 0..2 {
+        check(actor(&kestrel, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&kestrel, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&kestrel, motion, phase, 1, 0));
+        }
+    }
+}

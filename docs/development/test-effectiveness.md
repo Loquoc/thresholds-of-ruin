@@ -4930,3 +4930,17 @@ All 319 Sprite native tests (60 board witnesses), 72 integrations, strict
 all-target Clippy, formatting, documentation, architecture and CI-registry
 checks passed. Visual inspection complements semantic checks without a
 pixel-perfect gate.
+
+### Kestrel sprite feather contrast
+
+The Kestrel has a mottled cream breast and darker primary-feather accents
+in keeping with its reference art and 3D model. The original russet
+wings, slate crown, gold beak and existing flight and talon-strike poses
+are retained. A cast witness failed on the original art and checks the
+separation of cream breast, dark primaries, russet feathers and gold
+beak across all 42 poses. All poses and seven actual board pairs were
+reviewed at gameplay scale: wing edges, face and strike remain legible.
+Non-target atlas cells and gear sheets remain unchanged. All 321 Sprite
+native tests (61 board witnesses), 72 integrations, strict all-target
+Clippy, formatting, documentation, architecture and CI-registry checks
+passed; no pixel-perfect gate was added.
