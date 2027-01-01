@@ -1537,6 +1537,11 @@ fn flytrap_art_remains_readable_during_rooted_bite() {
     );
 }
 
+#[test]
+fn snake_art_remains_readable_during_coiled_motion_and_bite() {
+    concept_art_motion(tor_client_3d_model::CreatureModel::Snake, None, "snake");
+}
+
 fn concept_art_motion(
     model: tor_client_3d_model::CreatureModel,
     held: Option<tor_client_3d_model::ItemModel>,

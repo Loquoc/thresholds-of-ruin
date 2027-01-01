@@ -1312,3 +1312,44 @@ fn flytrap_retains_green_lobes_and_a_red_tooth_lined_maw() {
         }
     }
 }
+
+#[test]
+fn snake_retains_separated_gold_bands_on_green_coils_during_motion() {
+    let snake = figure(CreatureModel::Snake);
+    let gold = |p: u32| matches!(p, 0x666733 | 0xa1a045 | 0xe2c75d | 0xffeeae);
+    let green = |p: u32| matches!(p, 0x1c4337 | 0x326643 | 0x5b9943 | 0x95c84d | 0xc4df62);
+    let check = |tile: Tile| {
+        let body = &tile.0[24 * EDGE..];
+        assert!(
+            body.iter().filter(|p| gold(**p)).count() >= 25,
+            "snake coils should retain warm bands"
+        );
+        assert!(body.iter().filter(|p| green(**p)).count() >= 40);
+        // Three discrete bands should remain, rather than one large
+        // patch of yellow or a recolored rattle. Check the grounded coils,
+        // not a fixed head pixel that moves during the strike.
+        let groups = body
+            .as_chunks::<EDGE>()
+            .0
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .enumerate()
+                    .filter(|(i, p)| gold(**p) && (*i == 0 || !gold(row[*i - 1])))
+                    .count()
+            })
+            .max()
+            .unwrap();
+        assert!(groups >= 3);
+        assert!(tile.0.iter().any(|p| matches!(p, 0xffd58e | 0xfff3bd)));
+    };
+    for phase in 0..2 {
+        check(actor(&snake, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&snake, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&snake, motion, phase, 1, 0));
+        }
+    }
+}

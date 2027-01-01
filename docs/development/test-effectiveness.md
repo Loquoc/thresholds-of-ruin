@@ -5029,3 +5029,16 @@ visually reviewed. Other atlas entries are unchanged. All 333 Sprite
 native tests (67 board witnesses), 72 integrations, strict all-target
 Clippy, formatting, documentation, architecture and CI-registry checks
 passed.
+
+### Snake sprite gold-and-green bands
+
+Warm gold bands now break up the Snake's green coils and neck, and its
+throat is cream, resembling the native 3D model and concept without
+altering the raised head, fangs, tongue or authored motion. The witness
+failed on the previously green coils and now checks distinct band
+groups, green tissue and pale throat through all 42 poses. Seven
+matched board captures and the complete pose sheets were visually
+reviewed. Other atlas entries, including Rattlesnake, are unchanged.
+All 335 Sprite native tests (68 board witnesses), 72 integrations, strict
+all-target Clippy, formatting, documentation, architecture and CI-registry
+checks passed.
