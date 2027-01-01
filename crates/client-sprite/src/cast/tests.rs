@@ -2280,3 +2280,63 @@ fn magic_colossus_keeps_carved_sandstone_and_its_violet_keystone() {
         }
     }
 }
+
+/// Check the full authored motion palette, including poses that are not
+/// normally selected by the board for a particular creature.
+fn assert_native_art_landmarks(model: CreatureModel, groups: &[(&[u32], usize, usize)]) {
+    let who = figure(model);
+    let check = |tile: Tile| {
+        for (colors, low, high) in groups {
+            let count = tile.0.iter().filter(|p| colors.contains(p)).count();
+            assert!(
+                (*low..=*high).contains(&count),
+                "{model:?} palette landmarks: {colors:?}: {count} not in {low}..={high}"
+            );
+        }
+    };
+    for beat in 0..2 {
+        check(actor(&who, beat));
+    }
+    for phase in 0..8 {
+        check(walking(&who, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&who, motion, phase, 1, 0));
+        }
+    }
+}
+
+#[test]
+fn tentacle_native_art_has_green_chitin_and_golden_hook() {
+    assert_native_art_landmarks(
+        CreatureModel::Tentacle,
+        &[
+            (&[0x1c4337, 0x326643, 0x5b9943, 0x95c84d], 140, usize::MAX),
+            (&[0x666733, 0xa1a045, 0xe2c75d, 0xffeeae], 22, usize::MAX),
+            (&[0x96513a, 0xe69858, 0xffd58e, 0xfff3bd], 20, usize::MAX),
+        ],
+    );
+}
+
+#[test]
+fn guardian_native_art_keeps_weathered_stone_and_teal_rune() {
+    assert_native_art_landmarks(
+        CreatureModel::Guardian,
+        &[
+            (&[0x574a40, 0x8c7863, 0xc5ad89, 0xeedbc0], 340, usize::MAX),
+            (&[0x326643, 0x5b9943, 0x95c84d], 30, usize::MAX),
+            (&[0x12606d, 0x1b9291, 0x53d5b7, 0xaff4d1], 20, usize::MAX),
+        ],
+    );
+}
+
+#[test]
+fn salamander_native_art_has_copper_scales_and_tan_throat() {
+    assert_native_art_landmarks(
+        CreatureModel::Salamander,
+        &[
+            (&[0x6e3437, 0xc96c4d, 0xf6874b, 0xe69858], 190, usize::MAX),
+            (&[0xffd58e, 0xffdfb4], 26, usize::MAX),
+            (&[0xffa641, 0xffcf54, 0xffed98], 0, 8),
+        ],
+    );
+}

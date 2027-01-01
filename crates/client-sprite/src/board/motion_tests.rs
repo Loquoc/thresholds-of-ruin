@@ -2476,3 +2476,23 @@ fn magic_colossus_native_art_remains_readable_in_stride_and_strike() {
         |_, _| {},
     );
 }
+
+#[test]
+fn native_art_followup_remains_readable_in_rooted_and_walking_strikes() {
+    use model::CreatureModel;
+    for (model, label, walking) in [
+        (CreatureModel::Tentacle, "tentacle-native", false),
+        (CreatureModel::Guardian, "guardian-native", true),
+        (CreatureModel::Salamander, "salamander-native", true),
+    ] {
+        concept_art_motion_review_equipment(
+            model,
+            label,
+            ActivityPosture::Melee,
+            None,
+            walking,
+            480,
+            |_, _| {},
+        );
+    }
+}

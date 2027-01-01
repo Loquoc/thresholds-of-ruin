@@ -5462,3 +5462,27 @@ used an unoptimized server, not a server performance measurement.
 All 72 integrations passed (one optional live check ignored), as did
 strict all-target Clippy, formatting, documentation, architecture,
 the CI contract registry and CI usage review.
+
+### Native-inspired Tentacle, Guardian and Salamander sprite surfaces
+
+The Tentacle retains its articulated stalk, fixed support and
+readable reach, with green chitin, pale segmented underside and a
+golden hook. The Guardian uses weathered sandstone, moss and a teal
+chest rune instead of blue metal; its coloring and central rune
+distinguish it from the clean carved Magic Colossus. The Salamander
+retains its original motion, bright eyes, tail and readable limbs
+with copper scales and a tan throat rather than the old fiery
+palette. All other atlas cells and palette entries are preserved.
+
+Three first-red landmark witnesses failed on the original art.
+The shared witness covers all 42 authored poses per model. Actual
+board comparisons covered 18 matched idle, stride and strike frames
+and 25 rooted Tentacle bite, cast, reach, hurt and miss frames. The
+revised artwork remains readable at play scale, including underneath
+hit flashes and spell cues. All 466 unrelated concept frames and
+125 unrelated rooted/sliding frames were unchanged. These local
+comparisons are inspection evidence, not a pixel-perfect CI gate.
+
+All 388 native tests and 72 integrations (one optional live check
+ignored), strict all-target Clippy, formatting, documentation,
+architecture, CI contract registry and usage review passed.
