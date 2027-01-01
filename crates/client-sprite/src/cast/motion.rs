@@ -12,6 +12,8 @@ use super::{actor, atlas, attire, body, Actor, Cursor, OnceLock, Tile, DELVER, E
 pub enum Motion {
     Melee,
     Bow,
+    Toss,
+    Brace,
     Cast,
     Reach,
 }
@@ -217,7 +219,7 @@ pub fn action(who: &Actor, pose: Motion, phase: u8, dx: i32, dy: i32) -> Tile {
         }
         // Thrown objects share the open-handed release. A bow and its arrow
         // only appear when a visible grip supplies the corresponding item.
-        Motion::Bow | Motion::Cast => {
+        Motion::Bow | Motion::Toss | Motion::Brace | Motion::Cast => {
             SPELL.get_or_init(|| Sheet::read(include_bytes!("../../assets/cast-spell.png")))
         }
         Motion::Reach => {

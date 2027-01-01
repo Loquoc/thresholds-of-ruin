@@ -33,6 +33,7 @@ mod map;
 mod observation;
 mod personal;
 pub mod playback;
+pub mod projectile_presentation;
 mod routing;
 mod swap;
 mod wearables;

@@ -305,6 +305,216 @@ fn reactions_are_aligned_with_the_release_and_confirmed_outcome() {
 }
 
 #[test]
+fn physical_release_uses_its_disclosed_source_not_the_later_picture() {
+    use model::{EffectSource, ItemModel};
+    use tor_protocol::{
+        ContentRef, EffectAppearance, EffectCue, EffectDelivery, EffectPresentation, EffectTiming,
+    };
+    let bow = Some(ItemModel::Shortbow);
+    let crossbow = Some(ItemModel::Crossbow);
+    let mut violations = Vec::new();
+    for (name, ability, before, after, moved, disclosed, expected) in [
+        (
+            "stable launch",
+            "rogue.launch",
+            [bow, None],
+            [bow, None],
+            false,
+            true,
+            "bow",
+        ),
+        (
+            "throw beside bow",
+            "rogue.throw",
+            [bow, None],
+            [bow, None],
+            false,
+            true,
+            "toss",
+        ),
+        (
+            "later bow",
+            "rogue.throw",
+            [None, None],
+            [bow, None],
+            false,
+            true,
+            "toss",
+        ),
+        (
+            "swapped launcher",
+            "rogue.launch",
+            [bow, None],
+            [crossbow, None],
+            false,
+            true,
+            "idle",
+        ),
+        (
+            "moved launcher",
+            "rogue.launch",
+            [bow, None],
+            [bow, None],
+            true,
+            true,
+            "idle",
+        ),
+        (
+            "ambiguous launcher",
+            "rogue.launch",
+            [bow, crossbow],
+            [bow, crossbow],
+            false,
+            true,
+            "brace",
+        ),
+        (
+            "hidden origin",
+            "rogue.launch",
+            [bow, None],
+            [bow, None],
+            false,
+            false,
+            "idle",
+        ),
+    ] {
+        let mut old = stage();
+        old.actors[0].wearing.weapons = before;
+        let mut v = old.clone();
+        v.actors[0].wearing.weapons = after;
+        let origin = old.feet;
+        if moved {
+            v.actors[0].position = cell(1, 0).position;
+            v.feet = v.actors[0].position;
+        }
+        let caster = Some(old.actors[0].id);
+        let segments = if disclosed {
+            vec![vec![origin, cell(1, 0).position, cell(2, 0).position]]
+        } else {
+            vec![vec![cell(1, 0).position, cell(2, 0).position]]
+        };
+        v.events.push(Happening::Effect {
+            caster,
+            source: EffectSource::from_picture(caster, segments[0][0], &old.actors),
+            ability: Some(ContentRef {
+                id: ability.into(),
+                name: "shot".into(),
+            }),
+            tick: 50,
+            timing: EffectTiming::Instant,
+            presentation: EffectPresentation::neutral(EffectAppearance::Missile),
+            object_model: Some(ItemModel::Arrow),
+            delivery: EffectDelivery::Projectile,
+            cue: EffectCue::Physical,
+            segments,
+        });
+        let mut b = Board::default();
+        b.update(None, &old, 0);
+        b.update(Some(&old), &v, 1000);
+        frame(&mut b, &v, 1020);
+        let observed = b.sample(&v).pose;
+        if observed != expected {
+            violations.push(format!("{name}: {observed}, expected {expected}"));
+        }
+        let mut effect_seen = false;
+        for age in (40..=600).step_by(40) {
+            let pixels = frame(&mut b, &v, 1000 + age);
+            if [40, 120, 200, 320].contains(&age) {
+                if let Some(dir) = std::env::var_os("TOR_SPRITE_PROJECTILE_CAPTURE") {
+                    let dir = std::path::PathBuf::from(dir);
+                    std::fs::create_dir_all(&dir).unwrap();
+                    let mut c = Canvas::new(320, 144);
+                    c.pixels.clone_from(&pixels);
+                    c.save(&dir.join(format!("{}-{age:04}.png", name.replace(' ', "-"))))
+                        .unwrap();
+                }
+            }
+            if matches!(expected, "toss" | "brace") {
+                // A physical open-handed motion shares the body sheet, not
+                // the magical spell accent. Only authoritative flight draws.
+                let figure = b.playback.figure(&v.actors[0], 72, 0);
+                let mut accent = Canvas::new(320, 144);
+                figure.accent(&mut accent, 160, 72, 72);
+                assert!(
+                    accent.pixels.iter().all(|&pixel| pixel == INK),
+                    "{name}: a physical release must not invent a magic aura"
+                );
+            }
+            effect_seen |= b.sample(&v).effect;
+        }
+        assert!(effect_seen, "{name}: visible flight must remain");
+    }
+    assert!(violations.is_empty(), "{}", violations.join("\n"));
+}
+
+#[test]
+fn a_completed_projectile_cannot_reuse_a_stale_windup_but_a_live_one_continues() {
+    use model::{EffectSource, ItemModel};
+    use tor_protocol::{
+        ContentRef, EffectAppearance, EffectCue, EffectDelivery, EffectPresentation, EffectTiming,
+    };
+    let mut old = stage();
+    old.actors[0].wearing.weapons[0] = Some(ItemModel::Shortbow);
+    let id = old.actors[0].id;
+    for (name, ability, disclosed, expected, open) in [
+        ("real windup", "rogue.launch", false, "bow", true),
+        (
+            "valid toss replaces bow hint",
+            "rogue.throw",
+            true,
+            "toss",
+            false,
+        ),
+        (
+            "hidden fragment closes old hint",
+            "rogue.launch",
+            false,
+            "idle",
+            false,
+        ),
+    ] {
+        let mut v = old.clone();
+        let mut span = activity(&v, SpanKind::OwnWork);
+        if open {
+            span.end = SpanEnd::Open;
+            v.can_act = false;
+            v.hud.attacking = Some("Preparing");
+        } else {
+            let first = if disclosed {
+                v.feet
+            } else {
+                cell(1, 0).position
+            };
+            v.events.push(Happening::Effect {
+                caster: Some(id),
+                source: EffectSource::from_picture(Some(id), first, &old.actors),
+                ability: Some(ContentRef {
+                    id: ability.into(),
+                    name: "shot".into(),
+                }),
+                tick: 100,
+                timing: EffectTiming::Instant,
+                presentation: EffectPresentation::neutral(EffectAppearance::Missile),
+                object_model: Some(ItemModel::Arrow),
+                delivery: EffectDelivery::Projectile,
+                cue: EffectCue::Physical,
+                segments: vec![vec![first, cell(2, 0).position]],
+            });
+        }
+        v.activity.spans.push((0, span));
+        let mut b = Board::default();
+        b.update(None, &old, 0);
+        b.intend(
+            &old,
+            &Cmd::Projectile(model::ProjectileStep::Fire(Direction::East)),
+        );
+        b.update(Some(&old), &v, 1000);
+        frame(&mut b, &v, 1020);
+        assert_eq!(b.sample(&v).pose, expected, "{name}");
+    }
+}
+
+#[test]
 fn an_unaffected_self_skill_does_not_claim_resistance_or_healing() {
     use tor_protocol::AbilityOutcome;
     let old = stage();

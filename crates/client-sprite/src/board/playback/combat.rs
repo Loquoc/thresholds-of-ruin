@@ -1,7 +1,10 @@
 //! The server supplies outcomes and tempo. An intention is only a pose hint
 //! for an otherwise untyped OwnWork, never evidence that it happened.
 use super::*;
-use tor_client_3d_model::{AbilityTarget, ProjectileStep};
+use tor_client_3d_model::{
+    projectile_presentation::{self, ReleaseMotion},
+    AbilityTarget, ProjectileStep,
+};
 use tor_protocol::{
     AbilityOutcome, ActivityFollowThrough, ActivityPosture, EffectAppearance, EffectDelivery,
     ItemWorkKind,
@@ -62,10 +65,60 @@ impl Gesture {
             _ => return None,
         })
     }
+    fn physical_release(v: &View, id: Id, event: &Happening) -> Option<Self> {
+        let release = projectile_presentation::release_for(event)?;
+        if release.actor != id {
+            return None;
+        }
+        let actor = body(v, id)?;
+        let occupied = v
+            .actors
+            .iter()
+            .filter(|a| a.id == id)
+            .map(|a| (a.id, a.position))
+            .collect();
+        if !release.still_matches(model::body_anchor(actor, &occupied), &actor.wearing) {
+            return None;
+        }
+        let motion = match release.motion {
+            ReleaseMotion::Launcher { .. } => Motion::Bow,
+            ReleaseMotion::Toss => Motion::Toss,
+            ReleaseMotion::Brace => Motion::Brace,
+        };
+        let dir = release
+            .direction
+            .map_or((0, 0), |[dx, dy]| (dx.signum() as i32, dy.signum() as i32));
+        Some(Self::new(motion, dir))
+    }
+
+    fn released(v: &View, id: Id) -> Option<Self> {
+        v.events
+            .iter()
+            .find_map(|event| Self::physical_release(v, id, event))
+    }
+
+    fn projectile_reported(v: &View, id: Id) -> bool {
+        v.events.iter().any(|event| {
+            projectile_presentation::reported_projectile(event)
+                && match event {
+                    Happening::Ability { caster, .. } | Happening::Effect { caster, .. } => {
+                        *caster == Some(id)
+                    }
+                    _ => false,
+                }
+        })
+    }
+
     pub(super) fn for_actor(v: &View, id: Id) -> Option<Self> {
         let a = body(v, id)?;
         let mut cue = None;
         for event in &v.events {
+            if projectile_presentation::reported_projectile(event) {
+                if let Some(release) = Self::physical_release(v, id, event) {
+                    return Some(release);
+                }
+                continue;
+            }
             match event {
                 Happening::Effect {
                     caster: Some(caster),
@@ -114,6 +167,20 @@ impl Gesture {
 
 impl Playback {
     fn gesture(&self, v: &View, id: Id, kind: Option<&SpanKind>) -> Gesture {
+        if matches!(
+            kind,
+            None | Some(
+                SpanKind::OwnWork
+                    | SpanKind::WindUp {
+                        posture: ActivityPosture::Ranged
+                    }
+                    | SpanKind::FollowThrough { .. }
+            )
+        ) {
+            if let Some(release) = Gesture::released(v, id) {
+                return release;
+            }
+        }
         let prior = self.prepared.get(&id).copied();
         let own = body(v, id).is_some_and(|a| a.is_self);
         let hint = self.hint.filter(|_| own);
@@ -198,6 +265,19 @@ impl Playback {
                 SpanKind::FollowThrough { .. } if self.actions.contains_key(&id) => continue,
                 _ => {}
             }
+            if matches!(
+                span.kind,
+                SpanKind::OwnWork
+                    | SpanKind::WindUp {
+                        posture: ActivityPosture::Ranged
+                    }
+                    | SpanKind::FollowThrough { .. }
+            ) && Gesture::projectile_reported(v, id)
+                && Gesture::for_actor(v, id).is_none()
+            {
+                self.prepared.remove(&id);
+                continue;
+            }
             let gesture = self.gesture(v, id, Some(&span.kind));
             let ready = self.prepared.contains_key(&id);
             let start = span.start.saturating_sub(base).saturating_mul(2).min(230);
@@ -271,6 +351,12 @@ impl Playback {
             if let Some(id) =
                 caster.filter(|id| body(v, *id).is_some() && !self.actions.contains_key(id))
             {
+                if Gesture::for_actor(v, id).is_none() {
+                    if Gesture::projectile_reported(v, id) {
+                        self.prepared.remove(&id);
+                    }
+                    continue;
+                }
                 let gesture = self.gesture(v, id, None);
                 let contact = if self.prepared.contains_key(&id) {
                     45
@@ -415,6 +501,10 @@ impl Playback {
                     continue;
                 }
                 let release = caster
+                    .filter(|id| {
+                        !projectile_presentation::reported_projectile(e)
+                            || Gesture::physical_release(v, *id, e).is_some()
+                    })
                     .and_then(|id| self.strike_time(id, None))
                     .unwrap_or(0);
                 let flight = matches!(

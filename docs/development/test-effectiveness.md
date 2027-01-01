@@ -4776,3 +4776,25 @@ quality branch. A separate 3D build from the newer checkout exhausted local
 build space, and native desktop process acceptance was not run because a
 local display was unavailable. No server, wire-protocol or save-format change
 is needed.
+
+### Physical projectile presentation uses disclosed source evidence
+
+The shared [release resolver](../../crates/client-3d/model/src/projectile_presentation.rs)
+requires original pictured grips and the first disclosed flight leg. Both
+graphical clients use this evidence rather than guessing a launcher from
+equipment in a later picture. A thrown object uses a physical open-hand
+release without a magic accent; an ambiguous or vertical release can use
+a neutral brace. Hidden fragments continue their disclosed flight without
+inventing a visible launch. The source must still match the presented
+actor location and, for a launcher, the original grip.
+
+The Sprite board regression covers stable launch, later-equipped bow,
+throw beside a bow, swapped and moved launchers, ambiguity, and hidden
+origin. Local inspection of 28 board captures found the intended physical
+gestures and retained visible flight; 19 captures were unchanged by the
+final removal of magical release accents. All 303 Sprite native tests
+(52 board witnesses), 72 client integrations, strict all-target Clippy,
+and 140 shared-model tests including documentation examples passed.
+Three 3D presentation tests and five projectile projection tests passed
+with the same shared resolver and adapter in the local 3D quality branch.
+This is a client-only change, not a server, wire-protocol or save change.

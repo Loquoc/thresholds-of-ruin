@@ -74,6 +74,8 @@ impl Playback {
                 s.pose = match act.gesture.motion {
                     Motion::Melee => "melee",
                     Motion::Bow => "bow",
+                    Motion::Toss => "toss",
+                    Motion::Brace => "brace",
                     Motion::Cast => "cast",
                     Motion::Reach => "reach",
                 };
@@ -103,7 +105,8 @@ impl Playback {
             let stride = match g.motion {
                 Motion::Melee => [-1, -3, -2, 6, 8, 5, 2, 0],
                 Motion::Bow => [0, -1, -2, 0, 2, 1, 0, 0],
-                Motion::Cast => [0, -1, -1, 2, 3, 2, 1, 0],
+                Motion::Cast | Motion::Toss => [0, -1, -1, 2, 3, 2, 1, 0],
+                Motion::Brace => [0, -1, 0, 1, 1, 1, 0, 0],
                 Motion::Reach => [0, 1, 3, 4, 4, 3, 1, 0],
             }[p as usize]
                 * size
