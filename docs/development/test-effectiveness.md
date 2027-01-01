@@ -4842,3 +4842,29 @@ views without visible Quagga were identical; the four other
 horse/unicorn side views changed only in the background Quagga.
 Actor and joint transforms remain unchanged. All additional pigment
 sampling occurs during model construction, never animation playback.
+
+### Prepared linear chest side scales
+
+The two linear radius scales of each resolved chest are invariant
+for that body. Resolve the volume cube roots once instead of
+recomputing them on each coverage, fitting or pigment query. The
+same formula and arithmetic order preserve the resolved centers,
+radii and requested growth without adding per-frame work.
+
+A direct oracle compared 7,200 queries across five models, three
+builds, three side-volume choices, eight forms, five side factors
+and four growth values; all were exactly equal to the previous
+formula. Six focused and 98 related native tests passed, as did
+strict client Clippy and the native renderer build. The optional
+interleaved 500,000-query profile measured median 7.029 ms before
+and 2.981 ms after (about 58% less time in that isolated query).
+Three alternating cold-build samples of eight native dungeon
+models showed a mixed result: median summed construction time
+2,208 to 2,172 ms, with DarkAngel and DarkElf torso medians about
+5–7% lower, Drider about 4% higher and substantial run-to-run
+variation. This supports the inexpensive invariant query, not a
+claim of a significant total construction or frame-rate gain.
+Eight matched native survey images were visually inspected and
+three matched profiling images were also unchanged. The earlier
+visual geometry is preserved exactly; there is no pixel-perfect
+CI gate.
