@@ -208,7 +208,7 @@ pub(super) fn bile(kit: &mut Kit, lift: Entity, f: &Figure) {
 
 pub(super) fn girdle(p: &mut Parts, l: &Look) {
     p.accent = Some(Accent::Violet);
-    stone(
+    carved_stone(
         &mut p.stone,
         V::ZERO,
         V::new(0.206, 0.093, 0.141),
@@ -246,7 +246,7 @@ pub(super) fn mantle(p: &mut Parts, l: &Look) {
         let t = i as f32;
         let at = V::Y * (0.071 + t * 0.109);
         let r = V::new(0.167 + 0.035 * t, 0.061, 0.121 + t * 0.013);
-        stone(&mut p.stone, at, r, l.skin * (0.74 + 0.083 * t), i);
+        carved_stone(&mut p.stone, at, r, l.skin * (0.74 + 0.083 * t), i);
         if i == 1 || i == 3 {
             p.glow.prism(
                 at - V::Y * 0.06 - V::X * r.x,
@@ -452,4 +452,63 @@ fn dungeon_colossus_has_a_low_cap_instead_of_a_separate_skull() {
     let crown = p.stone.outer_surface(V::ZERO, V::Y).expect("cap");
     assert!(crown.y > 0.04 && crown.y < 0.12);
     assert!(p.glow.outer_surface(V::ZERO, V::Z).is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn colossus_carved_body_finish_does_not_inherit_guardian_moss() {
+    use crate::creatures::rogue_tests::spawn_one;
+    use bevy::mesh::VertexAttributeValues;
+
+    let moss_witness = |model, build| {
+        let mut look = Look::preview_adjusted(model, 42, |v| v.build = build);
+        // The same warm sandstone isolates the finishing rule from the
+        // individual pigment chosen for the two animated constructs.
+        look.skin = V::new(0.74, 0.65, 0.51);
+        let (world, rig, _, meshes) = spawn_one(&look);
+        let mut totals = [(0, 0); 5];
+        for (pair, joint) in [J::ArmL, J::ArmR, J::FootL, J::FootR, J::Hips]
+            .into_iter()
+            .enumerate()
+        {
+            let mut stack = vec![rig.joint(joint).expect("articulated limb")];
+            while let Some(entity) = stack.pop() {
+                if let Some(mesh) = world.get::<Mesh3d>(entity).and_then(|m| meshes.get(&m.0)) {
+                    let Some(VertexAttributeValues::Float32x4(colors)) =
+                        mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+                    else {
+                        panic!("missing stone color");
+                    };
+                    for &[r, g, b, _] in colors {
+                        totals[pair].0 += 1;
+                        totals[pair].1 += usize::from(g > r + 0.01 && g > b + 0.01);
+                    }
+                }
+                if let Some(children) = world.get::<Children>(entity) {
+                    stack.extend(children.iter());
+                }
+            }
+        }
+        assert!(
+            totals.iter().all(|(count, _)| *count > 100),
+            "{model:?}: {totals:?}"
+        );
+        totals
+    };
+    let mut defects = Vec::new();
+    for build in 0..3 {
+        let guardian = moss_witness(CreatureModel::Guardian, build);
+        assert!(
+            guardian.iter().any(|(_, moss)| *moss > 0),
+            "weathered guardian control: {guardian:?}"
+        );
+        let colossus = moss_witness(CreatureModel::MagicColossus, build);
+        if colossus.iter().any(|(_, moss)| *moss > 0) {
+            defects.push((build, colossus));
+        }
+    }
+    assert!(
+        defects.is_empty(),
+        "the carved colossus has weathered green limb pigments: {defects:?}"
+    );
 }

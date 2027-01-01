@@ -371,8 +371,18 @@ fn folded_views_preserve_disclosed_item_work_in_order() {
     let b = ItemTarget::from_digest([5; 32]);
     let mut older = Box::new(crate::test_support::view(1));
     let mut newer = Box::new(crate::test_support::view(2));
-    let take = WorkCue::Took { item: a, result: b };
-    let drop = WorkCue::Dropped(b);
+    let take = WorkCue::Took {
+        item: a,
+        result: b,
+        quantity: 1,
+        sequence: 1,
+    };
+    let drop = WorkCue::Dropped {
+        item: b,
+        result: b,
+        quantity: 1,
+        sequence: 2,
+    };
     older.work.push(take);
     newer.work.push(drop);
     assert!(mergeable(&older, &newer));

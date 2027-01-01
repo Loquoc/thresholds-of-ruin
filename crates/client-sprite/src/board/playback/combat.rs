@@ -1,7 +1,10 @@
 //! The server supplies outcomes and tempo. An intention is only a pose hint
 //! for an otherwise untyped OwnWork, never evidence that it happened.
 use super::*;
-use tor_client_3d_model::{AbilityTarget, ProjectileStep};
+use tor_client_3d_model::{
+    projectile_presentation::{self, ReleaseMotion},
+    AbilityTarget, ProjectileStep,
+};
 use tor_protocol::{
     AbilityOutcome, ActivityFollowThrough, ActivityPosture, EffectAppearance, EffectDelivery,
     ItemWorkKind,
@@ -62,10 +65,60 @@ impl Gesture {
             _ => return None,
         })
     }
+    fn physical_release(v: &View, id: Id, event: &Happening) -> Option<Self> {
+        let release = projectile_presentation::release_for(event)?;
+        if release.actor != id {
+            return None;
+        }
+        let actor = body(v, id)?;
+        let occupied = v
+            .actors
+            .iter()
+            .filter(|a| a.id == id)
+            .map(|a| (a.id, a.position))
+            .collect();
+        if !release.still_matches(model::body_anchor(actor, &occupied), &actor.wearing) {
+            return None;
+        }
+        let motion = match release.motion {
+            ReleaseMotion::Launcher { .. } => Motion::Bow,
+            ReleaseMotion::Toss => Motion::Toss,
+            ReleaseMotion::Brace => Motion::Brace,
+        };
+        let dir = release
+            .direction
+            .map_or((0, 0), |[dx, dy]| (dx.signum() as i32, dy.signum() as i32));
+        Some(Self::new(motion, dir))
+    }
+
+    fn released(v: &View, id: Id) -> Option<Self> {
+        v.events
+            .iter()
+            .find_map(|event| Self::physical_release(v, id, event))
+    }
+
+    fn projectile_reported(v: &View, id: Id) -> bool {
+        v.events.iter().any(|event| {
+            projectile_presentation::reported_projectile(event)
+                && match event {
+                    Happening::Ability { caster, .. } | Happening::Effect { caster, .. } => {
+                        *caster == Some(id)
+                    }
+                    _ => false,
+                }
+        })
+    }
+
     pub(super) fn for_actor(v: &View, id: Id) -> Option<Self> {
         let a = body(v, id)?;
         let mut cue = None;
         for event in &v.events {
+            if projectile_presentation::reported_projectile(event) {
+                if let Some(release) = Self::physical_release(v, id, event) {
+                    return Some(release);
+                }
+                continue;
+            }
             match event {
                 Happening::Effect {
                     caster: Some(caster),
@@ -114,6 +167,20 @@ impl Gesture {
 
 impl Playback {
     fn gesture(&self, v: &View, id: Id, kind: Option<&SpanKind>) -> Gesture {
+        if matches!(
+            kind,
+            None | Some(
+                SpanKind::OwnWork
+                    | SpanKind::WindUp {
+                        posture: ActivityPosture::Ranged
+                    }
+                    | SpanKind::FollowThrough { .. }
+            )
+        ) {
+            if let Some(release) = Gesture::released(v, id) {
+                return release;
+            }
+        }
         let prior = self.prepared.get(&id).copied();
         let own = body(v, id).is_some_and(|a| a.is_self);
         let hint = self.hint.filter(|_| own);
@@ -198,6 +265,19 @@ impl Playback {
                 SpanKind::FollowThrough { .. } if self.actions.contains_key(&id) => continue,
                 _ => {}
             }
+            if matches!(
+                span.kind,
+                SpanKind::OwnWork
+                    | SpanKind::WindUp {
+                        posture: ActivityPosture::Ranged
+                    }
+                    | SpanKind::FollowThrough { .. }
+            ) && Gesture::projectile_reported(v, id)
+                && Gesture::for_actor(v, id).is_none()
+            {
+                self.prepared.remove(&id);
+                continue;
+            }
             let gesture = self.gesture(v, id, Some(&span.kind));
             let ready = self.prepared.contains_key(&id);
             let start = span.start.saturating_sub(base).saturating_mul(2).min(230);
@@ -271,6 +351,12 @@ impl Playback {
             if let Some(id) =
                 caster.filter(|id| body(v, *id).is_some() && !self.actions.contains_key(id))
             {
+                if Gesture::for_actor(v, id).is_none() {
+                    if Gesture::projectile_reported(v, id) {
+                        self.prepared.remove(&id);
+                    }
+                    continue;
+                }
                 let gesture = self.gesture(v, id, None);
                 let contact = if self.prepared.contains_key(&id) {
                     45
@@ -294,23 +380,52 @@ impl Playback {
     }
 
     fn transfers(&mut self, old: &View, v: &View) {
-        let Some(hero) = v.actors.iter().find(|a| a.is_self) else {
+        let hero = v.actors.iter().find(|a| a.is_self);
+        // The observer's own presented arrival owns a following reach.
+        // Other creatures may still be walking; their tracks cannot delay it.
+        let arrival = hero
+            .and_then(|hero| self.walks.get(&hero.id))
+            .and_then(|walks| walks.last())
+            .map_or(0, |walk| walk.time.end);
+        let reach = Window::at(arrival, 260);
+        // The same contact clock owns both the reaching body and floor icon.
+        let contact = hero
+            .and_then(|hero| self.strike_time(hero.id, None))
+            .unwrap_or(reach.start + 100)
+            .max(if arrival > 0 { reach.start + 100 } else { 0 });
+        self.ground.begin(old, v, contact);
+        let Some(hero) = hero else {
+            self.ground.finish();
             return;
         };
         // Pick up and Drop can be instant actions with no work span.
         for cue in &v.work {
+            if !self.ground.is_new(*cue) {
+                continue;
+            }
             let mut dir = (0, 0);
             let mut shape = None;
+            let mut ground_origin = None;
             match *cue {
-                model::WorkCue::Took { item, result } => {
-                    if let Some(ground) = old.items.iter().find(|i| i.id == item) {
-                        dir = delta(old.feet, ground.position);
+                model::WorkCue::Took {
+                    item,
+                    result,
+                    sequence,
+                    ..
+                } => {
+                    if let Some((ground, origin)) =
+                        self.ground.pickup_source(old, v, item, sequence)
+                    {
+                        let (dx, dy) = self.displacement(hero.id, contact, 1);
+                        let (x, y) = delta(v.feet, origin.at);
+                        dir = (x.saturating_sub(dx), y.saturating_sub(dy));
                         shape = Some((ground.model, ground.surface, Use::Take));
+                        ground_origin = Some(origin);
                     } else if let Some(carried) = v.inventory.iter().find(|i| i.id == result) {
                         shape = Some((carried.model, carried.surface, Use::Take));
                     }
                 }
-                model::WorkCue::Dropped(id) => {
+                model::WorkCue::Dropped { item: id, .. } => {
                     shape = old
                         .inventory
                         .iter()
@@ -341,8 +456,8 @@ impl Playback {
                 self.pose(
                     hero.id,
                     Act {
-                        time: Window::at(0, 260),
-                        contact: 100,
+                        time: reach,
+                        contact,
                         ordinal: None,
                         gesture: Gesture::new(Motion::Reach, dir),
                         preparing: false,
@@ -352,13 +467,18 @@ impl Playback {
             // Transfers can combine several items. One representative piece
             // is enough for the hand gesture. Inventory is always authoritative.
             if let Some((model, surface, usage)) = shape.filter(|_| self.prop.is_none()) {
-                let time = Window::at(35, 240);
+                let time = if matches!(usage, Use::Take) {
+                    Window::at(contact, 175)
+                } else {
+                    Window::at(arrival + 35, 240)
+                };
                 self.prop = Some(Prop {
                     time,
                     model,
                     surface,
                     usage,
                     side: if dir.0 < 0 { -1 } else { 1 },
+                    ground: ground_origin,
                 });
                 self.keep(time.end);
             }
@@ -381,6 +501,10 @@ impl Playback {
                     continue;
                 }
                 let release = caster
+                    .filter(|id| {
+                        !projectile_presentation::reported_projectile(e)
+                            || Gesture::physical_release(v, *id, e).is_some()
+                    })
                     .and_then(|id| self.strike_time(id, None))
                     .unwrap_or(0);
                 let flight = matches!(
@@ -440,8 +564,54 @@ impl Playback {
             }
             let mut copy = previous.clone();
             copy.position = here.position;
-            self.fallen.insert(id, copy);
+            // Only newly disclosed, uniquely matching physical appearance
+            // evidence can bind a corpse item to this departed actor.
+            // Existing piles and missing/ambiguous seeds stay independent.
+            let corpse = copy.appearance_seed.and_then(|seed| {
+                let mut candidates = v
+                    .items
+                    .iter()
+                    .filter(|item| item.position == here.position)
+                    .enumerate()
+                    .filter(|(_, item)| {
+                        item.model == model::ItemModel::Corpse
+                            && copy.model != model::CreatureModel::Placeholder
+                            && item.corpse_model == copy.model
+                            && item.corpse_seed == Some(seed)
+                            && item.corpse_gender == copy.gender
+                            && !old.items.iter().any(|before| before.id == item.id)
+                    });
+                let (slot, found) = candidates.next()?;
+                // A corpse beyond the displayed pile slots has no visible
+                // settled icon to hand off to. Do not invent one.
+                (candidates.next().is_none() && slot < crate::board::PILE_OFFSETS.len())
+                    .then_some(CorpsePlacement { id: found.id, slot })
+            });
+            self.fallen.insert(
+                id,
+                Departed {
+                    actor: copy,
+                    corpse,
+                },
+            );
             positions.insert(id, here.position);
+        }
+        // A single corpse cannot represent more than one departed body.
+        let mut claim_counts = BTreeMap::new();
+        for id in self
+            .fallen
+            .values()
+            .filter_map(|fallen| fallen.corpse.map(|corpse| corpse.id))
+        {
+            *claim_counts.entry(id).or_insert(0usize) += 1;
+        }
+        for fallen in self.fallen.values_mut() {
+            if fallen
+                .corpse
+                .is_some_and(|corpse| claim_counts[&corpse.id] != 1)
+            {
+                fallen.corpse = None;
+            }
         }
         let mut targets = BTreeMap::new();
         for e in &v.events {

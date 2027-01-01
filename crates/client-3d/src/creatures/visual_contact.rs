@@ -423,25 +423,25 @@ pub(super) fn limb_exit(
     depth
 }
 
-/// Repeated forward rays share a joint frame and conservative projected
-/// bounds. The cylindrical narrow phase is identical to `limb_exit`.
-pub(super) struct ForwardProfile<'a> {
-    limbs: [ForwardLimb<'a>; 2],
+/// Horizontal rays share a joint frame and conservative projected bounds.
+/// The cylindrical narrow phase is identical to `limb_exit`.
+pub(super) struct ProjectedProfile<'a> {
+    limbs: [ProjectedLimb<'a>; 2],
 }
 
-struct ForwardLimb<'a> {
+struct ProjectedLimb<'a> {
     frame: Affine3A,
     direction: Vec3,
-    sections: Vec<ForwardSection<'a>>,
+    sections: Vec<ProjectedSection<'a>>,
 }
 
-struct ForwardSection<'a> {
+struct ProjectedSection<'a> {
     cylinder: &'a Cylinder,
     low: Vec3,
     high: Vec3,
 }
 
-impl<'a> ForwardProfile<'a> {
+impl<'a> ProjectedProfile<'a> {
     pub fn new(profiles: &'a LimbProfiles, frames: [Affine3A; 2]) -> Self {
         Self {
             limbs: std::array::from_fn(|i| {
@@ -451,8 +451,22 @@ impl<'a> ForwardProfile<'a> {
                     .iter()
                     .map(|cylinder| {
                         let center = pose.transform_point3(cylinder.center);
-                        let extent =
-                            Vec3::from(pose.matrix3.abs() * Vec3A::from(cylinder.half_extent));
+                        // A finite cylinder is an axis segment plus a disk.
+                        // Project each onto the query axis, including scale:
+                        // support(segment) + support(perpendicular disk).
+                        // Unlike a transformed local box this does not add
+                        // the cylinder's radius along its own axis.
+                        let rows = pose.matrix3.transpose();
+                        let axis = Vec3A::from(cylinder.direction);
+                        let support = |q: Vec3A| {
+                            cylinder.half_length * q.dot(axis).abs()
+                                + cylinder.radius * q.cross(axis).length()
+                        };
+                        let extent = Vec3::new(
+                            support(rows.x_axis),
+                            support(rows.y_axis),
+                            support(rows.z_axis),
+                        );
                         // Round outwards, including the error from inverting
                         // the local query transform. Boundary rays reach the
                         // same narrow phase as uncropped contact.
@@ -460,14 +474,14 @@ impl<'a> ForwardProfile<'a> {
                             (center.abs().max_element() + extent.max_element() + 1.0)
                                 * (64.0 * f32::EPSILON),
                         );
-                        ForwardSection {
+                        ProjectedSection {
                             cylinder,
                             low: center - extent - pad,
                             high: center + extent + pad,
                         }
                     })
                     .collect();
-                ForwardLimb {
+                ProjectedLimb {
                     frame,
                     direction: frame.transform_vector3(Vec3::Z),
                     sections,
@@ -476,7 +490,7 @@ impl<'a> ForwardProfile<'a> {
         }
     }
 
-    pub fn exit(&self, point: Vec3) -> f32 {
+    pub fn forward_exit(&self, point: Vec3) -> f32 {
         let mut depth = 0.0_f32;
         for limb in &self.limbs {
             let mut local = None;
@@ -491,6 +505,46 @@ impl<'a> ForwardProfile<'a> {
                 }
                 let local = *local.get_or_insert_with(|| limb.frame.transform_point3(point));
                 depth = depth.max(section.cylinder.ray_exit(local, limb.direction));
+            }
+        }
+        depth
+    }
+
+    /// Radial rays originate on the hips' vertical axis. Reject sections
+    /// outside the horizontal plane, the ray's perpendicular interval, or
+    /// entirely behind its origin before evaluating the exact cylinder.
+    pub fn radial_exit(&self, y: f32, outward: Vec3) -> f32 {
+        let direction = Vec2::new(outward.x, outward.z);
+        let normal = Vec2::new(-direction.y, direction.x);
+        let origin = Vec3::Y * y;
+        let mut depth = 0.0_f32;
+        for limb in &self.limbs {
+            let mut ray = None;
+            for section in &limb.sections {
+                if y < section.low.y || y > section.high.y {
+                    continue;
+                }
+                let low = Vec2::new(section.low.x, section.low.z);
+                let high = Vec2::new(section.high.x, section.high.z);
+                let corner = |axis: Vec2| {
+                    Vec2::new(
+                        if axis.x < 0.0 { low.x } else { high.x },
+                        if axis.y < 0.0 { low.y } else { high.y },
+                    )
+                };
+                if corner(normal).dot(normal) < 0.0
+                    || corner(-normal).dot(-normal) < 0.0
+                    || corner(direction).dot(direction) < depth
+                {
+                    continue;
+                }
+                let (local, heading) = *ray.get_or_insert_with(|| {
+                    (
+                        limb.frame.transform_point3(origin),
+                        limb.frame.transform_vector3(outward),
+                    )
+                });
+                depth = depth.max(section.cylinder.ray_exit(local, heading));
             }
         }
         depth
@@ -1173,14 +1227,14 @@ mod tests {
                 )
                 .inverse()
             });
-            let profile = ForwardProfile::new(&profiles, frames);
+            let profile = ProjectedProfile::new(&profiles, frames);
             for x in -20..=20 {
                 for y in -18..=6 {
                     for z in [-0.03, 0.04, 0.13, 0.27] {
                         let point = Vec3::new(x as f32 * 0.01, y as f32 * 0.01, z);
                         let exact = limb_exit(point, Vec3::Z, &profiles, frames);
                         assert_eq!(
-                            profile.exit(point).to_bits(),
+                            profile.forward_exit(point).to_bits(),
                             exact.to_bits(),
                             "{bend} {point:?}"
                         );
@@ -1191,6 +1245,99 @@ mod tests {
             }
         }
         assert!(positive > 100 && empty > 100);
+    }
+
+    #[test]
+    fn radial_profile_matches_uncropped_limb_queries() {
+        let profiles: LimbProfiles = std::array::from_fn(|side| {
+            (0..6)
+                .map(|i| {
+                    let y = -0.08 * i as f32;
+                    Cylinder::new(
+                        Vec3::new(0.006 * side as f32, y - 0.04, -0.01),
+                        Vec3::new(-0.004, y + 0.04, 0.01),
+                        0.10 - 0.009 * i as f32,
+                    )
+                })
+                .collect()
+        });
+        let mut positive = 0;
+        let mut empty = 0;
+        for bend in [-1.2_f32, -0.5, -0.02, 0.0, 0.5, 1.1] {
+            for yaw in [-0.8, 0.0, 0.6] {
+                let frames = std::array::from_fn(|i| {
+                    Affine3A::from_scale_rotation_translation(
+                        Vec3::new(0.92, 1.08, 1.1),
+                        Quat::from_euler(EulerRot::YXZ, yaw, bend, 0.2 * (i as f32 - 0.5)),
+                        Vec3::new(if i == 0 { 0.1 } else { -0.1 }, -0.02, 0.02),
+                    )
+                    .inverse()
+                });
+                let profile = ProjectedProfile::new(&profiles, frames);
+                for angle in 0..360 {
+                    let (sin, cos) = (angle as f32).to_radians().sin_cos();
+                    let ray = Vec3::new(cos, 0.0, sin).normalize();
+                    for row in -50..=10 {
+                        let y = row as f32 * 0.01;
+                        let exact = limb_exit(Vec3::Y * y, ray, &profiles, frames);
+                        assert_eq!(
+                            profile.radial_exit(y, ray).to_bits(),
+                            exact.to_bits(),
+                            "{bend} {yaw} {y} {ray:?}"
+                        );
+                        positive += usize::from(exact > 0.0);
+                        empty += usize::from(exact == 0.0);
+                    }
+                }
+            }
+        }
+        assert!(positive > 100 && empty > 100);
+    }
+
+    #[test]
+    fn projected_cylinder_keeps_near_tangent_and_cap_rays_on_exact_path() {
+        let radius = 0.10_f32;
+        let cap = 0.20_f32;
+        let profiles: LimbProfiles = [
+            vec![Cylinder::new(
+                Vec3::new(radius, 0.0, 0.13),
+                Vec3::new(radius, cap, 0.13),
+                radius,
+            )],
+            vec![Cylinder::new(
+                Vec3::new(-radius, 0.0, 0.12),
+                Vec3::new(-radius, 0.0, 0.12 + cap),
+                radius,
+            )],
+        ];
+        let frames = [Affine3A::IDENTITY; 2];
+        let profile = ProjectedProfile::new(&profiles, frames);
+        for y in [
+            0.0_f32.next_down(),
+            0.0,
+            0.0_f32.next_up(),
+            cap.next_down(),
+            cap,
+            cap.next_up(),
+            radius.next_down(),
+            radius,
+            radius.next_up(),
+        ] {
+            for x in [-1e-5, -1e-6, -f32::EPSILON, 0.0, f32::EPSILON, 1e-6, 1e-5] {
+                let ray = Vec3::new(x, 0.0, 1.0).normalize();
+                assert_eq!(
+                    profile.radial_exit(y, ray).to_bits(),
+                    limb_exit(Vec3::Y * y, ray, &profiles, frames).to_bits(),
+                    "{y} {ray:?}"
+                );
+                let point = Vec3::new(x, y, 0.0);
+                assert_eq!(
+                    profile.forward_exit(point).to_bits(),
+                    limb_exit(point, Vec3::Z, &profiles, frames).to_bits(),
+                    "{point:?}"
+                );
+            }
+        }
     }
 
     #[test]

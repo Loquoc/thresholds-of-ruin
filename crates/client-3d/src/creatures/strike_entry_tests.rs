@@ -966,3 +966,161 @@ fn grounded_bipeds_return_to_walking_without_an_expiry_snap() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn alternating_ground_bird_footing_survives_attack_recovery() {
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    #[derive(Debug)]
+    struct Recovery {
+        expiry: [f32; 2],
+        peak: [f32; 2],
+        impulse: [f32; 2],
+        lowest: f32,
+        highest_support: f32,
+    }
+
+    fn run(
+        model: CreatureModel,
+        action: Move,
+        hz: u32,
+        late: bool,
+        direction: Vec3,
+        perform: bool,
+    ) -> Recovery {
+        let dt = 1.0 / hz as f32;
+        let (mut app, root) = animate_look(Look::of(model, 42), 1, |_| Vec3::ZERO);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
+            dt,
+        )));
+        let mut initial = Anim::new(42, Vec3::ZERO);
+        initial.yaw = 0.0;
+        initial.target_yaw = Some(0.0);
+        *app.world_mut().get_mut::<Anim>(root).unwrap() = initial;
+        let rig = app.world().get::<Rig>(root).unwrap();
+        assert_eq!(rig.plan, Plan::Bird);
+        assert!(!rig.style.flies());
+        let scale = rig.scale;
+        let step = 1.45 * dt;
+        for _ in 0..(0.6 * hz as f32).round() as usize {
+            app.world_mut()
+                .get_mut::<Transform>(root)
+                .unwrap()
+                .translation
+                .z += step;
+            app.update();
+        }
+        if perform {
+            app.world_mut().get_mut::<Anim>(root).unwrap().act(action);
+        }
+        let frames = (action.duration() * hz as f32).ceil() as usize;
+        let restart = frames
+            - if late {
+                1
+            } else {
+                (0.0667 * hz as f32).round() as usize
+            };
+        let mut previous = foot_poses(&app, root);
+        let mut old_delta = [Vec3::ZERO; 2];
+        let mut sample = Recovery {
+            expiry: [0.0; 2],
+            peak: [0.0; 2],
+            impulse: [0.0; 2],
+            lowest: f32::INFINITY,
+            highest_support: f32::NEG_INFINITY,
+        };
+        let mut expired = false;
+        for frame in 0..frames + (0.32 * hz as f32).ceil() as usize {
+            if frame >= restart {
+                app.world_mut()
+                    .get_mut::<Transform>(root)
+                    .unwrap()
+                    .translation += direction * step;
+            }
+            let active = app.world().get::<Anim>(root).unwrap().action.is_some();
+            app.update();
+            let now = foot_poses(&app, root);
+            let world = app.world();
+            let anim = world.get::<Anim>(root).unwrap();
+            let ends = active && anim.action.is_none();
+            if ends && direction != Vec3::ZERO {
+                assert_eq!(
+                    anim.contacts.rig,
+                    world.get::<Rig>(root).unwrap().joint(J::Lift)
+                );
+                assert_eq!(anim.contacts.feet.iter().flatten().count(), 2);
+            }
+            expired |= ends;
+            for i in 0..2 {
+                let delta = (now[i].0 - previous[i].0) / scale;
+                if frame >= restart {
+                    sample.peak[i] = sample.peak[i].max(delta.length());
+                    sample.impulse[i] = sample.impulse[i].max((delta - old_delta[i]).length());
+                    sample.lowest = sample.lowest.min(now[i].1 / scale);
+                }
+                if ends {
+                    sample.expiry[i] = delta.length();
+                }
+                old_delta[i] = delta;
+            }
+            if frame >= restart {
+                sample.highest_support = sample.highest_support.max(now[0].1.min(now[1].1) / scale);
+            }
+            previous = now;
+        }
+        assert_eq!(expired, perform);
+        sample
+    }
+
+    let mut failures = Vec::new();
+    // The regular overlap and updates that cross expiry without a
+    // preceding recovery frame must both admit the actual two-foot pose.
+    for (model, action, hz, late, direction) in [
+        (CreatureModel::Emu, Move::Strike, 60, false, Vec3::Z),
+        (CreatureModel::Emu, Move::Strike, 60, false, Vec3::X),
+        (CreatureModel::Emu, Move::Strike, 60, true, Vec3::X),
+        (CreatureModel::Bird, Move::Strike, 30, true, Vec3::Z),
+        (CreatureModel::Bird, Move::Strike, 20, true, Vec3::X),
+        (CreatureModel::Emu, Move::Heavy, 60, false, Vec3::Z),
+        (CreatureModel::Bird, Move::Heavy, 30, true, Vec3::X),
+        (
+            CreatureModel::Emu,
+            Move::Bite(Accent::Teal),
+            60,
+            false,
+            Vec3::X,
+        ),
+    ] {
+        let stationary = run(model, action, hz, late, Vec3::ZERO, true);
+        let ordinary = run(model, action, hz, late, direction, false);
+        let resumed = run(model, action, hz, late, direction, true);
+        println!("{model:?} {action:?} {hz}Hz late={late} {direction:?}: stationary={stationary:?} ordinary={ordinary:?} recovery={resumed:?}");
+        let frame_scale = 60.0 / hz as f32;
+        // A recovery may choose the opposite leading foot. Compare the
+        // same physical roles (largest swing and acceleration of either
+        // foot), not a specific side in the no-action phase clock.
+        let peak = |values: [f32; 2]| values[0].max(values[1]);
+        let travel_bound = (0.14 * frame_scale)
+            .max(peak(ordinary.peak) + 0.015 * frame_scale)
+            .max(peak(stationary.peak) + 0.04 * frame_scale);
+        let impulse_bound = (0.10 * frame_scale)
+            .max(peak(ordinary.impulse) + 0.012 * frame_scale)
+            .max(peak(stationary.impulse) + 0.04 * frame_scale);
+        let handoff_bound = (0.14 * frame_scale).max(peak(stationary.expiry) + 0.04 * frame_scale);
+        if peak(resumed.peak) > travel_bound
+            || peak(resumed.impulse) > impulse_bound
+            || peak(resumed.expiry) > handoff_bound
+        {
+            failures.push(format!("{model:?} {action:?} {hz}Hz late={late} {direction:?}: peak {:.3} (limit {travel_bound:.3}), impulse {:.3} (limit {impulse_bound:.3}), expiry {:.3} (limit {handoff_bound:.3})",
+                peak(resumed.peak), peak(resumed.impulse), peak(resumed.expiry)));
+        }
+        if resumed.lowest < ordinary.lowest.min(stationary.lowest) - 0.008
+            || resumed.highest_support
+                > ordinary.highest_support.max(stationary.highest_support) + 0.008
+        {
+            failures.push(format!("{model:?} {action:?} {hz}Hz late={late} {direction:?}: sole support {:?} vs ordinary {ordinary:?} and stationary {stationary:?}", resumed));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

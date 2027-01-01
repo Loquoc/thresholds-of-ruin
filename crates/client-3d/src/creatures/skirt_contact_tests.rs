@@ -1761,3 +1761,218 @@ fn short_tunic_upper_thigh_contact_during_walk() {
         "upper tunic thigh penetration: {failures:?}"
     );
 }
+
+/// The long fitted skirt must follow actual lateral leg displacement, not
+/// just a straight-ahead walk. A fast 90-degree restart is also a normal
+/// gameplay move, independently of whether an attack preceded the stop.
+#[test]
+fn fitted_long_skirts_clear_actual_legs_during_turning_restart() {
+    let mut failures = Vec::new();
+    let ordinary = [Wardrobe::Maiden, Wardrobe::Tavern, Wardrobe::Juliet]
+        .into_iter()
+        .flat_map(|wardrobe| (0..3).map(move |build| (wardrobe, build, false, 1.0)));
+    let recovery = (0..3).flat_map(|build| {
+        [-1.0, 1.0].map(move |direction| (Wardrobe::Maiden, build, true, direction))
+    });
+    for (wardrobe, build, attack, direction) in ordinary.chain(recovery) {
+        for with_apron in [false, true] {
+            let mut equipment = Equipment::default();
+            if with_apron {
+                equipment.select("apron").unwrap();
+            }
+            let look = Look::preview_adjusted(CreatureModel::Human, 42, |variant| {
+                variant.woman = true;
+                variant.build = build;
+                variant.hair = 2;
+                variant.bust = 1;
+                variant.figure = 1;
+                variant.pattern = 1;
+            })
+            .dressed(wardrobe)
+            .equipped(equipment);
+            let (mut world, root) = spawn_fixture(&look, 42);
+            let mut advance = crate::review_script::animation_schedule();
+            let mut peak = 0.0_f32;
+            let mut worst = (0, 0.0, 0.0);
+            let mut samples = 0;
+            for tick in 0..=90 {
+                let dt = Duration::from_secs_f64(1.0 / 60.0);
+                world.resource_mut::<Time>().advance_by(if tick == 0 {
+                    Duration::ZERO
+                } else {
+                    dt
+                });
+                let velocity = match tick {
+                    2..=37 => Vec3::Z * 1.45,
+                    72.. => Vec3::X * (1.45 * direction),
+                    _ => Vec3::ZERO,
+                };
+                world.get_mut::<Transform>(root).unwrap().translation +=
+                    velocity * dt.as_secs_f32();
+                if attack && tick == 45 {
+                    world.get_mut::<Anim>(root).unwrap().act(Move::Strike);
+                }
+                advance.run(&mut world);
+                if !(74..=90).contains(&tick) || tick % 2 != 0 {
+                    continue;
+                }
+                let rig = world.get::<Rig>(root).unwrap();
+                let inverse = world
+                    .get::<GlobalTransform>(rig.joint(J::Hips).unwrap())
+                    .unwrap()
+                    .affine()
+                    .inverse();
+                let body: Vec<_> = [J::LegL, J::LegR, J::ShinL, J::ShinR]
+                    .into_iter()
+                    .flat_map(|j| triangles(&world, rig.joint(j).unwrap(), inverse))
+                    .collect();
+                let layer = usize::from(with_apron);
+                assert!(rig.skirt_layers.len() > layer);
+                let cloth = triangles(&world, rig.skirt_layers[layer], inverse);
+                assert!(body.len() > 100 && cloth.len() > 100);
+                // Ray casting is independent of the authored relief solver.
+                // Scan the closed side/front shoulder of each leg; skip
+                // the central lower split and the free hem where fabric is
+                // not intended to enclose the foot.
+                for degrees in [-85_i32, -70, -55, -40, -25, 25, 40, 55, 70, 85] {
+                    let angle = (degrees as f32).to_radians();
+                    let direction = Vec3::new(angle.sin(), 0.0, angle.cos());
+                    for row in -40_i32..=-4 {
+                        let y = row as f32 * 0.01 + 0.0007;
+                        let at = Vec3::Y * y;
+                        let max_depth = |mesh: &[[Vec3; 3]]| {
+                            mesh.iter()
+                                .filter_map(|&tri| {
+                                    let hit = edge_hit(at, at + direction, tri)?;
+                                    Some((hit - at).dot(direction))
+                                })
+                                .reduce(f32::max)
+                        };
+                        if let (Some(leg), Some(skirt)) = (max_depth(&body), max_depth(&cloth)) {
+                            samples += 1;
+                            if leg - skirt > peak {
+                                peak = leg - skirt;
+                                worst = (tick, degrees as f32, y);
+                            }
+                        }
+                    }
+                }
+            }
+            println!("{wardrobe:?}/{build}/{with_apron}/attack={attack}/direction={direction}: {samples} samples, peak={peak:.3} at {worst:?}");
+            assert!(samples > 100, "must witness actual covered body");
+            if peak > 0.03 {
+                failures.push(format!("{wardrobe:?}/{build}/{with_apron}/attack={attack}/direction={direction}: {peak:.3} at {worst:?}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Check the covered upper skirt on every affected cut, including the
+/// rear seam. This samples the real mesh, not the pressure approximation.
+#[test]
+fn surrounding_skirt_upper_band_clears_actual_legs_during_turning() {
+    let mut failures = Vec::new();
+    for (model, wardrobe, build) in [
+        (CreatureModel::Human, Wardrobe::Maiden),
+        (CreatureModel::Human, Wardrobe::Sarong),
+        (CreatureModel::Human, Wardrobe::Pirate),
+        (CreatureModel::Vampire, Wardrobe::Native),
+        (CreatureModel::Human, Wardrobe::SylvanDuelist),
+        (CreatureModel::Human, Wardrobe::Tavern),
+        (CreatureModel::Human, Wardrobe::Juliet),
+    ]
+    .into_iter()
+    .flat_map(|(model, wardrobe)| (0..3).map(move |build| (model, wardrobe, build)))
+    {
+        for apron in [false, true] {
+            let mut look = Look::preview_adjusted(model, 42, |v| {
+                v.woman = true;
+                v.build = build;
+                v.hair = 2;
+                v.bust = 1;
+                v.figure = 1;
+                v.pattern = 1;
+            })
+            .dressed(wardrobe);
+            if apron {
+                look.equipment.select("apron").unwrap();
+            }
+            let (mut world, root) = spawn_fixture(&look, 42);
+            let mut advance = crate::review_script::animation_schedule();
+            let mut best = (0.0_f32, 0, 0, 0_i32);
+            let mut count = 0;
+            let mut missing = 0;
+            for tick in 0..=90 {
+                let dt = Duration::from_secs_f64(1.0 / 60.0);
+                world.resource_mut::<Time>().advance_by(if tick == 0 {
+                    Duration::ZERO
+                } else {
+                    dt
+                });
+                let velocity = match tick {
+                    2..=37 => Vec3::Z * 1.45,
+                    72.. => Vec3::X * 1.45,
+                    _ => Vec3::ZERO,
+                };
+                world.get_mut::<Transform>(root).unwrap().translation +=
+                    velocity * dt.as_secs_f32();
+                if tick == 45 {
+                    world.get_mut::<Anim>(root).unwrap().act(Move::Strike);
+                }
+                advance.run(&mut world);
+                if ![0, 70, 76, 78, 81, 84, 88, 90].contains(&tick) {
+                    continue;
+                }
+                let rig = world.get::<Rig>(root).unwrap();
+                let inverse = world
+                    .get::<GlobalTransform>(rig.joint(J::Hips).unwrap())
+                    .unwrap()
+                    .affine()
+                    .inverse();
+                let body: Vec<_> = [J::LegL, J::LegR]
+                    .into_iter()
+                    .flat_map(|j| triangles(&world, rig.joint(j).unwrap(), inverse))
+                    .collect();
+                let cloth = triangles(&world, rig.skirt_layers[usize::from(apron)], inverse);
+                assert!(body.len() > 100 && cloth.len() > 100);
+                // Avoid front cut edges and deliberately open lower hems.
+                // At these upper-band heights all recipes retain material.
+                for degrees in (15..360).step_by(15).filter(|d| *d < 345) {
+                    let angle = (degrees as f32).to_radians();
+                    let direction = Vec3::new(angle.sin(), 0.0, angle.cos());
+                    for row in -10_i32..=-3 {
+                        let y = row as f32 * 0.01 + 0.0007;
+                        let origin = Vec3::Y * y;
+                        let extent = |mesh: &[[Vec3; 3]]| {
+                            mesh.iter()
+                                .filter_map(|&tri| edge_hit(origin, origin + direction, tri))
+                                .map(|p| (p - origin).dot(direction))
+                                .reduce(f32::max)
+                        };
+                        if let Some(leg) = extent(&body) {
+                            if let Some(skirt) = extent(&cloth) {
+                                count += 1;
+                                if leg - skirt > best.0 {
+                                    best = (leg - skirt, tick, degrees, row);
+                                }
+                            } else {
+                                missing += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            eprintln!("{model:?}/{wardrobe:?}/{build}/apron={apron}: covered={count}, missing={missing}, peak={best:?}");
+            assert!(count > 600, "must witness closed upper-band geometry");
+            assert!(missing * 5 < count, "covered band must not disappear");
+            // First diagnose missing rays for actual authoring, not assume
+            // they are holes. Report only rays where the actual cloth lies
+            // behind the posed body.
+            if best.0 > 0.012 {
+                failures.push((model, wardrobe, build, apron, best));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "upper-band breakthrough: {failures:?}");
+}

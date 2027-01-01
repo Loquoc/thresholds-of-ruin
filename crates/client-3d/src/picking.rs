@@ -119,12 +119,18 @@ pub(super) struct Pick(pub Focus);
 #[derive(Component, Clone, Copy, Default)]
 pub(crate) struct LooseBounds;
 
+/// A locally authored shape proxy for a bone-driven surface whose render
+/// bounds span multiple joints. Its own AABB moves with the anatomical
+/// support and must not be counted as a drawn body mesh.
+#[derive(Component, Clone, Copy, Default)]
+pub(crate) struct AuthoredPickBounds;
+
 type Decorations = Or<(With<crate::Glint>, With<crate::GroundDecoration>)>;
 /// Meshes whose bounds describe their shape.
 // Rigid batches keep each original body part's bounds on its joint.
 // The combined skin's moving culling box includes empty space between limbs.
 type Shaped = (
-    Or<(With<Mesh3d>, With<crate::creatures::BodySurface>)>,
+    Or<(With<Mesh3d>, With<crate::creatures::BodySurface>, With<AuthoredPickBounds>)>,
     Without<LooseBounds>,
     Without<bevy::camera::visibility::DynamicSkinnedMeshBounds>,
 );
@@ -382,4 +388,23 @@ mod tests {
         )
         .is_none());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn authored_joint_pick_bounds_are_shaped_but_dynamic_skin_bounds_are_not() {
+    let mut world = World::new();
+    let joint = world.spawn((AuthoredPickBounds, Aabb::default())).id();
+    let dynamic = world.spawn((
+        Mesh3d::default(),
+        crate::creatures::BodySurface,
+        Aabb::default(),
+        bevy::camera::visibility::DynamicSkinnedMeshBounds,
+    )).id();
+    let loose = world.spawn((Mesh3d::default(), LooseBounds, Aabb::default())).id();
+    let mut query = world.query_filtered::<Entity, Shaped>();
+    let candidates: Vec<_> = query.iter(&world).collect();
+    assert!(candidates.contains(&joint));
+    assert!(!candidates.contains(&dynamic));
+    assert!(!candidates.contains(&loose));
 }

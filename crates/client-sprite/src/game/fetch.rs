@@ -199,12 +199,16 @@ mod tests {
         v.work.push(WorkCue::Took {
             item: other,
             result: other,
+            quantity: 1,
+            sequence: v.picture_sequence + 1,
         });
         g.receive(Box::new(v.clone()), 1);
         assert!(g.fetch.is_some());
         v.work = vec![WorkCue::Took {
             item,
             result: other,
+            quantity: 1,
+            sequence: v.picture_sequence + 2,
         }];
         g.receive(Box::new(v), 2);
         assert!(g.fetch.is_none());

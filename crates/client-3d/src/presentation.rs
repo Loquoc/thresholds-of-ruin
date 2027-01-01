@@ -3,8 +3,12 @@
 use crate::creatures::{GripSide, Move, ProjectileMotion};
 use crate::{Happening, Position};
 use bevy::prelude::IVec3;
-use tor_client_3d_model::{ItemModel, Wearing};
-use tor_protocol::{ActorTarget, EffectAppearance, EffectCue, EffectDelivery};
+pub(crate) use projectile_presentation::is_projectile_ability;
+use tor_client_3d_model::{
+    projectile_presentation::{self, ProjectileRelease, ReleaseMotion},
+    Wearing,
+};
+use tor_protocol::ActorTarget;
 
 #[derive(Clone, Debug)]
 pub(crate) struct Event {
@@ -39,12 +43,9 @@ impl Event {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Release {
     pub actor: ActorTarget,
-    pub origin: Position,
     pub facing: Option<f32>,
     pub motion: Move,
-    /// Verify the actual launcher at playback, rather than animating an item
-    /// that may have changed since these facts were disclosed.
-    launcher: Option<(GripSide, ItemModel)>,
+    evidence: ProjectileRelease,
 }
 
 impl Release {
@@ -53,98 +54,38 @@ impl Release {
     }
 
     pub fn still_matches(self, cell: Position, wearing: &Wearing) -> bool {
-        cell == self.origin
-            && self.launcher.is_none_or(|(side, item)| {
-                wearing.held_grips()[side.index()].is_some_and(|(model, _)| model == item)
-            })
+        self.evidence.still_matches(cell, wearing)
     }
 }
 
-pub(crate) fn is_projectile_ability(id: &str) -> bool {
-    matches!(id, "rogue.launch" | "rogue.throw")
-}
-
-fn motion(id: &str, held: [Option<ItemModel>; 2]) -> (Move, Option<(GripSide, ItemModel)>) {
-    let mut launchers = GripSide::ALL.into_iter().filter_map(|side| {
-        held[side.index()]
-            .filter(|item| matches!(item, ItemModel::Shortbow | ItemModel::Crossbow))
-            .map(|item| (side, item))
-    });
-    let launcher = if id == "rogue.launch" {
-        launchers.next().filter(|_| launchers.next().is_none())
-    } else {
-        None
-    };
-    let pose = match launcher {
-        Some((side, item)) => ProjectileMotion::Launch(side, item),
-        None if id == "rogue.throw" => ProjectileMotion::Toss,
-        None => ProjectileMotion::Brace,
-    };
-    (Move::Projectile(pose), launcher)
-}
-
-/// Animate only a disclosed physical release from the representative body's
-/// actual cell. Never bridge a hidden path segment or guess a launcher.
+/// Translate disclosed, renderer-free release evidence into the local rig cue.
 pub(crate) fn release_for(fact: &Happening, offset: IVec3) -> Option<Release> {
-    let Happening::Effect {
-        caster: Some(caster),
-        source: Some(source),
-        ability: Some(ability),
-        presentation,
-        delivery: EffectDelivery::Projectile,
-        cue: EffectCue::Physical,
-        segments,
-        ..
-    } = fact
-    else {
-        return None;
-    };
-    if !is_projectile_ability(&ability.id) || presentation.form != EffectAppearance::Missile {
-        return None;
-    }
-    let first = segments.first()?;
-    let origin = *first.first()?;
-    if source.origin != origin {
-        return None;
-    }
-    // Use precisely the first visible straight flight leg, including its
-    // disclosed endpoint. Nothing connects two separate visible segments.
-    let legs = tor_client_3d_model::playback::flight_legs(
-        std::slice::from_ref(first),
-        crate::creatures::MISSILE_CELLS_PER_SECOND,
-    );
-    let leg = legs.first()?;
-    if leg.from != origin {
-        return None;
-    }
-    let dx = (i64::from(leg.to.x) - i64::from(origin.x)) as f32;
-    let dy = (i64::from(leg.to.y) - i64::from(origin.y)) as f32;
-    let facing = (dx != 0.0 || dy != 0.0).then(|| dx.atan2(dy));
-    // A visible release may disclose only its origin, or a vertical path.
-    // A neutral body cue acknowledges the event without inventing a heading.
-    let (motion, launcher) = if facing.is_some() {
-        motion(&ability.id, source.grips)
-    } else {
-        (Move::Projectile(ProjectileMotion::Brace), None)
-    };
+    let evidence = projectile_presentation::release_for(fact)?.translated(offset.to_array())?;
+    let facing = evidence
+        .direction
+        .map(|[dx, dy]| (dx as f32).atan2(dy as f32));
+    let motion = Move::Projectile(match evidence.motion {
+        ReleaseMotion::Launcher { grip, item } => {
+            ProjectileMotion::Launch(*GripSide::ALL.get(grip)?, item)
+        }
+        ReleaseMotion::Toss => ProjectileMotion::Toss,
+        ReleaseMotion::Brace => ProjectileMotion::Brace,
+    });
     Some(Release {
-        actor: *caster,
-        origin: Position {
-            x: origin.x.checked_add(offset.x)?,
-            y: origin.y.checked_add(offset.y)?,
-            z: origin.z.checked_add(offset.z)?,
-        },
+        actor: evidence.actor,
         facing,
         motion,
-        launcher,
+        evidence,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tor_client_3d_model::{EffectSource, View};
-    use tor_protocol::{ContentRef, EffectPresentation, EffectTiming};
+    use tor_client_3d_model::{EffectSource, ItemModel, View};
+    use tor_protocol::{
+        ContentRef, EffectAppearance, EffectCue, EffectDelivery, EffectPresentation, EffectTiming,
+    };
 
     fn at(x: i32, y: i32, z: i32) -> Position {
         Position { x, y, z }
@@ -199,7 +140,7 @@ mod tests {
             vec![vec![at0, at(1, 0, 0), at(2, 1, 0)]],
         );
         let release = plan(fact, &view, IVec3::new(3, -2, 1)).unwrap();
-        assert_eq!(release.origin, at(3, -2, 1));
+        assert_eq!(release.evidence.origin, at(3, -2, 1));
         assert_eq!(
             release.motion,
             Move::Projectile(ProjectileMotion::Launch(
@@ -210,10 +151,10 @@ mod tests {
         assert!(release
             .facing
             .is_some_and(|facing| facing > 1.0 && facing <= std::f32::consts::FRAC_PI_2));
-        assert!(release.still_matches(release.origin, &actor.wearing));
+        assert!(release.still_matches(release.evidence.origin, &actor.wearing));
         assert!(!release.still_matches(at0, &actor.wearing));
         actor.wearing.weapons[0] = Some(ItemModel::Mace);
-        assert!(!release.still_matches(release.origin, &actor.wearing));
+        assert!(!release.still_matches(release.evidence.origin, &actor.wearing));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Equipment shares its wearer's canvas. The same livery and slot rules
 //! apply to the resting cutouts and to the moving hand and boot anchors.
-use super::{motion::Pose, Actor, CreatureModel, Tile, EDGE};
+use super::{grip_layout::GripLayout, motion::Pose, Actor, CreatureModel, Tile, EDGE};
 use tor_client_3d_model::{ItemModel, WearableLook, Wearing};
 use tor_protocol::livery::{Emblem, Livery, Metal, Rgb};
 
@@ -54,32 +54,49 @@ fn grip(model: ItemModel) -> Option<Piece> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Anchors {
+enum ClothingLayout {
     Clothes,
     Uniform,
     Robe,
-    Hands,
+    None,
 }
 
-fn anchors(actor: &Actor) -> Option<Anchors> {
+/// Clothing coverage and grasping attachments are independent. A
+/// creature with a non-biped lower body can have two visible grips even
+/// though the delver's trousers, boots and armor do not fit it.
+#[derive(Clone, Copy)]
+struct Presentation {
+    clothing: ClothingLayout,
+    grips: GripLayout,
+}
+
+fn presentation(actor: &Actor) -> Option<Presentation> {
     use CreatureModel::*;
-    Some(match actor.model {
-        Human | Humanoid | Scout | DarkElf => Anchors::Clothes,
-        Placeholder if actor.is_self => Anchors::Clothes,
-        Sentinel | RedSentinel | BlueSentinel => Anchors::Uniform,
-        Mage | RedMage => Anchors::Robe,
+    let (clothing, grips) = match actor.model {
+        Human | Humanoid | Scout | DarkElf => (ClothingLayout::Clothes, GripLayout::STANDARD),
+        Placeholder if actor.is_self => (ClothingLayout::Clothes, GripLayout::STANDARD),
+        Sentinel | RedSentinel | BlueSentinel => (ClothingLayout::Uniform, GripLayout::STANDARD),
+        Mage | RedMage => (ClothingLayout::Robe, GripLayout::STANDARD),
         Goblin | Hobgoblin | Orc | Troll | Giant | HornedReaper | Skeleton | Zombie | Vampire
-        | Leprechaun | Nymph | Medusa | DarkAngel => Anchors::Hands,
-        // A biped's anchors do not fit the other body plans.
+        | Leprechaun | Nymph | Medusa | DarkAngel => (ClothingLayout::None, GripLayout::STANDARD),
+        Centaur => (ClothingLayout::None, GripLayout::MOUNTED),
+        Drider => (ClothingLayout::None, GripLayout::ARACHNID_UPPER),
+        // Do not draw a grasping attachment where the body art does not
+        // yet declare one (e.g. a snake's head).
         _ => return None,
-    })
+    };
+    Some(Presentation { clothing, grips })
 }
 
 fn shown_grips(who: &Actor) -> [Option<(Piece, Option<Livery>)>; 2] {
-    if anchors(who).is_none() {
+    if presentation(who).is_none() {
         return [None; 2];
     }
-    who.wearing.held_grips().map(|held| {
+    grip_pieces(&who.wearing)
+}
+
+fn grip_pieces(wearing: &Wearing) -> [Option<(Piece, Option<Livery>)>; 2] {
+    wearing.held_grips().map(|held| {
         let (kind, surface) = held?;
         Some((grip(kind)?, surface.finish()))
     })
@@ -122,8 +139,10 @@ pub(super) fn dress(tile: &mut Tile, actor: &Actor, frame: Pose) {
     use CreatureModel::*;
     let model = actor.model;
     let wearing = &actor.wearing;
-    let Some(shape) = anchors(actor) else { return };
-    if shape != Anchors::Hands {
+    let Some(Presentation { clothing, grips }) = presentation(actor) else {
+        return;
+    };
+    if clothing != ClothingLayout::None {
         if let Some(livery) = wearing.guard_livery {
             let cloth = match model {
                 RedSentinel | RedMage => RED,
@@ -133,24 +152,26 @@ pub(super) fn dress(tile: &mut Tile, actor: &Actor, frame: Pose) {
                 _ => TEAL,
             };
             dye(tile, cloth, livery.primary);
-            if shape == Anchors::Uniform {
+            if clothing == ClothingLayout::Uniform {
                 dye(tile, STEEL, livery.metal.map(metal));
                 dye(tile, GOLD, livery.trim);
             }
         }
-        if shape != Anchors::Robe {
+        if clothing != ClothingLayout::Robe {
             clothes(tile, wearing, frame);
         }
     }
 
-    for (hand, held) in shown_grips(actor).into_iter().enumerate() {
+    for (hand, held) in grip_pieces(wearing).into_iter().enumerate() {
         if let Some((piece, finish)) = held {
-            layer(tile, piece, frame, finish, hand != 0);
+            let art = gear_art(piece, frame, finish, hand != 0);
+            stamp(tile, &grips.retarget(art, frame, hand));
         }
     }
     if wearing.shield.is_some() {
         // A shield keeps its own markings, even after changing hands.
-        layer(tile, Piece::Shield, frame, wearing.shield_livery, false);
+        let art = gear_art(Piece::Shield, frame, wearing.shield_livery, false);
+        stamp(tile, &grips.retarget(art, frame, 1));
     }
 }
 
@@ -187,6 +208,10 @@ fn clothes(tile: &mut Tile, worn: &Wearing, frame: Pose) {
 }
 
 fn layer(target: &mut Tile, piece: Piece, frame: Pose, livery: Option<Livery>, offhand: bool) {
+    stamp(target, &gear_art(piece, frame, livery, offhand));
+}
+
+fn gear_art(piece: Piece, frame: Pose, livery: Option<Livery>, offhand: bool) -> Tile {
     let mut art = frame.gear(piece as usize, offhand);
     if let Some(finish) = livery {
         dye(&mut art, TEAL, finish.primary);
@@ -200,6 +225,10 @@ fn layer(target: &mut Tile, piece: Piece, frame: Pose, livery: Option<Livery>, o
             dye(&mut art, HIDE, finish.leather);
         }
     }
+    art
+}
+
+fn stamp(target: &mut Tile, art: &Tile) {
     for (pixel, &stamp) in target.0.iter_mut().zip(art.0.iter()) {
         if stamp != 0 {
             *pixel = stamp;

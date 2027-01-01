@@ -7,45 +7,80 @@ use crate::creatures::animation::ease;
 pub(super) fn serpent(kit: &mut Kit, lift: Entity, look: &Look) {
     let l = look.clone();
     let rattler = l.style == Style::Rattlesnake;
-    for (i, transform) in snake_rest_pose(l.style).into_iter().enumerate() {
-        let r = snake_segment_radius(i);
-        let model = kit.part(&format!("seg{i}"), |p| {
-            if i == 0 {
-                serpent_skull(p, &l);
-            } else if rattler && i >= SNAKE - 3 {
-                // The rattle: stacked hollow segments, each a ridged ring.
-                let k = (i - (SNAKE - 3)) as f32;
-                let tone = Vec3::new(0.86, 0.74, 0.5) * (1.0 - 0.06 * k);
-                for ring in 0..3 {
-                    let z = (ring as f32 - 1.0) * 0.022;
-                    p.satin.blob(
-                        Vec3::new(0.0, 0.0, z),
-                        Vec3::new(0.034 - k * 0.004, 0.026 - k * 0.003, 0.016),
-                        ring,
-                        0.0,
-                        tone * (0.9 + 0.05 * ring as f32),
-                    );
-                }
-            } else {
-                // Paint all overlapping bands in the same spine coordinate,
-                // rather than restarting the pattern on every piece.
-                let half_length = (r * 1.9).max(0.052);
-                p.satin.blob_painted(
-                    Vec3::ZERO,
-                    Vec3::new(r, r * 0.75, half_length),
-                    i as u64,
-                    0.0,
-                    &|normal, at| {
-                        snake_hide(&l, snake_skin_coordinate(i, at.z), at.x / r, normal.y)
-                    },
-                );
-            }
-        });
+    let rest = snake_rest_pose(l.style);
+    let trunk_count = if rattler { SNAKE - 3 } else { SNAKE };
+    let radii: Vec<_> = (0..trunk_count)
+        .map(|i| {
+            let r = snake_segment_radius(i);
+            Vec2::new(r, r * 0.75)
+        })
+        .collect();
+    for (i, transform) in rest.into_iter().enumerate() {
         let e = kit.commands.spawn((transform, Visibility::default())).id();
-        kit.commands.entity(e).with_children(|p| model.attach(p));
+        if i == 0 || i >= trunk_count {
+            let model = kit.part(&format!("seg{i}"), |p| {
+                if i == 0 {
+                    serpent_skull(p, &l);
+                } else {
+                    // The warning rattle retains its own rigid articulated
+                    // rings rather than distorting with the body skin.
+                    let k = (i - trunk_count) as f32;
+                    let tone = Vec3::new(0.86, 0.74, 0.5) * (1.0 - 0.06 * k);
+                    for ring in 0..3 {
+                        let z = (ring as f32 - 1.0) * 0.022;
+                        p.satin.blob(
+                            Vec3::new(0.0, 0.0, z),
+                            Vec3::new(0.034 - k * 0.004, 0.026 - k * 0.003, 0.016),
+                            ring,
+                            0.0,
+                            tone * (0.9 + 0.05 * ring as f32),
+                        );
+                    }
+                }
+            });
+            kit.commands.entity(e).with_children(|p| model.attach(p));
+        } else {
+            // Local picking still follows the actual presented bands; the
+            // combined deforming mesh has deliberately loose culling bounds.
+            let r = radii[i];
+            let depth = if i + 1 == trunk_count {
+                SNAKE_LINK_LENGTH
+            } else {
+                SNAKE_LINK_LENGTH * 0.60
+            };
+            kit.commands.entity(e).insert((
+                bevy::camera::primitives::Aabb {
+                    center: Vec3::ZERO.into(),
+                    half_extents: Vec3::new(r.x, r.y, depth).into(),
+                },
+                crate::picking::AuthoredPickBounds,
+            ));
+        }
         kit.commands.entity(lift).add_child(e);
         kit.rig.segments.push(e);
     }
+    // The same neutral path and taper that define the animated bone chain
+    // generate one closed, smoothly skinned surface and continuous pigment.
+    let tail = if rattler {
+        Vec2::new(0.020, 0.015)
+    } else {
+        Vec2::splat(0.0025)
+    };
+    let skin = super::chain_skin::ChainSkin::new(
+        &rest[..trunk_count],
+        &radii,
+        if rattler { 0.050 } else { 0.042 },
+        tail,
+        |spine, radial| snake_hide(&l, spine, radial.x, radial.y),
+    );
+    let model = kit.part_prepared(
+        "continuous-trunk",
+        |p| skin.emit(&mut p.satin),
+        |mesh| skin.bind(mesh),
+    );
+    let joints = kit.rig.segments[..trunk_count].to_vec();
+    let reach = 0.95 + SNAKE as f32 * SNAKE_LINK_LENGTH;
+    skin.attach(kit, lift, &joints, model, reach);
     // The tongue rides on the head and flicks out now and then.
     let head = kit.rig.segments[0];
     let dimensions = super::anatomy::SerpentHead::resolve(l.style);
@@ -112,6 +147,7 @@ pub(super) fn serpent(kit: &mut Kit, lift: Entity, look: &Look) {
 
 /// A body material coordinate measured along the animated chain. Local +Z
 /// points toward the head, opposite increasing segment indices.
+#[cfg(test)]
 fn snake_skin_coordinate(index: usize, local_z: f32) -> f32 {
     index as f32 * SNAKE_LINK_LENGTH - local_z
 }
