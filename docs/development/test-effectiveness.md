@@ -5093,3 +5093,16 @@ board returns to the identical empty floor. The full cast retains its
 existing mass, source-color and floor contact checks. All 341 native tests,
 72 integrations, strict all-target Clippy, formatting, documentation,
 architecture and CI-registry checks passed.
+
+### Jabberwock sprite silhouette and rake
+
+The Jabberwock now shows the concept's long tail, swept orange horns,
+green reptilian body, contrasting cream underside and pronounced
+claw arms across its walk and action cycles. The earlier color witness
+failed on the small underside; the final art preserves the chest,
+tail and horn landmarks throughout all 42 authored poses. The actual
+board stride and claw-rake captures were compared at play scale. A
+slender profile study was superseded by the bulkier silhouette with
+clearer rake claws. Only the Jabberwock atlas entries changed. All
+343 Sprite native tests, 72 integrations, strict all-target Clippy,
+formatting, documentation, architecture and CI-registry checks passed.

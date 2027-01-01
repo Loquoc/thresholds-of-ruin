@@ -1859,3 +1859,12 @@ fn ice_monster_falls_then_fades_without_inventing_a_corpse() {
     assert!(v.items.is_empty());
     assert!(!b.animated(2000));
 }
+
+#[test]
+fn jabberwock_art_remains_readable_during_stride_and_claw_rake() {
+    concept_art_motion(
+        tor_client_3d_model::CreatureModel::Jabberwock,
+        None,
+        "jabberwock",
+    );
+}

@@ -1435,3 +1435,40 @@ fn crystal_cluster_settles_into_separate_floor_shards() {
         );
     }
 }
+
+#[test]
+fn jabberwock_retains_its_cream_chest_swept_horns_and_long_tail() {
+    let jabberwock = figure(CreatureModel::Jabberwock);
+    let check = |tile: Tile| {
+        // The green body, orange crown and cream underside distinguish the
+        // Jabberwock from other stocky beasts at actual play resolution.
+        let cream_chest = (12..22)
+            .flat_map(|y| (14..25).map(move |x| y * EDGE + x))
+            .filter(|&i| matches!(tile.0[i], 0xe2c75d | 0xffeeae | 0xa1a045))
+            .count();
+        assert!(
+            cream_chest >= 10,
+            "cream underside must read beneath the jaw: {cream_chest}"
+        );
+        let tail = (17..26)
+            .flat_map(|y| (0..8).map(move |x| y * EDGE + x))
+            .filter(|&i| matches!(tile.0[i], 0x1c4337 | 0x326643 | 0x5b9943))
+            .count();
+        assert!(tail >= 7, "long tapered tail: {tail}");
+        assert!(
+            (0..11)
+                .flat_map(|y| (9..28).map(move |x| y * EDGE + x))
+                .filter(|&i| matches!(tile.0[i], 0x96513a | 0xc27342 | 0xe69858))
+                .count()
+                >= 6
+        );
+    };
+    check(actor(&jabberwock, 0));
+    check(actor(&jabberwock, 1));
+    for frame in 0..8 {
+        check(walking(&jabberwock, frame, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&jabberwock, motion, frame, 1, 0));
+        }
+    }
+}
