@@ -8,6 +8,8 @@ pub(super) enum Layout {
     Upright,
     Broad,
     Trailing,
+    /// A floating cluster whose side fans settle independently.
+    Shards,
 }
 
 impl Layout {
@@ -16,6 +18,7 @@ impl Layout {
             Self::Upright => (90.0, 0.72),
             Self::Broad => (35.0, 0.72),
             Self::Trailing => (53.0, 0.63),
+            Self::Shards => unreachable!("shards have separate rest profiles"),
         }
     }
 }
@@ -29,10 +32,94 @@ pub(super) fn pose(tile: &Tile, layout: Layout, phase: u8, left: bool) -> Tile {
     }
     let progress = f32::from(phase.min(LAST)) / f32::from(LAST);
     let t = progress * progress * (3.0 - 2.0 * progress);
+    if matches!(layout, Layout::Shards) {
+        return scatter(tile, t, left);
+    }
     let (angle, depth) = layout.rest();
+    project(
+        tile,
+        t,
+        Rest {
+            angle: angle * if left { -1.0 } else { 1.0 },
+            depth,
+            center: (EDGE as f32 - 1.0) * 0.5,
+            scale: 1.0,
+            width: EDGE as f32 - 2.0,
+        },
+    )
+}
+
+#[derive(Clone, Copy)]
+struct Rest {
+    angle: f32,
+    depth: f32,
+    center: f32,
+    scale: f32,
+    width: f32,
+}
+
+/// Partition the authored horizontal cluster into its center and two
+/// side fans. All three fall from their own original coordinates, with
+/// disjoint destinations instead of tipping the whole creature as one slab.
+fn scatter(tile: &Tile, t: f32, left: bool) -> Tile {
+    let mut lo = EDGE;
+    let mut hi = 0;
+    for (i, &pixel) in tile.0.iter().enumerate() {
+        if pixel != 0 {
+            lo = lo.min(i % EDGE);
+            hi = hi.max(i % EDGE);
+        }
+    }
+    if lo > hi {
+        return Tile::default();
+    }
+    let span = hi - lo + 1;
+    let mut fragments = [Tile::default(), Tile::default(), Tile::default()];
+    for (i, &pixel) in tile.0.iter().enumerate() {
+        if pixel != 0 {
+            let zone = ((i % EDGE - lo) * 3 / span).min(2);
+            fragments[zone].0[i] = pixel;
+        }
+    }
     let sign = if left { -1.0 } else { 1.0 };
-    let (sin, cos) = (sign * angle.to_radians() * t).sin_cos();
-    let squash = 1.0 + (depth - 1.0) * t;
+    let profiles = [
+        Rest {
+            angle: -12.0,
+            depth: 0.53,
+            center: 4.3,
+            scale: 0.95,
+            width: 8.0,
+        },
+        Rest {
+            angle: sign * 14.0,
+            depth: 0.84,
+            center: 15.5,
+            scale: 0.88,
+            width: 13.0,
+        },
+        Rest {
+            angle: 12.0,
+            depth: 0.53,
+            center: 26.7,
+            scale: 0.95,
+            width: 8.0,
+        },
+    ];
+    let mut out = Tile::default();
+    for (fragment, rest) in fragments.iter().zip(profiles) {
+        let projected = project(fragment, t, rest);
+        for (dst, src) in out.0.iter_mut().zip(projected.0) {
+            if src != 0 {
+                *dst = src;
+            }
+        }
+    }
+    out
+}
+
+fn project(tile: &Tile, t: f32, rest: Rest) -> Tile {
+    let (sin, cos) = (rest.angle.to_radians() * t).sin_cos();
+    let squash = 1.0 + (rest.depth - 1.0) * t;
 
     // Project actual opaque pixel centers, not the empty corners of the
     // source bounding rectangle. A long or irregular body otherwise loses
@@ -68,11 +155,13 @@ pub(super) fn pose(tile: &Tile, layout: Layout, phase: u8, left: bool) -> Tile {
     let pixel_extent = sin.abs() + cos.abs();
     let w = hi[0] - lo[0] + pixel_extent;
     let h = (hi[1] - lo[1] + pixel_extent) * squash;
-    let fit = 1.0_f32
-        .min((EDGE as f32 - 2.0) / w)
+    let width = EDGE as f32 - 2.0;
+    let limit = width + (rest.width - width) * t;
+    let fit = (1.0 + (rest.scale - 1.0) * t)
+        .min(limit / w)
         .min((FLOOR as f32 + 1.0) / h);
     let bottom = max_y + (FLOOR as f32 - max_y) * t;
-    let tx = cx + ((EDGE as f32 - 1.0) * 0.5 - cx) * t;
+    let tx = cx + (rest.center - cx) * t;
     let ty = bottom - (h * fit - 1.0) * 0.5;
 
     // Unchanged integer source pixels are sampled into the destination;

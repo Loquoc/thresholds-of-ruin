@@ -1390,3 +1390,48 @@ fn ice_monster_presents_a_floating_crystal_cluster_across_poses() {
         }
     }
 }
+
+#[test]
+fn crystal_cluster_settles_into_separate_floor_shards() {
+    for seed in [
+        None,
+        Some(tor_protocol::AppearanceSeed::from_digest([7; 32])),
+    ] {
+        let mut ice = figure(CreatureModel::Ice);
+        ice.appearance_seed = seed;
+        let standing = actor(&ice, 0);
+        assert_eq!(falling(&ice, 0), standing);
+        let settled = falling(&ice, FALL_SETTLED);
+        assert_eq!(settled, corpse(ice.model, seed));
+        let mut pending = vec![false; EDGE * EDGE];
+        let mut sizes = Vec::new();
+        for i in 0..settled.0.len() {
+            if pending[i] || settled.0[i] == 0 {
+                continue;
+            }
+            let mut stack = vec![i];
+            let mut size = 0;
+            while let Some(j) = stack.pop() {
+                if pending[j] || settled.0[j] == 0 {
+                    continue;
+                }
+                pending[j] = true;
+                size += 1;
+                let (x, y) = ((j % EDGE) as i32, (j / EDGE) as i32);
+                for dy in -1..=1 {
+                    for dx in -1..=1 {
+                        let (x, y) = (x + dx, y + dy);
+                        if (0..EDGE as i32).contains(&x) && (0..EDGE as i32).contains(&y) {
+                            stack.push(y as usize * EDGE + x as usize);
+                        }
+                    }
+                }
+            }
+            sizes.push(size);
+        }
+        assert!(
+            sizes.iter().filter(|&&size| size >= 15).count() >= 3,
+            "crystal cluster needs a separate core and fallen hand shards: {sizes:?}"
+        );
+    }
+}

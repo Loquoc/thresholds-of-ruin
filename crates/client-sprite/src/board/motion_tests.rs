@@ -1824,3 +1824,38 @@ fn rooted_and_sliding_sprite_support_preserves_disclosed_cell_relocation() {
         assert_eq!(b.playback.figure(&after.actors[1], 72, 0).feet, (0, 0));
     }
 }
+
+#[test]
+fn ice_monster_falls_then_fades_without_inventing_a_corpse() {
+    let mut old = stage();
+    let id = foe(&mut old);
+    old.actors[1].model = model::CreatureModel::Ice;
+    old.actors[1].appearance_seed = Some(tor_protocol::AppearanceSeed::from_digest([7; 32]));
+    let mut v = stage();
+    v.events.push(Happening::Died(id));
+    let mut b = Board::default();
+    b.update(None, &old, 0);
+    let idle = frame(&mut b, &old, 0);
+    b.update(Some(&old), &v, 1000);
+    let review = std::env::var_os("TOR_SPRITE_ICE_FALL_CAPTURE").map(std::path::PathBuf::from);
+    if let Some(dir) = &review {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let mut changed = false;
+    for age in (0..=1000).step_by(20) {
+        let pixels = frame(&mut b, &v, 1000 + age);
+        changed |= changes(&idle, &pixels) > 90;
+        if [0, 80, 160, 240, 320, 400, 480, 560, 640, 800].contains(&age) {
+            if let Some(dir) = &review {
+                let mut image = Canvas::new(320, 144);
+                image.pixels = pixels;
+                image
+                    .save(&dir.join(format!("ice-fall-{age:03}.png")))
+                    .unwrap();
+            }
+        }
+    }
+    assert!(changed);
+    assert!(v.items.is_empty());
+    assert!(!b.animated(2000));
+}

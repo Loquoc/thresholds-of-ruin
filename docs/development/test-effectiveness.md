@@ -5078,3 +5078,18 @@ faceted version retained clearer motion and character than a further muted
 study. All other atlas entries are unchanged. All 339 Sprite native tests
 (71 board witnesses), 72 integrations, strict all-target Clippy, formatting,
 documentation, architecture and CI-registry checks passed.
+
+### Sprite crystal-cluster death
+
+The floating Ice Monster now settles as three separate crystal masses instead
+of tipping over as a single slab. The authored shard layout uses the shared
+fall projection with independent destinations, retaining the source palette,
+floor alignment, seeded corpse consistency and existing death/fade timing.
+A first-red cast witness found a single connected settled component; the new
+test requires three substantial components for both seeded and unseeded art.
+The actual board death without a corpse item was reviewed at ten matched
+ages: separated shards are readable through the fall and fade, and the
+board returns to the identical empty floor. The full cast retains its
+existing mass, source-color and floor contact checks. All 341 native tests,
+72 integrations, strict all-target Clippy, formatting, documentation,
+architecture and CI-registry checks passed.

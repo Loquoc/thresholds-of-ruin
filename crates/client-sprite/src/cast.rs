@@ -88,7 +88,7 @@ roster! {
     32 Bird "Bird" Upright, 33 Emu "Emu" Upright, 34 Kestrel "Kestrel" Trailing, 35 Bat "Bat" Trailing,
     36 Equine "Horse" Broad, 37 Quagga "Quagga" Broad, 38 Unicorn "Unicorn" Broad, 39 BlackUnicorn "Black unicorn" Broad,
     40 Griffin "Griffin" Broad, 41 Dragon "Dragon" Broad, 42 DragonWhelp "Dragon whelp" Broad, 43 Jabberwock "Jabberwock" Upright,
-    44 Hellhound "Hellhound" Broad, 45 Salamander "Salamander" Broad, 46 Ice "Ice monster" Upright, 47 Aquator "Aquator" Broad,
+    44 Hellhound "Hellhound" Broad, 45 Salamander "Salamander" Broad, 46 Ice "Ice monster" Shards, 47 Aquator "Aquator" Broad,
     48 Beetle "Beetle" Broad, 49 Firefly "Firefly" Trailing, 50 Fly "Fly" Trailing, 51 Spider "Spider" Broad,
     52 Drider "Drider" Broad, 53 Serpent "Serpent" Trailing, 54 Snake "Snake" Trailing, 55 Rattlesnake "Rattlesnake" Trailing,
     56 HornedReaper "Horned reaper" Upright, 57 Imp "Imp" Upright, 58 BileDemon "Bile demon" Broad, 59 MagicEye "Magic eye" Trailing,
