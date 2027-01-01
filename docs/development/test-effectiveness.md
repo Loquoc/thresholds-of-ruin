@@ -4707,3 +4707,19 @@ Vampire and Hobgoblin control frames were unchanged. Review was local
 and visual, not a pixel-exact CI gate. Cold skirt construction remained
 near the prior timings in this small sample; no frame-rate improvement
 is claimed.
+
+### Flytrap leaf finish on the actual trap exterior
+
+The two lobe exteriors now share a normalized leaf-tissue finish with a
+broad central rib and tapered paired veins. This changes construction-time
+pigment alone: the red interior, teeth, lobe shape, root support and
+articulation are unchanged. The native surface witness initially measured
+negligible midvein contrast on the old upper lobe (-0.0002 relative to
+the base green); both actual lobes now pass its band-to-blade check.
+Eleven Flytrap and five shared beast-part native tests plus strict
+baseline-equivalent Clippy passed. Fifteen matched local strike, death
+and gameplay-distance captures were inspected, alongside six unchanged
+Snake controls. Camera and complete presented actor transforms matched
+through every pair. The visible veins add leaf character without
+reducing the bite cue; the pigment requires no per-frame computation.
+Cold model construction timings are noisy and do not imply an FPS win.

@@ -4154,7 +4154,7 @@ fn trap_lobe(p: &mut Parts, l: &Look, up: f32) {
             if inside {
                 red
             } else {
-                green * (0.9 + 0.1 * ((at.x * 40.0).sin() * (at.z * 35.0).cos()))
+                super::beast_parts::veined_leaf_pigment(green, at.x / 0.28, (at.z + 0.03) / 0.54)
             }
         },
     );

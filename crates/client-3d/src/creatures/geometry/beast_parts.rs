@@ -105,6 +105,22 @@ impl LeafBlade {
     }
 }
 
+/// Leaf tissue with a broad central rib and sweeping paired secondary veins.
+/// Coordinates are normalized in the leaf's own frame; the finish varies
+/// pigment, not the surface or its articulated support.
+pub(super) fn veined_leaf_pigment(base: Vec3, lateral: f32, along: f32) -> Vec3 {
+    let cross = lateral.abs();
+    let edge = super::surface::pigment_edge;
+    let midrib = 1.0 - edge(cross, 0.075, 0.045);
+    let phase = (along - cross * 0.30) * 3.5;
+    let secondary = (1.0 - edge((phase - phase.round()).abs(), 0.045, 0.045))
+        * edge(cross, 0.12, 0.10)
+        * (1.0 - edge(cross, 0.92, 0.08));
+    let vein = midrib.max(secondary * 0.65);
+    let tissue = base * (0.80 + 0.09 * (along * TAU).sin().powi(2));
+    tissue.lerp(base * Vec3::new(1.22, 1.16, 0.90), vein)
+}
+
 /// An overlapping scute with a broad crown, bevelled perimeter and closed back.
 /// `forward` lies along the surface; `normal` points out of the supporting body.
 pub(super) struct ShellPlate {
