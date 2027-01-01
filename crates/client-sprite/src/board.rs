@@ -611,7 +611,7 @@ impl Board {
                 let tile = if item.model == model::ItemModel::Corpse
                     && item.corpse_model != model::CreatureModel::Placeholder
                 {
-                    cast::corpse(item.corpse_model, item.corpse_seed)
+                    cast::corpse(item.corpse_model, item.corpse_seed, item.corpse_gender)
                 } else {
                     icons::finished(item.model, item.surface)
                 };

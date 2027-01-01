@@ -2062,3 +2062,109 @@ fn orc_olive_skin_and_regalia_remain_readable_through_armed_motion() {
     use model::{CreatureModel, ItemModel};
     concept_art_motion(CreatureModel::Orc, Some(ItemModel::LongSword), "orc");
 }
+
+#[test]
+fn disclosed_hobgoblin_body_variants_in_actual_board_motion() {
+    use model::{CreatureModel, ItemModel};
+    use tor_protocol::AppearanceGender::{Female, Male};
+    for (name, gender) in [("hobgoblin-male", Male), ("hobgoblin-female", Female)] {
+        concept_art_motion_review_equipment(
+            CreatureModel::Hobgoblin,
+            name,
+            ActivityPosture::Melee,
+            None,
+            true,
+            480,
+            |actor, _| {
+                actor.gender = Some(gender);
+                actor.wearing.weapons[0] = Some(ItemModel::LongSword);
+            },
+        );
+    }
+    let mut stage_male = stage();
+    foe(&mut stage_male);
+    stage_male.actors[1].model = CreatureModel::Hobgoblin;
+    stage_male.actors[1].gender = Some(Male);
+    let mut stage_female = stage_male.clone();
+    stage_female.actors[1].gender = Some(Female);
+    let mut a = Board::default();
+    a.update(None, &stage_male, 0);
+    let mut b = Board::default();
+    b.update(None, &stage_female, 0);
+    assert!(
+        changes(
+            &frame(&mut a, &stage_male, 0),
+            &frame(&mut b, &stage_female, 0)
+        ) >= 20
+    );
+}
+
+#[test]
+fn witnessed_alternate_body_and_retained_corpse_share_disclosed_gender() {
+    use tor_protocol::{
+        AppearanceGender::{Female, Male, Neither},
+        AppearanceSeed, ItemClass, ItemTarget,
+    };
+    let mut old = stage();
+    let target = foe(&mut old);
+    let who = old.actors.last_mut().unwrap();
+    who.model = model::CreatureModel::Hobgoblin;
+    who.gender = Some(Female);
+    let seed = AppearanceSeed::from_digest([71; 32]);
+    who.appearance_seed = Some(seed);
+    let at = who.position;
+    let item = |gender| model::GroundItem {
+        id: ItemTarget::from_digest([71; 32]),
+        position: at,
+        name: "corpse".into(),
+        description: String::new(),
+        model: model::ItemModel::Corpse,
+        surface: Default::default(),
+        corpse_model: model::CreatureModel::Hobgoblin,
+        corpse_seed: Some(seed),
+        corpse_gender: gender,
+        class: ItemClass::Corpse,
+        quantity: 1,
+        reachable: true,
+    };
+    let mut departed = stage();
+    departed.items = vec![item(Some(Female))];
+    departed.events.push(Happening::Died(target));
+    let mut b = Board::default();
+    b.update(None, &old, 0);
+    b.update(Some(&old), &departed, 1000);
+    assert!(b
+        .playback
+        .corpse_replacement_slot(departed.items[0].id)
+        .is_some());
+    let review = std::env::var_os("TOR_SPRITE_CONCEPT_CAPTURE").map(std::path::PathBuf::from);
+    for age in (0..=800).step_by(40) {
+        let pixels = frame(&mut b, &departed, 1000 + age);
+        if let Some(dir) = &review {
+            std::fs::create_dir_all(dir).unwrap();
+            if [0, 80, 160, 240, 320, 480, 800].contains(&age) {
+                let mut image = Canvas::new(320, 144);
+                image.pixels = pixels;
+                image
+                    .save(&dir.join(format!("hobgoblin-female-fall-{age:03}.png")))
+                    .unwrap();
+            }
+        }
+    }
+    assert!(b
+        .playback
+        .corpse_replacement_slot(departed.items[0].id)
+        .is_none());
+    let draw_corpse = |gender| {
+        let mut v = stage();
+        v.items = vec![item(gender)];
+        let mut b = Board::default();
+        b.update(None, &v, 0);
+        frame(&mut b, &v, 0)
+    };
+    let female = draw_corpse(Some(Female));
+    let male = draw_corpse(Some(Male));
+    assert!(changes(&female, &male) >= 12);
+    assert_eq!(draw_corpse(None), male);
+    assert_eq!(draw_corpse(Some(Neither)), male);
+}

@@ -758,7 +758,10 @@ fn known_corpse_uses_the_same_seeded_settled_body() {
         let mut a = figure(model);
         for seed in [1, 2, 7] {
             a.appearance_seed = Some(AppearanceSeed::from_digest([seed; 32]));
-            assert_eq!(falling(&a, FALL_SETTLED), corpse(model, a.appearance_seed));
+            assert_eq!(
+                falling(&a, FALL_SETTLED),
+                corpse(model, a.appearance_seed, a.gender)
+            );
         }
     }
     let mut a = figure(CreatureModel::Human);
@@ -766,7 +769,7 @@ fn known_corpse_uses_the_same_seeded_settled_body() {
     assert_eq!(falling(&a, 0), actor(&a, 0));
     assert_ne!(
         falling(&a, FALL_SETTLED),
-        corpse(a.model, a.appearance_seed),
+        corpse(a.model, a.appearance_seed, a.gender),
         "fall carries visible equipment, the corpse item cannot invent it"
     );
 }
@@ -1402,7 +1405,7 @@ fn crystal_cluster_settles_into_separate_floor_shards() {
         let standing = actor(&ice, 0);
         assert_eq!(falling(&ice, 0), standing);
         let settled = falling(&ice, FALL_SETTLED);
-        assert_eq!(settled, corpse(ice.model, seed));
+        assert_eq!(settled, corpse(ice.model, seed, ice.gender));
         let mut pending = vec![false; EDGE * EDGE];
         let mut sizes = Vec::new();
         for i in 0..settled.0.len() {
@@ -1964,4 +1967,65 @@ fn orc_keeps_olive_skin_and_brown_topknot_separate_from_red_regalia() {
             check(action(&orc, motion, phase, 1, 0));
         }
     }
+}
+
+#[test]
+fn disclosed_hobgoblin_body_variants_preserve_identity_across_poses() {
+    use tor_protocol::AppearanceGender::{Female, Male, Neither};
+    let mut man = figure(CreatureModel::Hobgoblin);
+    man.gender = Some(Male);
+    let mut woman = man.clone();
+    woman.gender = Some(Female);
+    let mut neither = man.clone();
+    neither.gender = Some(Neither);
+    let mut unknown = man.clone();
+    unknown.gender = None;
+    let check = |draw: &dyn Fn(&Actor) -> Tile| {
+        let baseline = draw(&man);
+        assert_eq!(draw(&neither), baseline);
+        assert_eq!(draw(&unknown), baseline);
+        let alternate = draw(&woman);
+        let changed = baseline
+            .0
+            .iter()
+            .zip(&alternate.0)
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(
+            changed >= 12,
+            "disclosed alternate body must actually change art: {changed}"
+        );
+        let mut renamed = woman.clone();
+        renamed.name = "An unrelated name".into();
+        renamed.hostile = !renamed.hostile;
+        assert_eq!(draw(&renamed), alternate);
+    };
+    for beat in 0..2 {
+        check(&|who| actor(who, beat));
+        check(&|who| resting(who, beat, -1, 0));
+    }
+    for phase in 0..8 {
+        check(&|who| walking(who, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(&|who| action(who, motion, phase, 1, 0));
+        }
+    }
+    assert_ne!(falling(&man, FALL_SETTLED), falling(&woman, FALL_SETTLED));
+}
+
+#[test]
+fn disclosed_body_variant_matches_its_settled_corpse_without_inventing_gender() {
+    use tor_protocol::{
+        AppearanceGender::{Female, Male, Neither},
+        AppearanceSeed,
+    };
+    let mut who = figure(CreatureModel::Hobgoblin);
+    who.appearance_seed = Some(AppearanceSeed::from_digest([71; 32]));
+    who.gender = Some(Female);
+    let female = corpse(who.model, who.appearance_seed, who.gender);
+    assert_eq!(falling(&who, FALL_SETTLED), female);
+    let male = corpse(who.model, who.appearance_seed, Some(Male));
+    assert_ne!(female, male);
+    assert_eq!(corpse(who.model, who.appearance_seed, None), male);
+    assert_eq!(corpse(who.model, who.appearance_seed, Some(Neither)), male);
 }

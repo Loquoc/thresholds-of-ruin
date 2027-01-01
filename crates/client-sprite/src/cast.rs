@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 use tor_client_3d_model::{Actor, CreatureModel};
 
 mod attire;
+mod body_art;
 mod fall;
 mod grip_layout;
 mod individual;
@@ -141,7 +142,13 @@ pub fn sprite(model: CreatureModel, is_player: bool, frame: u8) -> Tile {
 }
 
 pub fn actor(actor: &Actor, frame: u8) -> Tile {
-    let mut tile = sprite(actor.model, actor.is_self, frame);
+    let mut tile = body_art::variant(
+        actor.model,
+        actor.gender,
+        motion::PoseCycle::Idle,
+        usize::from(frame),
+    )
+    .unwrap_or_else(|| sprite(actor.model, actor.is_self, frame));
     individual::paint(&mut tile, actor);
     if !actor.wearing.is_empty() {
         attire::dress(&mut tile, actor, motion::Pose::Idle(frame));
@@ -169,9 +176,15 @@ pub(crate) fn falling(who: &Actor, phase: u8) -> Tile {
 }
 
 /// Settled artwork for an actual observed corpse item. The disclosed
-/// appearance seed may preserve its dye; no prior equipment is inferred.
-pub(crate) fn corpse(model: CreatureModel, seed: Option<tor_protocol::AppearanceSeed>) -> Tile {
-    let mut tile = sprite(model, false, 0);
+/// appearance seed and body variant may preserve its identity; no prior
+/// equipment is inferred.
+pub(crate) fn corpse(
+    model: CreatureModel,
+    seed: Option<tor_protocol::AppearanceSeed>,
+    gender: Option<tor_protocol::AppearanceGender>,
+) -> Tile {
+    let mut tile = body_art::variant(model, gender, motion::PoseCycle::Idle, 0)
+        .unwrap_or_else(|| sprite(model, false, 0));
     individual::paint_body(&mut tile, model, seed);
     fall::pose(&tile, fall_layout(model), FALL_SETTLED, fall_left(seed))
 }

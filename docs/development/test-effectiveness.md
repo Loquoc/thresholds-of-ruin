@@ -5254,3 +5254,26 @@ actual board frames through walking and an equipped sword strike
 were visually inspected. All 235 previous board controls and every
 non-Orc atlas cell remained unchanged. All 367 native tests, 72
 integrations, strict all-target Clippy and formatting passed.
+
+### Authored body variants follow disclosed appearance
+
+The female Hobgoblin's authored sprite variant carries the native
+model's short side ponytail, teal neckline, warm gold earrings and
+olive lower garment across the six existing pose cycles. A compact,
+lazily decoded sheet supplies body art before the shared individual
+appearance and equipment layers; it does not replace their ownership.
+Only an explicitly disclosed matching model and appearance gender
+select the variant. Absent gender, Neither, Male and other models
+retain their original art. Retained corpse art uses the disclosed
+corpse appearance rather than inferring sex or old equipment.
+
+The first-red tests reproduced identical male and female art and
+board frames. Native coverage checks all 42 poses, unaffected
+disclosures and matching settled corpse art; the board test exercises
+the actual witnessed death-to-retained-corpse transition. Fourteen
+matched wide board captures cover idle, walking and equipped sword
+strikes; seven male controls and 242 earlier board controls remain
+unchanged. Seven actual female falling/settled frames were also
+inspected locally. The face, readable hands, sword and action timing
+remain intact. All 371 native tests, 72 integrations, strict all-target
+Clippy and formatting passed.

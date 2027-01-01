@@ -2,20 +2,13 @@
 //! have two known reference hands; each compatible body layout declares
 //! its own socket positions in the same animation frames. Clothing and
 //! visible item eligibility are resolved separately in attire.
-use super::{motion::Pose, Tile, EDGE};
+use super::{
+    motion::{Pose, PoseCycle},
+    Tile, EDGE,
+};
 
 type Point = (i32, i32);
 type Sockets = [Point; 2];
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum GripCycle {
-    Idle,
-    Walk,
-    Melee,
-    Bow,
-    Spell,
-    Reach,
-}
 
 /// Standard art already has its cutouts aligned. Mounted uses the compact
 /// rider sockets on the quadruped silhouette, not the leg/body anchors
@@ -33,14 +26,14 @@ struct PoseSockets {
 }
 
 impl PoseSockets {
-    fn at(&self, cycle: GripCycle, phase: usize) -> Sockets {
+    fn at(&self, cycle: PoseCycle, phase: usize) -> Sockets {
         let sequence = match cycle {
-            GripCycle::Idle => self.idle,
-            GripCycle::Walk => self.walk,
-            GripCycle::Melee => self.melee,
-            GripCycle::Bow => self.bow,
-            GripCycle::Spell => self.spell,
-            GripCycle::Reach => self.reach,
+            PoseCycle::Idle => self.idle,
+            PoseCycle::Walk => self.walk,
+            PoseCycle::Melee => self.melee,
+            PoseCycle::Bow => self.bow,
+            PoseCycle::Spell => self.spell,
+            PoseCycle::Reach => self.reach,
         };
         sequence[phase]
     }
@@ -201,10 +194,10 @@ impl GripLayout {
 
     pub(super) fn retarget(self, art: Tile, frame: Pose, hand: usize) -> Tile {
         let Some(rig) = self.0 else { return art };
-        let (cycle, phase) = frame.grip_frame();
+        let (cycle, phase) = frame.cycle_phase();
         let source = REFERENCE.at(cycle, phase)[hand];
         let target = rig.sockets.at(cycle, phase)[hand];
-        let scale = if cycle == GripCycle::Reach {
+        let scale = if cycle == PoseCycle::Reach {
             rig.reach_scale
         } else {
             rig.scale
@@ -255,15 +248,15 @@ mod tests {
             }
         };
         for phase in 0..2 {
-            witness(GripCycle::Idle, phase, actor(&who, phase as u8));
+            witness(PoseCycle::Idle, phase, actor(&who, phase as u8));
         }
         for phase in 0..8 {
-            witness(GripCycle::Walk, phase, walking(&who, phase as u8, 1, 0));
+            witness(PoseCycle::Walk, phase, walking(&who, phase as u8, 1, 0));
             for (cycle, motion) in [
-                (GripCycle::Melee, Motion::Melee),
-                (GripCycle::Bow, Motion::Bow),
-                (GripCycle::Spell, Motion::Cast),
-                (GripCycle::Reach, Motion::Reach),
+                (PoseCycle::Melee, Motion::Melee),
+                (PoseCycle::Bow, Motion::Bow),
+                (PoseCycle::Spell, Motion::Cast),
+                (PoseCycle::Reach, Motion::Reach),
             ] {
                 witness(cycle, phase, action(&who, motion, phase as u8, 1, 0));
             }
