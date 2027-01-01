@@ -2358,3 +2358,17 @@ fn magic_eye_art_remains_readable_in_hover_and_flash() {
         );
     }
 }
+
+#[test]
+fn bile_demon_ornaments_remain_readable_in_stride_and_strike() {
+    use model::CreatureModel;
+    concept_art_motion_review_equipment(
+        CreatureModel::BileDemon,
+        "bile-demon",
+        ActivityPosture::Melee,
+        None,
+        true,
+        480,
+        |_, _| {},
+    );
+}

@@ -5365,3 +5365,20 @@ solid art remain readable, without revealing hidden terrain or needing
 a lighting rule change. All 375 native tests, 72 integrations, strict
 all-target Clippy and formatting passed; these images are local visual
 review, not a hosted or pixel-perfect gate.
+
+### Bile Demon native terracotta and weighted horns
+
+The broad Bile Demon now uses the native model's warm terracotta
+skin, lighter orange belly, paired ivory horns with iron weights
+and gold wrist braces. The rest and motion silhouettes stay
+recognizable, and the moving hands and braces remain readable
+against the belly. This is body art, not newly inferred equipment.
+
+The first-red witness measured 36 warm body pixels and no lighter
+belly, ivory horn or iron weight landmarks. All 42 revised poses
+retain the shared warm body, belly, ivory, iron and gold landmarks.
+Atlas encoding and all other cells are preserved. Seven matched
+actual board frames covered idle, stride, strike and recovery;
+all were inspected at play scale. All 410 previous board captures
+remained unchanged. All 377 native tests, 72 integrations, strict
+all-target Clippy and formatting passed.

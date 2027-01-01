@@ -2118,3 +2118,60 @@ fn magic_eye_retains_the_central_glow_and_separate_ocular_stalks() {
         "the redrawn center must still flash during the cue"
     );
 }
+
+#[test]
+fn bile_demon_keeps_native_terracotta_body_horn_weights_and_gold_braces() {
+    let who = figure(CreatureModel::BileDemon);
+    let check = |tile: Tile| {
+        let top = tile.0.iter().position(|&p| p != 0).unwrap() / EDGE;
+        let mut skin = 0;
+        let mut belly = 0;
+        let mut ivory = 0;
+        let mut weights = 0;
+        let mut cuffs = 0;
+        for (i, &color) in tile.0.iter().enumerate() {
+            let (x, y) = (i % EDGE, i / EDGE);
+            if matches!(
+                color,
+                0x541937
+                    | 0x95203e
+                    | 0xcf333d
+                    | 0xf36e3b
+                    | 0x6e3437
+                    | 0x96513a
+                    | 0xc27342
+                    | 0xe69858
+            ) {
+                skin += 1;
+            }
+            if (8..25).contains(&x) && y >= top + 12 && color == 0xe69858 {
+                belly += 1;
+            }
+            if y < top + 7
+                && !(14..=18).contains(&x)
+                && matches!(color, 0xa8c8d2 | 0xdce6d7 | 0xfff7da)
+            {
+                ivory += 1;
+            }
+            if (top + 4..top + 13).contains(&y) && !(12..=20).contains(&x) && color == 0x465575 {
+                weights += 1;
+            }
+            if y >= top + 12 && matches!(color, 0xffcf54 | 0xffed98) {
+                cuffs += 1;
+            }
+        }
+        assert!(
+            skin >= 300 && belly >= 25 && ivory >= 12 && weights >= 4 && cuffs >= 3,
+            "native skin/belly/ivory/iron/gold landmarks: {skin}/{belly}/{ivory}/{weights}/{cuffs}"
+        );
+    };
+    for beat in 0..2 {
+        check(actor(&who, beat));
+    }
+    for phase in 0..8 {
+        check(walking(&who, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&who, motion, phase, 1, 0));
+        }
+    }
+}
