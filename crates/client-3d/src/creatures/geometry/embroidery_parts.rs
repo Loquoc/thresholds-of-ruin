@@ -103,15 +103,47 @@ pub(super) fn bodice(
     color: Vec3,
     clothed: &impl Fn(Vec3, Vec3) -> bool,
 ) {
+    bodice_traces(
+        b,
+        form,
+        build,
+        motif,
+        color,
+        clothed,
+        |center, radius, front| fitting::PlanarTrace::new(form, center, radius, front),
+    );
+}
+
+fn bodice_traces(
+    b: &mut Builder,
+    form: &crate::sdf::Sculpt,
+    build: f32,
+    motif: Motif,
+    color: Vec3,
+    clothed: &impl Fn(Vec3, Vec3) -> bool,
+    trace: impl Fn(Vec2, f32, bool) -> fitting::PlanarTrace,
+) {
     let paths = paths(motif);
+    // Each sampled stroke lies between authored control points, so its
+    // largest pattern-plane distance from the tile center bounds all rays.
+    // The original projection still owns every point and unsupported gap.
+    let radius = paths
+        .iter()
+        .flatten()
+        .map(|uv| Vec2::new(uv.x * 0.105 * build, uv.y * 0.125).length())
+        .fold(0.0_f32, f32::max)
+        + 1e-6;
+    let field = |p| form.distance(p);
     for front in [true, false] {
         let outward = if front { Vec3::Z } else { Vec3::NEG_Z };
         for row in 0..4 {
             for column in -3..=3 {
+                let center = Vec2::new(column as f32 * 0.105 * build, 0.08 + row as f32 * 0.125);
+                let tile = trace(center, radius, front);
                 let project = |uv: Vec2| {
                     let x = (column as f32 + uv.x) * 0.105 * build;
                     let y = 0.08 + (row as f32 + uv.y) * 0.125;
-                    let surface = torso_surface_hit(form, x, y, front)?;
+                    let surface = tile.hit(&field, Vec2::new(x, y), f32::NEG_INFINITY)?;
                     let normal = sculpt_surface_normal(form, surface, outward);
                     // End before turning round the silhouette. Give thread a
                     // small cloth margin at necklines, armholes and crop edges.
@@ -427,5 +459,89 @@ mod profile_tests {
                 "chunky style is not silently fine thread"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod trace_tests {
+    use super::*;
+
+    #[test]
+    fn fitted_embroidery_traces_match_uncached_meshes_on_real_bodices() {
+        use std::{
+            hint::black_box,
+            time::{Duration, Instant},
+        };
+        let mut reference_time = Duration::ZERO;
+        let mut traced_time = Duration::ZERO;
+        let mut faces = 0;
+        for (model, wardrobe) in [
+            (CreatureModel::Human, Wardrobe::SylvanDuelist),
+            (CreatureModel::Nymph, Wardrobe::Cleric),
+            (CreatureModel::Human, Wardrobe::Bard),
+        ] {
+            for build in 0..3 {
+                let look = Look::with_choice(
+                    model,
+                    42,
+                    Some(Variant {
+                        woman: true,
+                        build,
+                        ..default()
+                    }),
+                )
+                .dressed(wardrobe);
+                let body = HumanoidBody::resolve(&look);
+                let outfit = Outfit::worn(&look);
+                let Pattern::Brocade { motif, .. } = outfit.bodice.pattern else {
+                    panic!("authored embroidery motif")
+                };
+                let form = torso_shape(body, None, true);
+                let cut = NecklineCut::resolve(outfit.bodice.cut, body);
+                let covered = |at, _| {
+                    bodice_covers(body, outfit.bodice, true, at)
+                        && !cut.is_some_and(|cut| cut.open(at))
+                };
+                let mut reference = Builder::default();
+                let mut traced = Builder::default();
+                let start = Instant::now();
+                bodice_traces(
+                    &mut reference,
+                    &form,
+                    body.build,
+                    motif,
+                    Vec3::X,
+                    &covered,
+                    fitting::PlanarTrace::reference,
+                );
+                reference_time += start.elapsed();
+                let start = Instant::now();
+                bodice(&mut traced, &form, body.build, motif, Vec3::X, &covered);
+                traced_time += start.elapsed();
+                let triangles = |builder: &Builder| {
+                    builder
+                        .surface_triangles()
+                        .map(|tri| tri.map(|p| p.to_array().map(f32::to_bits)))
+                        .collect::<Vec<_>>()
+                };
+                let a = black_box(triangles(&reference));
+                let b = black_box(triangles(&traced));
+                assert!(
+                    !a.is_empty(),
+                    "{model:?}/{wardrobe:?}/{build}: actual thread"
+                );
+                assert_eq!(
+                    a.len(),
+                    b.len(),
+                    "{model:?}/{wardrobe:?}/{build}: preserve stroke topology"
+                );
+                assert!(
+                    a.iter().zip(&b).all(|(a, b)| a == b),
+                    "{model:?}/{wardrobe:?}/{build}: preserve exact stroke positions"
+                );
+                faces += a.len();
+            }
+        }
+        eprintln!("nine bodice embroidery fixtures: {faces} exact faces, reference={reference_time:?} trace={traced_time:?}");
     }
 }

@@ -4598,3 +4598,27 @@ of each sleeve recipe, male Fairy and equipped robe controls, confirmed
 unchanged silhouettes and trim. All matched captures were identical;
 pixel equality is evidence here, not a CI requirement. The outward
 rigid tail on the raised sleeve is a separate motion concern.
+
+### Fitted embroidery skips provably empty ray samples
+
+The shared planar support trace conservatively bounds the surface under
+each small authored motif tile, then skips only ray samples proved empty.
+Front and back projection retain the same scalar march, hit refinement,
+fallback, coverage, surface normals and thread topology. The existing
+cloak back trace uses the same primitive with its original bounds.
+
+An exact reference oracle for nine actual fitted motifs (Sylvan leaf,
+Cleric sun and Bard scroll across three builds) compared 176,800 triangle
+position vectors bit for bit. Fitted embroidery construction took
+538.53 ms before and 396.55 ms after in this isolated measurement.
+A second oracle covered 240 front/back hit, miss and outside-tile rays,
+with 7,151 reference versus 5,549 trace field evaluations, excluding
+trace-bound construction. Local review of 64 matched front/profile
+captures of ornate and Sylvan clothing, including a robe control, found
+identical geometry and visible trim. Whole torso-part construction
+varied by outfit: Sylvan builds were about 11–19% faster, while the robe
+control was slower in the matched runs. No frame-rate claim is made.
+All 144 selected native tests, strict Clippy, 20 documentation tests,
+CI registry and exact renderer passed. The final renderer reproduced
+all 64 local captures exactly; pixel equality is evidence, not a CI
+requirement.

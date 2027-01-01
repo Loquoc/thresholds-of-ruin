@@ -286,34 +286,84 @@ fn march(
     None
 }
 
-/// An armored cape repeatedly traces the same upper-back region. Cache
-/// only the steps guaranteed to be empty across a small neighborhood.
-/// Actual contact always uses the current position and the original field.
-#[derive(Default)]
-pub(in crate::creatures) struct BackTrace {
+/// A fitted front/back patch repeatedly traces a common support region.
+/// Cache only the ray steps guaranteed empty across that entire patch;
+/// all subsequent samples use the original field and exact march.
+pub(super) struct PlanarTrace {
     center: Vec2,
+    radius: f32,
+    outward: Vec3,
     empty_steps: u8,
 }
 
-impl BackTrace {
-    const RADIUS: f32 = 0.008;
+impl PlanarTrace {
     const REACH: f32 = 0.45;
 
-    pub(in crate::creatures) fn new(support: &crate::sdf::Sculpt, center: Vec2) -> Self {
+    fn uncached(center: Vec2, radius: f32, front: bool) -> Self {
+        Self {
+            center,
+            radius,
+            outward: if front { Vec3::Z } else { Vec3::NEG_Z },
+            empty_steps: 0,
+        }
+    }
+
+    pub(super) fn new(
+        support: &crate::sdf::Sculpt,
+        center: Vec2,
+        radius: f32,
+        front: bool,
+    ) -> Self {
+        let mut trace = Self::uncached(center, radius, front);
         let mut depth = Self::REACH;
-        let mut empty_steps = 0;
         while depth > 0.0 {
-            let (lower, _) = support.field_bounds(center.extend(-depth), Self::RADIUS + 1e-5);
+            let (lower, _) =
+                support.field_bounds(center.extend(trace.outward.z * depth), radius + 1e-5);
             if !lower.is_finite() || lower <= MAX_RAY_STEP + 1e-5 {
                 break;
             }
-            empty_steps += 1;
+            trace.empty_steps += 1;
             depth -= MAX_RAY_STEP;
         }
-        Self {
-            center,
-            empty_steps,
-        }
+        trace
+    }
+
+    pub(super) fn hit(&self, field: &dyn Fn(Vec3) -> f32, xy: Vec2, limit: f32) -> Option<Vec3> {
+        let skip = if self.center.distance_squared(xy) <= self.radius.powi(2) {
+            self.empty_steps
+        } else {
+            0
+        };
+        march(
+            field,
+            xy.extend(0.),
+            self.outward,
+            0.,
+            Self::REACH,
+            skip,
+            limit,
+        )
+    }
+
+    #[cfg(test)]
+    pub(super) fn reference(center: Vec2, radius: f32, front: bool) -> Self {
+        Self::uncached(center, radius, front)
+    }
+}
+
+/// Armored cape rows use a small local back-trace neighborhood; keep their
+/// existing bounds, rounding and fallback behavior on the common trace.
+pub(in crate::creatures) struct BackTrace(PlanarTrace);
+
+impl Default for BackTrace {
+    fn default() -> Self {
+        Self(PlanarTrace::uncached(Vec2::ZERO, 0.008, false))
+    }
+}
+
+impl BackTrace {
+    pub(in crate::creatures) fn new(support: &crate::sdf::Sculpt, center: Vec2) -> Self {
+        Self(PlanarTrace::new(support, center, 0.008, false))
     }
 
     pub(in crate::creatures) fn hit(
@@ -322,20 +372,7 @@ impl BackTrace {
         xy: Vec2,
         limit: f32,
     ) -> Option<Vec3> {
-        let skip = if self.center.distance_squared(xy) <= Self::RADIUS.powi(2) {
-            self.empty_steps
-        } else {
-            0
-        };
-        march(
-            field,
-            xy.extend(0.),
-            Vec3::NEG_Z,
-            0.,
-            Self::REACH,
-            skip,
-            limit,
-        )
+        self.0.hit(field, xy, limit)
     }
 }
 
@@ -1008,6 +1045,81 @@ mod layer_envelope_tests {
             let rejected = ribbon_layer_patch(&form, &rows, bad, Vec3::Y);
             assert!(rejected.distance(Vec3::ZERO) > 0.0);
         }
+    }
+
+    #[test]
+    fn planar_trace_preserves_exact_front_back_hits_misses_and_outside_fallback() {
+        use crate::sdf::Shape;
+        use std::cell::Cell;
+        let mut total = [0usize; 2];
+        let mut hits = 0;
+        let mut misses = 0;
+        for build in 0..3 {
+            let look = Look::with_choice(
+                CreatureModel::Human,
+                42,
+                Some(Variant {
+                    woman: true,
+                    build,
+                    ..default()
+                }),
+            );
+            let body = HumanoidBody::resolve(&look);
+            let mut form = torso_shape(body, None, true);
+            // The checked interval includes a real opening rather than
+            // treating a depth at z=0 as proof of surface contact.
+            form.carve(
+                Shape::Ellipsoid(Vec3::new(0.0, 0.43, 0.14), Vec3::new(0.09, 0.12, 0.18)),
+                0.006,
+            );
+            let calls = Cell::new(0);
+            let field = |p| {
+                calls.set(calls.get() + 1);
+                form.distance(p)
+            };
+            for front in [true, false] {
+                let outward = if front { Vec3::Z } else { Vec3::NEG_Z };
+                for center in [
+                    Vec2::new(0.0, 0.15),
+                    Vec2::new(0.09, 0.29),
+                    Vec2::new(-0.17, 0.43),
+                    Vec2::new(0.3, 0.5),
+                ] {
+                    for radius in [0.008, 0.045] {
+                        let trace = PlanarTrace::new(&form, center, radius, front);
+                        for delta in [
+                            Vec2::ZERO,
+                            Vec2::X * 0.5,
+                            Vec2::NEG_Y * 0.99,
+                            Vec2::Y * 1.1,
+                            Vec2::NEG_X * 6.0,
+                        ] {
+                            let xy = center + delta * radius;
+                            let original =
+                                surface_field_ray_hit(&field, xy.extend(0.0), outward, 0.0, 0.45);
+                            total[0] += calls.replace(0);
+                            let traced = trace.hit(&field, xy, f32::NEG_INFINITY);
+                            let actual_calls = calls.replace(0);
+                            total[1] += actual_calls;
+                            assert_eq!(
+                                traced.map(|v| v.to_array().map(f32::to_bits)),
+                                original.map(|v| v.to_array().map(f32::to_bits))
+                            );
+                            hits += usize::from(original.is_some());
+                            misses += usize::from(original.is_none());
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            hits > 30 && misses > 30,
+            "actual supported and unsupported rays"
+        );
+        eprintln!(
+            "planar ray checks: {hits} hits, {misses} misses, exact field evaluations {total:?}"
+        );
+        assert!(total[1] < total[0]);
     }
 
     #[test]
