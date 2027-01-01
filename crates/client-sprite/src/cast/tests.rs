@@ -730,7 +730,7 @@ fn every_cast_fall_preserves_source_colors_and_reaches_the_floor() {
             for phase in 1..=FALL_SETTLED {
                 let pose = fall::pose(&tile, portrait.fall, phase, left);
                 if let Some(dir) = &review {
-                    if matches!(portrait.name, "Hellhound" | "Beetle" | "Spider")
+                    if matches!(portrait.name, "Hellhound" | "Beetle" | "Spider" | "Imp")
                         && matches!(phase, 3 | FALL_SETTLED)
                     {
                         use crate::canvas::{Canvas, Rect};
@@ -775,6 +775,7 @@ fn known_corpse_uses_the_same_seeded_settled_body() {
         CreatureModel::Hellhound,
         CreatureModel::Beetle,
         CreatureModel::Spider,
+        CreatureModel::Imp,
     ] {
         let mut a = figure(model);
         for seed in [1, 2, 7] {
@@ -2427,6 +2428,21 @@ fn spider_native_art_preserves_wine_red_chitin_and_warm_eye_cluster() {
             ),
             (&[0xf36e3b, 0xffa641, 0xffcf54, 0xffed98], 7, usize::MAX),
             (&[0x412765, 0x7346a3], 15, usize::MAX),
+        ],
+    );
+}
+
+#[test]
+fn imp_native_art_preserves_terracotta_and_warm_face_highlights() {
+    assert_native_art_landmarks(
+        CreatureModel::Imp,
+        &[
+            (
+                &[0x3f2230, 0x6e3437, 0xc96c4d, 0xf6874b, 0xe69858],
+                140,
+                usize::MAX,
+            ),
+            (&[0xffcf54, 0xffed98, 0xffd58e, 0xfff3bd], 5, usize::MAX),
         ],
     );
 }

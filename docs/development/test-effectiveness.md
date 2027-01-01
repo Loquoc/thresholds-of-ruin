@@ -5509,3 +5509,27 @@ pixel-perfect CI gate.
 
 All 393 native tests and 72 integrations (one optional live check
 ignored) passed, together with strict all-target Clippy.
+
+### Native-inspired shared Imp sprite
+
+Both the generic devil and the explicit Imp resolve to the same
+body art. Native 3D reference review informed the warm terracotta
+and small warm facial highlights; the sprite keeps its stylized
+silhouette, expression and existing motion. A miner-apron and
+harness study was readable, but the shared body treatment was
+equally readable without permanently baking particular outfit
+pieces into both identities. No held tools or backpack are added.
+
+The palette witness failed on the original (seven warm pixels)
+and passed in all 42 authored poses. Matched board review covered
+16 actual lit/unlit frames at 48 and 64 pixels for each of the two
+studies. Seven additional wide stride and strike frames and four
+32-pixel fall samples confirmed the selected body remains readable.
+The shared settled-corpse identity test covers the Imp, also.
+All 505 earlier wide frames, 80 earlier small frames, 12 earlier
+fall samples and 150 rooted/sliding frames were unchanged. Local
+art review is not a pixel-perfect CI gate.
+
+All 394 native tests and 72 integrations (one optional live check
+ignored), strict all-target Clippy, formatting, documentation,
+architecture, CI contract registry and usage review passed.

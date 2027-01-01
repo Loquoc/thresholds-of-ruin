@@ -2498,12 +2498,13 @@ fn native_art_followup_remains_readable_in_rooted_and_walking_strikes() {
 }
 
 #[test]
-fn native_hound_and_arthropods_remain_readable_in_motion() {
+fn native_hound_arthropods_and_imp_remain_readable_in_motion() {
     use model::CreatureModel;
     for (model, label) in [
         (CreatureModel::Hellhound, "hellhound-native"),
         (CreatureModel::Beetle, "beetle-native"),
         (CreatureModel::Spider, "spider-native"),
+        (CreatureModel::Imp, "imp-native"),
     ] {
         concept_art_motion_review_equipment(
             model,
@@ -2534,6 +2535,7 @@ fn native_art_has_readable_motion_at_gameplay_sizes() {
         CreatureModel::Hellhound,
         CreatureModel::Beetle,
         CreatureModel::Spider,
+        CreatureModel::Imp,
     ] {
         for (lit, lighting) in [(true, "lit"), (false, "unlit")] {
             let mut before = stage();
