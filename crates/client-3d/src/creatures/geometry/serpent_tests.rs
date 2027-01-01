@@ -32,6 +32,97 @@ fn direct_bounds(world: &World, meshes: &Assets<Mesh>, part: Entity) -> (Vec3, V
     )
 }
 
+/// The continuous trunk is attached in the lift frame. Evaluate the
+/// emitted skin with the actual posed bones and inverse bind palette.
+fn trunk_skin<'a>(
+    world: &'a World,
+    rig: &Rig,
+    meshes: &'a Assets<Mesh>,
+) -> (&'a Mesh, &'a bevy::mesh::skinning::SkinnedMesh) {
+    let lift = rig.joint(J::Lift).unwrap();
+    world
+        .get::<Children>(lift)
+        .unwrap()
+        .iter()
+        .find_map(|child| {
+            let skin = world.get::<bevy::mesh::skinning::SkinnedMesh>(child)?;
+            if skin.joints.first() != rig.segments.first() {
+                return None;
+            }
+            let mesh = meshes.get(&world.get::<Mesh3d>(child)?.0)?;
+            Some((mesh, skin))
+        })
+        .expect("an emitted articulated trunk surface")
+}
+
+fn skin_attributes(mesh: &Mesh) -> (&[[f32; 3]], &[[f32; 4]], &[[u16; 4]]) {
+    let positions = mesh
+        .attribute(Mesh::ATTRIBUTE_POSITION)
+        .unwrap()
+        .as_float3()
+        .unwrap();
+    let Some(VertexAttributeValues::Float32x4(weights)) =
+        mesh.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT)
+    else {
+        panic!("trunk weights")
+    };
+    let Some(VertexAttributeValues::Uint16x4(indices)) =
+        mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX)
+    else {
+        panic!("trunk indices")
+    };
+    (positions, weights, indices)
+}
+
+fn trunk_vertices(world: &World, rig: &Rig, meshes: &Assets<Mesh>) -> Vec<Vec3> {
+    use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
+    let (mesh, skin) = trunk_skin(world, rig, meshes);
+    let bind = world
+        .resource::<Assets<SkinnedMeshInverseBindposes>>()
+        .get(&skin.inverse_bindposes)
+        .unwrap();
+    let palette: Vec<_> = skin
+        .joints
+        .iter()
+        .zip(bind.iter())
+        .map(|(joint, inverse)| world.get::<Transform>(*joint).unwrap().to_matrix() * *inverse)
+        .collect();
+    let (positions, weights, indices) = skin_attributes(mesh);
+    positions
+        .iter()
+        .zip(weights)
+        .zip(indices)
+        .map(|((position, weights), indices)| {
+            weights
+                .iter()
+                .zip(indices)
+                .map(|(&w, &j)| palette[usize::from(j)].transform_point3((*position).into()) * w)
+                .sum()
+        })
+        .collect()
+}
+
+fn neck_breadth(world: &World, rig: &Rig, meshes: &Assets<Mesh>) -> f32 {
+    use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
+    let (mesh, skin) = trunk_skin(world, rig, meshes);
+    let bind = world
+        .resource::<Assets<SkinnedMeshInverseBindposes>>()
+        .get(&skin.inverse_bindposes)
+        .unwrap();
+    let (positions, weights, indices) = skin_attributes(mesh);
+    let (lo, hi) = positions
+        .iter()
+        .zip(weights)
+        .zip(indices)
+        .filter(|((_, w), i)| w.iter().zip(*i).any(|(&w, &i)| w > 0.999 && i == 1))
+        .map(|((p, _), _)| bind[1].transform_point3((*p).into()).x)
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), x| {
+            (lo.min(x), hi.max(x))
+        });
+    assert!(lo.is_finite() && hi.is_finite());
+    hi - lo
+}
+
 #[test]
 fn serpent_is_assembled_and_above_the_floor_before_the_first_update() {
     for model in [CreatureModel::Snake, CreatureModel::Rattlesnake] {
@@ -60,7 +151,16 @@ fn serpent_is_assembled_and_above_the_floor_before_the_first_update() {
                 .map(|point| at.transform_point3(point).y)
                 .fold(f32::INFINITY, f32::min)
         };
-        for &band in &rig.segments {
+        let (_, skin) = trunk_skin(&world, &rig, &meshes);
+        let body_floor = trunk_vertices(&world, &rig, &meshes)
+            .iter()
+            .map(|p| p.y)
+            .fold(f32::INFINITY, f32::min);
+        assert!(
+            body_floor > -0.015,
+            "{model:?}: emitted trunk floor {body_floor}"
+        );
+        for &band in std::iter::once(&rig.segments[0]).chain(&rig.segments[skin.joints.len()..]) {
             let y = low(band, transform(band).compute_affine());
             assert!(
                 y > -0.015,
@@ -89,9 +189,8 @@ fn serpent_skulls_remain_substantial_beside_the_supporting_neck() {
             let look = Look::with_choice(model, 42, Some(Variant { build, ..default() }));
             let (world, rig, _, meshes) = spawn_one(&look);
             let (low, high) = direct_bounds(&world, &meshes, rig.segments[0]);
-            let (neck_low, neck_high) = direct_bounds(&world, &meshes, rig.segments[1]);
             let size = high - low;
-            let breadth = size.x / (neck_high - neck_low).x;
+            let breadth = size.x / neck_breadth(&world, &rig, &meshes);
             assert!(breadth > 1.45 && size.y > 0.18 && size.z > 0.34,
                 "{model:?} build={build}: skull must read separately from neck: size={size:?}, breadth ratio={breadth:.3}");
         }
@@ -415,9 +514,15 @@ fn settled_serpents_keep_a_level_skull_and_connected_spine() {
             let transform = |part| world.get::<Transform>(part).unwrap();
             let head = transform(rig.segments[0]);
             let pitch = (head.rotation * Vec3::Z).y.abs();
-            let gaps: Vec<_> = rig.segments.windows(2).map(|pair| {
-                transform(pair[0]).translation.distance(transform(pair[1]).translation)
-            }).collect();
+            let gaps: Vec<_> = rig
+                .segments
+                .windows(2)
+                .map(|pair| {
+                    transform(pair[0])
+                        .translation
+                        .distance(transform(pair[1]).translation)
+                })
+                .collect();
             if pitch > 0.10 || gaps.iter().any(|gap| !(0.065..0.071).contains(gap)) {
                 failures.push(format!("{model:?} build={build}: skull pitch={pitch:.3}, first link={:.5}, max link={:.5}", gaps[0], gaps.iter().copied().fold(0.0, f32::max)));
             }
@@ -726,5 +831,186 @@ fn rattlesnake_warning_rattle_winds_down_instead_of_snapping_straight_on_death()
             tail(&falling, dead).angle_between(tail(&quiet, silent)) < 0.006,
             "the warning motion must fade back to the authored fall"
         );
+    }
+}
+
+/// A continuous skin can cross every articulated band without exposing the
+/// overlapping ellipsoid ends. The warning rattle remains separate.
+#[test]
+fn serpent_trunk_is_one_connected_articulated_skin() {
+    use bevy::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
+
+    for model in [CreatureModel::Snake, CreatureModel::Rattlesnake] {
+        let (mut world, rig, _, meshes) = spawn_one(&Look::of(model, 42));
+        let count = if model == CreatureModel::Rattlesnake {
+            SNAKE - 3
+        } else {
+            SNAKE
+        };
+        let mut query = world.query::<(&Mesh3d, &SkinnedMesh)>();
+        let skins: Vec<_> = query
+            .iter(&world)
+            .filter(|(_, skin)| skin.joints.as_slice() == &rig.segments[..count])
+            .collect();
+        let rigid_bands: usize = rig.segments[1..count]
+            .iter()
+            .map(|&joint| {
+                world.get::<Children>(joint).map_or(0, |children| {
+                    children
+                        .iter()
+                        .filter(|entity| world.get::<Mesh3d>(*entity).is_some())
+                        .count()
+                })
+            })
+            .sum();
+        assert_eq!(
+            (skins.len(), rigid_bands),
+            (1, 0),
+            "{model:?}: trunk must draw as one articulated skin, not independently overlapping bands"
+        );
+        let (handle, skin) = skins[0];
+        let mesh = meshes.get(&handle.0).unwrap();
+        for &joint in &rig.segments[1..count] {
+            assert!(world
+                .get::<crate::picking::AuthoredPickBounds>(joint)
+                .is_some());
+            assert!(world.get::<bevy::camera::primitives::Aabb>(joint).is_some());
+        }
+        // Check an oriented, watertight connected skin rather than just a
+        // single mesh handle containing unrelated closed pieces.
+        let positions = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        let key = |p: [f32; 3]| p.map(|x| (x * 1_000_000.0).round() as i32);
+        let mut edges = std::collections::BTreeMap::new();
+        let mut neighbors =
+            std::collections::BTreeMap::<[i32; 3], std::collections::BTreeSet<[i32; 3]>>::new();
+        let corners: Vec<_> = mesh.indices().unwrap().iter().collect();
+        for face in corners.as_chunks::<3>().0 {
+            let [a, b, c] = face.map(|i| key(positions[i]));
+            for (a, b) in [(a, b), (b, c), (c, a)] {
+                neighbors.entry(a).or_default().insert(b);
+                neighbors.entry(b).or_default().insert(a);
+                let (pair, sign) = if a < b { ((a, b), 1) } else { ((b, a), -1) };
+                let entry = edges.entry(pair).or_insert((0, 0));
+                entry.0 += 1;
+                entry.1 += sign;
+            }
+        }
+        assert!(
+            edges.values().all(|v| *v == (2, 0)),
+            "{model:?}: closed and oriented trunk"
+        );
+        let mut stack = vec![*neighbors.keys().next().unwrap()];
+        let mut visited = std::collections::BTreeSet::new();
+        while let Some(p) = stack.pop() {
+            if visited.insert(p) {
+                stack.extend(neighbors[&p].iter().copied());
+            }
+        }
+        assert_eq!(
+            visited.len(),
+            neighbors.len(),
+            "{model:?}: one connected trunk"
+        );
+        let bindposes = world.resource::<Assets<SkinnedMeshInverseBindposes>>();
+        let bind = bindposes.get(&skin.inverse_bindposes).unwrap();
+        assert_eq!(bind.len(), count);
+        let Some(VertexAttributeValues::Float32x4(weights)) =
+            mesh.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT)
+        else {
+            panic!("trunk skin weights");
+        };
+        let Some(VertexAttributeValues::Uint16x4(indices)) =
+            mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX)
+        else {
+            panic!("trunk skin indices");
+        };
+        assert_eq!(weights.len(), indices.len());
+        assert!(weights.iter().zip(indices).all(|(w, i)| {
+            w.iter().all(|v| v.is_finite() && *v >= 0.0)
+                && (w.iter().sum::<f32>() - 1.0).abs() < 1e-5
+                && i.iter().all(|&j| usize::from(j) < count)
+        }));
+        for joint in 0..count {
+            assert!(
+                weights.iter().zip(indices).any(|(w, i)| w
+                    .iter()
+                    .zip(i)
+                    .any(|(&w, &i)| { usize::from(i) == joint && w >= 0.99 })),
+                "{model:?}: missing actual fixed section for joint {joint}"
+            );
+        }
+    }
+}
+
+#[test]
+fn serpent_continuous_skin_clears_floor_during_live_and_death_poses() {
+    use crate::creatures::animation::DeathMotion;
+    for (model, motion) in [
+        (CreatureModel::Snake, Move::Strike),
+        (CreatureModel::Rattlesnake, Move::Bite(Accent::Teal)),
+    ] {
+        let (mut app, root) = animate_look(Look::of(model, 42), 12, |_| Vec3::ZERO);
+        let check = |app: &App, label: &str| {
+            let world = app.world();
+            let points = trunk_vertices(
+                world,
+                world.get::<Rig>(root).unwrap(),
+                world.resource::<Assets<Mesh>>(),
+            );
+            assert!(points.len() > 1000 && points.iter().all(|p| p.is_finite()));
+            let floor = points.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
+            assert!(
+                floor >= -0.015,
+                "{model:?} {label}: trunk penetrates floor: {floor:.4}"
+            );
+        };
+        check(&app, "rest");
+        // Exercise the real walking wave, including a change in heading,
+        // rather than evaluating only static animation-clock samples.
+        for step in 0..48 {
+            let t = step as f32 * 0.035;
+            app.world_mut()
+                .get_mut::<Transform>(root)
+                .unwrap()
+                .translation = Vec3::new(t.min(0.8), 0.0, (t - 0.8).max(0.0));
+            app.update();
+            check(&app, "slither");
+        }
+        for _ in 0..24 {
+            app.update();
+        }
+        for phase in [
+            0.12,
+            0.22,
+            motion.impact() - 0.10,
+            motion.impact(),
+            0.8,
+            0.95,
+        ] {
+            app.world_mut().get_mut::<Anim>(root).unwrap().action =
+                Some((motion, phase - 0.016 / motion.duration()));
+            app.update();
+            check(&app, "bite");
+        }
+        for death in [
+            DeathMotion::Collapse,
+            DeathMotion::Stagger,
+            DeathMotion::Dramatic,
+        ] {
+            app.world_mut()
+                .get_mut::<Anim>(root)
+                .unwrap()
+                .preview_death(death);
+            for step in 0..=16 {
+                app.world_mut().get_mut::<Anim>(root).unwrap().dead =
+                    Some((step as f32 / 16.0 - 0.016 / death.duration()).max(0.0));
+                app.update();
+                check(&app, &format!("{death:?} step {step}"));
+            }
+        }
     }
 }

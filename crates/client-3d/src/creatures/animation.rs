@@ -5095,6 +5095,12 @@ fn place_segments(
                     settled += snake_link(fall_dy, fall_yaw);
                 }
                 let mut at = live.lerp(settled, d);
+                // An ellipse rolling between its upright and settled support
+                // heights can be widest mid-roll. Use its instantaneous
+                // support rather than interpolating two endpoint clearances.
+                if a.dead.is_some() {
+                    at.y = at.y.max(snake_ground_height(i, d * 2.6, rig.style));
+                }
                 if spring > 0.0 {
                     // The optional long-idle gag winds into a continuous helix,
                     // with approximately the same spacing as the resting body.

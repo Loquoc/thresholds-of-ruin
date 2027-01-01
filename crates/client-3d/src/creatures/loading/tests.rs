@@ -2079,3 +2079,56 @@ fn every_layout_a_creature_uses_was_drawn_before_play() {
         }
     }
 }
+
+#[test]
+fn serpent_generic_standins_bind_separate_joints_and_preserve_pick_proxies() {
+    use crate::picking::AuthoredPickBounds;
+    use bevy::camera::visibility::DynamicSkinnedMeshBounds;
+    let mut world = world();
+    for _ in 0..600 {
+        world.spawn_empty();
+    }
+    let mut generator = generator(&world);
+    for model in [CreatureModel::Snake, CreatureModel::Rattlesnake] {
+        let look = Look::of(model, 42);
+        let template =
+            GenericTemplate::from_prepared(generator.prepare(&look), &mut world, look.scale, 1);
+        let mut meshes = Vec::new();
+        let mut actors = Vec::new();
+        for _ in 0..2 {
+            let root = world
+                .spawn((Transform::default(), Visibility::default()))
+                .id();
+            let mut state = SystemState::<Commands>::new(&mut world);
+            let mut commands = state.get_mut(&mut world).unwrap();
+            let rig = template.instantiate(&mut commands, root, look.scale);
+            state.apply(&mut world);
+            let expected = if model == CreatureModel::Snake {
+                20
+            } else {
+                17
+            };
+            let joints = &rig.segments[..expected];
+            for &joint in &joints[1..] {
+                assert!(world.get::<AuthoredPickBounds>(joint).is_some());
+                assert!(world.get::<Aabb>(joint).is_some());
+            }
+            let lift = rig.joint(J::Lift).unwrap();
+            let skin_entity = world
+                .get::<Children>(lift)
+                .unwrap()
+                .iter()
+                .find(|&node| {
+                    world
+                        .get::<SkinnedMesh>(node)
+                        .is_some_and(|skin| skin.joints == joints)
+                })
+                .expect("independent stand-in trunk");
+            assert!(world.get::<DynamicSkinnedMeshBounds>(skin_entity).is_some());
+            meshes.push(world.get::<Mesh3d>(skin_entity).unwrap().0.clone());
+            actors.push(joints.to_vec());
+        }
+        assert_eq!(meshes[0], meshes[1]);
+        assert!(actors[0].iter().all(|id| !actors[1].contains(id)));
+    }
+}

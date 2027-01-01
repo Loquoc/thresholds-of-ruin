@@ -4723,3 +4723,32 @@ Snake controls. Camera and complete presented actor transforms matched
 through every pair. The visible veins add leaf character without
 reducing the bite cue; the pigment requires no per-frame computation.
 Cold model construction timings are noisy and do not imply an FPS win.
+
+### Continuous articulated serpent skin
+
+Snake and Rattlesnake use one closed, continuously weighted trunk instead
+of overlapping rigid body bands. Geometry and pigment share the same
+chain coordinates, and the sculpted head, jaw, fangs, tongue and rigid
+rattle retain their independent motion. Local joint pick proxies retain
+the shaped selection envelope without allowing broad dynamic skin
+culling bounds to select empty space. The generated geometry, loaded
+rig and reused stand-in tests verify connectivity, weights, remapped
+joints and pick bounds. An initial moving floor witness found a 15.9 mm
+penetration during death; the instantaneous rolling support envelope
+now passes the live slither, bite and three death variants on both
+recipes. Sixty-six actual matched local headless frames covering rest,
+bite, movement, warning, rolling and settled corpses were reviewed at
+profile, raised and play distances. The skin removes the visible ring
+seams while retaining the pattern and normal animation. Cold model
+part construction in the two matched strike samples went from 23 parts
+to five for Snake and eight for Rattlesnake; elapsed totals were
+39.4 to 33.7 ms and 42.6 to 40.3 ms respectively (single samples, not
+a frame-rate measurement). The broad serpent, loading, picking and
+all-model visibility checks passed, as did strict targeted Clippy,
+documentation, architecture and CI-registry checks.
+The broad native runs used the same production source before a test-only
+Clippy iterator cleanup. The final strict Clippy run and the exact
+production renderer passed. Two optional rebuilds of that focused
+test were terminated by the local execution environment (SIGKILL),
+rather than reporting a compiler diagnostic or test failure; the
+earlier successful native runs remain the behavioral evidence.
