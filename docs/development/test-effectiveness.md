@@ -5559,3 +5559,28 @@ gates.
 
 All 397 native tests and 72 integrations (one optional live check
 ignored), strict all-target Clippy and scoped formatting passed.
+
+### Native-inspired Fairy body art
+
+The Fairy keeps the original bright, expressive flutter and
+sparkles. Sparse pale gold veins follow the teal wing silhouette
+in each authored pose, recalling the native model's gossamer
+wings. The disclosed male leaf tunic and dark leggings/boots
+and disclosed female auburn hair and leaf attire distinguish the
+body forms without changing grips, inventing equipment, or
+assigning a gender to an unknown or Neither appearance.
+
+The original had no peripheral gold wing vein pixels, no distinct
+disclosed male body, and identical male/female retained corpse
+boards. All three witnesses passed after the art update. The
+shared variant tests cover all 42 poses and exact settled corpse
+identity. Actual local review covered 42 matched flight, melee
+and casting frames, seven lit retained-corpse frames, plus 48
+small lit/unlit frames of the three forms. All 561 prior wide,
+144 small, 16 fall and 150 rooted/sliding control captures were
+unchanged. The artwork remains readable through flight and
+casting effects; local visual inspection is not a pixel-perfect
+CI gate.
+
+All 400 native tests and 72 integrations (one optional live check
+ignored), strict all-target Clippy and scoped formatting passed.

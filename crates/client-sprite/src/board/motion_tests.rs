@@ -2540,6 +2540,9 @@ fn native_art_has_readable_motion_at_gameplay_sizes() {
         (CreatureModel::DarkAngel, None, "DarkAngel-neutral"),
         (CreatureModel::DarkAngel, Some(Male), "DarkAngel-male"),
         (CreatureModel::DarkAngel, Some(Female), "DarkAngel-female"),
+        (CreatureModel::Fairy, None, "Fairy-neutral"),
+        (CreatureModel::Fairy, Some(Male), "Fairy-male"),
+        (CreatureModel::Fairy, Some(Female), "Fairy-female"),
     ] {
         for (lit, lighting) in [(true, "lit"), (false, "unlit")] {
             let mut before = stage();
@@ -2635,4 +2638,31 @@ fn darkangel_disclosed_body_forms_preserve_armed_motion_and_corpse() {
         }
     }
     variant_retained_corpse(CreatureModel::DarkAngel, "darkangel", true);
+}
+
+#[test]
+fn fairy_disclosed_forms_preserve_flight_casting_and_corpse_art() {
+    use model::CreatureModel;
+    use tor_protocol::AppearanceGender::{Female, Male};
+    for (label, gender) in [
+        ("neutral", None),
+        ("male", Some(Male)),
+        ("female", Some(Female)),
+    ] {
+        for (name, posture) in [
+            ("melee", ActivityPosture::Melee),
+            ("casting", ActivityPosture::Casting),
+        ] {
+            concept_art_motion_review_equipment(
+                CreatureModel::Fairy,
+                &format!("fairy-{label}-{name}"),
+                posture,
+                None,
+                true,
+                480,
+                |actor, _| actor.gender = gender,
+            );
+        }
+    }
+    variant_retained_corpse(CreatureModel::Fairy, "fairy", true);
 }

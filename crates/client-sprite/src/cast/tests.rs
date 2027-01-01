@@ -2477,3 +2477,25 @@ fn darkangel_native_wings_keep_plum_and_wine_red_feathers() {
         ],
     );
 }
+
+#[test]
+fn fairy_native_body_forms_follow_disclosed_appearance() {
+    variant_poses(CreatureModel::Fairy, false, true);
+    variant_corpse(CreatureModel::Fairy, true);
+}
+
+#[test]
+fn fairy_native_gold_veins_are_visible_through_the_teal_wings() {
+    for_each_native_pose(CreatureModel::Fairy, |tile| {
+        let veins = tile
+            .0
+            .iter()
+            .enumerate()
+            .filter(|&(i, &pixel)| {
+                let x = i % EDGE;
+                !(9..=23).contains(&x) && matches!(pixel, 0xe2c75d | 0xffeeae)
+            })
+            .count();
+        assert!(veins >= 6, "peripheral wing veins: {veins}");
+    });
+}
