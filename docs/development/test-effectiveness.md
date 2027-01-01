@@ -5402,3 +5402,34 @@ bands; all seven intended frames changed and remained readable.
 All 417 previous board controls were unchanged. Atlas palettes,
 encoding and all other cells are preserved. All 379 native tests,
 72 integrations, strict all-target Clippy and formatting passed.
+
+### Drider upper-body grip animation
+
+Driders have two humanoid hands above their arachnid platform. Their
+42 authored poses now define separate grip sockets in the same
+coordinates as the hands, using the shared compact gear transform
+already used for the Centaur rider. Equipment remains the disclosed
+held grip, not an inferred accessory; the spider legs do not acquire
+grips, and no incompatible delver clothing is added.
+
+The first-red native and actual board witnesses lost the disclosed
+spear entirely. The final witnesses exercise both articulated hands
+through idle, walk, melee, bow, cast and reach; weapon swaps, dual
+wield, shield priority, bow presence and mirrored motion; and the
+unsupported Snake control. All 42 authored Drider and Centaur socket
+pairs lie on their respective body art. The first fitting iteration
+passed the behavioural tests but made arrows too small and covered
+the face during raised weapon poses. Lower draw and strike sockets,
+and the shared three-quarter gear scale, keep weapons recognizable
+and preserve the facial expression.
+
+Thirty-five matched local board frames covered spear, dual wield,
+sword and shield, and both bow facings through idle, stride, contact
+and recovery. Seven additional unarmed motion pairs were reviewed
+to ensure the added arms do not replace the recognizable spider
+silhouette. All 417 other scene captures were unchanged. The six
+atlas files retain their existing palette, encoding and all other
+cells. The local review is not a pixel-perfect gate.
+All 382 native tests, 72 integrations (one optional live check
+ignored), strict all-target Clippy, formatting, documentation,
+architecture and CI registry checks passed.

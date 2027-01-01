@@ -80,6 +80,7 @@ fn presentation(actor: &Actor) -> Option<Presentation> {
         Goblin | Hobgoblin | Orc | Troll | Giant | HornedReaper | Skeleton | Zombie | Vampire
         | Leprechaun | Nymph | Medusa | DarkAngel => (ClothingLayout::None, GripLayout::STANDARD),
         Centaur => (ClothingLayout::None, GripLayout::MOUNTED),
+        Drider => (ClothingLayout::None, GripLayout::ARACHNID_UPPER),
         // Do not draw a grasping attachment where the body art does not
         // yet declare one (e.g. a snake's head).
         _ => return None,

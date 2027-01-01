@@ -149,6 +149,74 @@ const MOUNTED_RIDER: GripRig = GripRig {
     reach_scale: (5, 8),
 };
 
+// The arachnid platform has two articulated humanoid arms above its
+// spider legs. Their authored sockets follow each distinct upper-body
+// gesture; the leg silhouette never serves as a hand.
+const DRIDER_IDLE: [Sockets; 2] = [[(24, 19), (8, 19)], [(24, 18), (8, 18)]];
+const DRIDER_WALK: [Sockets; 8] = [
+    [(24, 19), (8, 19)],
+    [(24, 17), (8, 19)],
+    [(24, 17), (8, 21)],
+    [(24, 19), (8, 21)],
+    [(24, 20), (8, 18)],
+    [(24, 20), (8, 16)],
+    [(24, 20), (8, 18)],
+    [(24, 20), (8, 20)],
+];
+const DRIDER_MELEE: [Sockets; 8] = [
+    [(24, 19), (8, 19)],
+    [(24, 17), (8, 18)],
+    [(26, 19), (8, 17)],
+    [(25, 19), (9, 18)],
+    [(26, 20), (10, 18)],
+    [(26, 22), (10, 19)],
+    [(24, 21), (8, 19)],
+    [(24, 19), (8, 19)],
+];
+const DRIDER_BOW: [Sockets; 8] = [
+    [(24, 19), (8, 19)],
+    [(24, 18), (12, 18)],
+    [(25, 18), (14, 18)],
+    [(26, 19), (17, 19)],
+    [(27, 19), (19, 19)],
+    [(26, 20), (16, 20)],
+    [(24, 19), (10, 19)],
+    [(24, 19), (8, 19)],
+];
+const DRIDER_SPELL: [Sockets; 8] = [
+    [(24, 19), (8, 19)],
+    [(24, 14), (9, 16)],
+    [(27, 15), (9, 14)],
+    [(27, 13), (9, 16)],
+    [(28, 16), (10, 17)],
+    [(26, 19), (10, 19)],
+    [(24, 19), (8, 19)],
+    [(24, 19), (8, 19)],
+];
+const DRIDER_REACH: [Sockets; 8] = [
+    [(24, 19), (8, 19)],
+    [(25, 19), (8, 18)],
+    [(26, 20), (8, 18)],
+    [(28, 21), (9, 18)],
+    [(28, 21), (10, 18)],
+    [(27, 21), (10, 19)],
+    [(24, 20), (8, 19)],
+    [(24, 19), (8, 19)],
+];
+
+const DRIDER_UPPER: GripRig = GripRig {
+    sockets: PoseSockets {
+        idle: &DRIDER_IDLE,
+        walk: &DRIDER_WALK,
+        melee: &DRIDER_MELEE,
+        bow: &DRIDER_BOW,
+        spell: &DRIDER_SPELL,
+        reach: &DRIDER_REACH,
+    },
+    scale: (3, 4),
+    reach_scale: (5, 8),
+};
+
 #[derive(Clone, Copy)]
 struct Mount {
     source: Point,
@@ -191,6 +259,7 @@ impl Mount {
 impl GripLayout {
     pub(super) const STANDARD: Self = Self(None);
     pub(super) const MOUNTED: Self = Self(Some(&MOUNTED_RIDER));
+    pub(super) const ARACHNID_UPPER: Self = Self(Some(&DRIDER_UPPER));
 
     pub(super) fn retarget(self, art: Tile, frame: Pose, hand: usize) -> Tile {
         let Some(rig) = self.0 else { return art };
@@ -233,16 +302,24 @@ mod tests {
 
     #[test]
     fn mounted_sockets_are_distinct_and_lie_on_authored_body() {
+        sockets_on_authored_body(tor_client_3d_model::CreatureModel::Centaur, &MOUNTED_RIDER);
+    }
+
+    #[test]
+    fn drider_sockets_are_distinct_and_lie_on_authored_body() {
+        sockets_on_authored_body(tor_client_3d_model::CreatureModel::Drider, &DRIDER_UPPER);
+    }
+
+    fn sockets_on_authored_body(model: tor_client_3d_model::CreatureModel, rig: &GripRig) {
         use super::super::{action, actor, walking, Motion};
-        use tor_client_3d_model::CreatureModel;
-        let who = super::super::tests::figure(CreatureModel::Centaur);
+        let who = super::super::tests::figure(model);
         let witness = |cycle, phase, tile: Tile| {
-            let mounts = MOUNTED_RIDER.sockets.at(cycle, phase);
+            let mounts = rig.sockets.at(cycle, phase);
             assert_ne!(mounts[0], mounts[1]);
             for (x, y) in mounts {
                 assert!(
                     tile.0[y as usize * EDGE + x as usize] != 0,
-                    "socket outside rider at {:?}",
+                    "socket outside authored body at {:?}",
                     (x, y)
                 );
             }

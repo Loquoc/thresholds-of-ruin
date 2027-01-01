@@ -2386,3 +2386,79 @@ fn drider_native_art_remains_readable_in_stride_and_strike() {
         |_, _| {},
     );
 }
+
+#[test]
+fn drider_grip_composition_uses_the_authored_upper_hands() {
+    use model::{CreatureModel, ItemModel, Wearing};
+    use tor_protocol::livery::Livery;
+    for (label, posture, side, wearing) in [
+        (
+            "drider-grip-spear",
+            ActivityPosture::Melee,
+            1,
+            Wearing {
+                weapons: [Some(ItemModel::Spear), None],
+                ..Default::default()
+            },
+        ),
+        (
+            "drider-grip-dual",
+            ActivityPosture::Melee,
+            1,
+            Wearing {
+                weapons: [Some(ItemModel::Mace), Some(ItemModel::Dagger)],
+                ..Default::default()
+            },
+        ),
+        (
+            "drider-grip-shield",
+            ActivityPosture::Melee,
+            1,
+            Wearing {
+                weapons: [Some(ItemModel::LongSword), None],
+                shield: Some(ItemModel::Shield),
+                shield_livery: Some(Livery::ROYAL),
+                ..Default::default()
+            },
+        ),
+        (
+            "drider-grip-bow-left",
+            ActivityPosture::Ranged,
+            1,
+            Wearing {
+                weapons: [Some(ItemModel::Shortbow), None],
+                ..Default::default()
+            },
+        ),
+        (
+            "drider-grip-bow-right",
+            ActivityPosture::Ranged,
+            -1,
+            Wearing {
+                weapons: [Some(ItemModel::Shortbow), None],
+                ..Default::default()
+            },
+        ),
+    ] {
+        concept_art_motion_review_equipment_facing(
+            CreatureModel::Drider,
+            label,
+            posture,
+            None,
+            true,
+            (480, side),
+            |who, _| who.wearing = wearing,
+        );
+    }
+    // A disclosed weapon must change the actual board, not just a socket table.
+    let mut bare = stage();
+    foe(&mut bare);
+    bare.actors[1].model = CreatureModel::Drider;
+    let mut armed = bare.clone();
+    armed.actors[1].wearing.weapons[0] = Some(ItemModel::Spear);
+    let mut a = Board::default();
+    let mut b = Board::default();
+    a.update(None, &bare, 0);
+    b.update(None, &armed, 0);
+    assert!(changes(&frame(&mut a, &bare, 0), &frame(&mut b, &armed, 0)) >= 20);
+}

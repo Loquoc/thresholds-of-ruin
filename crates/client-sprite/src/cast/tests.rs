@@ -1732,8 +1732,17 @@ fn centaur_retains_a_distinct_rider_torso_harness_and_pale_stockings() {
 
 #[test]
 fn mounted_sprite_grips_follow_each_pose_without_inventing_other_hands() {
+    non_biped_grips(CreatureModel::Centaur);
+}
+
+#[test]
+fn drider_grips_follow_the_humanoid_hands_without_inventing_spider_grips() {
+    non_biped_grips(CreatureModel::Drider);
+}
+
+fn non_biped_grips(model: CreatureModel) {
     use ItemModel::*;
-    let bare = figure(CreatureModel::Centaur);
+    let bare = figure(model);
     let check = |draw: &dyn Fn(&Actor) -> Tile| {
         let baseline = draw(&bare);
         let mut armed = bare.clone();
@@ -1755,6 +1764,10 @@ fn mounted_sprite_grips_follow_each_pose_without_inventing_other_hands() {
         assert!(guarded != dual);
         armed.wearing.weapons[1] = None;
         assert!(guarded == draw(&armed), "shield owns the occupied grip");
+        armed.wearing.shield = None;
+        armed.wearing.weapons[0] = Some(Shortbow);
+        assert!(attire::has_bow(&armed), "{model:?}: actual bow grip");
+        assert!(changed(&baseline, &draw(&armed)) >= 8);
         armed.model = CreatureModel::Snake;
         assert!(
             draw(&armed) == draw(&figure(CreatureModel::Snake)),
