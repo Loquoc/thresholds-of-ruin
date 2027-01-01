@@ -4774,3 +4774,19 @@ are model-construction observations, not frame-rate measurements.
 The nine fur-part, five Yeti, 16 broader fur and three fringe checks
 passed, with strict targeted Clippy, documentation, architecture
 and CI-registry checks.
+
+### Jabberwock frill attachment
+
+The Jabberwock's lateral shoulder frills and head crest now seat
+against their own anatomical support, rather than nominal attachment
+positions. The shared surface attachment query preserves the isolated
+dorsal support and the head uses the existing sculpt support helper.
+The first-red witness measured buried shoulder frills and floating
+head roots; the revised witness checks actual mesh contact and visible
+exposure. The isolated torso-support, broader limb-part and Jabberwock
+tests and strict client Clippy passed. Forty-two matched local renders
+across rest, walking, rake and recovery from multiple angles were
+visually inspected: the shoulder fringe is visible and the facial
+frill stays connected, with unchanged action, joint and actor
+transforms. This is a construction-time correction, not an added
+per-frame operation.
