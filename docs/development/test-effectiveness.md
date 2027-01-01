@@ -5226,3 +5226,18 @@ the disclosed gold-filching action and casting, and were visually
 inspected at play scale. All 207 earlier board controls remained
 unchanged, as did all non-Leprechaun atlas cells. All 363 native tests,
 72 integrations, strict all-target Clippy and formatting passed.
+
+### Vampire native regalia and complexion
+
+The Vampire concept and native model have an ashen complexion,
+crimson waistcoat and red cape lining over dark trousers. The first-red
+sprite witness found zero ash-colored face pixels and only five
+crimson waistcoat pixels in the original idle pose. The revised
+atlas uses the existing palette to distinguish the face, waistcoat
+and lining while retaining the ivory fangs, eyes and action silhouette.
+The native witness checks these landmarks across all 42 authored poses;
+fourteen paired actual board captures covered walking, Drain Vitality
+and casting. The locally inspected frames retain readable arms and
+cape movement. All 221 prior board controls and all non-Vampire
+atlas cells were unchanged. All 365 native tests, 72 integrations,
+strict all-target Clippy and formatting passed.

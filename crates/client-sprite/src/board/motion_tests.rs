@@ -2037,3 +2037,22 @@ fn leprechaun_art_remains_readable_during_stride_and_raised_hand_motion() {
         None,
     );
 }
+
+#[test]
+fn vampire_regalia_remains_readable_through_stride_and_draining_strike() {
+    use model::CreatureModel;
+    concept_art_motion_with_posture(
+        CreatureModel::Vampire,
+        None,
+        "vampire",
+        ActivityPosture::Melee,
+        Some(("rogue.drain_vitality", "Drain Vitality")),
+    );
+    concept_art_motion_with_posture(
+        CreatureModel::Vampire,
+        None,
+        "vampire-cast",
+        ActivityPosture::Casting,
+        None,
+    );
+}

@@ -1884,3 +1884,51 @@ fn leprechaun_has_red_hair_a_violet_waistcoat_and_visible_reaching_hand() {
     assert_eq!(raised.0[11 * EDGE + 23], 0xc96c4d);
     assert_eq!(raised.0[11 * EDGE + 24], 0xffa878);
 }
+
+#[test]
+fn vampire_retains_the_native_crimson_vest_cape_lining_and_ashen_face() {
+    let vampire = figure(CreatureModel::Vampire);
+    let check = |tile: Tile| {
+        let top = tile.0.iter().position(|&p| p != 0).unwrap() / EDGE;
+        let mouth = top + 13;
+        let fangs: Vec<_> = (0..EDGE)
+            .filter(|&x| tile.0[mouth * EDGE + x] == 0xfff7da)
+            .collect();
+        let occupied = tile.0.iter().enumerate().filter(|&(_, p)| *p != 0);
+        let left = occupied.clone().map(|(i, _)| i % EDGE).min().unwrap();
+        let right = occupied.clone().map(|(i, _)| i % EDGE).max().unwrap() + 1;
+        let bottom = occupied.map(|(i, _)| i / EDGE).max().unwrap() + 1;
+        let center = if fangs.is_empty() {
+            (left + right) / 2
+        } else {
+            fangs.iter().sum::<usize>() / fangs.len()
+        };
+        let red = |p| matches!(p, 0x541937 | 0x95203e | 0xcf333d);
+        let face = (top..(mouth + 2).min(EDGE))
+            .flat_map(|y| (8..26).map(move |x| y * EDGE + x))
+            .filter(|&i| matches!(tile.0[i], 0x75628a | 0xac89a7))
+            .count();
+        let vest = (mouth + 2..(mouth + 9).min(EDGE))
+            .flat_map(|y| (center - 5..center + 6).map(move |x| y * EDGE + x))
+            .filter(|&i| red(tile.0[i]))
+            .count();
+        let lining = (mouth + 7..(bottom - 1).min(EDGE))
+            .flat_map(|y| (0..EDGE).map(move |x| (x, y)))
+            .filter(|&(x, y)| x.abs_diff(center) > 4 && red(tile.0[y * EDGE + x]))
+            .count();
+        assert!(
+            face >= 30 && vest >= 40 && lining >= 28,
+            "native ashen face/crimson vest/lining: {face}/{vest}/{lining}"
+        );
+        assert!(!fangs.is_empty(), "preserve the ivory fangs");
+    };
+    for phase in 0..2 {
+        check(actor(&vampire, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&vampire, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&vampire, motion, phase, 1, 0));
+        }
+    }
+}
