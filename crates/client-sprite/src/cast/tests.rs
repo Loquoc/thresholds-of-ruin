@@ -1029,3 +1029,34 @@ fn black_unicorn_retains_violet_banded_horn_across_motion() {
         }
     }
 }
+
+#[test]
+fn bat_retains_warm_fur_pale_ruff_and_dark_membranes_across_flight() {
+    let bat = figure(CreatureModel::Bat);
+    let check = |tile: Tile| {
+        assert!(
+            tile.0
+                .iter()
+                .any(|p| matches!(p, 0x96513a | 0xc27342 | 0xe69858))
+                && tile
+                    .0
+                    .iter()
+                    .any(|p| matches!(p, 0xffd58e | 0xffdfb4 | 0xfff3bd))
+                && tile
+                    .0
+                    .iter()
+                    .any(|p| matches!(p, 0x3f2230 | 0x541937 | 0x6e3437)),
+            "the bat needs russet fur and a pale ruff distinct from its dark wing membranes"
+        );
+        assert!(tile.0.iter().any(|p| matches!(p, 0xffed98 | 0xffcf54)));
+    };
+    for phase in 0..2 {
+        check(actor(&bat, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&bat, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&bat, motion, phase, 1, 0));
+        }
+    }
+}

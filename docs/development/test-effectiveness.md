@@ -4916,3 +4916,17 @@ readable at gameplay scale. All 317 Sprite native tests (59 board
 witnesses), 72 integrations, strict all-target Clippy, formatting,
 documentation, architecture and CI-registry checks passed. This is a
 semantic and visual check, not a pixel-perfect regression gate.
+
+### Bat sprite russet fur and wing membranes
+
+The Bat's warm russet fur, pale chest ruff, bronze wing spars and dark
+maroon membranes now reflect the concept art and 3D model. Its existing
+flight profile, wing beats, bite and visible eyes are retained. The cast
+witness failed on the original violet body and verifies material
+separation and eyes across all 42 poses. Every native/enlarged art pose
+and seven actual board pairs were reviewed for contrast, readable flight
+and attack motion; the other atlas cells and gear sheets remain intact.
+All 319 Sprite native tests (60 board witnesses), 72 integrations, strict
+all-target Clippy, formatting, documentation, architecture and CI-registry
+checks passed. Visual inspection complements semantic checks without a
+pixel-perfect gate.
