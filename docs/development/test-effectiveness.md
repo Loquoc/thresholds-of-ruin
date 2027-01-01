@@ -5132,3 +5132,15 @@ Seven matched actual board frames, including Venomous Bite, were
 visually inspected. Only the Rattlesnake's atlas entries changed.
 All 347 native tests, 72 integrations, strict all-target Clippy,
 formatting, documentation, architecture and CI-registry checks passed.
+
+### Phantom spectral material
+
+The Phantom's ash-pale face, luminous cyan eyes and contrasting
+violet robe with teal trim reflect the concept and native 3D model.
+The first-red color witness caught the older yellow eyes and lack of
+distinct robe trim. The revised witness checks the spectral highlights
+across all 42 authored poses. Seven matched actual glide and strike
+board frames were visually inspected. The silhouette and timing are
+unchanged, and only Phantom atlas entries changed. All 349 native
+tests, 72 integrations, strict all-target Clippy, formatting,
+documentation, architecture and CI-registry checks passed.

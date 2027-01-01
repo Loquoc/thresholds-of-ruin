@@ -1563,3 +1563,34 @@ fn rattlesnake_keeps_ochre_diamonds_and_a_pale_segmented_rattle_across_poses() {
         }
     }
 }
+
+#[test]
+fn phantom_keeps_pale_spectral_eyes_and_luminous_robe_trim() {
+    let phantom = figure(CreatureModel::Phantom);
+    let check = |tile: Tile| {
+        // The native Phantom has ash-pale hair and face, luminous eyes,
+        // and a separate cyan trim on the violet robe.
+        let face = &tile.0[..14 * EDGE];
+        assert!(
+            face.iter().filter(|&&p| p == 0xd3f5fb).count() >= 3,
+            "the eye highlights should stay distinct from the pale face"
+        );
+        let robe = &tile.0[14 * EDGE..23 * EDGE];
+        assert!(
+            robe.iter()
+                .filter(|&&p| matches!(p, 0x12606d | 0x1b9291 | 0x53d5b7 | 0xaff4d1))
+                .count()
+                >= 8,
+            "the luminous robe trim and cuffs should remain readable"
+        );
+    };
+    for phase in 0..2 {
+        check(actor(&phantom, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&phantom, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&phantom, motion, phase, 1, 0));
+        }
+    }
+}

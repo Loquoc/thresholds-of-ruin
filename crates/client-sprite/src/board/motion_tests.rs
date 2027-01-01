@@ -1884,3 +1884,8 @@ fn rattlesnake_art_remains_readable_during_slither_and_venomous_bite() {
         Some(("rogue.venomous_bite", "Venomous Bite")),
     );
 }
+
+#[test]
+fn phantom_art_remains_readable_during_glide_and_strike() {
+    concept_art_motion(tor_client_3d_model::CreatureModel::Phantom, None, "phantom");
+}
