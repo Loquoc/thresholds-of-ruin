@@ -1488,6 +1488,11 @@ fn kestrel_art_remains_readable_during_flight_and_talon_strike() {
     concept_art_motion(tor_client_3d_model::CreatureModel::Kestrel, None, "kestrel");
 }
 
+#[test]
+fn wraith_art_remains_readable_during_glide_and_reaching_strike() {
+    concept_art_motion(tor_client_3d_model::CreatureModel::Wraith, None, "wraith");
+}
+
 fn concept_art_motion(
     model: tor_client_3d_model::CreatureModel,
     held: Option<tor_client_3d_model::ItemModel>,

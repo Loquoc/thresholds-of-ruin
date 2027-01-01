@@ -1083,3 +1083,49 @@ fn kestrel_retains_cream_breast_and_dark_primaries_across_motion() {
         }
     }
 }
+
+#[test]
+fn wraith_retains_an_ashen_face_beneath_the_hood_during_motion() {
+    let wraith = figure(CreatureModel::Wraith);
+    let check = |tile: Tile| {
+        // Find the authored luminous eyes instead of assuming a fixed
+        // position: the head moves across the reach and strike poses.
+        let eyes: Vec<_> = tile
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(i, p)| i / EDGE < 20 && matches!(p, 0xd3f5fb | 0xaff4d1))
+            .map(|(i, _)| (i % EDGE, i / EDGE))
+            .collect();
+        assert!(!eyes.is_empty(), "the wraith's luminous eyes disappeared");
+        let eye_y = eyes.iter().map(|p| p.1).min().unwrap();
+        let left = eyes
+            .iter()
+            .filter(|p| p.1 == eye_y)
+            .map(|p| p.0)
+            .min()
+            .unwrap();
+        let mut face = 0;
+        for y in eye_y + 1..=eye_y + 3 {
+            for x in left.saturating_sub(1)..=(left + 5).min(EDGE - 1) {
+                if matches!(
+                    tile.0[y * EDGE + x],
+                    0x465575 | 0x748cb2 | 0xa8c8d2 | 0xdce6d7
+                ) {
+                    face += 1;
+                }
+            }
+        }
+        assert!(face >= 8, "the hood should reveal the wraith's ashen face");
+        assert!(tile.0.iter().any(|p| matches!(p, 0x12606d | 0x1b9291)));
+    };
+    for phase in 0..2 {
+        check(actor(&wraith, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&wraith, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&wraith, motion, phase, 1, 0));
+        }
+    }
+}

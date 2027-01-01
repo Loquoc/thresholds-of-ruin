@@ -4944,3 +4944,17 @@ Non-target atlas cells and gear sheets remain unchanged. All 321 Sprite
 native tests (61 board witnesses), 72 integrations, strict all-target
 Clippy, formatting, documentation, architecture and CI-registry checks
 passed; no pixel-perfect gate was added.
+
+### Wraith sprite ashen face and charcoal mantle
+
+The Wraith now has an ashen face framed by its hood, a charcoal-slate
+mantle and teal sash and cuffs, closer to its concept and native 3D
+appearance. Its luminous eyes, pale hands, ragged outline, glide and
+reaching strike remain intact. A cast witness locates the moving eyes
+and checks for a visible face below them throughout all 42 poses; it
+failed on the original empty hood. Local visual review of every atlas
+pose and seven actual board pairs verified that the face and teal accents
+remain readable against dungeon terrain. Other atlas cells and gear are
+unchanged. All 323 Sprite native tests (62 board witnesses), 72 integrations,
+strict all-target Clippy, formatting, documentation, architecture and
+CI-registry checks passed; no pixel-perfect gate was introduced.
