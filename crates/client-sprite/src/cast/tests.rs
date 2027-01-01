@@ -1970,9 +1970,23 @@ fn orc_keeps_olive_skin_and_brown_topknot_separate_from_red_regalia() {
 }
 
 #[test]
-fn disclosed_hobgoblin_body_variants_preserve_identity_across_poses() {
+fn disclosed_body_variants_preserve_identity_across_poses() {
+    for model in [CreatureModel::Hobgoblin, CreatureModel::Vampire] {
+        variant_poses(model, false);
+        variant_poses(model, true);
+    }
+}
+
+fn variant_poses(model: CreatureModel, bow: bool) {
     use tor_protocol::AppearanceGender::{Female, Male, Neither};
-    let mut man = figure(CreatureModel::Hobgoblin);
+    let mut man = figure(model);
+    if bow {
+        man.wearing.weapons[0] = Some(ItemModel::Shortbow);
+        assert!(
+            attire::has_bow(&man),
+            "{model:?} must support actual bow art"
+        );
+    }
     man.gender = Some(Male);
     let mut woman = man.clone();
     woman.gender = Some(Female);
@@ -1993,7 +2007,7 @@ fn disclosed_hobgoblin_body_variants_preserve_identity_across_poses() {
             .count();
         assert!(
             changed >= 12,
-            "disclosed alternate body must actually change art: {changed}"
+            "{model:?}: disclosed alternate body must actually change art: {changed}"
         );
         let mut renamed = woman.clone();
         renamed.name = "An unrelated name".into();
@@ -2015,11 +2029,17 @@ fn disclosed_hobgoblin_body_variants_preserve_identity_across_poses() {
 
 #[test]
 fn disclosed_body_variant_matches_its_settled_corpse_without_inventing_gender() {
+    for model in [CreatureModel::Hobgoblin, CreatureModel::Vampire] {
+        variant_corpse(model);
+    }
+}
+
+fn variant_corpse(model: CreatureModel) {
     use tor_protocol::{
         AppearanceGender::{Female, Male, Neither},
         AppearanceSeed,
     };
-    let mut who = figure(CreatureModel::Hobgoblin);
+    let mut who = figure(model);
     who.appearance_seed = Some(AppearanceSeed::from_digest([71; 32]));
     who.gender = Some(Female);
     let female = corpse(who.model, who.appearance_seed, who.gender);

@@ -5293,3 +5293,24 @@ once and disappears. The live loopback check is optional and uses
 the existing integration target, not a separate binary or a
 pixel-perfect fixture. It is independent of the existing synthetic
 partial-stack, stale-picture and lost-sight witnesses.
+
+### Disclosed Vampire body art and equipped grip controls
+
+The female Vampire's alternate body sheet retains the pale face,
+fangs, crimson waistcoat and dark cloak while adding the native
+model's long dark locks, muted gold neckline and split skirt. The
+first-red witness found no female distinction. The shared selection
+and corpse witnesses now cover both authored body variants across
+all 42 poses, including absent and neutral disclosures. Equipped
+sword and Shortbow board witnesses exercise both sexes and both bow
+facings, without changing the shared grip composition.
+
+All 70 matched first-red board captures were compared locally: 28
+female sword, bow and falling poses changed as intended, and 42
+controls were unchanged. Fourteen additional female drain and cast
+poses were inspected against the earlier native Vampire controls;
+all 263 previous board captures remained unchanged. The actual
+walking, strikes, mirrored bows, drain, casting and settled corpse
+remain readable at gameplay scale. All 372 native tests, 72
+integrations, strict all-target Clippy and formatting passed. These
+local comparisons are review evidence, not a pixel-perfect CI gate.

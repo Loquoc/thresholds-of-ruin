@@ -1606,13 +1606,33 @@ fn concept_art_motion_review_equipment(
     width: i32,
     configure: impl Fn(&mut model::Actor, bool),
 ) {
+    concept_art_motion_review_equipment_facing(
+        model,
+        name,
+        posture,
+        ability,
+        walking,
+        (width, 1),
+        configure,
+    );
+}
+
+fn concept_art_motion_review_equipment_facing(
+    model: tor_client_3d_model::CreatureModel,
+    name: &str,
+    posture: ActivityPosture,
+    ability: Option<(&str, &str)>,
+    walking: bool,
+    (width, side): (i32, i32),
+    configure: impl Fn(&mut model::Actor, bool),
+) {
     let mut before = stage();
     foe(&mut before);
     before.actors[1].model = model;
     configure(&mut before.actors[1], false);
-    before.actors[1].position = cell(if walking { 2 } else { 1 }, 0).position;
+    before.actors[1].position = cell(side * if walking { 2 } else { 1 }, 0).position;
     let mut arrived = before.clone();
-    arrived.actors[1].position = cell(1, 0).position;
+    arrived.actors[1].position = cell(side, 0).position;
     if walking {
         let mut step = activity(
             &arrived,
@@ -2064,43 +2084,76 @@ fn orc_olive_skin_and_regalia_remain_readable_through_armed_motion() {
 }
 
 #[test]
-fn disclosed_hobgoblin_body_variants_in_actual_board_motion() {
+fn disclosed_body_variants_in_actual_board_motion() {
     use model::{CreatureModel, ItemModel};
     use tor_protocol::AppearanceGender::{Female, Male};
-    for (name, gender) in [("hobgoblin-male", Male), ("hobgoblin-female", Female)] {
-        concept_art_motion_review_equipment(
-            CreatureModel::Hobgoblin,
-            name,
-            ActivityPosture::Melee,
-            None,
-            true,
-            480,
-            |actor, _| {
-                actor.gender = Some(gender);
-                actor.wearing.weapons[0] = Some(ItemModel::LongSword);
-            },
+    for (species, label) in [
+        (CreatureModel::Hobgoblin, "hobgoblin"),
+        (CreatureModel::Vampire, "vampire"),
+    ] {
+        for (name, gender) in [("male", Male), ("female", Female)] {
+            concept_art_motion_review_equipment(
+                species,
+                &format!("{label}-{name}"),
+                ActivityPosture::Melee,
+                None,
+                true,
+                480,
+                |actor, _| {
+                    actor.gender = Some(gender);
+                    actor.wearing.weapons[0] = Some(ItemModel::LongSword);
+                },
+            );
+        }
+        let mut stage_male = stage();
+        foe(&mut stage_male);
+        stage_male.actors[1].model = species;
+        stage_male.actors[1].gender = Some(Male);
+        let mut stage_female = stage_male.clone();
+        stage_female.actors[1].gender = Some(Female);
+        let mut a = Board::default();
+        a.update(None, &stage_male, 0);
+        let mut b = Board::default();
+        b.update(None, &stage_female, 0);
+        assert!(
+            changes(
+                &frame(&mut a, &stage_male, 0),
+                &frame(&mut b, &stage_female, 0)
+            ) >= 20,
+            "{species:?}: explicitly disclosed body must change the board"
         );
     }
-    let mut stage_male = stage();
-    foe(&mut stage_male);
-    stage_male.actors[1].model = CreatureModel::Hobgoblin;
-    stage_male.actors[1].gender = Some(Male);
-    let mut stage_female = stage_male.clone();
-    stage_female.actors[1].gender = Some(Female);
-    let mut a = Board::default();
-    a.update(None, &stage_male, 0);
-    let mut b = Board::default();
-    b.update(None, &stage_female, 0);
-    assert!(
-        changes(
-            &frame(&mut a, &stage_male, 0),
-            &frame(&mut b, &stage_female, 0)
-        ) >= 20
-    );
+    for (name, posture, ability) in [
+        (
+            "vampire-female-drain",
+            ActivityPosture::Melee,
+            Some(("rogue.drain_vitality", "Drain Vitality")),
+        ),
+        ("vampire-female-cast", ActivityPosture::Casting, None),
+    ] {
+        concept_art_motion_review_equipment(
+            CreatureModel::Vampire,
+            name,
+            posture,
+            ability,
+            true,
+            480,
+            |actor, _| actor.gender = Some(Female),
+        );
+    }
 }
 
 #[test]
 fn witnessed_alternate_body_and_retained_corpse_share_disclosed_gender() {
+    for (species, label) in [
+        (model::CreatureModel::Hobgoblin, "hobgoblin"),
+        (model::CreatureModel::Vampire, "vampire"),
+    ] {
+        variant_retained_corpse(species, label);
+    }
+}
+
+fn variant_retained_corpse(species: model::CreatureModel, label: &str) {
     use tor_protocol::{
         AppearanceGender::{Female, Male, Neither},
         AppearanceSeed, ItemClass, ItemTarget,
@@ -2108,7 +2161,7 @@ fn witnessed_alternate_body_and_retained_corpse_share_disclosed_gender() {
     let mut old = stage();
     let target = foe(&mut old);
     let who = old.actors.last_mut().unwrap();
-    who.model = model::CreatureModel::Hobgoblin;
+    who.model = species;
     who.gender = Some(Female);
     let seed = AppearanceSeed::from_digest([71; 32]);
     who.appearance_seed = Some(seed);
@@ -2120,7 +2173,7 @@ fn witnessed_alternate_body_and_retained_corpse_share_disclosed_gender() {
         description: String::new(),
         model: model::ItemModel::Corpse,
         surface: Default::default(),
-        corpse_model: model::CreatureModel::Hobgoblin,
+        corpse_model: species,
         corpse_seed: Some(seed),
         corpse_gender: gender,
         class: ItemClass::Corpse,
@@ -2146,7 +2199,7 @@ fn witnessed_alternate_body_and_retained_corpse_share_disclosed_gender() {
                 let mut image = Canvas::new(320, 144);
                 image.pixels = pixels;
                 image
-                    .save(&dir.join(format!("hobgoblin-female-fall-{age:03}.png")))
+                    .save(&dir.join(format!("{label}-female-fall-{age:03}.png")))
                     .unwrap();
             }
         }
@@ -2167,4 +2220,26 @@ fn witnessed_alternate_body_and_retained_corpse_share_disclosed_gender() {
     assert!(changes(&female, &male) >= 12);
     assert_eq!(draw_corpse(None), male);
     assert_eq!(draw_corpse(Some(Neither)), male);
+}
+
+#[test]
+fn disclosed_vampire_bow_poses_preserve_the_grip_in_both_directions() {
+    use model::{CreatureModel, ItemModel};
+    use tor_protocol::AppearanceGender::{Female, Male};
+    for (label, gender) in [("male", Male), ("female", Female)] {
+        for (facing, side) in [("left", 1), ("right", -1)] {
+            concept_art_motion_review_equipment_facing(
+                CreatureModel::Vampire,
+                &format!("vampire-{label}-bow-{facing}"),
+                ActivityPosture::Ranged,
+                None,
+                true,
+                (480, side),
+                |actor, _| {
+                    actor.gender = Some(gender);
+                    actor.wearing.weapons[0] = Some(ItemModel::Shortbow);
+                },
+            );
+        }
+    }
 }

@@ -46,9 +46,13 @@ pub(super) fn variant(
     phase: usize,
 ) -> Option<Tile> {
     static HOBGOBLIN_FEMALE: OnceLock<Vec<Tile>> = OnceLock::new();
+    static VAMPIRE_FEMALE: OnceLock<Vec<Tile>> = OnceLock::new();
     let frames = match (model, gender) {
         (CreatureModel::Hobgoblin, Some(AppearanceGender::Female)) => HOBGOBLIN_FEMALE
             .get_or_init(|| decode(include_bytes!("../../assets/hobgoblin-female.png"))),
+        (CreatureModel::Vampire, Some(AppearanceGender::Female)) => {
+            VAMPIRE_FEMALE.get_or_init(|| decode(include_bytes!("../../assets/vampire-female.png")))
+        }
         // Unknown and explicit Neither never acquire invented body detail.
         _ => return None,
     };

@@ -312,6 +312,16 @@ leather, olive cloth and a teal accent rather than the older red-plumed
 steel silhouette. This is cosmetic art, not a statement about actual
 equipped armor.
 
+For an explicitly disclosed alternate body, add one compact indexed
+256 × 192 sheet with eight 32-pixel tiles per row: idle (two tiles,
+six transparent cells), walk, melee, bow, spell and reach. Register
+the model and appearance gender in the body-art selection; absent or
+unsupported disclosures keep the base sprite. The authored poses must
+preserve the existing attachment layout, so individual colors, worn
+gear and held grips still compose independently. Retained corpses
+use their own disclosed appearance. Test the full alternate pose
+cycle, equipped motion and death-to-corpse transition at board scale.
+
 The sprite sheets contain original pixel artwork. See the
 [opening illustration prompt](assets/illustration.txt) and
 [Crimson Pro license](../client-3d/assets/ui/CrimsonPro-OFL.txt).
