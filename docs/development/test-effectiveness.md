@@ -4872,3 +4872,18 @@ These are visual review and semantic checks, not pixel-perfect gates.
 All 311 Sprite native tests (56 board witnesses), 72 integrations, strict
 all-target Clippy, formatting, documentation, architecture and CI-registry
 checks passed.
+
+### Troll sprite ochre skin and dark topknot
+
+The Troll's warm ochre skin, dark brown topknot, russet nose, pale tusks
+and dark leather now follow the approved creature design more closely.
+The large-limbed silhouette and existing arm and foot motion are retained.
+The cast witness fails on the original missing dark topknot and checks
+these recognizable features and independently composed held grips
+throughout all 42 poses. Local review of all atlas poses and seven actual
+board pairs, including an armed strike, confirmed readable skin, tusks,
+body silhouette and gear. Other atlas cells and gear sheets are unchanged;
+this is a visual and semantic review rather than a pixel-perfect gate.
+All 313 Sprite native tests (57 board witnesses), 72 integrations, strict
+all-target Clippy, formatting, documentation, architecture and CI-registry
+checks passed.

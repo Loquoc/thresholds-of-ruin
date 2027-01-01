@@ -1458,6 +1458,12 @@ fn emu_art_keeps_its_crest_and_neck_during_walk_and_peck() {
     concept_art_motion(tor_client_3d_model::CreatureModel::Emu, None, "emu");
 }
 
+#[test]
+fn troll_art_keeps_its_ochre_skin_and_tusks_during_armed_motion() {
+    use tor_client_3d_model::{CreatureModel, ItemModel};
+    concept_art_motion(CreatureModel::Troll, Some(ItemModel::Mace), "troll");
+}
+
 fn concept_art_motion(
     model: tor_client_3d_model::CreatureModel,
     held: Option<tor_client_3d_model::ItemModel>,

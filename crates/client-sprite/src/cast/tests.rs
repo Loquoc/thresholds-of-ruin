@@ -925,3 +925,41 @@ fn emu_retains_cream_neck_and_copper_crest_across_motion() {
         }
     }
 }
+
+#[test]
+fn troll_retains_ochre_skin_dark_topknot_and_tusks_across_poses() {
+    let mut troll = figure(CreatureModel::Troll);
+    let check = |tile: &Tile| {
+        let top = tile.0.iter().position(|&p| p != 0).unwrap() / EDGE;
+        let crest = &tile.0[top * EDGE..(top + 5) * EDGE];
+        assert!(
+            crest.iter().any(|p| matches!(p, 0x3f2230 | 0x6e3437)),
+            "a dark leather-brown topknot should remain above the face"
+        );
+        assert!(
+            tile.0
+                .iter()
+                .filter(|p| matches!(p, 0xe69858 | 0xe2c75d))
+                .count()
+                > 20,
+            "the ochre skin should be distinct from the leather gear"
+        );
+        assert!(
+            tile.0.iter().any(|p| matches!(p, 0xfff7da | 0xdce6d7)),
+            "the tusks should remain readable"
+        );
+    };
+    for phase in 0..2 {
+        check(&actor(&troll, phase));
+    }
+    for phase in 0..8 {
+        check(&walking(&troll, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            let bare = action(&troll, motion, phase, 1, 0);
+            check(&bare);
+            troll.wearing.weapons[0] = Some(ItemModel::Mace);
+            assert!(action(&troll, motion, phase, 1, 0) != bare);
+            troll.wearing.weapons[0] = None;
+        }
+    }
+}
