@@ -2056,3 +2056,9 @@ fn vampire_regalia_remains_readable_through_stride_and_draining_strike() {
         None,
     );
 }
+
+#[test]
+fn orc_olive_skin_and_regalia_remain_readable_through_armed_motion() {
+    use model::{CreatureModel, ItemModel};
+    concept_art_motion(CreatureModel::Orc, Some(ItemModel::LongSword), "orc");
+}

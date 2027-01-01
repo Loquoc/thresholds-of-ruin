@@ -5241,3 +5241,16 @@ and casting. The locally inspected frames retain readable arms and
 cape movement. All 221 prior board controls and all non-Vampire
 atlas cells were unchanged. All 365 native tests, 72 integrations,
 strict all-target Clippy and formatting passed.
+
+### Orc olive complexion and brown topknot
+
+The Orc's warm olive midtones and brown topknot match the native
+storybook design and distinguish it from the greener Goblin. Its
+green shadows and highlights, ivory tusks, red regalia and authored
+stride remain intact. The first-red sprite witness found five brown
+topknot pixels and zero olive face pixels; the revised witness checks
+the three material landmarks across all 42 poses. Seven paired
+actual board frames through walking and an equipped sword strike
+were visually inspected. All 235 previous board controls and every
+non-Orc atlas cell remained unchanged. All 367 native tests, 72
+integrations, strict all-target Clippy and formatting passed.

@@ -1932,3 +1932,36 @@ fn vampire_retains_the_native_crimson_vest_cape_lining_and_ashen_face() {
         }
     }
 }
+
+#[test]
+fn orc_keeps_olive_skin_and_brown_topknot_separate_from_red_regalia() {
+    let orc = figure(CreatureModel::Orc);
+    let check = |tile: Tile| {
+        let top = tile.0.iter().position(|&p| p != 0).unwrap() / EDGE;
+        let hair = (top..top + 4)
+            .flat_map(|y| (0..EDGE).map(move |x| y * EDGE + x))
+            .filter(|&i| matches!(tile.0[i], 0x3f2230 | 0x6e3437 | 0x96513a | 0xc27342))
+            .count();
+        let face = (top + 6..(top + 16).min(EDGE)).flat_map(|y| (5..29).map(move |x| y * EDGE + x));
+        let olive = face
+            .clone()
+            .filter(|&i| matches!(tile.0[i], 0x666733 | 0xa1a045))
+            .count();
+        let green = face
+            .filter(|&i| matches!(tile.0[i], 0x1c4337 | 0x95c84d))
+            .count();
+        assert!(
+            hair >= 14 && olive >= 65 && green >= 30,
+            "topknot/olive skin/green shadows and highlights: {hair}/{olive}/{green}"
+        );
+    };
+    for phase in 0..2 {
+        check(actor(&orc, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&orc, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&orc, motion, phase, 1, 0));
+        }
+    }
+}
