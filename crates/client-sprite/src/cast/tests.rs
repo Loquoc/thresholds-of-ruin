@@ -2499,3 +2499,30 @@ fn fairy_native_gold_veins_are_visible_through_the_teal_wings() {
         assert!(veins >= 6, "peripheral wing veins: {veins}");
     });
 }
+
+#[test]
+fn horned_reaper_native_body_forms_follow_disclosed_appearance() {
+    variant_poses(CreatureModel::HornedReaper, false, true);
+    variant_poses(CreatureModel::HornedReaper, true, true);
+    variant_corpse(CreatureModel::HornedReaper, true);
+}
+
+#[test]
+fn horned_reaper_native_pale_horns_remain_distinct_from_gold_regalia() {
+    for_each_native_pose(CreatureModel::HornedReaper, |tile| {
+        let top = tile.0.iter().position(|&p| p != 0).unwrap() / EDGE;
+        let horns = tile
+            .0
+            .iter()
+            .enumerate()
+            .filter(|&(i, &pixel)| {
+                let x = i % EDGE;
+                let y = i / EDGE;
+                y < top + 8
+                    && !(10..=21).contains(&x)
+                    && matches!(pixel, 0xffd58e | 0xfff3bd | 0x8c7863)
+            })
+            .count();
+        assert!(horns >= 25, "pale native horn pigment: {horns}");
+    });
+}

@@ -2543,6 +2543,9 @@ fn native_art_has_readable_motion_at_gameplay_sizes() {
         (CreatureModel::Fairy, None, "Fairy-neutral"),
         (CreatureModel::Fairy, Some(Male), "Fairy-male"),
         (CreatureModel::Fairy, Some(Female), "Fairy-female"),
+        (CreatureModel::HornedReaper, None, "Reaper-neutral"),
+        (CreatureModel::HornedReaper, Some(Male), "Reaper-male"),
+        (CreatureModel::HornedReaper, Some(Female), "Reaper-female"),
     ] {
         for (lit, lighting) in [(true, "lit"), (false, "unlit")] {
             let mut before = stage();
@@ -2665,4 +2668,34 @@ fn fairy_disclosed_forms_preserve_flight_casting_and_corpse_art() {
         }
     }
     variant_retained_corpse(CreatureModel::Fairy, "fairy", true);
+}
+
+#[test]
+fn horned_reaper_disclosed_forms_preserve_armed_motion_and_corpse_art() {
+    use model::{CreatureModel, ItemModel};
+    use tor_protocol::AppearanceGender::{Female, Male};
+    for (label, gender) in [
+        ("neutral", None),
+        ("male", Some(Male)),
+        ("female", Some(Female)),
+    ] {
+        for (name, posture, held) in [
+            ("sword", ActivityPosture::Melee, ItemModel::LongSword),
+            ("bow", ActivityPosture::Ranged, ItemModel::Shortbow),
+        ] {
+            concept_art_motion_review_equipment(
+                CreatureModel::HornedReaper,
+                &format!("reaper-{label}-{name}"),
+                posture,
+                None,
+                true,
+                480,
+                |actor, _| {
+                    actor.gender = gender;
+                    actor.wearing.weapons[0] = Some(held);
+                },
+            );
+        }
+    }
+    variant_retained_corpse(CreatureModel::HornedReaper, "reaper", true);
 }

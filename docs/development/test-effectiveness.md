@@ -5584,3 +5584,25 @@ CI gate.
 
 All 400 native tests and 72 integrations (one optional live check
 ignored), strict all-target Clippy and scoped formatting passed.
+
+### Native-inspired Horned Reaper body art
+
+Pale ivory horns, gold-edged bronze shoulder trim, a violet jewel
+and red waist panel bring the Horned Reaper closer to its native
+model while retaining the original cool armor shadows and authored
+silhouette. The disclosed male harness and female burgundy hair
+and bodice are distinct without changing the equipment grip path;
+unknown and Neither use neutral art.
+
+First-red witnesses identified absent pale horns, a missing male
+variant, and identical disclosed retained corpses. All 42 authored
+poses and the retained corpse identity now pass. Local visual review
+covered 42 matched wide sword/bow movement and strike frames, seven
+retained fall/corpse frames and 48 small lit/unlit views of all three
+forms. All 610 unrelated wide, 192 small, 16 prior fall and 150
+rooted/sliding controls remained unchanged. The new trim remains
+readable at gameplay scale and the moving weapon silhouette is
+preserved; the appearance review is not a pixel-perfect CI gate.
+
+All 403 native tests and 72 integrations (one optional live check
+ignored), strict all-target Clippy and scoped formatting passed.
