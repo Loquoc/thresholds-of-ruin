@@ -4790,3 +4790,17 @@ visually inspected: the shoulder fringe is visible and the facial
 frill stays connected, with unchanged action, joint and actor
 transforms. This is a construction-time correction, not an added
 per-frame operation.
+
+### Equine eye presentation
+
+The horse, Quagga and unicorns use a shared equine eye profile with a
+broader, flatter globe and horizontal painted pupil. The emissive
+unicorn variant retains its separate luminous iris. The first-red
+finished-mesh witness identified a vertically elongated horse pupil
+(14.6 mm wide by 21.1 mm high); the new profile checks the pupil in its
+actual tangent frame. All 15 related equine tests, both default
+animal-eye tests and strict client Clippy passed. Eighteen matched
+local rest and walk renders across the four equine models were
+visually inspected: the painted eyes read as less protruding, and
+the luminous eye remains visible. The ordinary eye profile and
+geometry topology are retained for other animals.

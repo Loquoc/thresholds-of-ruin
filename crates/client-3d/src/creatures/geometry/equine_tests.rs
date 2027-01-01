@@ -512,3 +512,74 @@ fn fallen_equines_rest_on_their_cheek_without_burying_the_horn() {
         }
     }
 }
+
+#[test]
+fn equine_painted_pupils_are_broad_horizontal_and_not_vertical_slits() {
+    let dark = Color::srgb(DARK.x, DARK.y, DARK.z).to_linear();
+    let dark = Vec3::new(dark.red, dark.green, dark.blue);
+    for species in [CreatureModel::Equine, CreatureModel::Quagga] {
+        let (world, rig, library, meshes) = spawn_one(&Look::of(species, 42));
+        let satin = library.materials.satin();
+        let surfaces =
+            super::test_support::joint_meshes(&world, &rig, &meshes, rig.joint(J::Snout).unwrap());
+        let mut samples = Vec::new();
+        for surface in surfaces {
+            if world
+                .get::<MeshMaterial3d<StandardMaterial>>(surface.entity)
+                .is_none_or(|material| material.0 != satin)
+            {
+                continue;
+            }
+            let Some(VertexAttributeValues::Float32x3(points)) =
+                surface.mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                continue;
+            };
+            let Some(VertexAttributeValues::Float32x4(colors)) =
+                surface.mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+            else {
+                continue;
+            };
+            samples.extend(points.iter().zip(colors).map(|(point, color)| {
+                (
+                    surface.transform.transform_point3((*point).into()),
+                    Vec3::new(color[0], color[1], color[2]),
+                )
+            }));
+        }
+        for side in [-1.0f32, 1.0] {
+            let n = Vec3::new(side * 0.92, 0.08, 0.38).normalize();
+            let right = Vec3::Y.cross(n).normalize();
+            let up = n.cross(right);
+            let eye: Vec<_> = samples
+                .iter()
+                .filter(|(at, _)| at.x * side > 0.05)
+                .collect();
+            assert!(!eye.is_empty(), "{species:?}: painted eye");
+            let (near, far) =
+                eye.iter()
+                    .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), (at, _)| {
+                        let depth = at.dot(n);
+                        (lo.min(depth), hi.max(depth))
+                    });
+            let mut low = Vec2::splat(f32::INFINITY);
+            let mut high = Vec2::splat(f32::NEG_INFINITY);
+            let mut count = 0;
+            for (at, pigment) in eye {
+                // Use only the forward pupil, not the dark outer rim or
+                // enclosed rear of the continuously painted eye.
+                if at.dot(n) > near + (far - near) * 0.73 && pigment.distance(dark) < 0.001 {
+                    let xy = Vec2::new(at.dot(right), at.dot(up));
+                    low = low.min(xy);
+                    high = high.max(xy);
+                    count += 1;
+                }
+            }
+            let size = high - low;
+            assert!(
+                count >= 8 && size.x > size.y * 1.3,
+                "{species:?} side {side}: horizontal pupil, count {count}, width/height {size:?}"
+            );
+        }
+    }
+}

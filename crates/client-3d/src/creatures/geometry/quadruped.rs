@@ -972,13 +972,14 @@ pub(super) fn quadruped(kit: &mut Kit, lift: Entity, look: &Look, centaur: bool)
                 mane,
                 11,
             );
-            animal_eyes(
+            super::bird::animal_eyes_with_profile(
                 p,
                 eye_frames,
                 eye_size,
                 Vec3::new(0.44, 0.24, 0.09),
                 l.skin,
                 l.eyes,
+                super::bird::AnimalEyeProfile::EQUINE,
             );
             if style == Style::Unicorn {
                 p.accent = Some(if ivory { Accent::Gold } else { Accent::Violet });
