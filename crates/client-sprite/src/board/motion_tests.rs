@@ -2005,3 +2005,16 @@ fn mounted_equipment_review_preserves_grips_through_movement_and_contact() {
         );
     }
 }
+
+#[test]
+fn dragon_art_remains_readable_in_stride_and_breath() {
+    concept_art_motion(tor_client_3d_model::CreatureModel::Dragon, None, "dragon");
+    concept_art_motion_review(
+        tor_client_3d_model::CreatureModel::Dragon,
+        None,
+        "dragon-breath",
+        ActivityPosture::Ranged,
+        Some(("rogue.breath_weapon", "Breath Weapon")),
+        true,
+    );
+}

@@ -1791,3 +1791,46 @@ fn mounted_shield_keeps_its_own_livery_and_the_bare_rider() {
     mounted.wearing.shield = None;
     assert_eq!(bare, actor(&mounted, 0));
 }
+
+#[test]
+fn dragon_retains_wine_wing_membranes_warm_ridges_and_cream_breast() {
+    let dragon = figure(CreatureModel::Dragon);
+    let check = |tile: Tile| {
+        let occupied = tile
+            .0
+            .iter()
+            .enumerate()
+            .filter(|&(_, p)| *p != 0)
+            .map(|(i, _)| (i % EDGE, i / EDGE));
+        let left = occupied.clone().map(|(x, _)| x).min().unwrap();
+        let right = occupied.clone().map(|(x, _)| x).max().unwrap() + 1;
+        let top = occupied.map(|(_, y)| y).min().unwrap();
+        let wing = (top..(top + 17).min(EDGE))
+            .flat_map(|y| (left..(left + 15).min(EDGE)).map(move |x| y * EDGE + x));
+        let wine = wing
+            .clone()
+            .filter(|&i| matches!(tile.0[i], 0x541937 | 0x95203e))
+            .count();
+        let ridges = wing
+            .filter(|&i| matches!(tile.0[i], 0xf36e3b | 0xffa641 | 0xffcf54 | 0xffed98))
+            .count();
+        assert!(
+            ridges >= 10 && wine >= 4 * ridges,
+            "dark wing membranes need warm, readable ridges; membrane {wine}, ridges {ridges}"
+        );
+        let cream = (top + 12..(top + 25).min(EDGE))
+            .flat_map(|y| (right.saturating_sub(11)..right).map(move |x| y * EDGE + x))
+            .filter(|&i| matches!(tile.0[i], 0xffd58e | 0xfff3bd))
+            .count();
+        assert!(cream >= 10, "pale ventral plates lost: {cream}");
+    };
+    for phase in 0..2 {
+        check(actor(&dragon, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&dragon, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&dragon, motion, phase, 1, 0));
+        }
+    }
+}

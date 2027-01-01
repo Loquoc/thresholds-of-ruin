@@ -5195,3 +5195,18 @@ previous art-review captures, 162 were unchanged; only the three
 previously invisible Centaur spear strike frames changed. The wider
 capture avoids cropping the distant actor without changing game scale.
 This does not establish clothing or weapon fitting for other body plans.
+
+### Dragon wing and breast contrast
+
+The adult Dragon concept's dark red wing membranes, warm wing ridges
+and pale ventral plates remain distinct from the red scales in the
+sprite. The first-red witness measured 91 dark membrane pixels against
+46 warm highlights and no pale breast plates in the original idle art.
+The 42 authored poses now preserve readable dark membrane, a warm
+leading edge, and pale chest plates without changing the existing
+silhouette or motion strips. Fourteen paired actual board frames
+covered stride, melee and the disclosed Rogue breath-weapon action.
+Visual review confirmed that the wing reads separately from the body
+at play scale. All 193 other captured board controls were unchanged.
+Only the Dragon atlas cells changed. All 361 native tests, 72
+integrations, strict all-target Clippy and formatting passed.
