@@ -4622,3 +4622,39 @@ All 144 selected native tests, strict Clippy, 20 documentation tests,
 CI registry and exact renderer passed. The final renderer reproduced
 all 64 local captures exactly; pixel equality is evidence, not a CI
 requirement.
+
+### Alternating ground-bird support survives attack recovery
+
+The [ground-bird recovery witness](../../crates/client-3d/src/creatures/strike_entry_tests.rs)
+measures actual presented ankle displacement, step impulse and support
+relative to ordinary travel and stationary completion. Grounded Bird
+and Emu reuse the shared alternating two-foot support handoff. The old
+pose provides the actual supporting and swinging ankle; the authored
+bird cadence determines swing phase. Completed stationary pecks simply
+enter ordinary travel. Kicks and existing travel retain support when a
+long update skips the overlap. Flying and four-foot rigs are not admitted.
+
+At 60 Hz the largest ankle step at action expiry fell from 159 to 83 mm
+for straight Emu recovery and 232 to 91 mm for a turn. The corresponding
+step impulses fell from 256 to 72 mm and 298 to 64 mm. Heavy and bite
+recoveries improved from 224 to 89 mm and 233 to 53 mm at expiry. A late
+30 Hz heavy turn improved from 110 to 68 mm. Three independent stationary
+peck starts retain their original motion across 20, 30 and 60 Hz, rather
+than restarting an unnecessary recovery swing. These are normalized
+rig-space measurements, not a claim of stationary feet throughout travel.
+
+The new witness covers eight actual poses and travel sequences. All 59
+matched local headless captures were inspected, with smoother ground
+contact during 60 Hz overlap. The 32 Kestrel control observations have
+identical composed joint transforms, and both 20 and 30 Hz late stationary
+peck capture sequences preserve their original transforms. No pixel
+comparison is a CI gate. Measured pose CPU per rig step was 13.1 to
+12.6 microseconds at 60 Hz, 18.7 to 16.9 at 20 Hz and 31.4 to 33.6
+at 30 Hz; these short renderer runs vary with load. No frame-rate
+improvement is claimed.
+
+All 484 selected related native checks passed, including the new
+ground-bird witness. The established library/test Clippy command passed
+with the existing type-complexity exception; unrestricted all-target
+Clippy still reports three unchanged render-profile type-complexity
+warnings. Documentation, CI registry and exact renderer checks passed.
