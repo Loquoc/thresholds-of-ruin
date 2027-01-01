@@ -4887,3 +4887,18 @@ this is a visual and semantic review rather than a pixel-perfect gate.
 All 313 Sprite native tests (57 board witnesses), 72 integrations, strict
 all-target Clippy, formatting, documentation, architecture and CI-registry
 checks passed.
+
+### Zombie sprite ragged earth-tone garments and olive skin
+
+The Zombie now uses the reference's warm brown hair and ragged earth-tone
+garments with olive skin, pale eyes and sage highlights instead of the
+former saturated violet/teal palette. The existing hunched silhouette and
+walking, reaching and attack poses are retained. The cast witness fails
+on the older violet garment and checks the signature material and pale
+eyes throughout the 42 poses. Actual board inspection of seven old/new
+pairs and all enlarged/native atlas frames confirmed readable reach and
+body contrast against the floor. These are visual and semantic checks,
+not a pixel-perfect gate; all other atlas cells and gear remain intact.
+All 315 Sprite native tests (58 board witnesses), 72 integrations, strict
+all-target Clippy, formatting, documentation, architecture and CI-registry
+checks passed.

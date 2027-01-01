@@ -963,3 +963,44 @@ fn troll_retains_ochre_skin_dark_topknot_and_tusks_across_poses() {
         }
     }
 }
+
+#[test]
+fn zombie_retains_ashen_skin_ragged_cloth_and_pale_eyes_across_motion() {
+    let zombie = figure(CreatureModel::Zombie);
+    let check = |tile: Tile| {
+        assert!(
+            !tile
+                .0
+                .iter()
+                .any(|p| matches!(p, 0x412765 | 0x7346a3 | 0xab71dc)),
+            "the original saturated violet garment should be replaced by ragged earth tones"
+        );
+        assert!(
+            tile.0
+                .iter()
+                .filter(|p| matches!(p, 0x6e3437 | 0x96513a | 0xc27342))
+                .count()
+                > 12,
+            "warm brown hair and ragged garments must remain readable"
+        );
+        assert!(
+            tile.0
+                .iter()
+                .any(|p| matches!(p, 0x666733 | 0xa1a045 | 0xf1f6aa)),
+            "the skin should retain its sickly olive highlight"
+        );
+        assert!(
+            tile.0.iter().any(|p| matches!(p, 0xfff7da | 0xdce6d7)),
+            "the pale eyes should remain visible"
+        );
+    };
+    for phase in 0..2 {
+        check(actor(&zombie, phase));
+    }
+    for phase in 0..8 {
+        check(walking(&zombie, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&zombie, motion, phase, 1, 0));
+        }
+    }
+}

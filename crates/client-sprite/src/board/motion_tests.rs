@@ -1464,6 +1464,11 @@ fn troll_art_keeps_its_ochre_skin_and_tusks_during_armed_motion() {
     concept_art_motion(CreatureModel::Troll, Some(ItemModel::Mace), "troll");
 }
 
+#[test]
+fn zombie_art_remains_readable_through_the_reaching_strike() {
+    concept_art_motion(tor_client_3d_model::CreatureModel::Zombie, None, "zombie");
+}
+
 fn concept_art_motion(
     model: tor_client_3d_model::CreatureModel,
     held: Option<tor_client_3d_model::ItemModel>,
