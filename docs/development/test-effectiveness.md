@@ -4574,3 +4574,27 @@ is claimed.
 
 All 349 selected native checks, strict Clippy, documentation, CI
 registry and the exact renderer passed.
+
+### Detached arm drapes resolve the seam once
+
+The fitted sheet hangs each row from the same 17 upper-arm support
+stations. The former construction repeated the same ray for all 289
+vertices per sleeve. Resolve those stations and column terms once;
+the fabric, double-sided winding, edge tubes and fitted cuff retain
+the same authored points. This applies to the native sheer Fairy
+shoulder drape and the opaque Sylvan duelist recipe without a species
+or material-specific cache.
+
+The original per-vertex query remains a test oracle: both arms, five
+build scales, three arm lengths and two muscle factors give 60 grids
+and 17,340 bit-exact position vectors. Isolated grid construction was
+25.11 ms before and 1.54 ms after across those 60 grids. Whole-arm
+construction logs varied with cloth and other geometry (including the
+unchanged male Fairy control); no whole-model or frame-rate speedup
+is claimed. All 84 selected native tests, strict Clippy, documentation,
+registry and exact renderer passed. Visual review of 64 matched local
+front/profile captures through walk and strike, including three builds
+of each sleeve recipe, male Fairy and equipped robe controls, confirmed
+unchanged silhouettes and trim. All matched captures were identical;
+pixel equality is evidence here, not a CI requirement. The outward
+rigid tail on the raised sleeve is a separate motion concern.
