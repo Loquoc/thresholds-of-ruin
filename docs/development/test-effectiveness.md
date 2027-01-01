@@ -5382,3 +5382,23 @@ actual board frames covered idle, stride, strike and recovery;
 all were inspected at play scale. All 410 previous board captures
 remained unchanged. All 377 native tests, 72 integrations, strict
 all-target Clippy and formatting passed.
+
+### Drider warm chitin and heraldic platform
+
+The Drider's copper face, warm hair and chitin, gold leg bands and
+maroon heraldic front panel follow the shared native body design.
+The panel replaces the misleading second glowing spider face;
+the one humanoid face and the existing multiple leg silhouette
+remain intact. The final palette lifts the visible leg bands for
+readability during motion, without changing the animation timing.
+
+The first-red witness measured no warm leg, face or heraldic
+landmarks, and 26 lower false-eye pixels. The revised witness
+covers all 42 poses and checks the face, chitin, heraldic panel
+and gold leg highlights. Seven matched actual wide board frames
+covered idle, stride, strike and recovery. A second local review
+compared the initial warm palette against the brighter final leg
+bands; all seven intended frames changed and remained readable.
+All 417 previous board controls were unchanged. Atlas palettes,
+encoding and all other cells are preserved. All 379 native tests,
+72 integrations, strict all-target Clippy and formatting passed.

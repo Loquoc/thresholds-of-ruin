@@ -2372,3 +2372,17 @@ fn bile_demon_ornaments_remain_readable_in_stride_and_strike() {
         |_, _| {},
     );
 }
+
+#[test]
+fn drider_native_art_remains_readable_in_stride_and_strike() {
+    use model::CreatureModel;
+    concept_art_motion_review_equipment(
+        CreatureModel::Drider,
+        "drider",
+        ActivityPosture::Melee,
+        None,
+        true,
+        480,
+        |_, _| {},
+    );
+}

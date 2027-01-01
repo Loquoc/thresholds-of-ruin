@@ -2175,3 +2175,59 @@ fn bile_demon_keeps_native_terracotta_body_horn_weights_and_gold_braces() {
         }
     }
 }
+
+#[test]
+fn drider_keeps_the_native_warm_face_chitin_and_heraldic_platform() {
+    let who = figure(CreatureModel::Drider);
+    let check = |tile: Tile| {
+        let top = tile.0.iter().position(|&p| p != 0).unwrap() / EDGE;
+        let (mut chitin, mut face, mut panel, mut false_eyes, mut gold) = (0, 0, 0, 0, 0);
+        for (i, &color) in tile.0.iter().enumerate() {
+            let (x, y) = (i % EDGE, i / EDGE);
+            if y >= top + 12
+                && !(10..=22).contains(&x)
+                && matches!(
+                    color,
+                    0x3f2230 | 0x6e3437 | 0x96513a | 0xc27342 | 0xe69858 | 0xffd58e
+                )
+            {
+                chitin += 1;
+            }
+            if y < top + 13 && matches!(color, 0x96513a | 0xc27342 | 0xe69858 | 0xffd58e | 0xfdd7be)
+            {
+                face += 1;
+            }
+            if y >= top + 18
+                && (9..24).contains(&x)
+                && matches!(color, 0x702059 | 0xbc3f83 | 0x541937 | 0xc27342)
+            {
+                panel += 1;
+            }
+            if y >= top + 20
+                && (9..24).contains(&x)
+                && matches!(color, 0x95203e | 0xcf333d | 0xf36e3b | 0xffed98)
+            {
+                false_eyes += 1;
+            }
+            if y >= top + 12
+                && !(9..=24).contains(&x)
+                && matches!(color, 0xffcf54 | 0xffed98 | 0xe69858 | 0xffd58e)
+            {
+                gold += 1;
+            }
+        }
+        assert!(
+            chitin >= 60 && face >= 60 && panel >= 30 && false_eyes <= 8 && gold >= 2,
+            "warm legs/face/panel/old false-eye pigment/gold: {chitin}/{face}/{panel}/{false_eyes}/{gold}"
+        );
+    };
+    for beat in 0..2 {
+        check(actor(&who, beat));
+    }
+    for phase in 0..8 {
+        check(walking(&who, phase, 1, 0));
+        for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+            check(action(&who, motion, phase, 1, 0));
+        }
+    }
+}
