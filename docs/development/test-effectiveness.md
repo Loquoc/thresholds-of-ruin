@@ -4068,6 +4068,11 @@ A thirtieth [took an old floor's magic map for the current one](rogue-o-matic-fi
 Each chart fixture held one chart, drawn on the floor in play. Counting unread maps at the end of recorded games exposed it.
 The new regressions carry an earlier floor's chart onto the next floor.
 
+A thirty-first [left spent arrows lying near foes that were already dead](rogue-o-matic-findings.md#leaving-spent-arrows-after-the-fight).
+The arrow fixtures covered guards that lived and guards that died on the way, but not warnings left over from the fight itself.
+The maintainer saw it while watching the bot play. The new regressions kill the last guard beside the arrows, and check that a
+death lifts only the dangers that foe caused.
+
 A simulation test pinned a defect on purpose: it required [see invisible to need a lit square](server-bugs.md#see-invisible-never-revealed-a-phantom-in-rogue).
 Recorded games in which the potion never revealed a phantom exposed it. Fixing it left one stale fixture,
 `item_preparation_keeps_known_threat_reference_domains_separate`, which used blindness to make a revealed creature unnamed.

@@ -4668,3 +4668,24 @@ luck. The time saved is the firmer result, and the change stays for that.
 
 The simulator also rejected another idea. Weighting the nearest likely room more heavily than the average looked better
 on the floors used to choose the setting and gained nothing on new ones.
+
+### Leaving spent arrows after the fight
+
+The bot often won a fight, walked away from the arrows on the floor, and came back for them later. Squares near a foe
+carry a warning for a while, and arrows inside one wait until it expires. The warning outlived the foe. It now ends as
+soon as every foe behind it is seen to die. A warning about an attacker the bot never saw still runs its full time.
+
+A second change was tried on top. A foe met once on the way to the arrows counts as their guard, which sends the bot
+elsewhere. The trial required two meetings.
+
+| Measure, seeds 108001 to 108120 | Before | Dead foes forgotten | Both changes |
+| --- | --- | --- | --- |
+| Arrow pickups after a shot | 1,306 | 1,368 | 1,430 |
+| Went straight to the arrows | 44% | 69% | 70% |
+| Mean steps spent exploring or searching first | 7.4 | 3.4 | 3.5 |
+| After 15 or more such steps | 167 | 79 | 87 |
+| Mean deepest floor | 9.6 | 9.4 | 9.4 |
+
+Neither change moved the results of whole games. Both together gave −0.01 ± 0.31 floors over all 480 seeds, with four
+victories each way. Forgetting dead foes stays because it corrects a visible mistake at no measurable cost. The second
+change was dropped because it made the bot no more direct.
