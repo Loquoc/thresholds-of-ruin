@@ -2559,3 +2559,22 @@ fn giant_native_pelt_and_russet_panel_remain_readable() {
         assert!(cream >= 16, "cream pelt fringe: {cream}");
     });
 }
+
+#[test]
+fn darkelf_native_body_forms_follow_disclosed_appearance() {
+    variant_poses(CreatureModel::DarkElf, false, true);
+    variant_poses(CreatureModel::DarkElf, true, true);
+    variant_corpse(CreatureModel::DarkElf, true);
+}
+
+#[test]
+fn darkelf_native_olive_attire_remains_readable() {
+    for_each_native_pose(CreatureModel::DarkElf, |tile| {
+        let cloth = tile
+            .0
+            .iter()
+            .filter(|&&p| matches!(p, 0x666733 | 0xa1a045 | 0xe2c75d | 0x5b9943))
+            .count();
+        assert!(cloth >= 16, "native olive cloth: {cloth}");
+    });
+}

@@ -5646,3 +5646,24 @@ pixel-perfect CI gate.
 
 All 407 native tests and 72 integrations (one optional live check
 ignored), strict all-target Clippy and scoped formatting passed.
+
+### Native-inspired Dark Elf body art
+
+Olive fabric, copper-brown leather and ash-lavender complexion
+bring the original violet Dark Elf sprite closer to the native
+model. The pointed ears, expressive eyes and dark cloak silhouette
+remain distinct. Disclosed body art adapts the male's pale hair and
+female's violet hair and dark, gold-trimmed bodice; unknown and
+Neither keep neutral art. Held equipment remains independent.
+
+First-red witnesses found no olive cloth, identical male and neutral
+art, and indistinguishable disclosed retained corpses. All 42 authored
+poses, both armed/unarmed paths and retained corpse identity now pass.
+Local review compared 42 matched wide sword/bow stride and strike
+frames, seven retained fall/corpse frames, and 48 smaller lit/unlit
+boards. All 715 previously reviewed wide, 304 small, 16 fall and 150
+rooted/sliding controls were unchanged. Local visual review is not a
+pixel-perfect CI gate.
+
+All 410 native tests and 72 integrations (one optional live check
+ignored), strict all-target Clippy and scoped formatting passed.
