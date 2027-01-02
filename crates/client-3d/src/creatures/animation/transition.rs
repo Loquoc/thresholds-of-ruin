@@ -79,8 +79,16 @@ pub(super) fn apply(
     }
     if death {
         if anim.dead.is_some() {
-            release_death_entry(rig, previous_yaw, pose, weight, joints);
+            blend_published_pose(rig, previous_yaw, pose, weight, joints);
         }
+        return None;
+    }
+    // The trailing ghost has a flying root rather than planted feet,
+    // but its complete joint pose is evaluated before the fitted linen
+    // consumes those landmarks. Transfer that pose here, not after the
+    // cloth has been fitted or via a ground-contact release.
+    if rig.plan == Plan::Biped && rig.style.trailing_ghost() {
+        blend_published_pose(rig, previous_yaw, pose, weight, joints);
         return None;
     }
     // These plans do not own planted biped/quadruped contacts. Their
@@ -259,11 +267,11 @@ fn fit_mobile_chain(
     })
 }
 
-/// A cancelled action with no authored release carries the last actual
-/// joint pose into the fall. The caller selects this fallback only when
-/// there is no authored contact handoff. No action is restored and the
-/// death clock is never delayed.
-fn release_death_entry(
+/// Carry the last actual joint pose into a compatible destination when
+/// no authored ground contact owns the handoff. Used by the death fallback
+/// and by flying humanoid poses whose fitted cloth consumes these landmarks.
+/// No animation action is restored and no clock is delayed.
+fn blend_published_pose(
     rig: &Rig,
     previous_yaw: f32,
     pose: &mut Pose,

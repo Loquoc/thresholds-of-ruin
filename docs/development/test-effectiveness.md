@@ -5156,3 +5156,27 @@ the bat's maximum movement was 367 to 22 mm and the Kestrel's
 424 to 40 mm in the review scene. The Phantom remains an
 unchanged grounded biped control. This is local visual review
 and timing evidence, not a CI pixel gate or an FPS claim.
+
+### Trailing humanoid action interruption
+
+Ghost and SolidGhost are biped pose plans with a hovering root and
+no planted lower-body support. They now reuse the actual published
+joint-pose transfer before the fitted linen consumes those landmarks,
+rather than applying the grounded contact release. This shares the
+existing transition clock and actual-pose blend, without changing
+action, travel, effect, or death timing.
+
+The first-red stationary survey found 203–285 mm normalized
+first-frame movement at interrupted impact/recovery in the two
+trailing ghost styles. The expanded native check covers physical
+strike and spectral touch, cancellation and replacement, repeated
+zero-time refreshes within 5 mm, first timed release within 120 mm,
+and five ordinary biped controls. All 378 related native tests,
+strict Clippy, documentation, architecture, CI registry and usage
+checks passed. Reviewed 60 matched local male, female and armed
+spectral/solid views at native scale; six pre-interruption views,
+12 Human/Phantom interrupted controls and six uninterrupted ghost
+views match the prior renderer. Local software-render readback
+required a split control capture; all twelve requested control
+frames were recovered. The art remains legless and trailing in both
+optical styles. Local review is not a pixel-perfect CI gate.

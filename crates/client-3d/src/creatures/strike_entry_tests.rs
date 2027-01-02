@@ -1854,3 +1854,137 @@ fn interrupted_segmented_motion_preserves_the_native_link_lengths() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn stationary_biped_interruption_releases_world_pose_without_a_first_frame_jump() {
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    let mut failures = Vec::new();
+    for model in [
+        CreatureModel::Human,
+        CreatureModel::Sentinel,
+        CreatureModel::Phantom,
+        CreatureModel::Vampire,
+        CreatureModel::Troll,
+        CreatureModel::Ghost,
+        CreatureModel::SolidGhost,
+    ] {
+        let (mut app, root) = animate_look(Look::of(model, 42), 12, |_| Vec3::ZERO);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1.0 / 60.0,
+        )));
+        let sample = |app: &App| {
+            let world = app.world();
+            let rig = world.get::<Rig>(root).unwrap();
+            [
+                J::Head,
+                J::Torso,
+                J::Hips,
+                J::HandL,
+                J::HandR,
+                J::FootL,
+                J::FootR,
+            ]
+            .into_iter()
+            .filter_map(|joint| {
+                let mut id = rig.joint(joint)?;
+                let mut frame = Affine3A::IDENTITY;
+                loop {
+                    frame = world.get::<Transform>(id)?.compute_affine() * frame;
+                    if id == root {
+                        break;
+                    }
+                    id = world.get::<ChildOf>(id)?.parent();
+                }
+                Some((joint, frame.transform_point3(Vec3::ZERO)))
+            })
+            .collect::<Vec<_>>()
+        };
+        let actions = if matches!(model, CreatureModel::Ghost | CreatureModel::SolidGhost) {
+            &[Move::Strike, Move::Strike.for_body(model, false)][..]
+        } else {
+            &[Move::Strike][..]
+        };
+        for &action in actions {
+            for phase in [0.2, action.impact(), 0.65] {
+                for next in [None, Some(Move::Gesture)] {
+                    app.world_mut().get_mut::<Anim>(root).unwrap().act(action);
+                    for _ in 0..120 {
+                        app.update();
+                        if app
+                            .world()
+                            .get::<Anim>(root)
+                            .unwrap()
+                            .action
+                            .is_some_and(|(_, t)| t >= phase)
+                        {
+                            break;
+                        }
+                    }
+                    let clock = app.world().get::<Anim>(root).unwrap();
+                    assert!(
+                        clock
+                            .action
+                            .is_some_and(|(m, t)| m == action && t >= phase && t < 1.0)
+                    );
+                    let before = sample(&app);
+                    let scale = app.world().get::<Rig>(root).unwrap().scale;
+                    {
+                        let mut a = app.world_mut().get_mut::<Anim>(root).unwrap();
+                        if let Some(next) = next {
+                            a.act(next);
+                        } else {
+                            a.cancel_action();
+                        }
+                    }
+                    if matches!(model, CreatureModel::Ghost | CreatureModel::SolidGhost) {
+                        let clock = app
+                            .world()
+                            .get::<Anim>(root)
+                            .map(|a| (a.time, a.walk, a.action))
+                            .unwrap();
+                        for repeat in 0..2 {
+                            let world = app.world_mut();
+                            world.entity_mut(root).insert(animation::PoseRefresh);
+                            let mut refresh = Schedule::default();
+                            refresh.add_systems(animation::refresh_pose);
+                            refresh.run(world);
+                            assert_eq!(
+                                world
+                                    .get::<Anim>(root)
+                                    .map(|a| (a.time, a.walk, a.action))
+                                    .unwrap(),
+                                clock
+                            );
+                            for ((joint, old), (actual, current)) in before.iter().zip(sample(&app))
+                            {
+                                assert_eq!(*joint, actual);
+                                let jump = old.distance(current) / scale;
+                                if jump > 0.005 {
+                                    failures.push(format!("{model:?}/{action:?}/{phase:.2}/{next:?}/{joint:?}: zero time {repeat} moved {jump:.3}m"));
+                                }
+                            }
+                        }
+                    }
+                    app.update();
+                    for ((joint, old), (actual, current)) in before.iter().zip(sample(&app)) {
+                        assert_eq!(*joint, actual);
+                        let jump = old.distance(current) / scale;
+                        if jump > 0.12 {
+                            failures.push(format!("{model:?}/{action:?}/{phase:.2}/{next:?}/{joint:?}: normalized first-frame movement {jump:.3}m"));
+                        }
+                    }
+                    app.world_mut()
+                        .get_mut::<Anim>(root)
+                        .unwrap()
+                        .cancel_action();
+                    for _ in 0..45 {
+                        app.update();
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
