@@ -1000,7 +1000,7 @@ fn present_pose(
     }
     let started = profile.as_ref().map(|_| std::time::Instant::now());
     let mut pose = pose(rig, anim, fun, dt, supported, moving);
-    transition::apply(anim, moving, rig, &mut pose, elapsed, joints);
+    let mobile_transfer = transition::apply(anim, moving, rig, &mut pose, elapsed, joints);
     if dt > 0.0 {
         let braking = anim.contacts.settle.is_some();
         anim.contacts.strike_entry = if supported && (moving || braking) {
@@ -1060,6 +1060,9 @@ fn present_pose(
     // before the robe/outer-panel contact solver consumes them.
     let started = profile.as_ref().map(|_| std::time::Instant::now());
     place_segments(rig, anim, &pose, joints);
+    if let Some(weight) = mobile_transfer {
+        transition::publish_mobile(rig, anim, weight, joints);
+    }
     if let Some(drive) = drape_drive {
         swing_drapes(rig, drive, dt, joints);
     }

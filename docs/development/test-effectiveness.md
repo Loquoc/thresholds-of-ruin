@@ -5124,3 +5124,35 @@ and biped controls stayed identical. These are local review
 evidence, not a pixel equality CI gate. All 345 distinct
 selected native tests passed, along with strict Clippy,
 documentation, architecture, CI registry and usage checks.
+
+### Actual free-support action interruptions
+
+The existing short interruption window now also transfers the
+last displayed pose for free-support flying, floating, sliding
+and arthropod body plans. Their procedural paths publish the
+whole pose, including segments and scale, before the transfer.
+The action, travel, aim and effect clocks remain independent.
+A segmented path preserves its native link length and blended
+height, rather than shortening the body by blending separate
+centers. Grounded biped contacts and authored death releases
+retain their existing ownership.
+
+The first-red test found repeatable zero-time pose snaps in six
+of eight sampled bodies. Expanded actual tests cover eleven
+models, including procedural attachments and repeated refreshes,
+both cancel and replacement, and the first timed release.
+A separate actual snake/rattlesnake test caught up to 6.4 mm
+of link shortening over twelve interrupted strike cases; the
+length-preserving path now stays within 1 mm. All 426 selected
+native checks passed, followed by ten focused checks on the
+final source, strict Clippy and governance checks.
+
+Reviewed 110 matched scene frames across five paired model
+groups and 32 further unobscured support/hover views. All
+30 uninterrupted controls and 20 pre-interruption views match
+the prior renderer. Actual first-frame joint displacement
+decreased substantially on the affected models; for example
+the bat's maximum movement was 367 to 22 mm and the Kestrel's
+424 to 40 mm in the review scene. The Phantom remains an
+unchanged grounded biped control. This is local visual review
+and timing evidence, not a CI pixel gate or an FPS claim.

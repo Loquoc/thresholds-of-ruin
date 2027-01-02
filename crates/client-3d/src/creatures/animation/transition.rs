@@ -1,5 +1,5 @@
 //! Short transfers between interrupted clips. Read back the displayed
-//! local pose so repeated interruptions need no pose cache or per-actor allocation.
+//! local pose, reusing short-lived scratch for procedural mobile paths.
 use super::*;
 
 #[derive(Default)]
@@ -10,6 +10,9 @@ pub(in super::super) struct Transition {
     remaining: f32,
     duration: f32,
     death: bool,
+    /// Scratch storage is only populated during a free-support handoff.
+    /// Reuse the allocation across its short sequence of displayed frames.
+    mobile: Vec<(Entity, Transform)>,
 }
 
 impl Transition {
@@ -47,7 +50,7 @@ pub(super) fn apply(
     pose: &mut Pose,
     elapsed: f32,
     joints: &Query<&mut Transform, Without<Rig>>,
-) {
+) -> Option<f32> {
     let state = &mut anim.transition;
     let previous_yaw = state.published_yaw;
     state.published_yaw = anim.yaw;
@@ -59,7 +62,7 @@ pub(super) fn apply(
         state.remaining = 0.0;
     }
     if state.remaining == 0.0 || anchor.is_none() {
-        return;
+        return None;
     }
     let death = state.death;
     if death && pose.death_entry_authored {
@@ -68,17 +71,46 @@ pub(super) fn apply(
         // fallback for the rest of the entry, even after that contact
         // completes, so it cannot re-capture any joints on the last frame.
         state.remaining = 0.0;
-        return;
+        return None;
     }
     let weight = state.advance(elapsed);
     if weight >= 1.0 {
-        return;
+        return None;
     }
     if death {
         if anim.dead.is_some() {
             release_death_entry(rig, previous_yaw, pose, weight, joints);
         }
-        return;
+        return None;
+    }
+    // These plans do not own planted biped/quadruped contacts. Their
+    // procedural paths may publish joints, segments and scale after the
+    // ordinary Pose, so transfer the complete actual display only after
+    // those paths have supplied the next pose.
+    let free_support = match rig.plan {
+        Plan::Bird => rig.style.flies(),
+        Plan::Arthropod | Plan::Serpent | Plan::Floater => true,
+        _ => false,
+    };
+    if free_support {
+        state.mobile.clear();
+        let facing_delta = Quat::from_rotation_y(anim.yaw - previous_yaw);
+        state.mobile.extend(
+            rig.joints
+                .iter()
+                .flatten()
+                .chain(rig.segments.iter())
+                .chain(rig.wisp_flames.iter().flat_map(|flames| flames.iter()))
+                .filter_map(|&id| {
+                    let mut previous = *joints.get(id).ok()?;
+                    if Some(id) == anchor {
+                        previous.translation = facing_delta * previous.translation;
+                        previous.rotation = facing_delta * previous.rotation;
+                    }
+                    Some((id, previous))
+                }),
+        );
+        return Some(weight);
     }
     if !moving
         && anim.contacts.rig.is_none()
@@ -89,9 +121,7 @@ pub(super) fn apply(
     {
         release_beast_step(rig, anim, pose, weight, joints);
     }
-    if rig.joint(J::Torso).is_none() {
-        return;
-    }
+    rig.joint(J::Torso)?;
     if rig.plan == Plan::Biped
         && !moving
         && anim.contacts.rig.is_none()
@@ -120,6 +150,113 @@ pub(super) fn apply(
         pose.rot[i] = previous.rotation.slerp(pose.rot[i], weight);
         pose.off[i] = (previous.translation - rig.rest[i]).lerp(pose.off[i], weight);
     }
+    None
+}
+
+/// Blend the completed procedural display rather than an intermediate Pose.
+/// The same transition weight drives every participating attachment; the
+/// action, facing and travel clocks have already advanced normally.
+pub(super) fn publish_mobile(
+    rig: &Rig,
+    anim: &mut Anim,
+    weight: f32,
+    joints: &mut Query<&mut Transform, Without<Rig>>,
+) {
+    let chain = (rig.plan == Plan::Serpent && weight > 0.0)
+        .then(|| fit_mobile_chain(rig, &anim.transition.mobile, weight, joints))
+        .flatten();
+    for (index, (entity, previous)) in anim.transition.mobile.drain(..).enumerate() {
+        if let Ok(mut transform) = joints.get_mut(entity) {
+            let mut next = if weight == 0.0 {
+                previous
+            } else {
+                Transform {
+                    translation: previous.translation.lerp(transform.translation, weight),
+                    rotation: previous.rotation.slerp(transform.rotation, weight),
+                    scale: previous.scale.lerp(transform.scale, weight),
+                }
+            };
+            if let Some(chain) = &chain {
+                if let Some(i) = index.checked_sub(chain.start).filter(|&i| i < chain.len) {
+                    next.translation = chain.points[i];
+                    next.rotation = chain.correction[i] * next.rotation;
+                }
+            }
+            transform.set_if_neq(next);
+        }
+    }
+}
+
+struct ChainFit {
+    start: usize,
+    len: usize,
+    points: [Vec3; SNAKE],
+    correction: [Quat; SNAKE],
+}
+
+/// A segmented path has the same link-length contract during transfer as
+/// ordinary movement. Interpolating each position independently shortens
+/// bent links. Keep the linearly interpolated height (and hence support),
+/// blend each horizontal heading, and rebuild the native-length path.
+fn fit_mobile_chain(
+    rig: &Rig,
+    previous: &[(Entity, Transform)],
+    weight: f32,
+    joints: &Query<&mut Transform, Without<Rig>>,
+) -> Option<ChainFit> {
+    let len = rig.segments.len();
+    if !(2..=SNAKE).contains(&len) {
+        return None;
+    }
+    let start = previous.iter().position(|(id, _)| *id == rig.segments[0])?;
+    let source = previous.get(start..start + len)?;
+    if !source
+        .iter()
+        .zip(&rig.segments)
+        .all(|((id, _), expected)| id == expected)
+    {
+        return None;
+    }
+    let mut target = [Vec3::ZERO; SNAKE];
+    let mut linear = [Vec3::ZERO; SNAKE];
+    let mut points = [Vec3::ZERO; SNAKE];
+    for (i, &(id, old)) in source.iter().enumerate() {
+        target[i] = joints.get(id).ok()?.translation;
+        linear[i] = old.translation.lerp(target[i], weight);
+        points[i] = if i == 0 {
+            linear[i]
+        } else {
+            let old_link = old.translation - source[i - 1].1.translation;
+            let target_link = target[i] - target[i - 1];
+            let old_yaw = (-old_link.x).atan2(-old_link.z);
+            let target_yaw = (-target_link.x).atan2(-target_link.z);
+            let turn = (target_yaw - old_yaw + PI).rem_euclid(TAU) - PI;
+            let dy = linear[i].y - linear[i - 1].y;
+            let mut point = points[i - 1] + snake_link(dy, old_yaw + turn * weight);
+            point.y = linear[i].y;
+            point
+        };
+    }
+    // Preserve the blended authored local twist (e.g. a warning rattle),
+    // but align it with the corrected path rather than its shortened chord.
+    let tangent = |path: &[Vec3; SNAKE], i: usize| {
+        let direction = path[i.saturating_sub(1)] - path[(i + 1).min(len - 1)];
+        if i == 0 {
+            direction.with_y(0.0).normalize_or(Vec3::Z)
+        } else {
+            direction.normalize_or(Vec3::Z)
+        }
+    };
+    let mut correction = [Quat::IDENTITY; SNAKE];
+    for (i, rotation) in correction.iter_mut().enumerate().take(len) {
+        *rotation = Quat::from_rotation_arc(tangent(&linear, i), tangent(&points, i));
+    }
+    Some(ChainFit {
+        start,
+        len,
+        points,
+        correction,
+    })
 }
 
 /// A cancelled action with no authored release carries the last actual
@@ -545,7 +682,6 @@ mod tests {
             assert!(anim.target_yaw.is_none());
         }
     }
-
 
     #[test]
     fn shared_death_entry_does_not_sink_into_floor_or_change_the_settled_pose() {

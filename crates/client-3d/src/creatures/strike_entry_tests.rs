@@ -1647,3 +1647,210 @@ fn rooted_and_physical_action_facing_remain_separate_from_compatible_travel() {
         assert!(a.yaw.abs() < 0.02, "{model:?}/{cue:?}: {}", a.yaw);
     }
 }
+
+#[test]
+fn interrupted_mobile_action_preserves_the_published_pose_at_zero_time() {
+    let mut failures = Vec::new();
+    for model in [
+        CreatureModel::Bat,
+        CreatureModel::Kestrel,
+        CreatureModel::MagicEye,
+        CreatureModel::Ice,
+        CreatureModel::Wisp,
+        CreatureModel::Phantom,
+        CreatureModel::Fly,
+        CreatureModel::Firefly,
+        CreatureModel::Snake,
+        CreatureModel::Rattlesnake,
+        CreatureModel::Spider,
+    ] {
+        let (mut app, root) = animate_look(Look::of(model, 42), 12, |_| Vec3::ZERO);
+        let action = Move::for_ability("basic_melee", None);
+        let sample = |app: &App| {
+            let world = app.world();
+            let rig = world.get::<Rig>(root).unwrap();
+            rig.joints
+                .iter()
+                .copied()
+                .chain(rig.segments.iter().copied().map(Some))
+                .chain(
+                    rig.wisp_flames
+                        .iter()
+                        .flat_map(|flames| flames.iter().copied().map(Some)),
+                )
+                .enumerate()
+                .filter_map(|(i, id)| Some((i, *world.get::<Transform>(id?)?)))
+                .collect::<Vec<_>>()
+        };
+        for replacement in [None, Some(Move::Gesture)] {
+            app.world_mut().get_mut::<Anim>(root).unwrap().act(action);
+            for _ in 0..120 {
+                app.update();
+                if app
+                    .world()
+                    .get::<Anim>(root)
+                    .unwrap()
+                    .action
+                    .is_some_and(|(_, phase)| phase >= action.impact())
+                {
+                    break;
+                }
+            }
+            assert!(
+                app.world()
+                    .get::<Anim>(root)
+                    .unwrap()
+                    .action
+                    .is_some_and(|(_, phase)| phase >= action.impact() && phase < 1.0)
+            );
+            let before = sample(&app);
+            {
+                let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+                match replacement {
+                    Some(next) => anim.act(next),
+                    None => anim.cancel_action(),
+                }
+            }
+            let clock = app
+                .world()
+                .get::<Anim>(root)
+                .map(|a| (a.time, a.walk, a.action))
+                .unwrap();
+            let scale = app.world().get::<Rig>(root).unwrap().scale;
+            for repeat in 0..2 {
+                let world = app.world_mut();
+                world.entity_mut(root).insert(animation::PoseRefresh);
+                let mut schedule = Schedule::default();
+                schedule.add_systems(animation::refresh_pose);
+                schedule.run(world);
+                assert_eq!(
+                    world
+                        .get::<Anim>(root)
+                        .map(|a| (a.time, a.walk, a.action))
+                        .unwrap(),
+                    clock
+                );
+                let after = sample(&app);
+                let mut largest = (0.0_f32, 0.0_f32, 0, 0.0_f32);
+                for ((i, old), (j, new)) in before.iter().zip(after) {
+                    assert_eq!(*i, j);
+                    let angle = old.rotation.angle_between(new.rotation);
+                    let distance = old.translation.distance(new.translation)
+                        / if j == J::Lift as usize { scale } else { 1.0 };
+                    if angle > largest.0 {
+                        largest.0 = angle;
+                        largest.2 = j;
+                    }
+                    largest.1 = largest.1.max(distance);
+                    largest.3 = largest.3.max(old.scale.distance(new.scale));
+                }
+                if largest.0 > 0.02 || largest.1 > 0.005 || largest.3 > 0.005 {
+                    failures.push(format!("{model:?}/{replacement:?}/refresh {repeat}: attachment {} rotated {:.3}rad, maximum offset {:.3}m, scale delta {:.3}", largest.2, largest.0, largest.1, largest.3));
+                }
+            }
+            // The first timed frame should release, not pause or snap.
+            let first = sample(&app);
+            app.update();
+            let anim = app.world().get::<Anim>(root).unwrap();
+            assert!(anim.time > clock.0);
+            if let Some(next) = replacement {
+                assert!(
+                    anim.action
+                        .is_some_and(|(m, phase)| m == next && phase > 0.0)
+                );
+            } else {
+                assert!(anim.action.is_none());
+            }
+            for ((i, old), (j, new)) in first.iter().zip(sample(&app)) {
+                assert_eq!(*i, j);
+                let delta = old.translation.distance(new.translation)
+                    / if j == J::Lift as usize { scale } else { 1.0 };
+                let angle = old.rotation.angle_between(new.rotation);
+                if delta > 0.10 || angle > 0.4 || old.scale.distance(new.scale) > 0.15 {
+                    failures.push(format!("{model:?}/{replacement:?}/first timed release attachment {j}: {delta:.3}m, {angle:.3}rad"));
+                }
+            }
+            app.world_mut()
+                .get_mut::<Anim>(root)
+                .unwrap()
+                .cancel_action();
+            for _ in 0..45 {
+                app.update();
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn interrupted_segmented_motion_preserves_the_native_link_lengths() {
+    use super::geometry::snake_link;
+    let length = snake_link(0.0, 0.0).length();
+    let mut failures = Vec::new();
+    for model in [CreatureModel::Snake, CreatureModel::Rattlesnake] {
+        let (mut app, root) = animate_look(Look::of(model, 42), 12, |_| Vec3::ZERO);
+        let action = Move::for_ability("basic_melee", None);
+        for phase in [0.2, action.impact(), 0.65] {
+            for replacement in [None, Some(Move::Strike)] {
+                app.world_mut().get_mut::<Anim>(root).unwrap().act(action);
+                for _ in 0..120 {
+                    app.update();
+                    if app
+                        .world()
+                        .get::<Anim>(root)
+                        .unwrap()
+                        .action
+                        .is_some_and(|(_, t)| t >= phase)
+                    {
+                        break;
+                    }
+                }
+                let sample = |app: &App| {
+                    let world = app.world();
+                    let rig = world.get::<Rig>(root).unwrap();
+                    rig.segments
+                        .windows(2)
+                        .map(|pair| {
+                            let a = world.get::<Transform>(pair[0]).unwrap().translation;
+                            let b = world.get::<Transform>(pair[1]).unwrap().translation;
+                            a.distance(b)
+                        })
+                        .collect::<Vec<_>>()
+                };
+                let before = sample(&app);
+                assert!(
+                    !before.is_empty() && before.iter().all(|d| (d - length).abs() < 0.0001),
+                    "{model:?}: native path must have fixed-length links {before:?}"
+                );
+                {
+                    let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+                    if let Some(next) = replacement {
+                        anim.act(next);
+                    } else {
+                        anim.cancel_action();
+                    }
+                }
+                let mut peak = 0.0_f32;
+                for _ in 0..12 {
+                    app.update();
+                    for d in sample(&app) {
+                        peak = peak.max((d - length).abs());
+                    }
+                }
+                if peak > 0.001 {
+                    failures.push(format!(
+                        "{model:?}/{phase:.2}/{replacement:?}: maximum link-length error {peak:.4}m"
+                    ));
+                }
+                app.world_mut()
+                    .get_mut::<Anim>(root)
+                    .unwrap()
+                    .cancel_action();
+                for _ in 0..45 {
+                    app.update();
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
