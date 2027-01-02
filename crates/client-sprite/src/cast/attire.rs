@@ -64,6 +64,7 @@ enum ClothingLayout {
     Clothes,
     Uniform,
     Robe,
+    HeadOnly,
     None,
 }
 
@@ -85,6 +86,10 @@ enum FootwearFit {
 }
 
 impl ClothingLayout {
+    fn has_torso(self) -> bool {
+        matches!(self, Self::Clothes | Self::Uniform | Self::Robe)
+    }
+
     fn layers(self) -> &'static [ClothingLayer] {
         use ClothingLayer::*;
         match self {
@@ -96,6 +101,7 @@ impl ClothingLayout {
                 Hands,
             ],
             Self::Robe => &[Torso, Head, Feet(FootwearFit::Robe)],
+            Self::HeadOnly => &[Head],
             Self::None => &[],
         }
     }
@@ -151,7 +157,15 @@ fn presentation(actor: &Actor) -> Option<Presentation> {
             HeadBase::Robe,
             TorsoBase::Robe,
         ),
-        Goblin | Hobgoblin | Orc | Troll | Giant | HornedReaper | Skeleton | Zombie | Vampire
+        Hobgoblin => (
+            ClothingLayout::HeadOnly,
+            GripLayout::STANDARD,
+            HeadBase::Hobgoblin {
+                female: actor.gender == Some(tor_protocol::AppearanceGender::Female),
+            },
+            TorsoBase::Native,
+        ),
+        Goblin | Orc | Troll | Giant | HornedReaper | Skeleton | Zombie | Vampire
         | Leprechaun | Nymph | Medusa | DarkAngel => (
             ClothingLayout::None,
             GripLayout::STANDARD,
@@ -258,8 +272,8 @@ pub(super) fn dress(tile: &mut Tile, actor: &Actor, frame: Pose) {
         // A real torso slot selects its authored underlay. Its shirt
         // fabric and separately owned native head/boots use their own
         // material channels, rather than tinting the flattened result.
-        if !torso::replace_base(torso_base, tile, wearing, frame, cloth) {
-            if let Some(livery) = wearing.guard_livery {
+        if !clothing.has_torso() || !torso::replace_base(torso_base, tile, wearing, frame, cloth) {
+            if let Some(livery) = wearing.guard_livery.filter(|_| clothing.has_torso()) {
                 let (metal, trim) = if clothing == ClothingLayout::Uniform {
                     (livery.metal.map(metal), livery.trim)
                 } else {

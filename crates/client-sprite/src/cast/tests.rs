@@ -3382,3 +3382,138 @@ fn disclosed_footwear_respects_supported_body_layers_and_mirrors() {
         }
     }
 }
+
+#[test]
+fn disclosed_hobgoblin_headwear_is_independent_of_native_gender_and_motion() {
+    use tor_client_3d_model::WearableLook;
+    use tor_protocol::AppearanceGender::{Female, Male};
+    use tor_protocol::livery::{Livery, Metal};
+    let mut missing = Vec::new();
+    for gender in [Male, Female] {
+        let mut native = figure(CreatureModel::Hobgoblin);
+        native.gender = Some(gender);
+        native.wearing.weapons[0] = Some(ItemModel::Mace);
+        let mut cap = native.clone();
+        cap.wearing.head = Some(ItemModel::RingMail);
+        cap.wearing.head_look = Some(WearableLook::IronSkullCap);
+        let mut bronze = cap.clone();
+        bronze.wearing.finishes.head = Some(Livery {
+            metal: Some(Metal::Bronze),
+            ..Livery::default()
+        });
+        let mut hat = cap.clone();
+        hat.wearing.head = Some(ItemModel::LeatherArmor);
+        hat.wearing.head_look = Some(WearableLook::LeatherHat);
+        let mut removed = cap.clone();
+        removed.wearing.head = None;
+        let check = |tiles: [Tile; 5], label: &str, missing: &mut Vec<String>| {
+            assert_eq!(
+                tiles[0], tiles[4],
+                "removal restores native {gender:?}/{label}"
+            );
+            for i in 1..4 {
+                if tiles[0] == tiles[i] {
+                    missing.push(format!("{gender:?}/{label}/{i}"));
+                }
+            }
+            if tiles[1] == tiles[2] || tiles[1] == tiles[3] {
+                missing.push(format!("{gender:?}/{label}/form-or-finish"));
+            }
+        };
+        for phase in 0..2 {
+            check(
+                [&native, &cap, &bronze, &hat, &removed].map(|a| actor(a, phase)),
+                &format!("idle/{phase}"),
+                &mut missing,
+            );
+        }
+        for (dx, dy) in [(1, 0), (-1, 0), (1, 1), (-1, -1)] {
+            for phase in 0..8 {
+                check(
+                    [&native, &cap, &bronze, &hat, &removed].map(|a| walking(a, phase, dx, dy)),
+                    &format!("walk/{phase}/{dx}/{dy}"),
+                    &mut missing,
+                );
+                for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+                    check(
+                        [&native, &cap, &bronze, &hat, &removed]
+                            .map(|a| action(a, motion, phase, dx, dy)),
+                        &format!("{motion:?}/{phase}/{dx}/{dy}"),
+                        &mut missing,
+                    );
+                }
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "{} missing physical head-slot form/finish poses: {:?}",
+        missing.len(),
+        missing.iter().take(8).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn hobgoblin_head_slot_preserves_other_layers_and_mirrors() {
+    use tor_client_3d_model::WearableLook;
+    use tor_protocol::AppearanceGender::{Female, Male};
+    use tor_protocol::livery::{Livery, Metal};
+    for gender in [Male, Female] {
+        let mut native = figure(CreatureModel::Hobgoblin);
+        native.gender = Some(gender);
+        native.wearing.weapons[0] = Some(ItemModel::Mace);
+        let mut unrelated = native.clone();
+        unrelated.wearing.guard_livery = Some(Livery::CRIMSON);
+        unrelated.wearing.body = Some(ItemModel::PlateMail);
+        // Head-only art is not permission to paint or replace the body.
+        assert_eq!(actor(&native, 0), actor(&unrelated, 0));
+        for look in [
+            WearableLook::IronSkullCap,
+            WearableLook::LeatherHat,
+            WearableLook::Fedora,
+            WearableLook::ConicalHat,
+            WearableLook::DentedPot,
+            WearableLook::HardHat,
+            WearableLook::EtchedHelmet,
+            WearableLook::CrestedHelmet,
+            WearableLook::PlumedHelmet,
+            WearableLook::VisoredHelmet,
+            WearableLook::CrystalHelmet,
+        ] {
+            let mut dressed = unrelated.clone();
+            dressed.wearing.head = Some(ItemModel::RingMail);
+            dressed.wearing.head_look = Some(look);
+            dressed.wearing.finishes.head = Some(Livery {
+                metal: Some(Metal::Bronze),
+                ..Livery::default()
+            });
+            let mut removed = dressed.clone();
+            removed.wearing.head = None;
+            let mut generic = dressed.clone();
+            generic.wearing.head_look = None;
+            for phase in 0..8 {
+                let east = walking(&dressed, phase, 1, 0);
+                let before = walking(&native, phase, 1, 0);
+                assert_ne!(east, before, "{gender:?}/{look:?}/{phase}");
+                assert_eq!(
+                    &east.0[20 * EDGE..],
+                    &before.0[20 * EDGE..],
+                    "headwear owns no torso or legs"
+                );
+                let mut west = east.clone();
+                for row in west.0.as_chunks_mut::<EDGE>().0 {
+                    row.reverse();
+                }
+                assert_eq!(walking(&dressed, phase, -1, 0), west);
+                assert_eq!(walking(&removed, phase, 1, 0), before);
+                if look == WearableLook::CrystalHelmet {
+                    assert_eq!(
+                        east,
+                        walking(&generic, phase, 1, 0),
+                        "un-authored form uses fitted generic art"
+                    );
+                }
+            }
+        }
+    }
+}

@@ -6184,3 +6184,23 @@ match the inspected candidate. All 480 native and 72 integration
 tests passed (one optional ignored), strict all-target Clippy,
 documentation, architecture, CI registry and usage checks. Local
 visual inspection is not a pixel-perfect CI gate.
+
+### Hobgoblin disclosed headwear fit
+
+Hobgoblins now use the shared headwear slot, independently of
+torso and grip capabilities. The authored per-pose crown masks
+preserve each native head and face outside the occupied crown.
+Compact fitted headwear retains the common form and material
+owners; an open face stays readable and a closed visor covers
+it deliberately. Removing the hat restores the native hair.
+
+First-red tests found 1,296 ignored headwear form and finish
+comparisons. The focused checks cover both sexes, all directions,
+moving and attacking poses, dye, material ownership, and removal.
+All 485 native and 72 integration tests passed (one optional
+ignored), strict all-target Clippy, documentation, architecture,
+CI registry and usage checks. Reviewed 210 wide and 108 small
+additional local captures; all prior 3,269 wide, 1,206 small,
+16 fall and 150 rooted views remain identical. The new captures
+show the crown, ears, face, visible grip and headwear replacement
+at gameplay scale. Local visual review is not a CI pixel gate.

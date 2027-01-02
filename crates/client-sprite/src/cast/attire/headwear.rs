@@ -9,6 +9,8 @@ use crate::cast::EDGE;
 use std::{io::Cursor, sync::OnceLock};
 use tor_client_3d_model::WearableLook;
 use tor_protocol::livery::Livery;
+mod crown;
+use crown::{CompactForm, CrownCoverage, CrownSeat};
 
 /// Underlying presentation, independent of gear eligibility and grips.
 #[derive(Clone, Copy)]
@@ -20,6 +22,9 @@ pub(super) enum HeadBase {
     Robe,
     /// Tall native hair and lateral ears use a higher, slightly rearward hat seat.
     HighCrown,
+    /// The broad tapered goblinoid crown has a separate authored seat and
+    /// native hair underlay for each body art.
+    Hobgoblin { female: bool },
     /// The rendered delver has a removable ornamental hood.
     Delver,
 }
@@ -30,8 +35,16 @@ pub(super) fn apply_base(base: HeadBase, target: &mut Tile, frame: Pose) {
     static SCOUT: SlotPatch = SlotPatch::new(include_bytes!("../../../assets/head-base-scout.png"));
     static ROBE: SlotPatch =
         SlotPatch::new(include_bytes!("../../../assets/head-base-robe.png"));
+    static HOBGOBLIN_MALE: SlotPatch =
+        SlotPatch::new(include_bytes!("../../../assets/head-base-hobgoblin-male.png"));
+    static HOBGOBLIN_FEMALE: SlotPatch =
+        SlotPatch::new(include_bytes!("../../../assets/head-base-hobgoblin-female.png"));
     match base {
         HeadBase::Robe => ROBE.apply(target, frame),
+        HeadBase::Hobgoblin { female } => {
+            let underlay = if female { &HOBGOBLIN_FEMALE } else { &HOBGOBLIN_MALE };
+            underlay.apply(target, frame);
+        }
         HeadBase::Native | HeadBase::HighCrown | HeadBase::Delver => {}
         HeadBase::Uniform => UNIFORM.apply(target, frame),
         HeadBase::Scout => SCOUT.apply(target, frame),
@@ -43,6 +56,20 @@ pub(super) fn apply_base(base: HeadBase, target: &mut Tile, frame: Pose) {
 /// across both robe pigments and each motion cycle. These are measured
 /// reference-head translations, not guesses from live garment colors.
 pub(super) fn ordinary_at_seat(base: HeadBase, frame: Pose, piece: Piece) -> Tile {
+    if let Some(seat) = base.compact_seat(frame) {
+        static HELM: OnceLock<CompactForm> = OnceLock::new();
+        static HAT: OnceLock<CompactForm> = OnceLock::new();
+        let form = match piece {
+            Piece::Helm => HELM.get_or_init(|| {
+                CompactForm::from_art(&Pose::reference_gear(Piece::Helm as usize, 0), CrownCoverage::Guarded)
+            }),
+            Piece::Hat => HAT.get_or_init(|| {
+                CompactForm::from_art(&Pose::reference_gear(Piece::Hat as usize, 0), CrownCoverage::Open)
+            }),
+            _ => return frame.gear(piece as usize, false),
+        };
+        return form.at(seat);
+    }
     if !matches!(base, HeadBase::Robe) {
         return frame.gear(piece as usize, false);
     }
@@ -64,6 +91,15 @@ pub(super) fn ordinary_at_seat(base: HeadBase, frame: Pose, piece: Piece) -> Til
         }
     }
     seated
+}
+
+impl HeadBase {
+    fn compact_seat(self, frame: Pose) -> Option<CrownSeat> {
+        match self {
+            Self::Hobgoblin { .. } => Some(CrownSeat::hobgoblin(frame)),
+            _ => None,
+        }
+    }
 }
 
 const FACINGS: usize = 5;
@@ -281,6 +317,34 @@ pub(super) fn form(
         ),
         _ => return None,
     };
+    if let Some(seat) = base.compact_seat(frame) {
+        // The same nine disclosed forms are fitted to the compact crown.
+        // Coverage remains authored per form: guards wrap the cheeks,
+        // while open caps and brimmed hats stop above the eyes.
+        static COMPACT: OnceLock<Vec<CompactForm>> = OnceLock::new();
+        const COVERAGE: [CrownCoverage; STYLES] = [
+            CrownCoverage::Open,
+            CrownCoverage::Guarded,
+            CrownCoverage::Open,
+            CrownCoverage::Open,
+            CrownCoverage::Open,
+            CrownCoverage::Open,
+            CrownCoverage::Guarded,
+            CrownCoverage::Guarded,
+            CrownCoverage::Guarded,
+        ];
+        let art = COMPACT.get_or_init(|| {
+            (0..STYLES)
+                .map(|i| CompactForm::from_art(&forms()[i * FACINGS].tile, COVERAGE[i]))
+                .collect()
+        });
+        return Some(Form {
+            art: art[row].at(seat),
+            replace_delver_hood: false,
+            covered_crown_end: None,
+            finish,
+        });
+    }
     static HELM_ANCHORS: OnceLock<[(i32, i32); FACINGS]> = OnceLock::new();
     static HAT_ANCHORS: OnceLock<[(i32, i32); FACINGS]> = OnceLock::new();
     let anchors = match piece {

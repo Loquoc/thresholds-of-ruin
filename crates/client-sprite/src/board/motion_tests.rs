@@ -4209,3 +4209,168 @@ fn named_footwear_follows_actual_delver_stride_pickup_and_removal() {
         }
     }
 }
+
+#[test]
+fn equipped_hobgoblin_headwear_forms_follow_both_body_arts_in_motion() {
+    use model::{CreatureModel, ItemModel, WearableLook};
+    use tor_protocol::AppearanceGender::{Female, Male};
+    use tor_protocol::livery::{Livery, Metal};
+    for (gender, name) in [(Male, "male"), (Female, "female")] {
+        for (worn, look, label) in [
+            (false, None, "native"),
+            (true, None, "generic"),
+            (true, Some(WearableLook::IronSkullCap), "skull"),
+            (true, Some(WearableLook::VisoredHelmet), "visor"),
+            (true, Some(WearableLook::LeatherHat), "leather"),
+            (true, Some(WearableLook::Fedora), "fedora"),
+            (true, Some(WearableLook::ConicalHat), "conical"),
+            (true, Some(WearableLook::DentedPot), "pot"),
+            (true, Some(WearableLook::HardHat), "hard"),
+            (true, Some(WearableLook::EtchedHelmet), "etched"),
+            (true, Some(WearableLook::CrestedHelmet), "crested"),
+            (true, Some(WearableLook::PlumedHelmet), "plumed"),
+        ] {
+            concept_art_motion_review_equipment(
+                CreatureModel::Hobgoblin,
+                &format!("hobgoblin-headwear-{name}-{label}"),
+                ActivityPosture::Melee,
+                None,
+                true,
+                480,
+                |actor, _| {
+                    actor.gender = Some(gender);
+                    actor.wearing.head = worn.then_some(ItemModel::RingMail);
+                    actor.wearing.head_look = look;
+                    actor.wearing.weapons[0] = Some(ItemModel::Mace);
+                },
+            );
+        }
+        for (style, label) in [
+            (WearableLook::IronSkullCap, "bronze-cap"),
+            (WearableLook::Fedora, "royal-fedora"),
+            (WearableLook::PlumedHelmet, "royal-plume"),
+        ] {
+            concept_art_motion_review_equipment_facing(
+                CreatureModel::Hobgoblin,
+                &format!("hobgoblin-headwear-{name}-{label}"),
+                ActivityPosture::Casting,
+                None,
+                true,
+                (480, -1),
+                |actor, _| {
+                    actor.gender = Some(gender);
+                    actor.wearing.head = Some(ItemModel::RingMail);
+                    actor.wearing.head_look = Some(style);
+                    actor.wearing.finishes.head = Some(if style == WearableLook::IronSkullCap {
+                        Livery {
+                            metal: Some(Metal::Bronze),
+                            ..Livery::default()
+                        }
+                    } else {
+                        Livery::ROYAL
+                    });
+                    actor.wearing.weapons[0] = Some(ItemModel::Staff);
+                },
+            );
+        }
+    }
+}
+
+#[test]
+fn equipped_hobgoblin_headwear_remains_at_the_crown_during_pickup_and_removal() {
+    use model::{CreatureModel, ItemModel, WearableLook, WorkCue};
+    use tor_protocol::AppearanceGender::{Female, Male};
+    let output = std::env::var_os("TOR_SPRITE_SMALL_ART_CAPTURE").map(std::path::PathBuf::from);
+    if let Some(dir) = &output {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    for (gender, name) in [(Male, "male"), (Female, "female")] {
+        for (direction, x) in [(Direction::East, 1), (Direction::West, -1)] {
+            for (look, label) in [
+                (WearableLook::IronSkullCap, "skull"),
+                (WearableLook::LeatherHat, "hat"),
+                (WearableLook::Fedora, "fedora"),
+            ] {
+                let mut old = stage();
+                old.visible = (-2..3)
+                    .flat_map(|y| (-2..3).map(move |x| cell(x, y)))
+                    .collect();
+                old.actors[0].model = CreatureModel::Hobgoblin;
+                old.actors[0].gender = Some(gender);
+                old.actors[0].wearing.head = Some(ItemModel::RingMail);
+                old.actors[0].wearing.head_look = Some(look);
+                let mut next = old.clone();
+                next.activity
+                    .spans
+                    .push((0, activity(&next, SpanKind::OwnStep { direction })));
+                let mut board = Board::default();
+                board.update(None, &old, 0);
+                let draw = |board: &mut Board, v: &View, at, phase: &str| {
+                    let mut canvas = Canvas::new(336, 144);
+                    board.draw(
+                        v,
+                        &mut canvas,
+                        Lens {
+                            x: 168,
+                            y: 72,
+                            size: 48,
+                        },
+                        at,
+                        None,
+                        false,
+                    );
+                    if let Some(dir) = &output {
+                        canvas
+                            .save(&dir.join(format!(
+                                "hobgoblin-headwear-{name}-{label}-{direction:?}-{phase}.png"
+                            )))
+                            .unwrap();
+                    }
+                    canvas.pixels
+                };
+                draw(&mut board, &old, 0, "idle");
+                board.update(Some(&old), &next, 1000);
+                let walk = draw(&mut board, &next, 1040, "walk");
+                let stride = draw(&mut board, &next, 1130, "stride");
+                assert!(changes(&walk, &stride) > 40);
+                draw(&mut board, &next, 1500, "rest");
+                let mut before = next.clone();
+                before.activity.spans.clear();
+                let mut potion = crate::tests::observed_view(crate::tests::skills::aid())
+                    .items
+                    .remove(0);
+                potion.model = ItemModel::Potion;
+                potion.position = cell(x, 0).position;
+                let item = potion.id;
+                before.items.push(potion);
+                before.picture_sequence += 1;
+                board.update(Some(&next), &before, 1600);
+                draw(&mut board, &before, 1600, "floor");
+                let mut after = before.clone();
+                after.picture_sequence += 1;
+                after.items.clear();
+                after.work.push(WorkCue::Took {
+                    item,
+                    result: item,
+                    quantity: 1,
+                    sequence: after.picture_sequence,
+                });
+                board.update(Some(&before), &after, 2000);
+                let reach = draw(&mut board, &after, 2040, "reach");
+                let contact = draw(&mut board, &after, 2120, "contact");
+                assert!(changes(&reach, &contact) > 20);
+                draw(&mut board, &after, 2500, "recovered");
+                let mut removed = after.clone();
+                removed.work.clear();
+                removed.actors[0].wearing.head = None;
+                removed.actors[0].wearing.head_look = None;
+                board.update(Some(&after), &removed, 2600);
+                draw(&mut board, &removed, 2700, "removed");
+                let mut native = old.actors[0].clone();
+                native.wearing.head = None;
+                native.wearing.head_look = None;
+                assert_eq!(cast::actor(&removed.actors[0], 0), cast::actor(&native, 0));
+            }
+        }
+    }
+}
