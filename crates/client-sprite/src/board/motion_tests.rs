@@ -2558,6 +2558,12 @@ fn native_art_has_readable_motion_at_gameplay_sizes() {
         (CreatureModel::Firefly, None, "Firefly"),
         (CreatureModel::Fly, None, "Fly"),
         (CreatureModel::DragonWhelp, None, "DragonWhelp"),
+        (CreatureModel::Orc, None, "Orc-neutral"),
+        (CreatureModel::Orc, Some(Male), "Orc-male"),
+        (CreatureModel::Orc, Some(Female), "Orc-female"),
+        (CreatureModel::Troll, None, "Troll-neutral"),
+        (CreatureModel::Troll, Some(Male), "Troll-male"),
+        (CreatureModel::Troll, Some(Female), "Troll-female"),
     ] {
         for (lit, lighting) in [(true, "lit"), (false, "unlit")] {
             let mut before = stage();
@@ -2627,32 +2633,7 @@ fn native_art_has_readable_motion_at_gameplay_sizes() {
 
 #[test]
 fn darkangel_disclosed_body_forms_preserve_armed_motion_and_corpse() {
-    use model::{CreatureModel, ItemModel};
-    use tor_protocol::AppearanceGender::{Female, Male};
-    for (label, gender) in [
-        ("neutral", None),
-        ("male", Some(Male)),
-        ("female", Some(Female)),
-    ] {
-        for (name, posture, held) in [
-            ("sword", ActivityPosture::Melee, ItemModel::LongSword),
-            ("bow", ActivityPosture::Ranged, ItemModel::Shortbow),
-        ] {
-            concept_art_motion_review_equipment(
-                CreatureModel::DarkAngel,
-                &format!("darkangel-{label}-{name}"),
-                posture,
-                None,
-                true,
-                480,
-                |actor, _| {
-                    actor.gender = gender;
-                    actor.wearing.weapons[0] = Some(held);
-                },
-            );
-        }
-    }
-    variant_retained_corpse(CreatureModel::DarkAngel, "darkangel", true);
+    armed_disclosed_forms_review(model::CreatureModel::DarkAngel, "darkangel");
 }
 
 #[test]
@@ -2684,92 +2665,17 @@ fn fairy_disclosed_forms_preserve_flight_casting_and_corpse_art() {
 
 #[test]
 fn horned_reaper_disclosed_forms_preserve_armed_motion_and_corpse_art() {
-    use model::{CreatureModel, ItemModel};
-    use tor_protocol::AppearanceGender::{Female, Male};
-    for (label, gender) in [
-        ("neutral", None),
-        ("male", Some(Male)),
-        ("female", Some(Female)),
-    ] {
-        for (name, posture, held) in [
-            ("sword", ActivityPosture::Melee, ItemModel::LongSword),
-            ("bow", ActivityPosture::Ranged, ItemModel::Shortbow),
-        ] {
-            concept_art_motion_review_equipment(
-                CreatureModel::HornedReaper,
-                &format!("reaper-{label}-{name}"),
-                posture,
-                None,
-                true,
-                480,
-                |actor, _| {
-                    actor.gender = gender;
-                    actor.wearing.weapons[0] = Some(held);
-                },
-            );
-        }
-    }
-    variant_retained_corpse(CreatureModel::HornedReaper, "reaper", true);
+    armed_disclosed_forms_review(model::CreatureModel::HornedReaper, "reaper");
 }
 
 #[test]
 fn giant_disclosed_forms_preserve_armed_motion_and_corpse_art() {
-    use model::{CreatureModel, ItemModel};
-    use tor_protocol::AppearanceGender::{Female, Male};
-    for (label, gender) in [
-        ("neutral", None),
-        ("male", Some(Male)),
-        ("female", Some(Female)),
-    ] {
-        for (name, posture, held) in [
-            ("sword", ActivityPosture::Melee, ItemModel::LongSword),
-            ("bow", ActivityPosture::Ranged, ItemModel::Shortbow),
-        ] {
-            concept_art_motion_review_equipment(
-                CreatureModel::Giant,
-                &format!("giant-{label}-{name}"),
-                posture,
-                None,
-                true,
-                480,
-                |actor, _| {
-                    actor.gender = gender;
-                    actor.wearing.weapons[0] = Some(held);
-                },
-            );
-        }
-    }
-    variant_retained_corpse(CreatureModel::Giant, "giant", true);
+    armed_disclosed_forms_review(model::CreatureModel::Giant, "giant");
 }
 
 #[test]
 fn darkelf_disclosed_forms_preserve_armed_motion_and_corpse_art() {
-    use model::{CreatureModel, ItemModel};
-    use tor_protocol::AppearanceGender::{Female, Male};
-    for (label, gender) in [
-        ("neutral", None),
-        ("male", Some(Male)),
-        ("female", Some(Female)),
-    ] {
-        for (name, posture, held) in [
-            ("sword", ActivityPosture::Melee, ItemModel::LongSword),
-            ("bow", ActivityPosture::Ranged, ItemModel::Shortbow),
-        ] {
-            concept_art_motion_review_equipment(
-                CreatureModel::DarkElf,
-                &format!("darkelf-{label}-{name}"),
-                posture,
-                None,
-                true,
-                480,
-                |actor, _| {
-                    actor.gender = gender;
-                    actor.wearing.weapons[0] = Some(held);
-                },
-            );
-        }
-    }
-    variant_retained_corpse(CreatureModel::DarkElf, "darkelf", true);
+    armed_disclosed_forms_review(model::CreatureModel::DarkElf, "darkelf");
 }
 
 #[test]
@@ -3036,4 +2942,43 @@ fn dragon_whelp_native_horns_remain_clear_in_stride_bite_and_breath() {
         Some(("rogue.breath_weapon", "Breath Weapon")),
         true,
     );
+}
+
+fn armed_disclosed_forms_review(species: model::CreatureModel, species_label: &str) {
+    use model::ItemModel;
+    use tor_protocol::AppearanceGender::{Female, Male};
+    for (label, gender) in [
+        ("neutral", None),
+        ("male", Some(Male)),
+        ("female", Some(Female)),
+    ] {
+        for (name, posture, held) in [
+            ("sword", ActivityPosture::Melee, ItemModel::LongSword),
+            ("bow", ActivityPosture::Ranged, ItemModel::Shortbow),
+        ] {
+            concept_art_motion_review_equipment(
+                species,
+                &format!("{species_label}-{label}-{name}"),
+                posture,
+                None,
+                true,
+                480,
+                |actor, _| {
+                    actor.gender = gender;
+                    actor.wearing.weapons[0] = Some(held);
+                },
+            );
+        }
+    }
+    variant_retained_corpse(species, species_label, true);
+}
+
+#[test]
+fn orc_disclosed_forms_preserve_armed_motion_and_corpse_art() {
+    armed_disclosed_forms_review(model::CreatureModel::Orc, "orc");
+}
+
+#[test]
+fn troll_disclosed_forms_preserve_armed_motion_and_corpse_art() {
+    armed_disclosed_forms_review(model::CreatureModel::Troll, "troll");
 }

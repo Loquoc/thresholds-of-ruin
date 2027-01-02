@@ -5755,3 +5755,28 @@ smaller lit/unlit frames. All 852 earlier wide, 464 small, 16 fall and
 72 integrations (one optional live check ignored), strict all-target
 Clippy and scoped formatting passed. The images are local visual
 review, not a pixel-perfect CI gate.
+
+### Native-inspired disclosed Orc and Troll body forms
+
+The original neutral sprites remain available when body appearance
+is unknown or explicitly Neither. Disclosed male and female Orc
+art retains the olive complexion, tusks, red waist panel and
+expressive face, with native scarf, hairstyle and tunic differences.
+The Troll uses an ochre-gold skin palette, ragged olive clothing and
+distinctive native leather harness details for its disclosed forms.
+
+Both use the existing compact body-variant atlas and the same
+independent held equipment/animation layers. The first-red tests
+found identical disclosed Orc and Troll living and retained corpse
+presentations. The revised body art is checked across all authored
+poses, armed and unarmed, and matching disclosed corpse identity.
+The shared board fixture exercises stride, sword/bow actions,
+retained fall and smaller lit/unlit views without interpreting an
+undisclosed form as either body.
+
+Local review compared 84 armed stride/strike frames, fourteen retained
+fall frames and 96 smaller lit/unlit views. Neutral controls and all
+866 prior wide, 480 small, 16 fall and 150 rooted/sliding controls
+remained unchanged. All 427 native tests, 72 integrations (one
+optional live check ignored), strict all-target Clippy and scoped
+formatting passed. Local visual review remains separate from CI.

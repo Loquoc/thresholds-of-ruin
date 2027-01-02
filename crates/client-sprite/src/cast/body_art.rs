@@ -1,7 +1,7 @@
 //! Optional authored body variants selected only by disclosed appearance.
 //! The compact sheet shares the same six animation cycles and 32-pixel
 //! pose dimensions as the base cast; equipment remains separately owned.
-use super::{motion::PoseCycle, CreatureModel, Cursor, OnceLock, Tile, EDGE};
+use super::{CreatureModel, Cursor, EDGE, OnceLock, Tile, motion::PoseCycle};
 use tor_protocol::AppearanceGender;
 
 const COLUMNS: usize = 8;
@@ -76,7 +76,8 @@ pub(super) fn variant(
 ) -> Option<Tile> {
     use AppearanceGender::{Female, Male};
     use CreatureModel::{
-        DarkAngel, DarkElf, Fairy, Ghost, Giant, Hobgoblin, HornedReaper, SolidGhost, Vampire,
+        DarkAngel, DarkElf, Fairy, Ghost, Giant, Hobgoblin, HornedReaper, Orc, SolidGhost, Troll,
+        Vampire,
     };
 
     static HOBGOBLIN_FEMALE: BodyArt =
@@ -102,7 +103,15 @@ pub(super) fn variant(
     static DARKELF_MALE: BodyArt = BodyArt::new(include_bytes!("../../assets/darkelf-male.png"));
     static DARKELF_FEMALE: BodyArt =
         BodyArt::new(include_bytes!("../../assets/darkelf-female.png"));
+    static ORC_MALE: BodyArt = BodyArt::new(include_bytes!("../../assets/orc-male.png"));
+    static ORC_FEMALE: BodyArt = BodyArt::new(include_bytes!("../../assets/orc-female.png"));
+    static TROLL_MALE: BodyArt = BodyArt::new(include_bytes!("../../assets/troll-male.png"));
+    static TROLL_FEMALE: BodyArt = BodyArt::new(include_bytes!("../../assets/troll-female.png"));
     let art = match (model, gender) {
+        (Orc, Some(Male)) => &ORC_MALE,
+        (Orc, Some(Female)) => &ORC_FEMALE,
+        (Troll, Some(Male)) => &TROLL_MALE,
+        (Troll, Some(Female)) => &TROLL_FEMALE,
         (DarkElf, Some(Male)) => &DARKELF_MALE,
         (DarkElf, Some(Female)) => &DARKELF_FEMALE,
         (Giant, Some(Male)) => &GIANT_MALE,

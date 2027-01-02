@@ -2744,3 +2744,17 @@ fn dragon_whelp_native_ivory_horns_and_copper_scales_follow_every_pose() {
         assert!(copper >= 120, "native copper body scales: {copper}");
     });
 }
+
+#[test]
+fn orc_native_body_forms_follow_disclosed_appearance() {
+    variant_poses(CreatureModel::Orc, false, true);
+    variant_poses(CreatureModel::Orc, true, true);
+    variant_corpse(CreatureModel::Orc, true);
+}
+
+#[test]
+fn troll_native_body_forms_follow_disclosed_appearance() {
+    variant_poses(CreatureModel::Troll, false, true);
+    variant_poses(CreatureModel::Troll, true, true);
+    variant_corpse(CreatureModel::Troll, true);
+}
