@@ -542,21 +542,37 @@ impl Game {
         &self,
         actor: ActorId,
     ) -> Result<BTreeMap<DiscoveryTarget, (Option<i64>, u32)>, GameError> {
+        let candidates = self.find_discovery_candidates(actor)?;
+        #[cfg(test)]
+        assert_eq!(
+            candidates,
+            crate::diagnostics::uncounted(|| tests::candidates_reference(self, actor))?,
+            "sparse cues must equal a full scan of sight"
+        );
+        Ok(candidates)
+    }
+
+    fn find_discovery_candidates(
+        &self,
+        actor: ActorId,
+    ) -> Result<BTreeMap<DiscoveryTarget, (Option<i64>, u32)>, GameError> {
         let mut candidates = BTreeMap::new();
         if !self.discovery_eligible(actor) {
             return Ok(candidates);
         }
-        let (_, sight) = self.scene_snapshot(actor)?;
+        let scene = self.scene_snapshot_shared(actor)?;
+        let sight = scene.eye_cells();
         #[cfg(test)]
         DISCOVERY_WORK.with(|count| {
             let (scans, cells) = count.get();
             count.set((scans + 1, cells + sight.len()));
         });
-        let cells: BTreeSet<_> = sight
-            .iter()
-            .filter(|cell| cell.physical)
-            .map(|cell| cell.location)
-            .collect();
+        // Most views hold nothing to discover. Find the cues first, and
+        // measure distances only to those.
+        let cues = self.discovery_cues(actor, sight);
+        if cues.is_empty() {
+            return Ok(candidates);
+        }
         let owner = &self.actors[&actor];
         let body: BTreeSet<_> = self
             .body_cells(owner.location, owner.orientation, &owner.body)
@@ -585,8 +601,11 @@ impl Game {
                     }),
             );
         }
-        let mut distances = BTreeMap::new();
+        let mut distances: BTreeMap<_, _> = cues.iter().map(|(_, _, at)| (*at, u32::MAX)).collect();
         for cell in sight.iter().filter(|cell| cell.physical) {
+            let Some(nearest) = distances.get_mut(&cell.location) else {
+                continue;
+            };
             let range = origins
                 .iter()
                 .map(|origin| {
@@ -598,53 +617,91 @@ impl Game {
                 })
                 .min()
                 .unwrap_or(u32::MAX);
-            distances
-                .entry(cell.location)
-                .and_modify(|old: &mut u32| *old = (*old).min(range))
-                .or_insert(range);
+            *nearest = (*nearest).min(range);
         }
-        let mut insert = |target, dc, at| {
-            let range = distances.get(&at).copied().unwrap_or(u32::MAX);
+        for (target, dc, at) in cues {
+            let range = distances[&at];
             candidates
                 .entry(target)
                 .and_modify(|old: &mut (Option<i64>, u32)| old.1 = old.1.min(range))
                 .or_insert((dc, range));
-        };
-        for at in &cells {
-            if let (Some(concealment), Some(door)) =
-                (self.world.secret_door(*at), self.world.door(*at))
-            {
-                insert(
-                    DiscoveryTarget::Door(door.id),
-                    (!door.open).then_some(i64::from(concealment.dc)),
-                    *at,
-                );
-            }
-            if let Some(trap) = self.world.trap(*at) {
-                insert(
-                    DiscoveryTarget::Trap(trap.id),
-                    Some(i64::from(trap.dc)),
-                    *at,
-                );
-            }
         }
-        let see_invisible = self.actors[&actor].perception().see_invisible;
-        for (subject, body) in self.actors.perceived(&self.world, &cells) {
-            let state = &self.actors[&subject];
-            let capabilities = state.perception();
-            if subject != actor
-                && state.alive()
-                && state.guise.appearance().is_some()
-                && (!capabilities.invisible || see_invisible)
-            {
-                if let Some(total) = state.guise.concealment_total() {
-                    for (at, _) in body.iter().filter(|(at, _)| cells.contains(at)) {
-                        insert(DiscoveryTarget::Guise(subject), Some(total), *at);
-                    }
+        Ok(candidates)
+    }
+
+    /// Every cue in physical eye sight: its target, its DC unless it is
+    /// already exposed, and one cell it is seen at.
+    fn discovery_cues(
+        &self,
+        actor: ActorId,
+        sight: &[tor_world::SightCell],
+    ) -> Vec<(DiscoveryTarget, Option<i64>, tor_world::Location)> {
+        let mut cues = Vec::new();
+        let physical = || {
+            sight
+                .iter()
+                .filter(|cell| cell.physical)
+                .map(|cell| cell.location)
+        };
+        if self.world.has_concealed_features() {
+            // Concealed features are sparse: look them up only in regions
+            // that hold any. A door's cells share its region.
+            let mut regions = BTreeMap::new();
+            for at in physical() {
+                let concealing = *regions.entry(at.region).or_insert_with(|| {
+                    self.world.traps_in_region(at.region).next().is_some()
+                        || self
+                            .world
+                            .secret_doors_in_region(at.region)
+                            .next()
+                            .is_some()
+                });
+                if !concealing {
+                    continue;
+                }
+                if let (Some(concealment), Some(door)) =
+                    (self.world.secret_door(at), self.world.door(at))
+                {
+                    cues.push((
+                        DiscoveryTarget::Door(door.id),
+                        (!door.open).then_some(i64::from(concealment.dc)),
+                        at,
+                    ));
+                }
+                if let Some(trap) = self.world.trap(at) {
+                    cues.push((DiscoveryTarget::Trap(trap.id), Some(i64::from(trap.dc)), at));
                 }
             }
         }
-        Ok(candidates)
+        let see_invisible = self.actors[&actor].perception().see_invisible;
+        // Guises are as rare, and far fewer than the actors in view.
+        let mut disguised = Vec::new();
+        for subject in self.actors.guise_owners() {
+            let state = &self.actors[&subject];
+            if subject == actor
+                || !state.alive()
+                || state.guise.appearance().is_none()
+                || (state.perception().invisible && !see_invisible)
+            {
+                continue;
+            }
+            let Some(total) = state.guise.concealment_total() else {
+                continue;
+            };
+            let Some(body) = self.body_cells(state.location, state.orientation, &state.body) else {
+                continue;
+            };
+            disguised.extend(
+                body.into_iter()
+                    .map(|(at, _)| (DiscoveryTarget::Guise(subject), Some(total), at)),
+            );
+        }
+        if !disguised.is_empty() {
+            let wanted: BTreeSet<_> = disguised.iter().map(|(_, _, at)| *at).collect();
+            let seen: BTreeSet<_> = physical().filter(|at| wanted.contains(at)).collect();
+            cues.extend(disguised.into_iter().filter(|(_, _, at)| seen.contains(at)));
+        }
+        cues
     }
     /// One authoritative actor boundary. Failed first observations persist too;
     /// none of the observation/snapshot/render paths call this mutating method.

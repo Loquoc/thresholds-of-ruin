@@ -118,6 +118,8 @@ interned_ids!(
 pub(crate) type IdMap<K, V> =
     std::collections::HashMap<K, V, std::hash::BuildHasherDefault<IdHasher>>;
 
+pub(crate) type IdSet<K> = std::collections::HashSet<K, std::hash::BuildHasherDefault<IdHasher>>;
+
 /// Multiply-rotate word hashing (the "Fx" scheme) for short identity text.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct IdHasher(u64);

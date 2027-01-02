@@ -988,6 +988,147 @@ fn discovery_cache_retains_world_lighting_occlusion_and_waking_dependencies() {
     assert!(game.feature_known(OWNER, feature));
 }
 
+/// Every visible cell searched for cues, and measured, in turn.
+pub(super) fn candidates_reference(
+    game: &Game,
+    actor: ActorId,
+) -> Result<BTreeMap<DiscoveryTarget, (Option<i64>, u32)>, GameError> {
+    let mut candidates = BTreeMap::new();
+    if !game.discovery_eligible(actor) {
+        return Ok(candidates);
+    }
+    let (_, sight) = game.scene_snapshot(actor)?;
+    let cells: BTreeSet<_> = sight
+        .iter()
+        .filter(|cell| cell.physical)
+        .map(|cell| cell.location)
+        .collect();
+    let owner = &game.actors[&actor];
+    let body: BTreeSet<_> = game
+        .body_cells(owner.location, owner.orientation, &owner.body)
+        .into_iter()
+        .flatten()
+        .map(|(at, _)| at)
+        .collect();
+    let mut origins: Vec<_> = sight
+        .iter()
+        .filter(|cell| cell.physical && body.contains(&cell.location))
+        .map(|cell| cell.offset)
+        .collect();
+    // A dark occupied cell is still a physical distance origin. Retain
+    // visible physical aliases, and add the resolved body's canonical frame
+    // offsets independently of illumination (never additional target cues).
+    if !body.is_empty() {
+        origins.extend(
+            owner
+                .body
+                .cells
+                .iter()
+                .map(|[x, y, z]| tor_world::Position {
+                    x: *x,
+                    y: *y,
+                    z: *z,
+                }),
+        );
+    }
+    let mut distances = BTreeMap::new();
+    for cell in sight.iter().filter(|cell| cell.physical) {
+        let range = origins
+            .iter()
+            .map(|origin| {
+                (i64::from(cell.offset.x) - i64::from(origin.x))
+                    .unsigned_abs()
+                    .max((i64::from(cell.offset.y) - i64::from(origin.y)).unsigned_abs())
+                    .max((i64::from(cell.offset.z) - i64::from(origin.z)).unsigned_abs())
+                    as u32
+            })
+            .min()
+            .unwrap_or(u32::MAX);
+        distances
+            .entry(cell.location)
+            .and_modify(|old: &mut u32| *old = (*old).min(range))
+            .or_insert(range);
+    }
+    let mut insert = |target, dc, at| {
+        let range = distances.get(&at).copied().unwrap_or(u32::MAX);
+        candidates
+            .entry(target)
+            .and_modify(|old: &mut (Option<i64>, u32)| old.1 = old.1.min(range))
+            .or_insert((dc, range));
+    };
+    for at in &cells {
+        if let (Some(concealment), Some(door)) = (game.world.secret_door(*at), game.world.door(*at))
+        {
+            insert(
+                DiscoveryTarget::Door(door.id),
+                (!door.open).then_some(i64::from(concealment.dc)),
+                *at,
+            );
+        }
+        if let Some(trap) = game.world.trap(*at) {
+            insert(
+                DiscoveryTarget::Trap(trap.id),
+                Some(i64::from(trap.dc)),
+                *at,
+            );
+        }
+    }
+    let see_invisible = game.actors[&actor].perception().see_invisible;
+    for (subject, body) in game.actors.perceived(&game.world, &cells) {
+        let state = &game.actors[&subject];
+        let capabilities = state.perception();
+        if subject != actor
+            && state.alive()
+            && state.guise.appearance().is_some()
+            && (!capabilities.invisible || see_invisible)
+        {
+            if let Some(total) = state.guise.concealment_total() {
+                for (at, _) in body.iter().filter(|(at, _)| cells.contains(at)) {
+                    insert(DiscoveryTarget::Guise(subject), Some(total), *at);
+                }
+            }
+        }
+    }
+    Ok(candidates)
+}
+
+#[test]
+fn sparse_cues_cover_traps_tall_doors_and_guises_at_their_nearest_cells() {
+    let mut game = fixture(&[], &[guise(), ambush()]);
+    trap(&mut game, 11, at(1, 4, 2), 3);
+    trap(&mut game, 12, at(1, 5, 4), 3);
+    game.world.set_cell_light(at(1, 5, 4), false).unwrap();
+    let door = game.place_authored_door(33, at(1, 2, 5), false, 1).unwrap();
+    game.world
+        .conceal_door(at(1, 2, 5), Concealment { dc: 7 })
+        .unwrap();
+    game.teleport(OWNER, at(1, 2, 2)).unwrap();
+    let found = game.discovery_candidates(OWNER).unwrap();
+    assert_eq!(found.get(&DiscoveryTarget::Trap(11)), Some(&(Some(3), 2)));
+    assert_eq!(
+        found.get(&DiscoveryTarget::Trap(12)),
+        None,
+        "an unlit cue is not eye sight"
+    );
+    assert_eq!(found.get(&DiscoveryTarget::Door(door)), Some(&(Some(7), 3)));
+    let total = game.actors[&SUBJECT].guise.concealment_total();
+    assert!(total.is_some());
+    assert_eq!(
+        found.get(&DiscoveryTarget::Guise(SUBJECT)).map(|row| row.0),
+        Some(total)
+    );
+    assert_eq!(found.len(), 3);
+    assert!(
+        !game
+            .discovery_candidates(SUBJECT)
+            .unwrap()
+            .contains_key(&DiscoveryTarget::Guise(SUBJECT)),
+        "nobody discovers their own guise"
+    );
+    let open = fixture(&[], &[]);
+    assert!(open.discovery_candidates(OWNER).unwrap().is_empty());
+}
+
 #[path = "discovery_guise_tests.rs"]
 mod guise_tests;
 

@@ -76,6 +76,52 @@ impl<'de> serde::Deserialize<'de> for NamedAnchor {
     }
 }
 
+/// How one of a region's faces carries a step into a neighbour: the source
+/// cell is turned, then shifted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Rim {
+    direction: Direction,
+    /// The face's coordinate on the direction's axis.
+    plane: i64,
+    region: RegionId,
+    shift: [i64; 3],
+    turns: u8,
+}
+
+impl Rim {
+    fn on_plane(&self, from: Location, direction: Direction) -> bool {
+        self.direction == direction
+            && crate::geometry::axis_sign(direction)
+                .is_some_and(|(axis, _)| position_vector(from.position)[axis] == self.plane)
+    }
+
+    fn cross(&self, from: Location) -> Option<(Location, u8)> {
+        let turned = crate::rotate_vector(self.turns, position_vector(from.position));
+        let coordinate = |i: usize| i32::try_from(turned[i] + self.shift[i]).ok();
+        Some((
+            Location {
+                region: self.region,
+                position: Position {
+                    x: coordinate(0)?,
+                    y: coordinate(1)?,
+                    z: coordinate(2)?,
+                },
+            },
+            self.turns,
+        ))
+    }
+}
+
+fn position_vector(p: Position) -> [i64; 3] {
+    [p.x, p.y, p.z].map(i64::from)
+}
+
+fn same_plane(a: Location, b: Location, direction: Direction) -> bool {
+    crate::geometry::axis_sign(direction).is_some_and(|(axis, _)| {
+        position_vector(a.position)[axis] == position_vector(b.position)[axis]
+    })
+}
+
 /// Directions in the current region's coordinate system; z increases upward.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
@@ -1021,17 +1067,23 @@ impl World {
         if !self.contains(location) {
             return None;
         }
-        Some(self.terrain.get(&location).copied().unwrap_or_else(|| {
-            if self
-                .chambers
-                .get(&location.region)
-                .is_some_and(|bounds| !bounds.contains(location.position))
-            {
+        Some(self.stored_terrain(location, self.chambers.get(&location.region)))
+    }
+
+    /// The terrain of a cell inside its region, whose carved interior is
+    /// `chamber` when it is one.
+    pub(crate) fn stored_terrain(&self, location: Location, chamber: Option<&Extent>) -> Terrain {
+        self.terrain.get(&location).copied().unwrap_or_else(|| {
+            if chamber.is_some_and(|bounds| !bounds.contains(location.position)) {
                 Terrain::Solid(Material::Stone)
             } else {
                 Terrain::Empty
             }
-        }))
+        })
+    }
+
+    pub(crate) fn chamber(&self, region: RegionId) -> Option<Extent> {
+        self.chambers.get(&region).copied()
     }
 
     pub fn is_chamber(&self, region: RegionId) -> bool {
@@ -1583,7 +1635,16 @@ impl World {
             return Some((passage.to, self.rotations[&(from, direction)]));
         }
         if self.chambers.contains_key(&from.region) {
-            return self.rim_step(from, direction);
+            let passages = self
+                .exits(from.region)
+                .filter(|p| p.direction == direction && !self.is_stair(p.from, p.direction));
+            return self.rim_step(
+                from,
+                direction,
+                passages
+                    .filter(|p| same_plane(p.from, from, direction))
+                    .filter_map(|p| self.rim(p)),
+            );
         }
         let to = Location {
             position: direction.offset(from.position)?,
@@ -1592,42 +1653,64 @@ impl World {
         self.contains(to).then_some((to, 0))
     }
 
+    /// [`geometry_step`](Self::geometry_step) from a region whose
+    /// [`rims`](Self::rims) are at hand.
+    pub(crate) fn geometry_step_over(
+        &self,
+        from: Location,
+        direction: Direction,
+        rims: &[Rim],
+    ) -> Option<(Location, u8)> {
+        if self.passage(from, direction).is_none() && self.chambers.contains_key(&from.region) {
+            return self.rim_step(from, direction, rims.iter().copied());
+        }
+        self.geometry_step(from, direction)
+    }
+
+    /// Each different way a region's faces carry a step into a neighbour.
+    /// Every cell of an aperture usually gives the same one.
+    pub(crate) fn rims(&self, region: RegionId) -> Vec<Rim> {
+        let mut rims = Vec::new();
+        // Transport stairs have a landing but no physical rim on this plane.
+        for passage in self
+            .exits(region)
+            .filter(|p| !self.is_stair(p.from, p.direction))
+        {
+            if let Some(rim) = self.rim(passage).filter(|rim| !rims.contains(rim)) {
+                rims.push(rim);
+            }
+        }
+        rims
+    }
+
+    fn rim(&self, passage: &Passage) -> Option<Rim> {
+        let (axis, _) = crate::geometry::axis_sign(passage.direction)?;
+        let turns = self.crossing_rotation(passage.from, passage.direction);
+        let from = position_vector(passage.from.position);
+        let to = position_vector(passage.to.position);
+        let turned = crate::rotate_vector(turns, from);
+        Some(Rim {
+            direction: passage.direction,
+            plane: from[axis],
+            region: passage.to.region,
+            shift: std::array::from_fn(|i| to[i] - turned[i]),
+            turns,
+        })
+    }
+
     /// Resolve a consistent transform across the solid portion of a chamber
     /// face. A solid/floor rim is as important as a solid/solid rim: the former
     /// occurs at narrow doors. This never creates an unadvertised floor/floor
     /// opening. Several incompatible transforms leave the geometry unresolved.
-    fn rim_step(&self, from: Location, direction: Direction) -> Option<(Location, u8)> {
+    fn rim_step(
+        &self,
+        from: Location,
+        direction: Direction,
+        rims: impl Iterator<Item = Rim>,
+    ) -> Option<(Location, u8)> {
         let mut projected = None;
-        // Transport stairs have a landing but no physical rim on this plane.
-        for passage in self
-            .exits(from.region)
-            .filter(|p| p.direction == direction && !self.is_stair(p.from, p.direction))
-        {
-            let a = passage.from.position;
-            let b = from.position;
-            let same_plane = match direction {
-                Direction::East | Direction::West => a.x == b.x,
-                Direction::North | Direction::South => a.y == b.y,
-                Direction::Up | Direction::Down => a.z == b.z,
-                _ => return None,
-            };
-            if !same_plane {
-                continue;
-            }
-            let dx = i64::from(b.x) - i64::from(a.x);
-            let dy = i64::from(b.y) - i64::from(a.y);
-            let dz = i64::from(b.z) - i64::from(a.z);
-            let turns = self.crossing_rotation(passage.from, direction);
-            let [dx, dy, dz] = crate::rotate_vector(turns, [dx, dy, dz]);
-            let to = Location {
-                region: passage.to.region,
-                position: Position {
-                    x: i32::try_from(i64::from(passage.to.position.x) + dx).ok()?,
-                    y: i32::try_from(i64::from(passage.to.position.y) + dy).ok()?,
-                    z: i32::try_from(i64::from(passage.to.position.z) + dz).ok()?,
-                },
-            };
-            let candidate = (to, turns);
+        for rim in rims.filter(|rim| rim.on_plane(from, direction)) {
+            let candidate = rim.cross(from)?;
             if projected.is_some_and(|old| old != candidate) {
                 return None;
             }
@@ -1687,6 +1770,13 @@ impl World {
     pub fn contains(&self, location: Location) -> bool {
         self.region(location.region)
             .is_some_and(|region| region.bounds.contains(location.position))
+    }
+
+    /// Ordinary passages starting at one cell, in direction order.
+    pub fn passages_at(&self, from: Location) -> impl Iterator<Item = &Passage> {
+        self.passages
+            .range((from, Direction::North)..=(from, Direction::Down))
+            .map(|(_, passage)| passage)
     }
 
     /// Ordinary passages owned by a loaded source region, in source/direction order.

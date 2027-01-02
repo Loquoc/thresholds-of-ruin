@@ -721,6 +721,79 @@ fn accelerated_scene_matches_the_reference_in_random_rooms_with_doors() {
     }
 }
 
+/// Chambers joined by one-cell doorways at random places, turns and targets.
+/// Doorways on one face then carry a step different ways, and the rim between
+/// them stays unresolved wherever they disagree.
+#[test]
+fn accelerated_scene_matches_the_reference_across_disagreeing_doorways() {
+    use tor_world::inverse_rotation;
+    let (mut joined, mut crossed) = (0, 0);
+    for seed in 1..=40u64 {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15 ^ seed);
+        let side = 4;
+        let mut world = World::new(vec![], vec![]).unwrap();
+        for id in 1..=3 {
+            stone_room(&mut world, id, (side, side, 2));
+        }
+        let mut pick = |n: i32| (rng.next() % n as u64) as i32;
+        for _ in 0..12 {
+            // Any of a room's four walls, and the wall facing it after a turn.
+            let wall = |region: u64, direction: Direction, along: i32, z: i32| match direction {
+                Direction::East => at(region, side - 1, along, z),
+                Direction::West => at(region, 0, along, z),
+                Direction::South => at(region, along, side - 1, z),
+                _ => at(region, along, 0, z),
+            };
+            let outward = [
+                Direction::East,
+                Direction::West,
+                Direction::South,
+                Direction::North,
+            ][pick(4) as usize];
+            let turns = pick(4) as u8;
+            let into = outward.rotated(turns);
+            let back = match into {
+                Direction::East => Direction::West,
+                Direction::West => Direction::East,
+                Direction::South => Direction::North,
+                _ => Direction::South,
+            };
+            let from = wall(1 + pick(3) as u64, outward, pick(side), pick(2));
+            let to = wall(1 + pick(3) as u64, back, pick(side), pick(2));
+            let there = world.connect(
+                Passage {
+                    from,
+                    direction: outward,
+                    to,
+                },
+                turns,
+            );
+            if there.is_ok() {
+                joined += 1;
+                // A one-way doorway must not disturb the comparison either.
+                let _ = world.connect(
+                    Passage {
+                        from: to,
+                        direction: back,
+                        to: from,
+                    },
+                    inverse_rotation(turns),
+                );
+            }
+        }
+        for _ in 0..6 {
+            let eye = at(1 + pick(3) as u64, pick(side), pick(side), pick(2));
+            let frame = pick(24) as u8;
+            let cells = assert_matches_reference(&world, eye, frame, 8, &format!("seed {seed}"));
+            crossed += usize::from(cells.iter().any(|c| c.location.region != eye.region));
+        }
+    }
+    assert!(
+        joined > 200 && crossed > 100,
+        "{joined} joined, {crossed} crossed"
+    );
+}
+
 #[test]
 fn accelerated_scene_matches_the_reference_across_portals_cycles_and_stairs() {
     for r in 0..24 {

@@ -235,6 +235,53 @@ fn remove_member(regions: &mut Members, region: RegionId, id: ActorId) {
     }
 }
 
+/// The latest changes of actors' visibility inputs, oldest first: the epoch
+/// each one drew, and whose it was. Epochs are globally unique, so finding
+/// one here proves it is this store's own past, on whichever branch.
+#[derive(Clone, Copy)]
+struct VisibilityLog {
+    changes: [(u64, ActorId); Self::KEPT],
+    len: usize,
+}
+
+impl Default for VisibilityLog {
+    /// Knows nothing, not even the epoch it begins at.
+    fn default() -> Self {
+        Self {
+            changes: [(0, ActorId(0)); Self::KEPT],
+            len: 0,
+        }
+    }
+}
+
+impl VisibilityLog {
+    const KEPT: usize = 32;
+
+    /// A store that begins at `epoch`.
+    fn starting(epoch: u64) -> Self {
+        let mut log = Self::default();
+        log.push(epoch, ActorId(0));
+        log
+    }
+
+    fn push(&mut self, epoch: u64, id: ActorId) {
+        if self.len == Self::KEPT {
+            self.changes.copy_within(1.., 0);
+            self.len -= 1;
+        }
+        self.changes[self.len] = (epoch, id);
+        self.len += 1;
+    }
+
+    /// Whose inputs changed after `epoch`, or nothing when it is too old or
+    /// another branch's.
+    fn since(&self, epoch: u64) -> Option<impl Iterator<Item = ActorId> + '_> {
+        let changes = &self.changes[..self.len];
+        let at = changes.iter().rposition(|(drawn, _)| *drawn == epoch)?;
+        Some(changes[at + 1..].iter().map(|(_, id)| *id))
+    }
+}
+
 #[derive(Clone)]
 struct BodyEntry {
     location: Location,
@@ -343,6 +390,7 @@ pub(crate) struct ActorStore {
     preparing: Shared<BTreeSet<ActorId>>,
     perception_revision: u64,
     visibility_epoch: u64,
+    visibility_log: VisibilityLog,
     /// Each actor's own visibility revision, renewed exactly when its
     /// visibility inputs change (when it also renews `visibility_epoch`).
     /// Revisions are globally unique, so equal values on two branches mean
@@ -599,6 +647,7 @@ impl ActorStore {
             .keys()
             .map(|&id| (id, fresh_perception_revision()))
             .collect();
+        let visibility_epoch = fresh_perception_revision();
         Self {
             entries: entries.into(),
             regions,
@@ -616,7 +665,8 @@ impl ActorStore {
             hallucination_clocks: Shared::new(hallucination_clocks),
             preparing: Shared::new(preparing),
             perception_revision: fresh_perception_revision(),
-            visibility_epoch: fresh_perception_revision(),
+            visibility_epoch,
+            visibility_log: VisibilityLog::starting(visibility_epoch),
             visibility_versions,
             bodies: CacheCell::default(),
             mutations,
@@ -801,6 +851,32 @@ impl ActorStore {
         self.visibility_epoch
     }
 
+    /// Whose visibility inputs changed since `epoch`, when that is still
+    /// known.
+    pub(crate) fn visibility_changes_since(
+        &self,
+        epoch: u64,
+    ) -> Option<impl Iterator<Item = ActorId> + '_> {
+        self.visibility_log.since(epoch)
+    }
+
+    /// Whether any resolved body cell of `id` is in `cells`.
+    pub(crate) fn occupies_any(
+        &self,
+        world: &World,
+        id: ActorId,
+        cells: &BTreeSet<Location>,
+    ) -> bool {
+        self.read(&id);
+        let mut bodies = self.bodies.lock();
+        bodies.refresh(&self.entries, world);
+        bodies
+            .entries
+            .get(&id)
+            .and_then(|entry| entry.cells.as_ref())
+            .is_some_and(|body| body.iter().any(|(at, _)| cells.contains(at)))
+    }
+
     /// One actor's visibility revision: unchanged exactly while its own
     /// visibility inputs are.
     pub(crate) fn visibility_version(&self, id: ActorId) -> Option<u64> {
@@ -901,6 +977,12 @@ impl ActorStore {
         !self.guised_owners.is_empty()
     }
 
+    /// Actors wearing a guise, in identity order. Reads the index, then each
+    /// owner's region as it is yielded.
+    pub(crate) fn guise_owners(&self) -> impl Iterator<Item = ActorId> + '_ {
+        self.owners(&self.guised_owners, crate::WorldState::GuiseOwners)
+    }
+
     /// Actors carrying a hallucination clock, in identity order. Reads the
     /// index, then each owner's region as it is yielded.
     pub(crate) fn hallucination_clock_owners(&self) -> impl Iterator<Item = ActorId> + '_ {
@@ -978,6 +1060,7 @@ impl ActorStore {
             .is_none_or(|old| VisibilityInputs::capture(old) != VisibilityInputs::capture(&actor));
         if visibility_changed {
             self.visibility_epoch = fresh_perception_revision();
+            self.visibility_log.push(self.visibility_epoch, id);
             self.visibility_versions
                 .insert(id, fresh_perception_revision());
         }
@@ -1058,6 +1141,7 @@ impl ActorStore {
         let old =
             Self::owned_actor(Self::entries_for_write(&mut self.entries, id, false).remove(id)?);
         self.visibility_epoch = fresh_perception_revision();
+        self.visibility_log.push(self.visibility_epoch, *id);
         self.visibility_versions.remove(id);
         if !self.contextual_recovery.is_empty() {
             self.perception_revision = fresh_perception_revision();
@@ -1119,6 +1203,7 @@ impl ActorStore {
             before_visibility: VisibilityInputs::capture(actor),
             before_pins: PinInputs::capture(actor),
             visibility_epoch: &mut self.visibility_epoch,
+            visibility_log: &mut self.visibility_log,
             visibility_versions: &mut self.visibility_versions,
             before_perception: (!self.contextual_recovery.is_empty())
                 .then(|| PerceptionInputs::capture(actor)),
@@ -1153,6 +1238,7 @@ pub(crate) struct ActorEdit<'a> {
     before_visibility: VisibilityInputs,
     before_pins: PinInputs,
     visibility_epoch: &'a mut u64,
+    visibility_log: &'a mut VisibilityLog,
     visibility_versions: &'a mut crate::chunked_map::ChunkedMap<ActorId, u64>,
     before_perception: Option<PerceptionInputs>,
     perception_revision: &'a mut u64,
@@ -1235,6 +1321,7 @@ impl Drop for ActorEdit<'_> {
         let visibility_changed = self.before_visibility != VisibilityInputs::capture(self.actor);
         if visibility_changed {
             *self.visibility_epoch = fresh_perception_revision();
+            self.visibility_log.push(*self.visibility_epoch, self.id);
             self.visibility_versions
                 .insert(self.id, fresh_perception_revision());
         }
@@ -1679,6 +1766,39 @@ mod tests {
         assert_eq!(old.ready_at, 21);
         assert!(actors.is_empty());
         assert_eq!(crate::diagnostics::work_counts().actor_table_copies, before);
+    }
+
+    #[test]
+    fn visibility_log_names_changes_since_an_epoch_of_its_own_past() {
+        let mut actors = game().actors;
+        let (one, two) = (ActorId(1), ActorId(2));
+        let since = |actors: &ActorStore, epoch| {
+            actors
+                .visibility_changes_since(epoch)
+                .map(|changes| changes.collect::<Vec<_>>())
+        };
+        let start = actors.visibility_epoch();
+        assert_eq!(since(&actors, start), Some(vec![]));
+        actors.get_mut(&one).unwrap().ready_at += 1;
+        assert_eq!(since(&actors, start), Some(vec![]), "not a visible change");
+        let mut branch = actors.clone();
+        actors.get_mut(&one).unwrap().orientation = 1;
+        let moved = actors.visibility_epoch();
+        let mut other = actors[&one].clone();
+        other.location.position.x += 1;
+        actors.insert(two, other);
+        actors.remove(&one).unwrap();
+        assert_eq!(since(&actors, start), Some(vec![one, two, one]));
+        assert_eq!(since(&actors, moved), Some(vec![two, one]));
+        branch.get_mut(&one).unwrap().orientation = 1;
+        assert_eq!(since(&branch, start), Some(vec![one]));
+        assert_eq!(since(&branch, moved), None, "another branch's epoch");
+        for turn in 0..VisibilityLog::KEPT {
+            actors.get_mut(&two).unwrap().orientation = (turn % 2) as u8 + 1;
+        }
+        assert_eq!(since(&actors, moved), None, "too long ago");
+        let latest = actors.visibility_epoch();
+        assert_eq!(since(&actors, latest), Some(vec![]));
     }
 
     #[test]

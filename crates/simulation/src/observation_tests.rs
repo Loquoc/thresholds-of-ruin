@@ -1059,6 +1059,35 @@ fn decision_reuses_witnessed_geometry_but_refreshes_disclosure() {
 }
 
 #[test]
+fn only_changes_in_view_project_an_observer_again() {
+    use crate::perception::contract_fixtures::{at, fixture, spawn, OWNER, SUBJECT};
+    let mut game = fixture(&[], &[]);
+    let remote = spawn(&mut game, "fixture_perception_subject", at(2, 1, 1));
+    let scene = game.scene_snapshot_shared(OWNER).unwrap();
+    let first = scene.classified_actors(&game, OWNER).unwrap();
+    assert!(first.contains_key(&SUBJECT) && !first.contains_key(&remote));
+    let projections = || crate::diagnostics::work_counts().perception_projections;
+    let before = projections();
+    for x in [2, 3, 2] {
+        game.actors.get_mut(&remote).unwrap().location = at(2, x, 1);
+        let kept = scene.classified_actors(&game, OWNER).unwrap();
+        assert!(Arc::ptr_eq(&first, &kept), "nobody in view changed");
+    }
+    assert_eq!(projections(), before);
+    // Arriving, and then leaving, are both changes in view.
+    let beside = game.actors[&SUBJECT].location;
+    let beside = at(1, beside.position.x + 1, beside.position.y + 1);
+    assert!(scene.projection_cells().contains(&beside));
+    game.actors.get_mut(&remote).unwrap().location = beside;
+    let arrived = scene.classified_actors(&game, OWNER).unwrap();
+    assert!(arrived.contains_key(&remote));
+    game.actors.get_mut(&remote).unwrap().location = at(2, 1, 1);
+    let left = scene.classified_actors(&game, OWNER).unwrap();
+    assert!(!left.contains_key(&remote));
+    assert_eq!(projections() - before, 2);
+}
+
+#[test]
 fn warm_observation_reuses_its_geometry_projection_indexes() {
     let (game, actor) = membership_fixture();
     let expected = game.observe(actor).unwrap();
