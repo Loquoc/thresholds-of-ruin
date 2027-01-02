@@ -34,7 +34,7 @@ pub(super) fn apply_base(base: HeadBase, target: &mut Tile, frame: Pose) {
 }
 
 const FACINGS: usize = 5;
-const STYLES: usize = 5;
+const STYLES: usize = 6;
 
 /// The rendered adventurer's ornamental hood yields to a narrow hat.
 /// The same authored underlay works across hat forms and motion cues.
@@ -210,6 +210,14 @@ pub(super) fn form(
                 (HIDE, FinishChannel::Leather),
             ]),
         ),
+        WearableLook::HardHat if piece == Piece::Helm => (
+            5,
+            Some(11),
+            FormFinish::Channels([
+                (STEEL, FinishChannel::Metal),
+                (GOLD, FinishChannel::Trim),
+            ]),
+        ),
         _ => return None,
     };
     static HELM_ANCHORS: OnceLock<[(i32, i32); FACINGS]> = OnceLock::new();
@@ -260,6 +268,56 @@ pub(super) fn form(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hard_hat_has_directional_brim_lamp_and_native_finish_channels() {
+        use crate::cast::motion::review_equipment_poses;
+        use tor_protocol::livery::{Metal, Rgb};
+        const LENS: [u32; 3] = [0xdca54a, 0xffdf77, 0xfff4b9];
+
+        review_equipment_poses(|frame| {
+            let ordinary = frame.gear(Piece::Helm as usize, false);
+            for base in [HeadBase::Native, HeadBase::HighCrown, HeadBase::Delver] {
+                let hat = form(
+                    Some(WearableLook::HardHat),
+                    Piece::Helm,
+                    frame,
+                    &ordinary,
+                    base,
+                )
+                .expect("the hard hat has an independent authored form");
+                let original = hat.art.clone();
+                assert_ne!(original, ordinary);
+                assert!(hat.covered_crown_end.is_some());
+                assert_eq!(hat.replace_delver_hood, matches!(base, HeadBase::Delver));
+                assert!(original.0.iter().any(|p| STEEL.contains(p)));
+                assert!(original.0.iter().any(|p| GOLD.contains(p)));
+                assert_eq!(
+                    original.0.iter().any(|p| LENS.contains(p)),
+                    frame.facing_index() <= 2,
+                    "only the forward-facing lamps show their lens"
+                );
+                let finish = Livery {
+                    metal: Some(Metal::Bronze),
+                    trim: Some(Rgb::hex(STEEL[2])),
+                    primary: Some(Rgb::hex(0x49a58a)),
+                    leather: Some(Rgb::hex(0xb040a0)),
+                    ..Livery::default()
+                };
+                let painted = hat.finished(Piece::Helm, Some(finish));
+                let steel = dyed_ramp(metal(finish.metal.unwrap()));
+                let trim = dyed_ramp(finish.trim.unwrap());
+                for (actual, source) in painted.0.into_iter().zip(original.0) {
+                    let expected = if STEEL.contains(&source) {
+                        remap_color(source, STEEL, steel)
+                    } else {
+                        remap_color(source, GOLD, trim)
+                    };
+                    assert_eq!(actual, expected, "material once; lens remains luminous");
+                }
+            }
+        });
+    }
+
     #[test]
     fn dented_pot_has_its_own_shallow_metal_form_at_every_motion_anchor() {
         use crate::cast::motion::review_equipment_poses;

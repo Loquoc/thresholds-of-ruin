@@ -5962,3 +5962,30 @@ All 450 native tests passed.
 All 72 integrations passed (one optional ignored). Strict
 all-target Clippy, documentation, architecture, CI registry
 and usage passed.
+
+### Authored hard-hat headwear
+
+The native hard hat's iron dome, annular brim, central ridge,
+brass fittings and front lamp now have an independent Sprite
+form in five authored directions. The fitted helmet anchors,
+covered crown and existing Delver underlay keep the face, ears
+and scarf visible. Metal and trim use their declared finish
+channels; the lamp's warm lens is not recolored by either.
+The rear art keeps the ridge but does not show the front lamp.
+
+A first-red test witnessed the missing form. The final checks
+cover every motion anchor and native, high-crown and Delver
+head bases, directional lamp visibility, and exact single-pass
+material assignment. Local visual review compared 168 matched
+native actor views (eight apparent bodies, three finishes,
+seven poses) and 54 matched small Delver views through
+directional walking, reaching, pickup and removal. All previous
+1,918 wide, 822 small, 16 fall and 150 rooted/sliding captures
+remained identical (54 renamed ordinary helmet controls now
+use the still-generic CrestedHelmet). All 222 focused candidate
+captures match the final full native run. These are local
+inspection evidence, not an image equality CI gate.
+All 453 native tests passed.
+All 72 integration tests passed (one optional ignored), as
+did strict all-target Clippy, documentation, architecture,
+CI registry and usage checks.
