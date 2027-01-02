@@ -41,7 +41,7 @@ fn moving_actor_reclaims_footing_on_the_action_expiry_frame() {
         (CreatureModel::Human, Move::Focus, 2, 2),
         (CreatureModel::Human, Move::Heavy, 2, 2),
         (CreatureModel::Human, Move::Step, 0, 2),
-        (CreatureModel::Aquator, Move::Gesture, 0, 4),
+        (CreatureModel::Aquator, Move::Gesture, 4, 4),
     ] {
         let (mut app, root) = animate_look(Look::of(model, 7), 2, |_| Vec3::ZERO);
         for hz in [20, 60, 120] {
@@ -1363,4 +1363,175 @@ fn grounded_beast_cues_preserve_the_actual_zero_time_support_pose() {
         }
     }
     assert!(violations.is_empty(), "{}", violations.join("\n"));
+}
+
+#[test]
+fn live_ground_beast_travel_reclaims_support_while_a_compatible_cue_finishes() {
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    let mut violations = Vec::new();
+    for (model, action) in [
+        (CreatureModel::Dragon, Move::Breath(Accent::Ember)),
+        (CreatureModel::Griffin, Move::Fear),
+        (CreatureModel::Centaur, Move::Gesture),
+        (CreatureModel::Emu, Move::Gesture),
+    ] {
+        let (mut app, root) = animate_look(Look::of(model, 42), 2, |_| Vec3::ZERO);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1.0 / 60.0,
+        )));
+        let rig = app.world().get::<Rig>(root).unwrap();
+        let scale = rig.scale;
+        let bird = rig.plan == Plan::Bird;
+        let read = |app: &App| {
+            if bird {
+                support_poses(app, root, [J::FootL, J::FootR]).to_vec()
+            } else {
+                support_poses(app, root, [J::HoofFL, J::HoofFR, J::HoofBL, J::HoofBR]).to_vec()
+            }
+        };
+        let travel = |app: &mut App| {
+            app.world_mut()
+                .get_mut::<Transform>(root)
+                .unwrap()
+                .translation
+                .z += 0.025;
+            app.update();
+        };
+        for _ in 0..35 {
+            travel(&mut app);
+        }
+        app.world_mut().get_mut::<Anim>(root).unwrap().act(action);
+        for _ in 0..11 {
+            app.update();
+        }
+        let before = read(&app);
+        let clock = app.world().get::<Anim>(root).unwrap().action.unwrap().1;
+        travel(&mut app);
+        let after = read(&app);
+        let a = app.world().get::<Anim>(root).unwrap();
+        assert!(a.action.is_some_and(|(m, t)| m == action && t > clock));
+        let distances: Vec<_> = before
+            .iter()
+            .zip(&after)
+            .map(|(a, b)| a.0.distance(b.0) / scale)
+            .collect();
+        let owns = a.contacts.rig.is_some();
+        eprintln!("{model:?}: support={owns}, resume shifts={distances:.3?}");
+        let floor_clear = before
+            .iter()
+            .zip(&after)
+            .all(|(a, b)| (a.1.min(0.0) - b.1) / scale <= 0.012);
+        if !owns
+            || !floor_clear
+            || distances.iter().copied().fold(f32::INFINITY, f32::min) > 0.01
+            || distances.iter().copied().fold(0.0, f32::max) > 0.075
+        {
+            violations.push(format!(
+                "{model:?}: support={owns}, floor={floor_clear}, shifts={distances:.3?}"
+            ));
+        }
+        let clock = (a.time, a.walk, a.action, a.contacts.rig);
+        let world = app.world_mut();
+        world.entity_mut(root).insert(animation::PoseRefresh);
+        let mut refresh = Schedule::default();
+        refresh.add_systems(animation::refresh_pose);
+        refresh.run(world);
+        let a = world.get::<Anim>(root).unwrap();
+        assert_eq!((a.time, a.walk, a.action, a.contacts.rig), clock);
+        let refreshed = read(&app);
+        for (a, b) in after.iter().zip(refreshed) {
+            assert!(a.0.distance(b.0) / scale < 0.005);
+        }
+    }
+    assert!(violations.is_empty(), "{}", violations.join("\n"));
+}
+
+#[test]
+fn compatible_ground_beast_cues_admit_travel_without_overriding_explicit_aim() {
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    for (model, action) in [
+        (CreatureModel::Dragon, Move::Breath(Accent::Ember)),
+        (CreatureModel::Griffin, Move::Fear),
+        (CreatureModel::Centaur, Move::Gesture),
+        (CreatureModel::Emu, Move::Gesture),
+    ] {
+        let (mut app, root) = animate_look(Look::of(model, 42), 2, |_| Vec3::ZERO);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1.0 / 60.0,
+        )));
+        let rig = app.world().get::<Rig>(root).unwrap();
+        let scale = rig.scale;
+        let bird = rig.plan == Plan::Bird;
+        let feet = if bird { 2 } else { 4 };
+        let anchors = |app: &App| {
+            if bird {
+                support_poses(app, root, [J::FootL, J::FootR]).to_vec()
+            } else {
+                support_poses(app, root, [J::HoofFL, J::HoofFR, J::HoofBL, J::HoofBR]).to_vec()
+            }
+        };
+        let travel = |app: &mut App, direction: Vec3| {
+            app.world_mut()
+                .get_mut::<Transform>(root)
+                .unwrap()
+                .translation += direction * 0.025;
+            app.update();
+        };
+        for aim in [None, Some(0.0)] {
+            for _ in 0..36 {
+                travel(&mut app, Vec3::Z);
+            }
+            app.world_mut()
+                .get_mut::<Anim>(root)
+                .unwrap()
+                .act_facing(action, aim);
+            for _ in 0..11 {
+                app.update();
+            }
+            let a = app.world().get::<Anim>(root).unwrap();
+            assert!(
+                a.contacts.rig.is_none(),
+                "stationary cue retains its authored support"
+            );
+            let expected = aim.unwrap_or(std::f32::consts::FRAC_PI_2);
+            let before = anchors(&app);
+            for frame in 0..6 {
+                travel(&mut app, Vec3::X);
+                if frame == 0 {
+                    let after = anchors(&app);
+                    let distances: Vec<_> = before
+                        .iter()
+                        .zip(&after)
+                        .map(|(a, b)| a.0.distance(b.0) / scale)
+                        .collect();
+                    eprintln!("{model:?}/{action:?}/{aim:?}: turn entry {distances:.3?}");
+                    assert!(
+                        distances.iter().copied().fold(f32::INFINITY, f32::min) <= 0.012,
+                        "{model:?}/{aim:?}: no retained planted foot {distances:.3?}"
+                    );
+                    if aim.is_none() {
+                        assert!(
+                            distances.iter().copied().fold(0.0, f32::max) <= 0.105,
+                            "{model:?}: renewed turning step snaps {distances:.3?}"
+                        );
+                    }
+                }
+                let a = app.world().get::<Anim>(root).unwrap();
+                assert!(a.action.is_some_and(|(m, _)| m == action));
+                assert_eq!(a.contacts.feet.iter().flatten().count(), feet);
+                assert_eq!(a.target_yaw, Some(expected), "{model:?}/{action:?}/{aim:?}");
+            }
+            app.world_mut()
+                .get_mut::<Anim>(root)
+                .unwrap()
+                .cancel_action();
+            for _ in 0..24 {
+                app.update();
+            }
+        }
+    }
 }

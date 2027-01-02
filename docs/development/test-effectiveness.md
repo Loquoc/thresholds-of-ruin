@@ -5055,3 +5055,40 @@ passed. The local images are inspection evidence, not pixel gates.
 Strict native Clippy, documentation, architecture, CI registry
 and usage checks passed. All 28 stop-only and biped control images
 also matched their previous output.
+
+### Resuming travel while compatible grounded cues finish
+
+When travel resumed during a stationary non-melee bird or
+four-foot cue, the remaining clip previously continued to own
+the feet and untargeted facing. The root moved without its
+ordinary planted support until the cue expired. Live compatible
+cue recipes now release the physical support roles to travel;
+the authored stationary clip remains unchanged. The shared
+recovery handoff captures the actual presented ankles, uses the
+rig's real cadence and leg phase offsets, and restarts a complete
+swing with the other grounded contacts retained. A stopped
+resumed step and a zero-time refresh keep contact memory.
+Targeted cues retain aim ownership, while untargeted resumed
+turning eases with the ordinary locomotion blend.
+
+First-red tests cover Dragon ember breath, Griffin fear, Centaur
+gesture and Emu gesture, including resumption, floor support,
+zero-time refresh, cue clock, directed and undirected movement.
+In actual local headless captures the straight first resumed
+step previously moved every foot, with maximum individual
+normalized movements of 69.93, 70.00, 125.04 and 104.32 mm.
+The new first step preserves ground contacts (at least two
+for four-foot actors and one for the Emu), with maximum shifts
+43.04, 0, 0 and 0.99 mm respectively. A right-angle resumed
+step now turns toward travel rather than holding the stale
+facing; the Dragon's free forefoot moves 101.11 mm instead of
+143.59 mm in the initial full-rate steering experiment, and
+the retained rear contacts remain planted. This is not a claim
+that all free swing movement is identical to ordinary walking.
+
+All 84 affected matched views were inspected locally from both
+cameras. The 136 ordinary-resume/turn, stationary, previous
+cue-entry and biped control views remained identical. These are
+review evidence, not a hosted visual regression gate. All 343
+selected native tests passed, along with strict Clippy,
+documentation, architecture, CI registry and usage checks.

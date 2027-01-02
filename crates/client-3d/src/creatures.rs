@@ -1906,8 +1906,9 @@ impl Move {
         }
     }
 
-    /// These cues do not own a biped's legs or its untargeted steering.
-    fn keeps_biped_stride(self) -> bool {
+    /// The simple hand/head cues leave leg choreography available to the
+    /// actual rig's travel contract, rather than owning a physical step.
+    fn upper_body_stride_cue(self) -> bool {
         matches!(self, Self::Gesture | Self::Focus | Self::Projectile(_))
     }
 
@@ -1920,7 +1921,7 @@ impl Move {
             Some(StrikeEntrySupport::Bird) => false,
             Some(StrikeEntrySupport::FourFoot) => self == Self::Jump,
             Some(StrikeEntrySupport::Biped) | None => {
-                self == Self::Jump || self.keeps_biped_stride()
+                self == Self::Jump || self.upper_body_stride_cue()
             }
         }
     }
