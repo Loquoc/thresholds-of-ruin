@@ -4805,3 +4805,22 @@ monsters within eight squares, and 12 of those ended in death within 12,000 tick
 more than two monsters were within eight squares at any time in the last 6,000 ticks. In the eight repeated deaths read in
 full, a rattlesnake was adjacent in six. Earlier trials of ways to fight or avoid rattlesnakes did not help, so no new rule
 follows from this.
+
+### Diving after floor 8
+
+The bot explores floors 1–14 fully and then takes the first stairs it finds. Floors 9–14 cost about as many deaths per
+visit as the floors below them, so a trial explored only floors 1–8. It ran on all four sets of 120 games:
+
+| 480 games | Explore 1–14 | Explore 1–8 |
+| --- | --- | --- |
+| Mean deepest floor | 9.1 | 9.3 |
+| Reached floor 12 | 139 | 160 |
+| Reached floor 20 | 43 | 43 |
+| Reached floor 26 | 11 | 5 |
+| Amulets | 10 | 5 |
+| Victories | 5 | 3 |
+
+The paired change in depth was +0.15±0.12. The first two sets gained a third of a floor or more and the last two lost a
+little. Diving carried more games past floor 12, but that lead was gone by floor 20. Amulets and victories are too few to
+show a loss, and none of the results show a gain, so the change was dropped. With the earlier trials that dove from
+floor 3 and explored to floor 20, no tested cutoff has beaten floor 14.
