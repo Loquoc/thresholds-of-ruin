@@ -5780,3 +5780,27 @@ fall frames and 96 smaller lit/unlit views. Neutral controls and all
 remained unchanged. All 427 native tests, 72 integrations (one
 optional live check ignored), strict all-target Clippy and scoped
 formatting passed. Local visual review remains separate from CI.
+
+### Motion-anchored headwear and native head replacement
+
+The Sprite compositor distinguishes an equipped head slot from a
+decorative native cap or helm. Sentinel livery variants share an
+authored underlying head layer, and the Scout has its own compatible
+underlying head. These sparse per-pose layers remove the replaced
+decorations while preserving the face, limbs and wardrobe colors.
+Unknown and unequipped presentations retain their original art.
+The iron skullcap and visored helmet now have distinct directional
+silhouettes drawn with the existing authored equipment motion anchor;
+the other styles keep their generic cutouts.
+
+First-red tests found identical skullcap and visor art and surviving
+decorative crest pixels on an equipped Sentinel. Focused coverage
+checks the distinct forms, all directional motion anchors (including
+mirrors and aimed bow motion), replacement of native head layers,
+and actual controlled-character stride. Local review inspected 84
+NPC board frames across three Sentinel liveries and Scout, and 30
+controlled-character frames across five directions. The previous 964
+wide, 576 small, 16 fall and 150 rooted/sliding captures were unchanged.
+All 432 native tests, 72 integrations (one optional live check
+ignored), strict all-target Clippy and scoped formatting passed.
+Captures are local visual review, not a pixel-perfect CI gate.

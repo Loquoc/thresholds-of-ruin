@@ -2758,3 +2758,108 @@ fn troll_native_body_forms_follow_disclosed_appearance() {
     variant_poses(CreatureModel::Troll, true, true);
     variant_corpse(CreatureModel::Troll, true);
 }
+// Install only when headwear art study becomes active.
+#[test]
+fn disclosed_helm_shapes_are_distinct_without_losing_directional_motion() {
+    use tor_client_3d_model::WearableLook::{IronSkullCap, VisoredHelmet};
+    let mut a = figure(CreatureModel::Human);
+    a.is_self = true;
+    a.wearing.head = Some(ItemModel::RingMail);
+    a.wearing.head_look = Some(IronSkullCap);
+    let mut b = a.clone();
+    b.wearing.head_look = Some(VisoredHelmet);
+    for frame in 0..2 {
+        assert!(actor(&a, frame) != actor(&b, frame), "idle {frame}");
+    }
+    for (dx, dy) in [
+        (1, 0),
+        (1, 1),
+        (0, 1),
+        (1, -1),
+        (0, -1),
+        (-1, 0),
+        (-1, 1),
+        (-1, -1),
+    ] {
+        for phase in 0..8 {
+            assert!(
+                walking(&a, phase, dx, dy) != walking(&b, phase, dx, dy),
+                "walk {dx}/{dy} {phase}"
+            );
+            for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+                assert!(
+                    action(&a, motion, phase, dx, dy) != action(&b, motion, phase, dx, dy),
+                    "{motion:?} {dx}/{dy} {phase}"
+                );
+            }
+        }
+        assert!(resting(&a, 0, dx, dy) != resting(&b, 0, dx, dy));
+    }
+    a.wearing.weapons[0] = Some(ItemModel::Shortbow);
+    b.wearing.weapons[0] = Some(ItemModel::Shortbow);
+    for (dx, dy) in [(1, 0), (1, 1), (0, 1), (1, -1), (0, -1)] {
+        for phase in 0..8 {
+            assert!(action(&a, Motion::Bow, phase, dx, dy) != action(&b, Motion::Bow, phase, dx, dy));
+        }
+    }
+    a.wearing.weapons[0] = None;
+    b.wearing.weapons[0] = None;
+    // Bodies that do not accept ordinary clothing must not gain a generic
+    // human helmet just because the wearable appearance is recognized.
+    for model in [CreatureModel::Mage, CreatureModel::Drider] {
+        a.model = model;
+        a.is_self = false;
+        b.model = model;
+        b.is_self = false;
+        assert!(actor(&a, 0) == actor(&b, 0));
+    }
+}
+// Stage: verify the equipped head slot owns the visible crown, not just
+// an additional cutout painted on top of the default native uniform.
+#[test]
+fn equipped_headwear_replaces_the_uniforms_decorative_crest() {
+    use tor_client_3d_model::WearableLook;
+    for (model, ramp) in [
+        (
+            CreatureModel::Sentinel,
+            &[0x163552, 0x12606d, 0x1b9291, 0x53d5b7, 0xaff4d1][..],
+        ),
+        (
+            CreatureModel::RedSentinel,
+            &[0x541937, 0x95203e, 0xcf333d, 0xf36e3b][..],
+        ),
+        (
+            CreatureModel::BlueSentinel,
+            &[0x243675, 0x355fc0, 0x6097e0, 0x92daf0, 0xd3f5fb][..],
+        ),
+    ] {
+        let mut actor_with_slot = figure(model);
+        let native = actor(&actor_with_slot, 0);
+        let in_crown = |tile: &Tile| {
+            tile.0[..EDGE * 10]
+                .iter()
+                .filter(|p| ramp.contains(p))
+                .count()
+        };
+        assert!(in_crown(&native) > 12, "{model:?} native crest");
+        actor_with_slot.wearing.head = Some(ItemModel::RingMail);
+        // Unspecified equipment, as well as a disclosed different design,
+        // takes ownership of this same slot.
+        for look in [
+            None,
+            Some(WearableLook::IronSkullCap),
+            Some(WearableLook::VisoredHelmet),
+        ] {
+            actor_with_slot.wearing.head_look = look;
+            let worn = actor(&actor_with_slot, 0);
+            assert_eq!(
+                in_crown(&worn),
+                0,
+                "{model:?}/{look:?}: original plume still visible"
+            );
+        }
+        actor_with_slot.wearing.head = None;
+        actor_with_slot.wearing.head_look = None;
+        assert_eq!(actor(&actor_with_slot, 0), native);
+    }
+}

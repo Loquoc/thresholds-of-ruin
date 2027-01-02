@@ -56,15 +56,7 @@ impl BodyArt {
 
     fn frame(&self, cycle: PoseCycle, phase: usize) -> Tile {
         let frames = self.frames.get_or_init(|| decode(self.bytes));
-        let (row, count) = match cycle {
-            PoseCycle::Idle => (0, 2),
-            PoseCycle::Walk => (1, 8),
-            PoseCycle::Melee => (2, 8),
-            PoseCycle::Bow => (3, 8),
-            PoseCycle::Spell => (4, 8),
-            PoseCycle::Reach => (5, 8),
-        };
-        frames[row * COLUMNS + phase % count].clone()
+        frames[cycle.atlas_index(phase)].clone()
     }
 }
 

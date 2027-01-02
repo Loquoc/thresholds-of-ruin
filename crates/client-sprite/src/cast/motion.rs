@@ -6,7 +6,7 @@
 //! the cast. The smaller resting sheet only needs the five delver views.
 //! Both end with cutouts in attire::Piece order and alternate grips from
 //! Mace to Pouch for each view.
-use super::{actor, atlas, attire, body, body_art, Actor, Cursor, OnceLock, Tile, DELVER, EDGE};
+use super::{Actor, Cursor, DELVER, EDGE, OnceLock, Tile, actor, atlas, attire, body, body_art};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Motion {
@@ -28,6 +28,20 @@ pub(super) enum PoseCycle {
     Bow,
     Spell,
     Reach,
+}
+
+impl PoseCycle {
+    pub(super) fn atlas_index(self, phase: usize) -> usize {
+        let (row, count) = match self {
+            Self::Idle => (0, 2),
+            Self::Walk => (1, 8),
+            Self::Melee => (2, 8),
+            Self::Bow => (3, 8),
+            Self::Spell => (4, 8),
+            Self::Reach => (5, 8),
+        };
+        row * 8 + phase % count
+    }
 }
 
 const FRAMES: usize = 8;
@@ -117,6 +131,23 @@ impl Pose {
         }
     }
 
+    pub(super) fn facing_index(self) -> usize {
+        match self {
+            Self::Idle(_) => 0,
+            Self::Directional { facing, .. } => facing,
+        }
+    }
+
+    pub(super) fn reference_gear(piece: usize, facing: usize) -> Tile {
+        Self::Directional {
+            sheet: rest_sheet(),
+            facing,
+            phase: 0,
+            cycle: PoseCycle::Idle,
+        }
+        .gear(piece, false)
+    }
+
     pub(super) fn gear(self, piece: usize, offhand: bool) -> Tile {
         match self {
             Self::Idle(frame) => {
@@ -204,10 +235,12 @@ pub fn resting(who: &Actor, beat: u8, dx: i32, dy: i32) -> Tile {
         }
         return tile;
     }
+    animate(who, rest_sheet(), PoseCycle::Idle, beat, dx, dy)
+}
+
+fn rest_sheet() -> &'static Sheet {
     static REST: OnceLock<Sheet> = OnceLock::new();
-    let sheet = REST
-        .get_or_init(|| Sheet::decode(include_bytes!("../../assets/cast-rest.png"), 2, FACINGS));
-    animate(who, sheet, PoseCycle::Idle, beat, dx, dy)
+    REST.get_or_init(|| Sheet::decode(include_bytes!("../../assets/cast-rest.png"), 2, FACINGS))
 }
 
 fn walk_sheet() -> &'static Sheet {
@@ -229,6 +262,47 @@ pub(super) fn preview(strip: usize, cycle: super::Cycle, phase: u8) -> Tile {
     sheet.tile(strip, usize::from(phase) % sheet.frames)
 }
 
+fn bow_sheet() -> &'static Sheet {
+    static BOW: OnceLock<Sheet> = OnceLock::new();
+    BOW.get_or_init(|| Sheet::read(include_bytes!("../../assets/cast-bow.png")))
+}
+
+fn spell_sheet() -> &'static Sheet {
+    static SPELL: OnceLock<Sheet> = OnceLock::new();
+    SPELL.get_or_init(|| Sheet::read(include_bytes!("../../assets/cast-spell.png")))
+}
+
+fn reach_sheet() -> &'static Sheet {
+    static REACH: OnceLock<Sheet> = OnceLock::new();
+    REACH.get_or_init(|| Sheet::read(include_bytes!("../../assets/cast-reach.png")))
+}
+
+#[cfg(test)]
+pub(super) fn review_equipment_poses(mut check: impl FnMut(Pose)) {
+    for (sheet, cycle) in [
+        (rest_sheet(), PoseCycle::Idle),
+        (walk_sheet(), PoseCycle::Walk),
+        (melee_sheet(), PoseCycle::Melee),
+        (bow_sheet(), PoseCycle::Bow),
+        (spell_sheet(), PoseCycle::Spell),
+        (reach_sheet(), PoseCycle::Reach),
+    ] {
+        for facing in 0..FACINGS {
+            for phase in 0..sheet.frames {
+                check(Pose::Directional {
+                    sheet,
+                    facing,
+                    phase,
+                    cycle,
+                });
+            }
+        }
+    }
+    for phase in 0..2 {
+        check(Pose::Idle(phase));
+    }
+}
+
 /// A complete cycle has two footfalls, at phases zero and four.
 pub fn walking(who: &Actor, phase: u8, dx: i32, dy: i32) -> Tile {
     if dx == 0 && dy == 0 {
@@ -239,25 +313,15 @@ pub fn walking(who: &Actor, phase: u8, dx: i32, dy: i32) -> Tile {
 
 /// Wind up through phase two, make contact at three and four, then recover.
 pub fn action(who: &Actor, pose: Motion, phase: u8, dx: i32, dy: i32) -> Tile {
-    static BOW: OnceLock<Sheet> = OnceLock::new();
-    static SPELL: OnceLock<Sheet> = OnceLock::new();
-    static REACH: OnceLock<Sheet> = OnceLock::new();
     let (sheet, cycle) = match pose {
         Motion::Melee => (melee_sheet(), PoseCycle::Melee),
-        Motion::Bow if attire::has_bow(who) => (
-            BOW.get_or_init(|| Sheet::read(include_bytes!("../../assets/cast-bow.png"))),
-            PoseCycle::Bow,
-        ),
+        Motion::Bow if attire::has_bow(who) => (bow_sheet(), PoseCycle::Bow),
         // Thrown objects share the open-handed release. A bow and its arrow
         // only appear when a visible grip supplies the corresponding item.
-        Motion::Bow | Motion::Toss | Motion::Brace | Motion::Cast => (
-            SPELL.get_or_init(|| Sheet::read(include_bytes!("../../assets/cast-spell.png"))),
-            PoseCycle::Spell,
-        ),
-        Motion::Reach => (
-            REACH.get_or_init(|| Sheet::read(include_bytes!("../../assets/cast-reach.png"))),
-            PoseCycle::Reach,
-        ),
+        Motion::Bow | Motion::Toss | Motion::Brace | Motion::Cast => {
+            (spell_sheet(), PoseCycle::Spell)
+        }
+        Motion::Reach => (reach_sheet(), PoseCycle::Reach),
     };
     animate(who, sheet, cycle, phase, dx, dy)
 }

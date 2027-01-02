@@ -3,6 +3,8 @@
 use super::{Actor, CreatureModel, EDGE, Tile, grip_layout::GripLayout, motion::Pose};
 use tor_client_3d_model::{ItemModel, ItemSurface, WearableLook, Wearing};
 use tor_protocol::livery::{Emblem, Livery, Metal, Rgb};
+mod headwear;
+use headwear::HeadBase;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Piece {
@@ -68,24 +70,52 @@ enum ClothingLayout {
 struct Presentation {
     clothing: ClothingLayout,
     grips: GripLayout,
+    head_base: HeadBase,
 }
 
 fn presentation(actor: &Actor) -> Option<Presentation> {
     use CreatureModel::*;
-    let (clothing, grips) = match actor.model {
-        Human | Humanoid | Scout | DarkElf => (ClothingLayout::Clothes, GripLayout::STANDARD),
-        Placeholder if actor.is_self => (ClothingLayout::Clothes, GripLayout::STANDARD),
-        Sentinel | RedSentinel | BlueSentinel => (ClothingLayout::Uniform, GripLayout::STANDARD),
-        Mage | RedMage => (ClothingLayout::Robe, GripLayout::STANDARD),
+    let (clothing, grips, head_base) = match actor.model {
+        Human | Humanoid | DarkElf => (
+            ClothingLayout::Clothes,
+            GripLayout::STANDARD,
+            HeadBase::Native,
+        ),
+        Scout => (
+            ClothingLayout::Clothes,
+            GripLayout::STANDARD,
+            HeadBase::Scout,
+        ),
+        Placeholder if actor.is_self => (
+            ClothingLayout::Clothes,
+            GripLayout::STANDARD,
+            HeadBase::Native,
+        ),
+        Sentinel | RedSentinel | BlueSentinel => (
+            ClothingLayout::Uniform,
+            GripLayout::STANDARD,
+            HeadBase::Uniform,
+        ),
+        Mage | RedMage => (ClothingLayout::Robe, GripLayout::STANDARD, HeadBase::Native),
         Goblin | Hobgoblin | Orc | Troll | Giant | HornedReaper | Skeleton | Zombie | Vampire
-        | Leprechaun | Nymph | Medusa | DarkAngel => (ClothingLayout::None, GripLayout::STANDARD),
-        Centaur => (ClothingLayout::None, GripLayout::MOUNTED),
-        Drider => (ClothingLayout::None, GripLayout::ARACHNID_UPPER),
+        | Leprechaun | Nymph | Medusa | DarkAngel => {
+            (ClothingLayout::None, GripLayout::STANDARD, HeadBase::Native)
+        }
+        Centaur => (ClothingLayout::None, GripLayout::MOUNTED, HeadBase::Native),
+        Drider => (
+            ClothingLayout::None,
+            GripLayout::ARACHNID_UPPER,
+            HeadBase::Native,
+        ),
         // Do not draw a grasping attachment where the body art does not
         // yet declare one (e.g. a snake's head).
         _ => return None,
     };
-    Some(Presentation { clothing, grips })
+    Some(Presentation {
+        clothing,
+        grips,
+        head_base,
+    })
 }
 
 fn shown_grips(who: &Actor) -> [Option<(Piece, ItemSurface)>; 2] {
@@ -139,7 +169,12 @@ pub(super) fn dress(tile: &mut Tile, actor: &Actor, frame: Pose) {
     use CreatureModel::*;
     let model = actor.model;
     let wearing = &actor.wearing;
-    let Some(Presentation { clothing, grips }) = presentation(actor) else {
+    let Some(Presentation {
+        clothing,
+        grips,
+        head_base,
+    }) = presentation(actor)
+    else {
         return;
     };
     if clothing != ClothingLayout::None {
@@ -158,6 +193,9 @@ pub(super) fn dress(tile: &mut Tile, actor: &Actor, frame: Pose) {
             }
         }
         if clothing != ClothingLayout::Robe {
+            if wearing.head.is_some() {
+                headwear::apply_base(head_base, tile, frame);
+            }
             clothes(tile, wearing, frame);
         }
     }
@@ -187,7 +225,10 @@ fn clothes(tile: &mut Tile, worn: &Wearing, frame: Pose) {
             }
             _ => Piece::Helm,
         };
-        layer(tile, piece, frame, finish.head, false);
+        let ordinary = frame.gear(piece as usize, false);
+        let mut art = headwear::form(worn.head_look, piece, frame, &ordinary).unwrap_or(ordinary);
+        finish_gear(&mut art, piece, finish.head);
+        stamp(tile, &art);
     }
     if let Some(body) = worn.body {
         let piece = match body {

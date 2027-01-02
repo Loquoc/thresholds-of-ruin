@@ -2982,3 +2982,85 @@ fn orc_disclosed_forms_preserve_armed_motion_and_corpse_art() {
 fn troll_disclosed_forms_preserve_armed_motion_and_corpse_art() {
     armed_disclosed_forms_review(model::CreatureModel::Troll, "troll");
 }
+#[test]
+fn disclosed_headwear_replaces_native_head_layers_during_motion() {
+    use model::{CreatureModel, ItemModel, WearableLook};
+    for (model, label) in [
+        (CreatureModel::Sentinel, "sentinel"),
+        (CreatureModel::RedSentinel, "red-sentinel"),
+        (CreatureModel::BlueSentinel, "blue-sentinel"),
+        (CreatureModel::Scout, "scout"),
+    ] {
+        for (look, style) in [
+            (None, "ordinary"),
+            (Some(WearableLook::IronSkullCap), "skullcap"),
+            (Some(WearableLook::VisoredHelmet), "visor"),
+        ] {
+            concept_art_motion_review_equipment(
+                model,
+                &format!("headwear-{label}-{style}"),
+                ActivityPosture::Melee,
+                None,
+                true,
+                480,
+                |actor, _| {
+                    actor.wearing.head = Some(ItemModel::RingMail);
+                    actor.wearing.head_look = look;
+                    actor.wearing.weapons[0] = Some(ItemModel::LongSword);
+                },
+            );
+        }
+    }
+}
+
+#[test]
+fn headwear_keeps_actual_delver_direction_and_stride() {
+    use model::{CreatureModel, ItemModel, WearableLook};
+    let output = std::env::var_os("TOR_SPRITE_CONCEPT_CAPTURE").map(std::path::PathBuf::from);
+    if let Some(dir) = &output {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    for direction in [
+        Direction::East,
+        Direction::SouthEast,
+        Direction::South,
+        Direction::NorthEast,
+        Direction::North,
+    ] {
+        let frames = [WearableLook::IronSkullCap, WearableLook::VisoredHelmet].map(|style| {
+            let mut before = stage();
+            before.visible = (-2..3)
+                .flat_map(|y| (-2..3).map(move |x| cell(x, y)))
+                .collect();
+            before.actors[0].model = CreatureModel::Human;
+            before.actors[0].wearing.head = Some(ItemModel::RingMail);
+            before.actors[0].wearing.head_look = Some(style);
+            let mut next = before.clone();
+            next.activity
+                .spans
+                .push((0, activity(&next, SpanKind::OwnStep { direction })));
+            let mut board = Board::default();
+            board.update(None, &before, 0);
+            board.update(Some(&before), &next, 1000);
+            let draw = |board: &mut Board, at, label: &str| {
+                let pixels = wide_frame(board, &next, at, 480);
+                if let Some(dir) = &output {
+                    let mut c = Canvas::new(480, 144);
+                    c.pixels.copy_from_slice(&pixels);
+                    c.save(&dir.join(format!(
+                        "headwear-delver-{direction:?}-{style:?}-{label}.png"
+                    )))
+                    .unwrap();
+                }
+                pixels
+            };
+            let start = draw(&mut board, 1020, "start");
+            let stride = draw(&mut board, 1130, "stride");
+            let rest = draw(&mut board, 1500, "rest");
+            assert!(changes(&start, &stride) > 90);
+            [start, stride, rest]
+        });
+        assert!(changes(&frames[0][1], &frames[1][1]) >= 12);
+        assert!(changes(&frames[0][2], &frames[1][2]) >= 12);
+    }
+}
