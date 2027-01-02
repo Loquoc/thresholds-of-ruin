@@ -6046,3 +6046,29 @@ are local review evidence, not an image equality CI gate.
 All 460 native and 72 integration tests passed (one optional
 ignored), plus strict all-target Clippy, documentation,
 architecture, CI registry and usage checks.
+
+### Authored crested helmet and declared finish channels
+
+The crested helmet now keeps its narrow directional brush above
+the iron shell, with independent brush, metal and trim ramps.
+Headwear forms declare the channels they actually use and
+resolve them into the existing allocation-free single-pass
+paint. Forms with two channels retain their output; the third
+channel permits the native brush color without recoloring the
+shell or ornaments.
+
+The first candidate reproduced a real one-pixel upward anchor
+overflow in the second idle pose and selected walk, bow and
+spell frames. The final authored fringe fits the existing
+headwear seat rather than moving the helmet, and the regression
+verifies it on all motion anchors with crossed custom finishes
+and the native, high-crown and Delver heads. Reviewed 168
+matched native actor/finish/pose views and 54 small Delver
+frames through travel, reach, pickup and removal. All previous
+2,275 wide, 930 small, 16 fall and 150 rooted/sliding views stay
+identical (54 generic helmet control filenames now identify
+the still-generic PlumedHelmet). All 222 focused frames match
+the full native run; local visual review is not a CI pixel gate.
+All 463 native and 72 integration tests passed (one optional
+ignored), plus strict all-target Clippy, documentation,
+architecture, CI registry and usage checks.

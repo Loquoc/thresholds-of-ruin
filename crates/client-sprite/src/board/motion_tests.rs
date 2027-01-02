@@ -3342,14 +3342,14 @@ fn disclosed_dented_pot_fits_native_head_and_materials_through_motion() {
     use model::WearableLook;
     use tor_protocol::livery::Livery;
     review_native_hat_motion(&[
-        (WearableLook::CrestedHelmet, "pot-control", None),
+        (WearableLook::PlumedHelmet, "pot-control", None),
         (
-            WearableLook::CrestedHelmet,
+            WearableLook::PlumedHelmet,
             "pot-control-crimson",
             Some(Livery::CRIMSON),
         ),
         (
-            WearableLook::CrestedHelmet,
+            WearableLook::PlumedHelmet,
             "pot-control-royal",
             Some(Livery::ROYAL),
         ),
@@ -3380,7 +3380,7 @@ fn disclosed_dented_pot_follows_delver_stride_reach_and_removal() {
             (Direction::North, (0, -1)),
             (Direction::NorthWest, (-1, -1)),
         ],
-        &[WearableLook::CrestedHelmet, WearableLook::DentedPot],
+        &[WearableLook::PlumedHelmet, WearableLook::DentedPot],
     );
 }
 
@@ -3453,6 +3453,42 @@ fn disclosed_etched_helmet_follows_delver_stride_reach_and_removal() {
             (Direction::NorthWest, (-1, -1)),
         ],
         &[WearableLook::EtchedHelmet],
+    );
+}
+
+#[test]
+fn disclosed_crested_helmet_fits_native_head_and_brush_finishes() {
+    use model::WearableLook;
+    use tor_protocol::livery::Livery;
+    review_native_hat_motion(&[
+        (WearableLook::CrestedHelmet, "crested", None),
+        (
+            WearableLook::CrestedHelmet,
+            "crested-crimson",
+            Some(Livery::CRIMSON),
+        ),
+        (
+            WearableLook::CrestedHelmet,
+            "crested-royal",
+            Some(Livery::ROYAL),
+        ),
+    ]);
+}
+
+#[test]
+fn disclosed_crested_helmet_follows_delver_stride_reach_and_removal() {
+    use model::WearableLook;
+    review_delver_hat_motion(
+        "crested",
+        &[
+            (Direction::East, (1, 0)),
+            (Direction::SouthEast, (1, 1)),
+            (Direction::South, (0, 1)),
+            (Direction::NorthEast, (1, -1)),
+            (Direction::North, (0, -1)),
+            (Direction::NorthWest, (-1, -1)),
+        ],
+        &[WearableLook::CrestedHelmet],
     );
 }
 

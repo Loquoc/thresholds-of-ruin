@@ -34,7 +34,7 @@ pub(super) fn apply_base(base: HeadBase, target: &mut Tile, frame: Pose) {
 }
 
 const FACINGS: usize = 5;
-const STYLES: usize = 7;
+const STYLES: usize = 8;
 
 /// The rendered adventurer's ornamental hood yields to a narrow hat.
 /// The same authored underlay works across hat forms and motion cues.
@@ -114,7 +114,7 @@ pub(super) struct Form {
 #[derive(Clone, Copy)]
 enum FormFinish {
     Ordinary,
-    Channels([(Ramp, FinishChannel); 2]),
+    Channels(&'static [(Ramp, FinishChannel)]),
 }
 
 #[derive(Clone, Copy)]
@@ -138,6 +138,7 @@ impl FinishChannel {
     }
 }
 
+const CREST_BRUSH: Ramp = [0x4a202b, 0x7a2833, 0xad363a, 0xd85842, 0xf08b62];
 const ETCHED_PATINA: Ramp = [0x17383a, 0x245b57, 0x428077, 0x7eb1a0, 0xc5d9b5];
 const FEDORA_BAND: Ramp = [0x25202c, 0x41323b, 0x5b454e, 0x78606a, 0xa0828c];
 
@@ -160,10 +161,17 @@ impl Form {
             FormFinish::Ordinary => finish_gear(&mut self.art, piece, livery),
             FormFinish::Channels(channels) => {
                 if let Some(finish) = livery {
-                    paint_dyes(
-                        &mut self.art,
-                        channels.map(|(source, channel)| (source, channel.color(finish))),
-                    );
+                    // Each form declares only the finish channels its art uses.
+                    // Resolve the five available Livery fields without a heap
+                    // allocation, then classify each original pixel once.
+                    assert!(channels.len() <= 5);
+                    let dyes: [(Ramp, Option<tor_protocol::livery::Rgb>); 5] =
+                        std::array::from_fn(|i| {
+                            channels.get(i).map_or(([0; 5], None), |&(source, channel)| {
+                                (source, channel.color(finish))
+                            })
+                        });
+                    paint_dyes(&mut self.art, dyes);
                 }
             }
         }
@@ -184,7 +192,7 @@ pub(super) fn form(
         WearableLook::Fedora if piece == Piece::Hat => (
             2,
             None,
-            FormFinish::Channels([
+            FormFinish::Channels(&[
                 (HIDE, FinishChannel::Primary),
                 (FEDORA_BAND, FinishChannel::Secondary),
             ]),
@@ -192,12 +200,12 @@ pub(super) fn form(
         WearableLook::ConicalHat if piece == Piece::Hat => (
             3,
             Some(9),
-            FormFinish::Channels([(BLUE, FinishChannel::Primary), (GOLD, FinishChannel::Trim)]),
+            FormFinish::Channels(&[(BLUE, FinishChannel::Primary), (GOLD, FinishChannel::Trim)]),
         ),
         WearableLook::DentedPot if piece == Piece::Helm => (
             4,
             Some(10),
-            FormFinish::Channels([
+            FormFinish::Channels(&[
                 (STEEL, FinishChannel::Metal),
                 (HIDE, FinishChannel::Leather),
             ]),
@@ -205,7 +213,7 @@ pub(super) fn form(
         WearableLook::HardHat if piece == Piece::Helm => (
             5,
             Some(11),
-            FormFinish::Channels([
+            FormFinish::Channels(&[
                 (STEEL, FinishChannel::Metal),
                 (GOLD, FinishChannel::Trim),
             ]),
@@ -213,8 +221,17 @@ pub(super) fn form(
         WearableLook::EtchedHelmet if piece == Piece::Helm => (
             6,
             None,
-            FormFinish::Channels([
+            FormFinish::Channels(&[
                 (ETCHED_PATINA, FinishChannel::Metal),
+                (GOLD, FinishChannel::Trim),
+            ]),
+        ),
+        WearableLook::CrestedHelmet if piece == Piece::Helm => (
+            7,
+            None,
+            FormFinish::Channels(&[
+                (STEEL, FinishChannel::Metal),
+                (CREST_BRUSH, FinishChannel::Primary),
                 (GOLD, FinishChannel::Trim),
             ]),
         ),
@@ -661,6 +678,51 @@ mod tests {
                         remap_color(source, GOLD, trim)
                     };
                     assert_eq!(actual, expected, "independent metal and etched ornament");
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn crested_helmet_retains_its_brush_metal_and_trim_at_every_motion_anchor() {
+        use crate::cast::motion::review_equipment_poses;
+        use tor_protocol::livery::{Metal, Rgb};
+        const BRUSH: Ramp = [0x4a202b, 0x7a2833, 0xad363a, 0xd85842, 0xf08b62];
+
+        review_equipment_poses(|frame| {
+            let ordinary = frame.gear(Piece::Helm as usize, false);
+            for base in [HeadBase::Native, HeadBase::HighCrown, HeadBase::Delver] {
+                let crest = form(
+                    Some(WearableLook::CrestedHelmet),
+                    Piece::Helm,
+                    frame,
+                    &ordinary,
+                    base,
+                )
+                .expect("crested helmet retains authored brush in every pose");
+                let original = crest.art.clone();
+                assert!(original.0.iter().filter(|p| BRUSH.contains(p)).count() >= 4);
+                assert!(original.0.iter().any(|p| STEEL.contains(p)));
+                assert!(original.0.iter().any(|p| GOLD.contains(p)));
+                let finish = Livery {
+                    primary: Some(Rgb::hex(STEEL[2])),
+                    trim: Some(Rgb::hex(BRUSH[2])),
+                    metal: Some(Metal::Bronze),
+                    ..Livery::default()
+                };
+                let painted = crest.finished(Piece::Helm, Some(finish));
+                let brush = dyed_ramp(finish.primary.unwrap());
+                let metal = dyed_ramp(metal(finish.metal.unwrap()));
+                let trim = dyed_ramp(finish.trim.unwrap());
+                for (actual, source) in painted.0.into_iter().zip(original.0) {
+                    let expected = if BRUSH.contains(&source) {
+                        remap_color(source, BRUSH, brush)
+                    } else if STEEL.contains(&source) {
+                        remap_color(source, STEEL, metal)
+                    } else {
+                        remap_color(source, GOLD, trim)
+                    };
+                    assert_eq!(actual, expected, "independent brush, metal and trim");
                 }
             }
         });
