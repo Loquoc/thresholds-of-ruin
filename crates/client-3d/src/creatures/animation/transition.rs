@@ -133,14 +133,27 @@ pub(super) fn apply(
     {
         release_beast_step(rig, anim, pose, weight, joints);
     }
-    // Independent head and wing articulation belongs to the action, not
-    // planted-foot support. Transfer each available motion joint once,
-    // including a quadruped whose upper body has no humanoid Torso socket.
+    // Secondary articulation belongs to the action, not the planted
+    // support solve. Every available independent head, wing, tail and
+    // ornament joint uses the same release, even without a torso socket.
     for joint in [
         J::Head,
         J::Neck,
         J::Snout,
         J::Jaw,
+        J::SecondHead,
+        J::SecondJaw,
+        J::Fangs,
+        J::MandibleL,
+        J::MandibleR,
+        J::BrowL,
+        J::BrowR,
+        J::Lids,
+        J::Tail,
+        J::TailTip,
+        J::FlailL,
+        J::FlailR,
+        J::CentaurSpear,
         J::WingL,
         J::WingR,
         J::WingTipL,
@@ -164,10 +177,6 @@ pub(super) fn apply(
         J::ArmR,
         J::ForeR,
         J::HandR,
-        J::BrowL,
-        J::BrowR,
-        J::Lids,
-        J::CentaurSpear,
     ] {
         blend_published_local_joint(rig, pose, joint, weight, joints);
     }

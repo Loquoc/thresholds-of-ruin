@@ -5201,3 +5201,28 @@ documentation, architecture, CI registry and usage checks. Reviewed
 four uninterrupted controls that remain identical. A split local
 capture recovered the final grounded view after software rendering
 timed out. This is local visual qualification, not a CI pixel gate.
+
+### Secondary articulation during interrupted ground actions
+
+The same published-pose release now covers independent tails,
+second heads/jaws, facial articulation and hanging ornaments
+without requiring a humanoid torso socket. These local joints
+do not own planted support; the existing contact solve and
+action/travel clocks remain independent of secondary motion.
+
+First-red native checks found 78 jumps on stationary Unicorn,
+Hellhound, Salamander and Bile Demon strike cancellations or
+replacements (including up to 0.764 radians at the Salamander
+tail tip and 0.838 radians at a Bile Demon ornament). The final
+check verifies repeated zero-time refreshes and a bounded
+first timed release, including Griffin, Dragon Whelp and
+Centaur controls. Reviewed 36 paired local captures: six
+pre-interruption and six uninterrupted views remain identical;
+six of ten Griffin/Centaur control views are identical, and
+the four timed release views retain support and show only
+minor secondary motion. In the Salamander's rear view, the
+tail now keeps its interrupted lash and eases toward rest
+instead of immediately snapping to the neutral arc. Local
+visual inspection is not a CI pixel gate.
+All 547 selected native tests, strict Clippy, documentation,
+architecture, CI registry and usage checks passed.
