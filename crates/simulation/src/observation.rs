@@ -186,10 +186,34 @@ impl CachedScene {
     ) -> Result<Arc<crate::perception::PerceptionProjection>, GameError> {
         let visibility = game.actors.visibility_epoch();
         let observer_version = game.actors.visibility_version(observer);
+        let indexes = self.projection();
         let earlier = {
-            let cache = self.classifications.lock().expect("actor classifications");
-            match cache.as_ref() {
+            let mut cache = self.classifications.lock().expect("actor classifications");
+            match cache.as_mut() {
                 Some(facts) if facts.visibility == visibility => {
+                    return Ok(facts.projection.clone());
+                }
+                // Only actors elsewhere changed: nobody came into view, left
+                // it or changed in it.
+                Some(facts)
+                    if observer_version.is_some()
+                        && facts.observer == observer_version
+                        && self.changed_out_of_view(game, observer, facts) =>
+                {
+                    facts.visibility = visibility;
+                    #[cfg(test)]
+                    assert_eq!(
+                        *facts.projection,
+                        crate::diagnostics::uncounted(|| {
+                            game.perception_projection_in_cells(
+                                observer,
+                                &self.cells,
+                                &indexes.cells,
+                                None,
+                            )
+                        })?,
+                        "changes out of view must not change a projection"
+                    );
                     return Ok(facts.projection.clone());
                 }
                 // Another actor's visibility changed, not this observer's:
@@ -205,7 +229,6 @@ impl CachedScene {
         // presence/life, body, invisibility, sight and guise recognition. It
         // intentionally invalidates more broadly than these reference facts.
         // Do not reuse this component for arbitrary/placement scenes.
-        let indexes = self.projection();
         let projection = Arc::new(
             game.perception_projection_reusing(
                 observer,
@@ -238,6 +261,38 @@ impl CachedScene {
             subjects,
         });
         Ok(projection)
+    }
+
+    /// Whether every actor whose visibility inputs changed since `facts` is
+    /// outside this scene, and was then. Anonymous contact depends on who
+    /// stands beside the observer, so it is always projected again.
+    fn changed_out_of_view(
+        &self,
+        game: &Game,
+        observer: ActorId,
+        facts: &ClassifiedActors,
+    ) -> bool {
+        let Some(mut changed) = game.actors.visibility_changes_since(facts.visibility) else {
+            return false;
+        };
+        let indexes = self.projection();
+        let unaffected = changed.all(|subject| {
+            subject != observer
+                && !facts.projection.contains_key(&subject)
+                && !game
+                    .actors
+                    .occupies_any(&game.world, subject, &indexes.cells)
+        }) && facts
+            .projection
+            .values()
+            .all(|row| row.disclosure != crate::perception::ActorDisclosure::AnonymousContact);
+        if unaffected {
+            // The answer still rests on who is in every visible region.
+            for region in self.seen_regions(game).iter() {
+                crate::read_set::region(*region);
+            }
+        }
+        unaffected
     }
 
     fn raw_world_facts(&self, game: &Game) -> Arc<RawWorldFacts> {
@@ -407,7 +462,8 @@ impl RawWorldFacts {
                         trap,
                     });
                 }
-                let wall = game.world.is_wall(location);
+                let terrain = game.world.terrain(location);
+                let wall = matches!(terrain, Some(tor_world::Terrain::Solid(_)));
                 let face_overrides = if wall {
                     game.world
                         .face_overrides_at(location)
@@ -426,7 +482,7 @@ impl RawWorldFacts {
                     door_reachable: false,
                     door_secret: false,
                     door_approaches: Vec::new(),
-                    material: material_name(&game.world, location),
+                    material: terrain_material(&game.world, location, terrain),
                     location,
                     wall,
                     place_hint: game.world.has_place_hint(location),
@@ -434,24 +490,34 @@ impl RawWorldFacts {
                     face_overrides,
                 }
             })
-            .collect();
-        let open_cells: BTreeSet<_> = indexes
-            .cells
+            .collect::<Vec<CellView>>();
+        // Occurrences list every disclosed location, in order.
+        let open_cells: BTreeSet<_> = cells
             .iter()
-            .copied()
-            .filter(|location| !game.world.is_wall(*location))
+            .filter(|cell| !cell.wall)
+            .map(|cell| cell.location)
             .collect();
         let exits = open_cells
             .iter()
             .flat_map(|&location| {
+                // One lookup finds every passage here; most cells have none.
+                let mut passages = [false; VIEW_EXIT_DIRECTIONS.len()];
+                for passage in game.world.passages_at(location) {
+                    for (found, direction) in passages.iter_mut().zip(VIEW_EXIT_DIRECTIONS) {
+                        *found |= passage.direction == direction;
+                    }
+                }
                 VIEW_EXIT_DIRECTIONS
                     .into_iter()
-                    .filter(move |direction| {
-                        let stair = game.world.is_stair(location, *direction);
-                        stair
-                            || (!matches!(direction, Direction::Up | Direction::Down)
-                                && game.world.passage(location, *direction).is_some())
+                    .zip(passages)
+                    .filter(move |(direction, passage)| {
+                        if matches!(direction, Direction::Up | Direction::Down) {
+                            game.world.is_stair(location, *direction)
+                        } else {
+                            *passage
+                        }
                     })
+                    .map(|(direction, _)| direction)
                     .map(move |direction| ExitView {
                         location,
                         direction,
@@ -820,7 +886,15 @@ pub struct CellView {
 
 /// The cosmetic material name a disclosed cell reports.
 pub(crate) fn material_name(world: &tor_world::World, location: Location) -> &'static str {
-    match world.terrain(location) {
+    terrain_material(world, location, world.terrain(location))
+}
+
+fn terrain_material(
+    world: &tor_world::World,
+    location: Location,
+    terrain: Option<tor_world::Terrain>,
+) -> &'static str {
+    match terrain {
         Some(tor_world::Terrain::Solid(material)) => material.name(),
         _ if world.is_chamber(location.region) => "",
         _ => "stone",

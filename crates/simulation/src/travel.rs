@@ -660,7 +660,7 @@ impl Game {
         sources.sort_by_key(|cell| cell.location);
         let location_key =
             |at: Location| (at.region.0, at.position.x, at.position.y, at.position.z);
-        let disclosed: std::collections::HashSet<_> = scene
+        let disclosed: crate::content_ids::IdSet<_> = scene
             .iter()
             .map(|cell| location_key(cell.location))
             .collect();

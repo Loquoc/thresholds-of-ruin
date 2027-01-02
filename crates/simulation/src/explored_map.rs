@@ -386,7 +386,8 @@ struct SceneMemo {
     sources: Option<AppearanceSources>,
 }
 
-type Placements = std::collections::HashMap<Location, (u32, u8, Position, bool)>;
+// Probed, never iterated into a result, so the unkeyed hasher serves.
+type Placements = crate::content_ids::IdMap<Location, (u32, u8, Position, bool)>;
 
 impl SceneMemo {
     /// Where a location disclosed exactly once sat: rotation and offset.
@@ -1372,8 +1373,9 @@ impl Game {
         let reusable = projection
             .then(|| self.reusable_placements(actor))
             .flatten();
-        let mut seen_offsets = std::collections::HashSet::with_capacity(physical.len());
-        let mut placed = Placements::with_capacity(physical.len());
+        let mut seen_offsets =
+            crate::content_ids::IdSet::with_capacity_and_hasher(physical.len(), Default::default());
+        let mut placed = Placements::with_capacity_and_hasher(physical.len(), Default::default());
         let mut omitted = 0;
         for cell in &physical {
             // A present cell can stand for later projections unless corpse

@@ -2,7 +2,8 @@
 //! [`World::eye_scene_reference`] returns; see `docs/architecture/perception.md`.
 //!
 //! The model is unchanged. The speed comes from resolving plain routes
-//! directly, stepping plain cells without topology lookups, caching each
+//! directly, jumping over plain cells to the next step that topology could
+//! redirect, looking up each redirected step once per scene, caching each
 //! cell's state and exposed faces once per scene, walking only the cells along
 //! each sight line, and testing a blocker's cube before its bevels. The
 //! per-cell cache is reused across scenes on a thread and invalidated by a
@@ -35,6 +36,20 @@ struct CachedCell {
     unoccluded: bool,
 }
 
+/// How many redirected steps a scene remembers. Steps that share a slot
+/// replace each other.
+const CROSSINGS: usize = 1024;
+
+/// What [`World::geometry_step`] or a stair answered for one step.
+#[derive(Clone, Copy)]
+struct Crossing {
+    /// The scene generation that wrote this entry, as in [`CachedCell`].
+    generation: u32,
+    from: Location,
+    direction: Direction,
+    to: Option<(Location, u8)>,
+}
+
 /// Per-cell storage reused by every scene built on a thread. A new scene
 /// takes the next generation instead of clearing the cube.
 #[derive(Default)]
@@ -42,6 +57,7 @@ struct SceneCache {
     cells: Vec<CachedCell>,
     generation: u32,
     resolved: Vec<(Location, u8)>,
+    crossings: Vec<Option<Crossing>>,
 }
 
 impl SceneCache {
@@ -51,12 +67,24 @@ impl SceneCache {
         if self.generation == 0 {
             // Entries from 2^32 scenes ago would look current again.
             self.cells.fill(CachedCell::default());
+            self.crossings.clear();
             self.generation = 1;
         }
         if self.cells.len() < len {
             self.cells.resize(len, CachedCell::default());
         }
         self.resolved.clear();
+        self.crossings.resize(CROSSINGS, None);
+    }
+
+    fn crossing_slot(from: Location, direction: Direction) -> usize {
+        let p = from.position;
+        let mix = [p.x as u64, p.y as u64, p.z as u64, direction as u64]
+            .into_iter()
+            .fold(from.region.0, |mix, part| {
+                (mix.rotate_left(5) ^ part).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            });
+        (mix >> 32) as usize % CROSSINGS
     }
 
     fn cell(&mut self, i: usize) -> &mut CachedCell {
@@ -96,22 +124,29 @@ struct BuiltScene {
 }
 
 impl Scene<'_> {
+    #[inline(always)]
     fn index(&self, o: [i32; 3]) -> Option<usize> {
-        if o.iter().any(|v| v.abs() > self.reach) {
-            return None;
-        }
-        let [x, y, z] = o.map(|v| (v + self.reach) as usize);
-        Some((z * self.side + y) * self.side + x)
+        // An offset below the reach wraps to a large index.
+        let [x, y, z] = o.map(|v| v.wrapping_add(self.reach) as u32 as usize);
+        (x < self.side && y < self.side && z < self.side)
+            .then(|| (z * self.side + y) * self.side + x)
     }
 
+    /// Nearly every lookup after the first of a cell ends here.
+    #[inline(always)]
     fn state(&mut self, o: [i32; 3]) -> u8 {
         let Some(i) = self.index(o) else {
             return MISSING;
         };
-        let state = self.cache.cell(i).state;
-        if state != UNRESOLVED {
-            return state;
+        let cell = &self.cache.cells[i];
+        if cell.generation == self.cache.generation && cell.state != UNRESOLVED {
+            return cell.state;
         }
+        self.resolve_state(i, o)
+    }
+
+    #[inline(never)]
+    fn resolve_state(&mut self, i: usize, o: [i32; 3]) -> u8 {
         let state = self.resolve(i, o);
         self.cache.cell(i).state = state;
         state
@@ -161,12 +196,74 @@ impl Scene<'_> {
             .map(|(location, frame)| (location, frame, false))
     }
 
-    /// [`World::geometry_route`] with plain steps taken arithmetically.
+    /// Takes every step of a walk that comes before its next possible
+    /// redirection, all at once. A step is plain or not by its own axis
+    /// alone, so plain steps give the same cell in any order. Returns where
+    /// the walk then is, or nothing when its region is missing.
+    fn jump(
+        &mut self,
+        mut at: Location,
+        frame: u8,
+        offset: [i32; 3],
+        length: [i64; 3],
+        progress: &mut [i64; 3],
+    ) -> Option<Location> {
+        let region = self.region(at.region)?;
+        let region = &self.regions[region];
+        let mut from = [at.position.x, at.position.y, at.position.z].map(i64::from);
+        // The region's axis and sign for each pending axis of the walk.
+        let mut local = [None; 3];
+        // When the first step that isn't plain falls, as a fraction.
+        let mut redirected: Option<(i64, i64)> = None;
+        for i in 0..3 {
+            if progress[i] == length[i] {
+                continue;
+            }
+            let mut unit = [0i64; 3];
+            unit[i] = i64::from(offset[i].signum());
+            let unit = crate::rotate_vector(frame, unit);
+            let axis = unit.iter().position(|v| *v != 0)?;
+            let sign = unit[axis];
+            local[i] = Some((axis, sign));
+            let step = progress[i] + region.plain_steps(from, axis, sign);
+            if step < length[i] {
+                let (n, d) = (1 + 2 * step, length[i]);
+                if redirected.is_none_or(|(rn, rd)| n * rd < rn * d) {
+                    redirected = Some((n, d));
+                }
+            }
+        }
+        for i in 0..3 {
+            let Some((axis, sign)) = local[i] else {
+                continue;
+            };
+            // Step `p` falls at (1 + 2p) / length. Stop before the redirection.
+            let to = redirected.map_or(length[i], |(n, d)| {
+                let before = (n * length[i] - d + 2 * d - 1).div_euclid(2 * d);
+                before.clamp(progress[i], length[i])
+            });
+            from[axis] += sign * (to - progress[i]);
+            progress[i] = to;
+        }
+        at.position = Position {
+            x: from[0] as i32,
+            y: from[1] as i32,
+            z: from[2] as i32,
+        };
+        Some(at)
+    }
+
+    /// [`World::geometry_route`], looking up only the steps that topology
+    /// could redirect.
     fn walk(&mut self, offset: [i32; 3]) -> Option<(Location, u8)> {
         let length = offset.map(|v| i64::from(v.abs()));
         let mut progress = [0i64; 3];
         let (mut at, mut frame) = (self.eye, self.frame);
         while progress != length {
+            at = self.jump(at, frame, offset, length, &mut progress)?;
+            if progress == length {
+                break;
+            }
             // Next boundary crossing: minimal (1 + 2p) / n over pending axes.
             let key = |i: usize, progress: &[i64; 3]| (1 + 2 * progress[i], length[i]);
             let best = (0..3)
@@ -223,26 +320,53 @@ impl Scene<'_> {
 
     fn unit_step(&mut self, at: Location, direction: Direction) -> Option<(Location, u8)> {
         let (axis, sign) = axis_sign(direction)?;
-        let region = match self.regions.iter().position(|r| r.id == at.region) {
-            Some(index) => index,
-            None => {
-                self.regions.push(RegionInfo::new(self.world, at.region)?);
-                self.regions.len() - 1
-            }
-        };
+        let region = self.region(at.region)?;
         let p = at.position;
         if self.regions[region].plain([p.x, p.y, p.z].map(i64::from), axis, sign) {
             let position = direction.offset(p)?;
             return Some((Location { position, ..at }, 0));
         }
+        let slot = SceneCache::crossing_slot(at, direction);
+        if let Some(known) = self.cache.crossings[slot].filter(|known| {
+            known.generation == self.cache.generation
+                && known.from == at
+                && known.direction == direction
+        }) {
+            return known.to;
+        }
+        let to = self.redirected_step(region, at, direction);
+        self.cache.crossings[slot] = Some(Crossing {
+            generation: self.cache.generation,
+            from: at,
+            direction,
+            to,
+        });
+        to
+    }
+
+    fn redirected_step(
+        &self,
+        region: usize,
+        at: Location,
+        direction: Direction,
+    ) -> Option<(Location, u8)> {
         if self.world.is_stair(at, direction) {
             let next = Location {
-                position: direction.offset(p)?,
+                position: direction.offset(at.position)?,
                 ..at
             };
             return self.world.contains(next).then_some((next, 0));
         }
-        self.world.geometry_step(at, direction)
+        self.regions[region].geometry_step(self.world, at, direction)
+    }
+
+    /// The index in `regions` of a loaded region this scene enters.
+    fn region(&mut self, id: RegionId) -> Option<usize> {
+        if let Some(index) = self.regions.iter().position(|region| region.id == id) {
+            return Some(index);
+        }
+        self.regions.push(RegionInfo::new(self.world, id)?);
+        Some(self.regions.len() - 1)
     }
 
     fn resolve(&mut self, i: usize, o: [i32; 3]) -> u8 {
@@ -257,7 +381,11 @@ impl Scene<'_> {
         let cell = self.cache.cell(i);
         cell.unoccluded = unoccluded;
         cell.slot = slot;
-        if matches!(self.world.terrain(location), Some(Terrain::Solid(_))) {
+        let terrain = match self.regions.iter().find(|r| r.id == location.region) {
+            Some(region) => region.terrain(self.world, location),
+            None => self.world.terrain(location),
+        };
+        if matches!(terrain, Some(Terrain::Solid(_))) {
             WALL
         } else if self.world.door(location).is_some_and(|d| !d.open) {
             BARRIER

@@ -404,9 +404,11 @@ rules selectable by a player.
    - **Plain steps.** Other routes are walked, but a step is looked up in the
      topology only if it leaves the region's storage or starts on an exit's
      plane in that exit's direction. Only those steps can be redirected by a
-     passage or by rim projection.
+     passage or by rim projection. Whether a step is plain depends on its own
+     axis alone, so the walk jumps straight to the first one that isn't.
    - **Per-scene caches.** Each cell's state and exposed faces are computed
-     once per scene. The cache's storage is reused by every scene a thread
+     once per scene. So is each redirected step, and each region's distinct
+     rims: the different ways its doorways carry a step across its faces. The cache's storage is reused by every scene a thread
      builds. A generation stamp marks earlier scenes' entries stale, so a new
      scene starts without clearing it.
    - **Traversal instead of a bounding box.** A sight line tests only the cells
