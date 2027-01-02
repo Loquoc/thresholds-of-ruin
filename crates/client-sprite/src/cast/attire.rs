@@ -64,7 +64,7 @@ enum ClothingLayout {
     Clothes,
     Uniform,
     Robe,
-    HeadOnly,
+    HeadAndTorso,
     None,
 }
 
@@ -87,21 +87,24 @@ enum FootwearFit {
 
 impl ClothingLayout {
     fn has_torso(self) -> bool {
+        matches!(
+            self,
+            Self::Clothes | Self::Uniform | Self::Robe | Self::HeadAndTorso
+        )
+    }
+
+    fn has_native_livery(self) -> bool {
         matches!(self, Self::Clothes | Self::Uniform | Self::Robe)
     }
 
     fn layers(self) -> &'static [ClothingLayer] {
         use ClothingLayer::*;
         match self {
-            Self::Clothes | Self::Uniform => &[
-                Back,
-                Head,
-                Torso,
-                Feet(FootwearFit::Ordinary),
-                Hands,
-            ],
+            Self::Clothes | Self::Uniform => {
+                &[Back, Head, Torso, Feet(FootwearFit::Ordinary), Hands]
+            }
             Self::Robe => &[Torso, Head, Feet(FootwearFit::Robe)],
-            Self::HeadOnly => &[Head],
+            Self::HeadAndTorso => &[Head, Torso],
             Self::None => &[],
         }
     }
@@ -158,15 +161,15 @@ fn presentation(actor: &Actor) -> Option<Presentation> {
             TorsoBase::Robe,
         ),
         Hobgoblin => (
-            ClothingLayout::HeadOnly,
+            ClothingLayout::HeadAndTorso,
             GripLayout::STANDARD,
             HeadBase::Hobgoblin {
                 female: actor.gender == Some(tor_protocol::AppearanceGender::Female),
             },
-            TorsoBase::Native,
+            TorsoBase::Hobgoblin,
         ),
-        Goblin | Orc | Troll | Giant | HornedReaper | Skeleton | Zombie | Vampire
-        | Leprechaun | Nymph | Medusa | DarkAngel => (
+        Goblin | Orc | Troll | Giant | HornedReaper | Skeleton | Zombie | Vampire | Leprechaun
+        | Nymph | Medusa | DarkAngel => (
             ClothingLayout::None,
             GripLayout::STANDARD,
             HeadBase::Native,
@@ -273,7 +276,10 @@ pub(super) fn dress(tile: &mut Tile, actor: &Actor, frame: Pose) {
         // fabric and separately owned native head/boots use their own
         // material channels, rather than tinting the flattened result.
         if !clothing.has_torso() || !torso::replace_base(torso_base, tile, wearing, frame, cloth) {
-            if let Some(livery) = wearing.guard_livery.filter(|_| clothing.has_torso()) {
+            if let Some(livery) = wearing
+                .guard_livery
+                .filter(|_| clothing.has_native_livery())
+            {
                 let (metal, trim) = if clothing == ClothingLayout::Uniform {
                     (livery.metal.map(metal), livery.trim)
                 } else {
@@ -737,5 +743,4 @@ mod material_tests {
             }
         }
     }
-
 }

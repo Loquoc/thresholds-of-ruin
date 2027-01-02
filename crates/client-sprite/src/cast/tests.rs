@@ -3464,9 +3464,12 @@ fn hobgoblin_head_slot_preserves_other_layers_and_mirrors() {
         native.wearing.weapons[0] = Some(ItemModel::Mace);
         let mut unrelated = native.clone();
         unrelated.wearing.guard_livery = Some(Livery::CRIMSON);
-        unrelated.wearing.body = Some(ItemModel::PlateMail);
-        // Head-only art is not permission to paint or replace the body.
+        // A uniform livery alone still cannot recolor the native vest.
         assert_eq!(actor(&native, 0), actor(&unrelated, 0));
+        // Real body armor now owns its independent fitted slot. Headwear
+        // must leave that equipped layer alone, not hide or repaint it.
+        unrelated.wearing.body = Some(ItemModel::PlateMail);
+        assert_ne!(actor(&native, 0), actor(&unrelated, 0));
         for look in [
             WearableLook::IronSkullCap,
             WearableLook::LeatherHat,
@@ -3493,7 +3496,7 @@ fn hobgoblin_head_slot_preserves_other_layers_and_mirrors() {
             generic.wearing.head_look = None;
             for phase in 0..8 {
                 let east = walking(&dressed, phase, 1, 0);
-                let before = walking(&native, phase, 1, 0);
+                let before = walking(&unrelated, phase, 1, 0);
                 assert_ne!(east, before, "{gender:?}/{look:?}/{phase}");
                 assert_eq!(
                     &east.0[20 * EDGE..],
@@ -3513,6 +3516,143 @@ fn hobgoblin_head_slot_preserves_other_layers_and_mirrors() {
                         "un-authored form uses fitted generic art"
                     );
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn hobgoblin_real_torso_gear_replaces_native_outfit_without_owning_other_slots() {
+    use tor_client_3d_model::WearableLook;
+    use tor_protocol::AppearanceGender::{Female, Male};
+    use tor_protocol::livery::{Livery, Rgb};
+    let mut missing = Vec::new();
+    for gender in [Male, Female] {
+        for head in [None, Some(WearableLook::IronSkullCap)] {
+            let mut native = figure(CreatureModel::Hobgoblin);
+            native.gender = Some(gender);
+            native.wearing.head = head.map(|_| ItemModel::RingMail);
+            native.wearing.head_look = head;
+            native.wearing.weapons[0] = Some(ItemModel::Mace);
+            let mut shirt = native.clone();
+            shirt.wearing.shirt_look = Some(WearableLook::TShirt);
+            let mut dyed = shirt.clone();
+            dyed.wearing.finishes.shirt = Some(Livery {
+                primary: Some(Rgb::hex(0x819427)),
+                ..Livery::default()
+            });
+            let mut leather = native.clone();
+            leather.wearing.body = Some(ItemModel::LeatherArmor);
+            let mut mail = native.clone();
+            mail.wearing.body = Some(ItemModel::RingMail);
+            let mut plate = native.clone();
+            plate.wearing.body = Some(ItemModel::PlateMail);
+            let mut layered = plate.clone();
+            layered.wearing.shirt_look = shirt.wearing.shirt_look;
+            layered.wearing.finishes.shirt = dyed.wearing.finishes.shirt;
+            let fixtures = [&native, &shirt, &dyed, &leather, &mail, &plate, &layered];
+            let check = |tiles: [Tile; 7], label: &str, missing: &mut Vec<String>| {
+                assert_eq!(
+                    tiles[5], tiles[6],
+                    "actual armor owns the outer torso layer"
+                );
+                for i in 1..6 {
+                    if tiles[i] == tiles[0] {
+                        missing.push(format!("{gender:?}/{head:?}/{label}/{i}"));
+                    }
+                    for j in 1..i {
+                        if tiles[i] == tiles[j] {
+                            missing.push(format!("{gender:?}/{head:?}/{label}/{i}={j}"));
+                        }
+                    }
+                }
+            };
+            for phase in 0..2 {
+                check(
+                    fixtures.map(|a| actor(a, phase)),
+                    &format!("idle/{phase}"),
+                    &mut missing,
+                );
+            }
+            for (dx, dy) in [(1, 0), (-1, 0)] {
+                for phase in 0..8 {
+                    check(
+                        fixtures.map(|a| walking(a, phase, dx, dy)),
+                        &format!("walk/{phase}/{dx}"),
+                        &mut missing,
+                    );
+                    for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+                        check(
+                            fixtures.map(|a| action(a, motion, phase, dx, dy)),
+                            &format!("{motion:?}/{phase}/{dx}"),
+                            &mut missing,
+                        );
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "{} missing or indistinguishable torso slots: {:?}",
+        missing.len(),
+        missing.iter().take(8).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn hobgoblin_fitted_torso_changes_only_its_authored_slot_including_real_bows() {
+    use motion::PoseCycle;
+    use tor_client_3d_model::WearableLook;
+    use tor_protocol::AppearanceGender::{Female, Male};
+    use tor_protocol::livery::{Livery, Rgb};
+    static FIT: body_art::PoseArt =
+        body_art::PoseArt::new(include_bytes!("../../assets/hobgoblin-torso-plate.png"));
+    for gender in [Male, Female] {
+        let mut native = figure(CreatureModel::Hobgoblin);
+        native.gender = Some(gender);
+        native.wearing.head = Some(ItemModel::RingMail);
+        native.wearing.head_look = Some(WearableLook::IronSkullCap);
+        let check = |native: &Actor, cycle, phase, draw: &dyn Fn(&Actor) -> Tile| {
+            let mask = FIT.frame(cycle, usize::from(phase));
+            let base = draw(native);
+            let mut shirt = native.clone();
+            shirt.wearing.shirt_look = Some(WearableLook::TShirt);
+            shirt.wearing.finishes.shirt = Some(Livery {
+                primary: Some(Rgb::hex(0x819427)),
+                ..Livery::default()
+            });
+            let mut plate = shirt.clone();
+            plate.wearing.body = Some(ItemModel::PlateMail);
+            for worn in [&shirt, &plate] {
+                let art = draw(worn);
+                assert_ne!(art, base);
+                for (i, (a, b)) in base.0.iter().zip(&art.0).enumerate() {
+                    if a != b {
+                        assert_ne!(mask.0[i], 0, "torso escaped its fit at pixel {i}");
+                    }
+                }
+            }
+            assert_ne!(draw(&shirt), draw(&plate));
+            plate.wearing.body = None;
+            assert_eq!(draw(&shirt), draw(&plate));
+        };
+        for phase in 0..2 {
+            check(&native, PoseCycle::Idle, phase, &|a| actor(a, phase));
+        }
+        for phase in 0..8 {
+            native.wearing.weapons[0] = Some(ItemModel::Mace);
+            check(&native, PoseCycle::Walk, phase, &|a| {
+                walking(a, phase, 1, 0)
+            });
+            for (motion, cycle, grip) in [
+                (Motion::Melee, PoseCycle::Melee, ItemModel::Mace),
+                (Motion::Bow, PoseCycle::Bow, ItemModel::Shortbow),
+                (Motion::Cast, PoseCycle::Spell, ItemModel::Staff),
+                (Motion::Reach, PoseCycle::Reach, ItemModel::Mace),
+            ] {
+                native.wearing.weapons[0] = Some(grip);
+                check(&native, cycle, phase, &|a| action(a, motion, phase, 1, 0));
             }
         }
     }

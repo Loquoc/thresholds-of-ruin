@@ -4374,3 +4374,149 @@ fn equipped_hobgoblin_headwear_remains_at_the_crown_during_pickup_and_removal() 
         }
     }
 }
+
+#[test]
+fn fitted_hobgoblin_torso_is_readable_in_native_board_motion() {
+    use model::{CreatureModel, ItemModel, WearableLook};
+    use tor_protocol::AppearanceGender::{Female, Male};
+    use tor_protocol::livery::{Livery, Metal, Rgb};
+    let custom = Livery {
+        primary: Some(Rgb::hex(0x819427)),
+        metal: Some(Metal::Bronze),
+        leather: Some(Rgb::hex(0x69448b)),
+        ..Livery::default()
+    };
+    for (gender, name) in [(Male, "male"), (Female, "female")] {
+        let model = CreatureModel::Hobgoblin;
+        for (body, shirt, finish, helmet, label) in [
+            (None, false, None, false, "native"),
+            (Some(ItemModel::LeatherArmor), false, None, false, "leather"),
+            (Some(ItemModel::RingMail), false, None, false, "mail"),
+            (Some(ItemModel::PlateMail), false, None, false, "plate"),
+            (None, true, None, false, "shirt"),
+            (None, true, Some(custom), true, "dyed-shirt-helmet"),
+            (
+                Some(ItemModel::PlateMail),
+                true,
+                Some(custom),
+                true,
+                "bronze-plate-helmet",
+            ),
+        ] {
+            for (posture, motion, held, side) in [
+                (ActivityPosture::Casting, "cast", ItemModel::Staff, -1),
+                (ActivityPosture::Melee, "melee", ItemModel::Mace, 1),
+                (ActivityPosture::Ranged, "bow", ItemModel::Shortbow, -1),
+            ] {
+                concept_art_motion_review_equipment_facing(
+                    model,
+                    &format!("hobgoblin-torso-{name}-{label}-{motion}"),
+                    posture,
+                    None,
+                    true,
+                    (480, side),
+                    |actor, _| {
+                        actor.gender = Some(gender);
+                        actor.wearing.body = body;
+                        actor.wearing.shirt_look = shirt.then_some(WearableLook::TShirt);
+                        actor.wearing.finishes.body = finish;
+                        actor.wearing.finishes.shirt = finish;
+                        actor.wearing.head = helmet.then_some(ItemModel::RingMail);
+                        actor.wearing.head_look = helmet.then_some(WearableLook::IronSkullCap);
+                        actor.wearing.weapons[0] = Some(held);
+                    },
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn hobgoblin_torso_removal_reveals_the_independent_shirt_and_native_vest() {
+    use model::{CreatureModel, ItemModel, WearableLook};
+    use tor_protocol::AppearanceGender::{Female, Male};
+    use tor_protocol::livery::{Livery, Rgb};
+    let output = std::env::var_os("TOR_SPRITE_SMALL_ART_CAPTURE").map(std::path::PathBuf::from);
+    if let Some(dir) = &output {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    for (gender, name) in [(Male, "male"), (Female, "female")] {
+        let model = CreatureModel::Hobgoblin;
+        let mut before = stage();
+        before.actors[0].model = model;
+        before.actors[0].gender = Some(gender);
+        before.actors[0].wearing = Default::default();
+        before.actors[0].wearing.head = Some(ItemModel::RingMail);
+        before.actors[0].wearing.weapons[0] = Some(ItemModel::Mace);
+        before.actors[0].wearing.head_look = Some(WearableLook::IronSkullCap);
+        let mut shirt = before.clone();
+        shirt.actors[0].wearing.shirt_look = Some(WearableLook::TShirt);
+        shirt.actors[0].wearing.finishes.shirt = Some(Livery {
+            primary: Some(Rgb::hex(0x819427)),
+            ..Livery::default()
+        });
+        let mut armored = shirt.clone();
+        armored.actors[0].wearing.body = Some(ItemModel::PlateMail);
+        let mut board = Board::default();
+        board.update(None, &before, 0);
+        let draw = |board: &mut Board, v: &View, at, label: &str| {
+            let mut canvas = Canvas::new(336, 144);
+            board.draw(
+                v,
+                &mut canvas,
+                Lens {
+                    x: 168,
+                    y: 72,
+                    size: 48,
+                },
+                at,
+                None,
+                false,
+            );
+            if let Some(dir) = &output {
+                canvas
+                    .save(&dir.join(format!("hobgoblin-torso-{name}-{label}.png")))
+                    .unwrap();
+            }
+            canvas.pixels
+        };
+        let native = draw(&mut board, &before, 0, "native");
+        board.update(Some(&before), &shirt, 1000);
+        let under = draw(&mut board, &shirt, 1000, "shirt");
+        assert!(changes(&native, &under) > 10);
+        board.update(Some(&shirt), &armored, 2000);
+        let plate = draw(&mut board, &armored, 2000, "plate");
+        assert!(changes(&under, &plate) > 10);
+        let mut moved = armored.clone();
+        moved.activity.spans.push((
+            0,
+            activity(
+                &moved,
+                SpanKind::OwnStep {
+                    direction: Direction::East,
+                },
+            ),
+        ));
+        board.update(Some(&armored), &moved, 2100);
+        draw(&mut board, &moved, 2150, "stride");
+        draw(&mut board, &moved, 2500, "settled");
+        let mut unarmored = moved.clone();
+        unarmored.activity.spans.clear();
+        unarmored.actors[0].wearing.body = None;
+        board.update(Some(&moved), &unarmored, 2600);
+        draw(&mut board, &unarmored, 3000, "armor-removed");
+        assert_eq!(
+            cast::actor(&unarmored.actors[0], 0),
+            cast::actor(&shirt.actors[0], 0)
+        );
+        let mut reverted = unarmored.clone();
+        reverted.actors[0].wearing.shirt_look = None;
+        reverted.actors[0].wearing.finishes.shirt = None;
+        board.update(Some(&unarmored), &reverted, 3100);
+        draw(&mut board, &reverted, 3500, "shirt-removed");
+        assert_eq!(
+            cast::actor(&reverted.actors[0], 0),
+            cast::actor(&before.actors[0], 0)
+        );
+    }
+}

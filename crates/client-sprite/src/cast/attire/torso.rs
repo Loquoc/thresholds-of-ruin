@@ -2,8 +2,8 @@
 //! A native decorative breastplate yields to either an actual shirt or
 //! armor, without removing the separately owned native head and footwear.
 use super::{
-    dyed_ramp, finish_gear, gear_art, metal, paint_ramps, remap_color, slot_art::SlotPatch, stamp,
-    ItemModel, Piece, Pose, Ramp, Tile, Wearing, GOLD, STEEL, TEAL,
+    GOLD, ItemModel, Piece, Pose, Ramp, STEEL, TEAL, Tile, Wearing, dyed_ramp, finish_gear,
+    gear_art, metal, paint_ramps, remap_color, slot_art::SlotPatch, stamp,
 };
 use crate::cast::body_art::PoseArt;
 
@@ -13,6 +13,8 @@ pub(super) enum TorsoBase {
     Uniform,
     /// The native beard and lower robe are already authored independently.
     Robe,
+    /// Both native silhouettes share the articulated vest seat.
+    Hobgoblin,
 }
 
 pub(super) fn replace_base(
@@ -82,22 +84,12 @@ pub(super) fn apply_layer(base: TorsoBase, target: &mut Tile, worn: &Wearing, fr
     } else {
         return;
     };
-    let art = if matches!(base, TorsoBase::Robe) {
-        // Transparent authored layers follow each mage pose. The foreground
-        // beard, hands, hat and skirt do not belong to this equipment slot.
-        // Both native robe pigments share these exact fitted cells.
-        static LEATHER: PoseArt =
-            PoseArt::new(include_bytes!("../../../assets/robe-torso-leather.png"));
-        static MAIL: PoseArt = PoseArt::new(include_bytes!("../../../assets/robe-torso-mail.png"));
-        static PLATE: PoseArt =
-            PoseArt::new(include_bytes!("../../../assets/robe-torso-plate.png"));
-        static SHIRT: PoseArt =
-            PoseArt::new(include_bytes!("../../../assets/robe-torso-shirt.png"));
+    let art = if let Some(fitted) = fitted_art(base) {
         let source = match piece {
-            Piece::Leather => &LEATHER,
-            Piece::Mail => &MAIL,
-            Piece::Plate => &PLATE,
-            Piece::Shirt => &SHIRT,
+            Piece::Leather => fitted.leather,
+            Piece::Mail => fitted.mail,
+            Piece::Plate => fitted.plate,
+            Piece::Shirt => fitted.shirt,
             _ => unreachable!("torso slot selects only torso art"),
         };
         let (cycle, phase) = frame.cycle_phase();
@@ -108,4 +100,47 @@ pub(super) fn apply_layer(base: TorsoBase, target: &mut Tile, worn: &Wearing, fr
         gear_art(piece, frame, finish, false)
     };
     stamp(target, &art);
+}
+
+/// Authored per-pose overlays retain native foreground anatomy and other
+/// clothing slots. Fitted bodies share the same form/finish selection.
+struct FittedTorso {
+    leather: &'static PoseArt,
+    mail: &'static PoseArt,
+    plate: &'static PoseArt,
+    shirt: &'static PoseArt,
+}
+
+fn fitted_art(base: TorsoBase) -> Option<FittedTorso> {
+    static ROBE_LEATHER: PoseArt =
+        PoseArt::new(include_bytes!("../../../assets/robe-torso-leather.png"));
+    static ROBE_MAIL: PoseArt = PoseArt::new(include_bytes!("../../../assets/robe-torso-mail.png"));
+    static ROBE_PLATE: PoseArt =
+        PoseArt::new(include_bytes!("../../../assets/robe-torso-plate.png"));
+    static ROBE_SHIRT: PoseArt =
+        PoseArt::new(include_bytes!("../../../assets/robe-torso-shirt.png"));
+    static HOBGOBLIN_LEATHER: PoseArt = PoseArt::new(include_bytes!(
+        "../../../assets/hobgoblin-torso-leather.png"
+    ));
+    static HOBGOBLIN_MAIL: PoseArt =
+        PoseArt::new(include_bytes!("../../../assets/hobgoblin-torso-mail.png"));
+    static HOBGOBLIN_PLATE: PoseArt =
+        PoseArt::new(include_bytes!("../../../assets/hobgoblin-torso-plate.png"));
+    static HOBGOBLIN_SHIRT: PoseArt =
+        PoseArt::new(include_bytes!("../../../assets/hobgoblin-torso-shirt.png"));
+    Some(match base {
+        TorsoBase::Robe => FittedTorso {
+            leather: &ROBE_LEATHER,
+            mail: &ROBE_MAIL,
+            plate: &ROBE_PLATE,
+            shirt: &ROBE_SHIRT,
+        },
+        TorsoBase::Hobgoblin => FittedTorso {
+            leather: &HOBGOBLIN_LEATHER,
+            mail: &HOBGOBLIN_MAIL,
+            plate: &HOBGOBLIN_PLATE,
+            shirt: &HOBGOBLIN_SHIRT,
+        },
+        _ => return None,
+    })
 }

@@ -6204,3 +6204,27 @@ additional local captures; all prior 3,269 wide, 1,206 small,
 16 fall and 150 rooted views remain identical. The new captures
 show the crown, ears, face, visible grip and headwear replacement
 at gameplay scale. Local visual review is not a CI pixel gate.
+
+### Hobgoblin disclosed torso armor and shirts
+
+The Hobgoblin's visible torso is an independent fitted slot with
+the same form and finish selection as the robed bodies. Both
+authored silhouettes share four compact pose overlays, including
+actual bow movement; forearms and held props stay in front, the
+lower outfit and native face remain independent, and removing
+outer armor reveals the real shirt before the native vest.
+Uniform livery alone still does not recolor the native body.
+
+The first-red check found 4,920 missing or indistinguishable
+torso comparisons. Native tests check both sexes, actual grip
+and directional pose selection, finish/armor priority, and
+the exact torso ownership boundary. The earlier head isolation
+check now compares against the independently equipped torso,
+not against an intentionally unsupported armor slot. Reviewed
+294 wide and 14 small actual board captures; all 3,479 wide,
+1,314 small, 16 fall and 150 rooted prior views remain unchanged,
+and final native captures match the inspected candidate. All
+489 native and 72 integration tests passed (one optional ignored).
+Local visual inspection is not a CI pixel gate.
+Strict all-target Clippy, documentation, architecture, CI registry
+and usage checks passed.
