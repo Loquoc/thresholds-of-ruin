@@ -4754,3 +4754,18 @@ the time.
 
 Few games changed, and most of those that starved before still did. They typically reached the likely floor with too little
 food left to search it, or explored it almost fully and found nothing. The rule was dropped.
+
+### Known scrolls and wands left unused at death
+
+In dozens of the 480 games the bot died with a known scroll, potion or wand that might have helped. Two rules were tried on
+12 such games, so these replays show how the rules act but cannot measure their value.
+
+The first used a known slow or polymorph wand before trading another losing blow, and a teleportation or hold-monster
+scroll before a healing potion. It acted in four games and came too late: reading takes about as long as the strongest
+monsters need for one burst, and their next burst killed the player.
+
+The second escaped as soon as two full bursts from a centaur or anything stronger could kill. One game then went deeper,
+nine ended less deep and two on the same floor. Both rules were dropped without a full trial.
+
+Hold-monster helps less than its name suggests. Each monster gets a resistance roll, and hitting a held monster frees it.
+Both are intended server behavior.
