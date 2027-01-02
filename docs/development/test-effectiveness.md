@@ -6228,3 +6228,29 @@ and final native captures match the inspected candidate. All
 Local visual inspection is not a CI pixel gate.
 Strict all-target Clippy, documentation, architecture, CI registry
 and usage checks passed.
+
+### Orc fitted torso and declared slot ownership
+
+The equipment-enabled Rogue Orc now renders disclosed armor and
+shirts against its authored torso seat, using the same four-form
+fitting and finish path as the Hobgoblin and mage. The legacy
+undisclosed presentation and both authored body variants share the
+same visible torso geometry. Foreground arms and real grips remain
+independent; the native lower garment returns when clothing is
+removed, without changing the face or lower outfit.
+
+First-red tests found 7,380 missing or indistinguishable comparisons.
+Six mail/plate comparisons at one walking phase were further proven
+to be legitimate: the visible bow overwrites every distinguishing
+pixel, while that same unarmed pose shows distinct garments.
+A separate first-red test exposed crown erasure from preparing an
+unfitted head slot. Preparation now uses the declared layer
+capabilities, so equipment can neither erase nor paint an unrelated
+body region. The shared Board fixtures exercise actual mace, bow and
+staff motion, dye/metal, armor-over-shirt and removal in all three
+disclosure states. All 494 native and 72 integration tests passed
+(one optional ignored), strict all-target Clippy, documentation,
+architecture, CI registry and usage checks. Reviewed 441 wide and
+21 small local Board views; all prior 3,773 wide, 1,328 small,
+16 fall and 150 rooted views are unchanged. Local visual
+inspection is not a CI pixel gate.

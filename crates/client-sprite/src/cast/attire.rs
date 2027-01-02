@@ -65,6 +65,7 @@ enum ClothingLayout {
     Uniform,
     Robe,
     HeadAndTorso,
+    TorsoOnly,
     None,
 }
 
@@ -87,10 +88,15 @@ enum FootwearFit {
 
 impl ClothingLayout {
     fn has_torso(self) -> bool {
-        matches!(
-            self,
-            Self::Clothes | Self::Uniform | Self::Robe | Self::HeadAndTorso
-        )
+        self.layers()
+            .iter()
+            .any(|layer| matches!(layer, ClothingLayer::Torso))
+    }
+
+    fn has_head(self) -> bool {
+        self.layers()
+            .iter()
+            .any(|layer| matches!(layer, ClothingLayer::Head))
     }
 
     fn has_native_livery(self) -> bool {
@@ -105,6 +111,7 @@ impl ClothingLayout {
             }
             Self::Robe => &[Torso, Head, Feet(FootwearFit::Robe)],
             Self::HeadAndTorso => &[Head, Torso],
+            Self::TorsoOnly => &[Torso],
             Self::None => &[],
         }
     }
@@ -168,7 +175,13 @@ fn presentation(actor: &Actor) -> Option<Presentation> {
             },
             TorsoBase::Hobgoblin,
         ),
-        Goblin | Orc | Troll | Giant | HornedReaper | Skeleton | Zombie | Vampire | Leprechaun
+        Orc => (
+            ClothingLayout::TorsoOnly,
+            GripLayout::STANDARD,
+            HeadBase::Native,
+            TorsoBase::Orc,
+        ),
+        Goblin | Troll | Giant | HornedReaper | Skeleton | Zombie | Vampire | Leprechaun
         | Nymph | Medusa | DarkAngel => (
             ClothingLayout::None,
             GripLayout::STANDARD,
@@ -290,7 +303,7 @@ pub(super) fn dress(tile: &mut Tile, actor: &Actor, frame: Pose) {
                     [(cloth, livery.primary), (STEEL, metal), (GOLD, trim)],
                 );
             }
-            if wearing.head.is_some() {
+            if clothing.has_head() && wearing.head.is_some() {
                 headwear::apply_base(head_base, tile, frame);
             }
         }
@@ -343,7 +356,11 @@ fn clothes(
     let finish = &worn.finishes;
     // Prepare the native crown before stamping any outer slots. The
     // layout controls the order in which independently owned art is drawn.
-    let head = head_art(tile, worn, frame, head_base);
+    let head = if clothing.has_head() {
+        head_art(tile, worn, frame, head_base)
+    } else {
+        None
+    };
     for &slot in clothing.layers() {
         match slot {
             ClothingLayer::Back if worn.back.is_some() => {

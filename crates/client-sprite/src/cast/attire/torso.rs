@@ -15,6 +15,8 @@ pub(super) enum TorsoBase {
     Robe,
     /// Both native silhouettes share the articulated vest seat.
     Hobgoblin,
+    /// Disclosed and legacy Orc body art share the compact garment seat.
+    Orc,
 }
 
 pub(super) fn replace_base(
@@ -128,6 +130,11 @@ fn fitted_art(base: TorsoBase) -> Option<FittedTorso> {
         PoseArt::new(include_bytes!("../../../assets/hobgoblin-torso-plate.png"));
     static HOBGOBLIN_SHIRT: PoseArt =
         PoseArt::new(include_bytes!("../../../assets/hobgoblin-torso-shirt.png"));
+    static ORC_LEATHER: PoseArt =
+        PoseArt::new(include_bytes!("../../../assets/orc-torso-leather.png"));
+    static ORC_MAIL: PoseArt = PoseArt::new(include_bytes!("../../../assets/orc-torso-mail.png"));
+    static ORC_PLATE: PoseArt = PoseArt::new(include_bytes!("../../../assets/orc-torso-plate.png"));
+    static ORC_SHIRT: PoseArt = PoseArt::new(include_bytes!("../../../assets/orc-torso-shirt.png"));
     Some(match base {
         TorsoBase::Robe => FittedTorso {
             leather: &ROBE_LEATHER,
@@ -140,6 +147,12 @@ fn fitted_art(base: TorsoBase) -> Option<FittedTorso> {
             mail: &HOBGOBLIN_MAIL,
             plate: &HOBGOBLIN_PLATE,
             shirt: &HOBGOBLIN_SHIRT,
+        },
+        TorsoBase::Orc => FittedTorso {
+            leather: &ORC_LEATHER,
+            mail: &ORC_MAIL,
+            plate: &ORC_PLATE,
+            shirt: &ORC_SHIRT,
         },
         _ => return None,
     })

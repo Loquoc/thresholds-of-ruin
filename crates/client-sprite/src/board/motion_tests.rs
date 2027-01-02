@@ -4375,10 +4375,13 @@ fn equipped_hobgoblin_headwear_remains_at_the_crown_during_pickup_and_removal() 
     }
 }
 
-#[test]
-fn fitted_hobgoblin_torso_is_readable_in_native_board_motion() {
-    use model::{CreatureModel, ItemModel, WearableLook};
-    use tor_protocol::AppearanceGender::{Female, Male};
+fn fitted_creature_torso_board_motion(
+    model: model::CreatureModel,
+    creature: &str,
+    genders: &[(Option<tor_protocol::AppearanceGender>, &str)],
+    headwear: bool,
+) {
+    use model::{ItemModel, WearableLook};
     use tor_protocol::livery::{Livery, Metal, Rgb};
     let custom = Livery {
         primary: Some(Rgb::hex(0x819427)),
@@ -4386,21 +4389,34 @@ fn fitted_hobgoblin_torso_is_readable_in_native_board_motion() {
         leather: Some(Rgb::hex(0x69448b)),
         ..Livery::default()
     };
-    for (gender, name) in [(Male, "male"), (Female, "female")] {
-        let model = CreatureModel::Hobgoblin;
+    for &(gender, name) in genders {
         for (body, shirt, finish, helmet, label) in [
             (None, false, None, false, "native"),
             (Some(ItemModel::LeatherArmor), false, None, false, "leather"),
             (Some(ItemModel::RingMail), false, None, false, "mail"),
             (Some(ItemModel::PlateMail), false, None, false, "plate"),
             (None, true, None, false, "shirt"),
-            (None, true, Some(custom), true, "dyed-shirt-helmet"),
+            (
+                None,
+                true,
+                Some(custom),
+                headwear,
+                if headwear {
+                    "dyed-shirt-helmet"
+                } else {
+                    "dyed-shirt"
+                },
+            ),
             (
                 Some(ItemModel::PlateMail),
                 true,
                 Some(custom),
-                true,
-                "bronze-plate-helmet",
+                headwear,
+                if headwear {
+                    "bronze-plate-helmet"
+                } else {
+                    "bronze-plate"
+                },
             ),
         ] {
             for (posture, motion, held, side) in [
@@ -4410,13 +4426,13 @@ fn fitted_hobgoblin_torso_is_readable_in_native_board_motion() {
             ] {
                 concept_art_motion_review_equipment_facing(
                     model,
-                    &format!("hobgoblin-torso-{name}-{label}-{motion}"),
+                    &format!("{creature}-torso-{name}-{label}-{motion}"),
                     posture,
                     None,
                     true,
                     (480, side),
                     |actor, _| {
-                        actor.gender = Some(gender);
+                        actor.gender = gender;
                         actor.wearing.body = body;
                         actor.wearing.shirt_look = shirt.then_some(WearableLook::TShirt);
                         actor.wearing.finishes.body = finish;
@@ -4431,24 +4447,26 @@ fn fitted_hobgoblin_torso_is_readable_in_native_board_motion() {
     }
 }
 
-#[test]
-fn hobgoblin_torso_removal_reveals_the_independent_shirt_and_native_vest() {
-    use model::{CreatureModel, ItemModel, WearableLook};
-    use tor_protocol::AppearanceGender::{Female, Male};
+fn fitted_creature_torso_removal(
+    model: model::CreatureModel,
+    creature: &str,
+    genders: &[(Option<tor_protocol::AppearanceGender>, &str)],
+    headwear: bool,
+) {
+    use model::{ItemModel, WearableLook};
     use tor_protocol::livery::{Livery, Rgb};
     let output = std::env::var_os("TOR_SPRITE_SMALL_ART_CAPTURE").map(std::path::PathBuf::from);
     if let Some(dir) = &output {
         std::fs::create_dir_all(dir).unwrap();
     }
-    for (gender, name) in [(Male, "male"), (Female, "female")] {
-        let model = CreatureModel::Hobgoblin;
+    for &(gender, name) in genders {
         let mut before = stage();
         before.actors[0].model = model;
-        before.actors[0].gender = Some(gender);
+        before.actors[0].gender = gender;
         before.actors[0].wearing = Default::default();
-        before.actors[0].wearing.head = Some(ItemModel::RingMail);
+        before.actors[0].wearing.head = headwear.then_some(ItemModel::RingMail);
         before.actors[0].wearing.weapons[0] = Some(ItemModel::Mace);
-        before.actors[0].wearing.head_look = Some(WearableLook::IronSkullCap);
+        before.actors[0].wearing.head_look = headwear.then_some(WearableLook::IronSkullCap);
         let mut shirt = before.clone();
         shirt.actors[0].wearing.shirt_look = Some(WearableLook::TShirt);
         shirt.actors[0].wearing.finishes.shirt = Some(Livery {
@@ -4475,7 +4493,7 @@ fn hobgoblin_torso_removal_reveals_the_independent_shirt_and_native_vest() {
             );
             if let Some(dir) = &output {
                 canvas
-                    .save(&dir.join(format!("hobgoblin-torso-{name}-{label}.png")))
+                    .save(&dir.join(format!("{creature}-torso-{name}-{label}.png")))
                     .unwrap();
             }
             canvas.pixels
@@ -4519,4 +4537,56 @@ fn hobgoblin_torso_removal_reveals_the_independent_shirt_and_native_vest() {
             cast::actor(&before.actors[0], 0)
         );
     }
+}
+
+#[test]
+fn fitted_hobgoblin_torso_is_readable_in_native_board_motion() {
+    use tor_protocol::AppearanceGender::{Female, Male};
+    fitted_creature_torso_board_motion(
+        model::CreatureModel::Hobgoblin,
+        "hobgoblin",
+        &[(Some(Male), "male"), (Some(Female), "female")],
+        true,
+    );
+}
+
+#[test]
+fn hobgoblin_torso_removal_reveals_the_independent_shirt_and_native_vest() {
+    use tor_protocol::AppearanceGender::{Female, Male};
+    fitted_creature_torso_removal(
+        model::CreatureModel::Hobgoblin,
+        "hobgoblin",
+        &[(Some(Male), "male"), (Some(Female), "female")],
+        true,
+    );
+}
+
+#[test]
+fn fitted_orc_torso_is_readable_in_native_board_motion() {
+    use tor_protocol::AppearanceGender::{Female, Male};
+    fitted_creature_torso_board_motion(
+        model::CreatureModel::Orc,
+        "orc",
+        &[
+            (None, "undisclosed"),
+            (Some(Male), "male"),
+            (Some(Female), "female"),
+        ],
+        false,
+    );
+}
+
+#[test]
+fn orc_torso_removal_reveals_the_independent_shirt_and_native_vest() {
+    use tor_protocol::AppearanceGender::{Female, Male};
+    fitted_creature_torso_removal(
+        model::CreatureModel::Orc,
+        "orc",
+        &[
+            (None, "undisclosed"),
+            (Some(Male), "male"),
+            (Some(Female), "female"),
+        ],
+        false,
+    );
 }
