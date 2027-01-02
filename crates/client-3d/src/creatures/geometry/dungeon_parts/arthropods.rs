@@ -146,12 +146,7 @@ fn shell(p: &mut Parts, l: &Look) {
     if m == Spider {
         let r = abdomen_radius(m, l.v.woman);
         let center = V::new(0., 0.174, -0.463);
-        oval(
-            &mut p.chitin,
-            center,
-            V::new(r, r * 0.96, r * 1.12),
-            l.skin * 1.24,
-        );
+        spider_abdomen(&mut p.chitin, center, r, l.skin * 1.24);
     } else if m == Beetle {
         let r = abdomen_radius(m, l.v.woman);
         oval(
@@ -202,6 +197,55 @@ fn shell(p: &mut Parts, l: &Look) {
         }
     }
 }
+/// Three branching dorsal bars, with a narrow central spine. The caller
+/// supplies lateral distance, longitudinal position and its own dorsal
+/// mask so the pattern follows the actual shell rather than floating over
+/// it. Drider and spider preserve distinct geometry and native palettes.
+fn branching_bars(u: f32, t: f32) -> f32 {
+    let bar = t - 0.21 * (u * 3.35).sin();
+    let stripe = (bar - 0.33)
+        .abs()
+        .min((bar - 0.543).abs())
+        .min((bar - 0.753).abs());
+    let spine = (u - 0.071) * 0.66;
+    (0.53 - spine.min(stripe - 0.053 + u * 0.021) * 36.).clamp(0., 1.)
+}
+
+/// Preserve the ellipsoid, joint and support samples exactly. Only the
+/// pigmentation varies across its dorsal surface.
+fn spider_abdomen(builder: &mut Builder, center: V, radius: f32, base: V) {
+    let radii = V::new(radius, radius * 0.96, radius * 1.12);
+    let marking = base * V::new(0.83, 0.48, 0.50);
+    builder.blob_painted(center, radii, 7, 0., &|dir, _| {
+        let dorsal = ease(((dir.y - 0.08) / 0.48).clamp(0., 1.));
+        let t = (1. - dir.z) * 0.5;
+        base.lerp(marking, dorsal * branching_bars(dir.x.abs(), t))
+    });
+}
+
+#[test]
+fn spider_abdomen_pigment_preserves_original_triangles_at_each_resolution() {
+    for radius in [abdomen_radius(Spider, false), abdomen_radius(Spider, true)] {
+        for res in [(5, 8), (9, 16), (12, 20), (18, 32)] {
+            let center = V::new(0., 0.174, -0.463);
+            let base = V::new(0.35, 0.20, 0.24);
+            let mut original = Builder::default();
+            original.res = res;
+            oval(
+                &mut original,
+                center,
+                V::new(radius, radius * 0.96, radius * 1.12),
+                base,
+            );
+            let mut revised = Builder::default();
+            revised.res = res;
+            spider_abdomen(&mut revised, center, radius, base);
+            assert!(original.surface_triangles().eq(revised.surface_triangles()));
+            assert!(!original.same_pigments(&revised));
+        }
+    }
+}
+
 fn abdomen_radius(model: CreatureModel, female: bool) -> f32 {
     let base = match model {
         Drider => 0.394,
@@ -394,4 +438,77 @@ fn legs(kit: &mut Kit, parent: Entity, l: &Look) {
             );
         });
     }
+}
+
+#[test]
+fn spider_dorsal_abdomen_has_branched_pigment_and_plain_ventral_shell() {
+    use super::super::test_support::joint_meshes;
+    use bevy::mesh::VertexAttributeValues;
+    let mut failures = Vec::new();
+    for woman in [false, true] {
+        for build in 0..3 {
+            let look = Look::preview_adjusted(Spider, 42, |v| {
+                v.woman = woman;
+                v.build = build;
+            });
+            let (world, rig, _, meshes) = crate::creatures::rogue_tests::spawn_one(&look);
+            let r = abdomen_radius(Spider, woman);
+            let center = V::new(0., 0.174, -0.463);
+            let extent = V::new(r, r * 0.96, r * 1.12);
+            let color = look.skin * 1.24;
+            let linear = Color::srgb(color.x, color.y, color.z).to_linear();
+            let base = V::new(linear.red, linear.green, linear.blue).normalize();
+            let (mut painted, mut plain, mut ventral, mut ventral_painted) = (0, 0, 0, 0);
+            for part in joint_meshes(&world, &rig, &meshes, rig.joint(J::Body).unwrap()) {
+                let Some(VertexAttributeValues::Float32x3(points)) =
+                    part.mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                else {
+                    panic!("abdomen positions");
+                };
+                let Some(VertexAttributeValues::Float32x4(colors)) =
+                    part.mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+                else {
+                    panic!("abdomen colors");
+                };
+                for (&point, &[red, green, blue, _]) in points.iter().zip(colors) {
+                    // Undo the emitted storybook proportion to test the
+                    // actual shell's normalized recipe coordinates.
+                    let position = part.transform.transform_point3(point.into())
+                        / storybook_part(rig.plan, J::Body);
+                    let local = (position - center) / extent;
+                    if (local.length() - 1.0).abs() > 0.001 || local.z > 0.2 {
+                        continue;
+                    }
+                    let delta = V::new(red, green, blue).normalize_or_zero().distance(base);
+                    if local.y > 0.35 {
+                        if delta > 0.025 {
+                            painted += 1;
+                        } else {
+                            plain += 1;
+                        }
+                    } else if local.y < -0.35 {
+                        ventral += 1;
+                        ventral_painted += usize::from(delta > 0.025);
+                    }
+                }
+            }
+            eprintln!("{woman}/{build}: dorsal painted {painted}, plain {plain}, ventral {ventral}, ventral painted {ventral_painted}");
+            // Current deduplicated geometry contributes 30 dorsal
+            // and 45 ventral samples per body. Require both pigment
+            // and original ground colour on at least a fifth of the
+            // dorsal surface witnesses, plus unmarked ventral control.
+            let dorsal = painted + plain;
+            if dorsal < 25
+                || painted * 5 < dorsal
+                || plain * 5 < dorsal
+                || ventral < 20
+                || ventral_painted != 0
+            {
+                failures.push(format!(
+                    "{woman}/{build}: dorsal painted {painted}, plain {plain}, ventral {ventral}, ventral painted {ventral_painted}"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
 }

@@ -41,7 +41,7 @@ fn moving_actor_reclaims_footing_on_the_action_expiry_frame() {
         (CreatureModel::Human, Move::Focus, 2, 2),
         (CreatureModel::Human, Move::Heavy, 2, 2),
         (CreatureModel::Human, Move::Step, 0, 2),
-        (CreatureModel::Aquator, Move::Gesture, 0, 4),
+        (CreatureModel::Aquator, Move::Gesture, 4, 4),
     ] {
         let (mut app, root) = animate_look(Look::of(model, 7), 2, |_| Vec3::ZERO);
         for hz in [20, 60, 120] {
@@ -1123,4 +1123,1385 @@ fn alternating_ground_bird_footing_survives_attack_recovery() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+
+#[test]
+fn zero_time_action_entry_preserves_the_actual_incoming_foot_pose() {
+    let mut violations = Vec::new();
+    let mut peak = 0.0_f32;
+    for model in [CreatureModel::Human, CreatureModel::Sentinel] {
+        // Keep the same actual rig through successive walk/cue/cancel
+        // cycles. No reinstated contact seed or manually sought phase.
+        let (mut app, root) = animate_look(Look::of(model, 9), 45, |f| Vec3::Z * f as f32 * 0.025);
+        let step = |app: &mut App| {
+            app.world_mut()
+                .get_mut::<Transform>(root)
+                .unwrap()
+                .translation
+                .z += 0.025;
+            app.update();
+        };
+        for action in [
+            Move::Strike,
+            Move::Gesture,
+            Move::Focus,
+            Move::Projectile(ProjectileMotion::Toss),
+            Move::Jump,
+            Move::Cast(Accent::Ember),
+            Move::Hex,
+            Move::Fear,
+            Move::Drain,
+            Move::Filch,
+            Move::Gaze,
+            Move::Guard(Accent::Gold),
+            Move::Step,
+            Move::Mend,
+        ] {
+            for stance in 0..2 {
+                for _ in 0..80 {
+                    if app
+                        .world()
+                        .get::<Anim>(root)
+                        .unwrap()
+                        .contacts
+                        .strike_entry
+                        .is_some_and(|seed| {
+                            seed.feet[stance].planted && !seed.feet[1 - stance].planted
+                        })
+                    {
+                        break;
+                    }
+                    step(&mut app);
+                }
+                let anim = app.world().get::<Anim>(root).unwrap();
+                assert!(
+                    anim.contacts
+                        .strike_entry
+                        .is_some_and(|s| s.feet[stance].planted && !s.feet[1 - stance].planted)
+                );
+                let before = ankles(&app, root);
+                let scale = app.world().get::<Rig>(root).unwrap().scale;
+                let facing = (stance == 1).then_some(anim.yaw + 0.8);
+                app.world_mut()
+                    .get_mut::<Anim>(root)
+                    .unwrap()
+                    .act_facing(action, facing);
+                let anim = app.world().get::<Anim>(root).unwrap();
+                let clock = (
+                    anim.time,
+                    anim.walk,
+                    anim.action,
+                    anim.speed,
+                    anim.contacts.rig,
+                );
+                for repeat in 0..2 {
+                    let world = app.world_mut();
+                    world.entity_mut(root).insert(animation::PoseRefresh);
+                    let mut refresh = Schedule::default();
+                    refresh.add_systems(animation::refresh_pose);
+                    refresh.run(world);
+                    let anim = world.get::<Anim>(root).unwrap();
+                    assert_eq!(
+                        (
+                            anim.time,
+                            anim.walk,
+                            anim.action,
+                            anim.speed,
+                            anim.contacts.rig
+                        ),
+                        clock
+                    );
+                    let after = ankles(&app, root);
+                    let distances = [0, 1].map(|i| before[i].distance(after[i]) / scale);
+                    peak = peak.max(distances[0]).max(distances[1]);
+                    if distances.iter().any(|d| *d > 0.005) {
+                        violations.push(format!(
+                            "{model:?}/{action:?}/stance{stance}/repeat{repeat}: {distances:.3?}"
+                        ));
+                    }
+                }
+                app.world_mut()
+                    .get_mut::<Anim>(root)
+                    .unwrap()
+                    .cancel_action();
+                // Allow the real transfer and walk support to settle
+                // before the next cue, without constructing another rig.
+                for _ in 0..24 {
+                    step(&mut app);
+                }
+            }
+        }
+    }
+    eprintln!("zero-time action entry peak normalized ankle displacement {peak:.4}");
+    assert!(
+        violations.is_empty(),
+        "a cue changed the published support without advancing time:\n{}",
+        violations.join("\n")
+    );
+}
+#[test]
+fn grounded_beast_cues_preserve_the_actual_zero_time_support_pose() {
+    let mut violations = Vec::new();
+    for (model, action) in [
+        (CreatureModel::Dragon, Move::Breath(Accent::Ember)),
+        (CreatureModel::Griffin, Move::Fear),
+        (CreatureModel::Centaur, Move::Gesture),
+        (CreatureModel::Emu, Move::Gesture),
+    ] {
+        let (mut app, root) = animate_look(Look::of(model, 42), 29, |f| Vec3::Z * f as f32 * 0.025);
+        let rig = app.world().get::<Rig>(root).unwrap();
+        let scale = rig.scale;
+        let joints: &[J] = if rig.plan == Plan::Bird {
+            &[J::FootL, J::FootR]
+        } else {
+            &[J::HoofFL, J::HoofFR, J::HoofBL, J::HoofBR]
+        };
+        let read = |app: &App| {
+            let world = app.world();
+            let rig = world.get::<Rig>(root).unwrap();
+            joints
+                .iter()
+                .map(|&joint| {
+                    let mut entity = rig.joint(joint).expect("actual support joint");
+                    let mut point = Vec3::ZERO;
+                    loop {
+                        point = world
+                            .get::<Transform>(entity)
+                            .unwrap()
+                            .transform_point(point);
+                        if entity == root {
+                            break point;
+                        }
+                        entity = world.get::<ChildOf>(entity).unwrap().parent();
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        let step = |app: &mut App| {
+            app.world_mut()
+                .get_mut::<Transform>(root)
+                .unwrap()
+                .translation
+                .z += 0.025;
+            app.update();
+        };
+        for stance in 0..3 {
+            // The current pose must actually own world support, with at
+            // least one planted and one swinging foot. Seek by real gait.
+            let has_mixed_support = |s: StrikeEntry| {
+                let feet = s.feet.iter().chain(s.rear_feet.iter().flatten());
+                feet.clone().any(|f| f.planted) && feet.clone().any(|f| !f.planted)
+            };
+            for _ in 0..80 {
+                let a = app.world().get::<Anim>(root).unwrap();
+                if a.contacts.strike_entry.is_some_and(has_mixed_support) {
+                    break;
+                }
+                step(&mut app);
+            }
+            let a = app.world().get::<Anim>(root).unwrap();
+            assert!(
+                a.contacts.strike_entry.is_some_and(has_mixed_support),
+                "{model:?} must have actual planted and swinging support"
+            );
+            assert_eq!(
+                a.contacts.support,
+                a.contacts.strike_entry.map(|s| s.support)
+            );
+            let before = read(&app);
+            app.world_mut().get_mut::<Anim>(root).unwrap().act(action);
+            let a = app.world().get::<Anim>(root).unwrap();
+            let clock = (
+                a.time,
+                a.walk,
+                a.action,
+                a.speed,
+                a.yaw,
+                a.contacts.rig,
+                a.contacts.support,
+            );
+            for repeat in 0..2 {
+                let world = app.world_mut();
+                world.entity_mut(root).insert(animation::PoseRefresh);
+                let mut refresh = Schedule::default();
+                refresh.add_systems(animation::refresh_pose);
+                refresh.run(world);
+                let a = world.get::<Anim>(root).unwrap();
+                assert_eq!(
+                    (
+                        a.time,
+                        a.walk,
+                        a.action,
+                        a.speed,
+                        a.yaw,
+                        a.contacts.rig,
+                        a.contacts.support
+                    ),
+                    clock
+                );
+                let after = read(&app);
+                let shifts: Vec<_> = before
+                    .iter()
+                    .zip(after)
+                    .map(|(a, b)| a.distance(b) / scale)
+                    .collect();
+                eprintln!("{model:?}/{action:?}/{stance}/{repeat}: {shifts:.3?}");
+                if shifts.iter().any(|&shift| shift > 0.005) {
+                    violations.push(format!(
+                        "{model:?}/{action:?}/{stance}/{repeat}: {shifts:.3?}"
+                    ));
+                }
+            }
+            app.world_mut()
+                .get_mut::<Anim>(root)
+                .unwrap()
+                .cancel_action();
+            for _ in 0..27 + stance * 3 {
+                step(&mut app);
+            }
+        }
+    }
+    assert!(violations.is_empty(), "{}", violations.join("\n"));
+}
+
+#[test]
+fn live_ground_beast_travel_reclaims_support_while_a_compatible_cue_finishes() {
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    let mut violations = Vec::new();
+    for (model, action) in [
+        (CreatureModel::Dragon, Move::Breath(Accent::Ember)),
+        (CreatureModel::Griffin, Move::Fear),
+        (CreatureModel::Centaur, Move::Gesture),
+        (CreatureModel::Emu, Move::Gesture),
+    ] {
+        let (mut app, root) = animate_look(Look::of(model, 42), 2, |_| Vec3::ZERO);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1.0 / 60.0,
+        )));
+        let rig = app.world().get::<Rig>(root).unwrap();
+        let scale = rig.scale;
+        let bird = rig.plan == Plan::Bird;
+        let read = |app: &App| {
+            if bird {
+                support_poses(app, root, [J::FootL, J::FootR]).to_vec()
+            } else {
+                support_poses(app, root, [J::HoofFL, J::HoofFR, J::HoofBL, J::HoofBR]).to_vec()
+            }
+        };
+        let travel = |app: &mut App| {
+            app.world_mut()
+                .get_mut::<Transform>(root)
+                .unwrap()
+                .translation
+                .z += 0.025;
+            app.update();
+        };
+        for _ in 0..35 {
+            travel(&mut app);
+        }
+        app.world_mut().get_mut::<Anim>(root).unwrap().act(action);
+        for _ in 0..11 {
+            app.update();
+        }
+        let before = read(&app);
+        let clock = app.world().get::<Anim>(root).unwrap().action.unwrap().1;
+        travel(&mut app);
+        let after = read(&app);
+        let a = app.world().get::<Anim>(root).unwrap();
+        assert!(a.action.is_some_and(|(m, t)| m == action && t > clock));
+        let distances: Vec<_> = before
+            .iter()
+            .zip(&after)
+            .map(|(a, b)| a.0.distance(b.0) / scale)
+            .collect();
+        let owns = a.contacts.rig.is_some();
+        eprintln!("{model:?}: support={owns}, resume shifts={distances:.3?}");
+        let floor_clear = before
+            .iter()
+            .zip(&after)
+            .all(|(a, b)| (a.1.min(0.0) - b.1) / scale <= 0.012);
+        if !owns
+            || !floor_clear
+            || distances.iter().copied().fold(f32::INFINITY, f32::min) > 0.01
+            || distances.iter().copied().fold(0.0, f32::max) > 0.075
+        {
+            violations.push(format!(
+                "{model:?}: support={owns}, floor={floor_clear}, shifts={distances:.3?}"
+            ));
+        }
+        let clock = (a.time, a.walk, a.action, a.contacts.rig);
+        let world = app.world_mut();
+        world.entity_mut(root).insert(animation::PoseRefresh);
+        let mut refresh = Schedule::default();
+        refresh.add_systems(animation::refresh_pose);
+        refresh.run(world);
+        let a = world.get::<Anim>(root).unwrap();
+        assert_eq!((a.time, a.walk, a.action, a.contacts.rig), clock);
+        let refreshed = read(&app);
+        for (a, b) in after.iter().zip(refreshed) {
+            assert!(a.0.distance(b.0) / scale < 0.005);
+        }
+    }
+    assert!(violations.is_empty(), "{}", violations.join("\n"));
+}
+
+#[test]
+fn compatible_ground_beast_cues_admit_travel_without_overriding_explicit_aim() {
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    for (model, action) in [
+        (CreatureModel::Dragon, Move::Breath(Accent::Ember)),
+        (CreatureModel::Griffin, Move::Fear),
+        (CreatureModel::Centaur, Move::Gesture),
+        (CreatureModel::Emu, Move::Gesture),
+    ] {
+        let (mut app, root) = animate_look(Look::of(model, 42), 2, |_| Vec3::ZERO);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1.0 / 60.0,
+        )));
+        let rig = app.world().get::<Rig>(root).unwrap();
+        let scale = rig.scale;
+        let bird = rig.plan == Plan::Bird;
+        let feet = if bird { 2 } else { 4 };
+        let anchors = |app: &App| {
+            if bird {
+                support_poses(app, root, [J::FootL, J::FootR]).to_vec()
+            } else {
+                support_poses(app, root, [J::HoofFL, J::HoofFR, J::HoofBL, J::HoofBR]).to_vec()
+            }
+        };
+        let travel = |app: &mut App, direction: Vec3| {
+            app.world_mut()
+                .get_mut::<Transform>(root)
+                .unwrap()
+                .translation += direction * 0.025;
+            app.update();
+        };
+        for aim in [None, Some(0.0)] {
+            for _ in 0..36 {
+                travel(&mut app, Vec3::Z);
+            }
+            app.world_mut()
+                .get_mut::<Anim>(root)
+                .unwrap()
+                .act_facing(action, aim);
+            for _ in 0..11 {
+                app.update();
+            }
+            let a = app.world().get::<Anim>(root).unwrap();
+            assert!(
+                a.contacts.rig.is_none(),
+                "stationary cue retains its authored support"
+            );
+            let expected = aim.unwrap_or(std::f32::consts::FRAC_PI_2);
+            let before = anchors(&app);
+            for frame in 0..6 {
+                travel(&mut app, Vec3::X);
+                if frame == 0 {
+                    let after = anchors(&app);
+                    let distances: Vec<_> = before
+                        .iter()
+                        .zip(&after)
+                        .map(|(a, b)| a.0.distance(b.0) / scale)
+                        .collect();
+                    eprintln!("{model:?}/{action:?}/{aim:?}: turn entry {distances:.3?}");
+                    assert!(
+                        distances.iter().copied().fold(f32::INFINITY, f32::min) <= 0.012,
+                        "{model:?}/{aim:?}: no retained planted foot {distances:.3?}"
+                    );
+                    if aim.is_none() {
+                        assert!(
+                            distances.iter().copied().fold(0.0, f32::max) <= 0.105,
+                            "{model:?}: renewed turning step snaps {distances:.3?}"
+                        );
+                    }
+                }
+                let a = app.world().get::<Anim>(root).unwrap();
+                assert!(a.action.is_some_and(|(m, _)| m == action));
+                assert_eq!(a.contacts.feet.iter().flatten().count(), feet);
+                assert_eq!(a.target_yaw, Some(expected), "{model:?}/{action:?}/{aim:?}");
+            }
+            app.world_mut()
+                .get_mut::<Anim>(root)
+                .unwrap()
+                .cancel_action();
+            for _ in 0..24 {
+                app.update();
+            }
+        }
+    }
+}
+#[test]
+fn mobile_free_support_cues_follow_travel_without_overwriting_aim() {
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    let mut failures = Vec::new();
+    for model in [
+        CreatureModel::Bat,
+        CreatureModel::Kestrel,
+        CreatureModel::MagicEye,
+        CreatureModel::Phantom,
+        CreatureModel::Fly,
+        CreatureModel::Firefly,
+        CreatureModel::Rattlesnake,
+        CreatureModel::Spider,
+    ] {
+        let (mut app, root) = animate_look(Look::of(model, 42), 2, |_| Vec3::ZERO);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1.0 / 60.0,
+        )));
+        let step = |app: &mut App, direction: Vec3| {
+            app.world_mut()
+                .get_mut::<Transform>(root)
+                .unwrap()
+                .translation += direction * 0.025;
+            app.update();
+        };
+        for cue in [
+            Move::Gesture,
+            Move::Focus,
+            Move::Projectile(ProjectileMotion::Toss),
+        ] {
+            for aim in [None, Some(0.0)] {
+                for _ in 0..36 {
+                    step(&mut app, Vec3::Z);
+                }
+                app.world_mut()
+                    .get_mut::<Anim>(root)
+                    .unwrap()
+                    .act_facing(cue, aim);
+                for _ in 0..11 {
+                    app.update();
+                }
+                let phase = app.world().get::<Anim>(root).unwrap().action.unwrap().1;
+                for _ in 0..6 {
+                    step(&mut app, Vec3::X);
+                }
+                let a = app.world().get::<Anim>(root).unwrap();
+                assert!(
+                    a.action
+                        .is_some_and(|(action, t)| action == cue && t > phase)
+                );
+                let expected = aim.unwrap_or(std::f32::consts::FRAC_PI_2);
+                if a.target_yaw != Some(expected)
+                    || (aim.is_none() && a.yaw < 0.6)
+                    || (aim.is_some() && a.yaw.abs() > 0.02)
+                {
+                    failures.push(format!(
+                        "{model:?}/{cue:?}/{aim:?}: yaw={:.3}, target={:?}",
+                        a.yaw, a.target_yaw
+                    ));
+                }
+                app.world_mut()
+                    .get_mut::<Anim>(root)
+                    .unwrap()
+                    .cancel_action();
+                for _ in 0..24 {
+                    app.update();
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+#[test]
+fn rooted_and_physical_action_facing_remain_separate_from_compatible_travel() {
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    for (model, cue) in [
+        (CreatureModel::Flytrap, Move::Gesture),
+        (CreatureModel::MagicEye, Move::Gaze),
+        (CreatureModel::Rattlesnake, Move::Strike),
+        (CreatureModel::Kestrel, Move::Strike),
+    ] {
+        let (mut app, root) = animate_look(Look::of(model, 42), 2, |_| Vec3::ZERO);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1.0 / 60.0,
+        )));
+        let step = |app: &mut App, direction: Vec3| {
+            app.world_mut()
+                .get_mut::<Transform>(root)
+                .unwrap()
+                .translation += direction * 0.025;
+            app.update();
+        };
+        for _ in 0..36 {
+            step(&mut app, Vec3::Z);
+        }
+        app.world_mut().get_mut::<Anim>(root).unwrap().act(cue);
+        for _ in 0..7 {
+            app.update();
+        }
+        for _ in 0..6 {
+            step(&mut app, Vec3::X);
+        }
+        let a = app.world().get::<Anim>(root).unwrap();
+        assert!(a.action.is_some_and(|(action, _)| action == cue));
+        assert_eq!(a.target_yaw, Some(0.0), "{model:?}/{cue:?}");
+        assert!(a.yaw.abs() < 0.02, "{model:?}/{cue:?}: {}", a.yaw);
+    }
+}
+
+#[test]
+fn interrupted_mobile_action_preserves_the_published_pose_at_zero_time() {
+    let mut failures = Vec::new();
+    for model in [
+        CreatureModel::Bat,
+        CreatureModel::Kestrel,
+        CreatureModel::MagicEye,
+        CreatureModel::Ice,
+        CreatureModel::Wisp,
+        CreatureModel::Phantom,
+        CreatureModel::Fly,
+        CreatureModel::Firefly,
+        CreatureModel::Snake,
+        CreatureModel::Rattlesnake,
+        CreatureModel::Spider,
+    ] {
+        let (mut app, root) = animate_look(Look::of(model, 42), 12, |_| Vec3::ZERO);
+        let action = Move::for_ability("basic_melee", None);
+        let sample = |app: &App| {
+            let world = app.world();
+            let rig = world.get::<Rig>(root).unwrap();
+            rig.joints
+                .iter()
+                .copied()
+                .chain(rig.segments.iter().copied().map(Some))
+                .chain(
+                    rig.wisp_flames
+                        .iter()
+                        .flat_map(|flames| flames.iter().copied().map(Some)),
+                )
+                .enumerate()
+                .filter_map(|(i, id)| Some((i, *world.get::<Transform>(id?)?)))
+                .collect::<Vec<_>>()
+        };
+        for replacement in [None, Some(Move::Gesture)] {
+            app.world_mut().get_mut::<Anim>(root).unwrap().act(action);
+            for _ in 0..120 {
+                app.update();
+                if app
+                    .world()
+                    .get::<Anim>(root)
+                    .unwrap()
+                    .action
+                    .is_some_and(|(_, phase)| phase >= action.impact())
+                {
+                    break;
+                }
+            }
+            assert!(
+                app.world()
+                    .get::<Anim>(root)
+                    .unwrap()
+                    .action
+                    .is_some_and(|(_, phase)| phase >= action.impact() && phase < 1.0)
+            );
+            let before = sample(&app);
+            {
+                let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+                match replacement {
+                    Some(next) => anim.act(next),
+                    None => anim.cancel_action(),
+                }
+            }
+            let clock = app
+                .world()
+                .get::<Anim>(root)
+                .map(|a| (a.time, a.walk, a.action))
+                .unwrap();
+            let scale = app.world().get::<Rig>(root).unwrap().scale;
+            for repeat in 0..2 {
+                let world = app.world_mut();
+                world.entity_mut(root).insert(animation::PoseRefresh);
+                let mut schedule = Schedule::default();
+                schedule.add_systems(animation::refresh_pose);
+                schedule.run(world);
+                assert_eq!(
+                    world
+                        .get::<Anim>(root)
+                        .map(|a| (a.time, a.walk, a.action))
+                        .unwrap(),
+                    clock
+                );
+                let after = sample(&app);
+                let mut largest = (0.0_f32, 0.0_f32, 0, 0.0_f32);
+                for ((i, old), (j, new)) in before.iter().zip(after) {
+                    assert_eq!(*i, j);
+                    let angle = old.rotation.angle_between(new.rotation);
+                    let distance = old.translation.distance(new.translation)
+                        / if j == J::Lift as usize { scale } else { 1.0 };
+                    if angle > largest.0 {
+                        largest.0 = angle;
+                        largest.2 = j;
+                    }
+                    largest.1 = largest.1.max(distance);
+                    largest.3 = largest.3.max(old.scale.distance(new.scale));
+                }
+                if largest.0 > 0.02 || largest.1 > 0.005 || largest.3 > 0.005 {
+                    failures.push(format!("{model:?}/{replacement:?}/refresh {repeat}: attachment {} rotated {:.3}rad, maximum offset {:.3}m, scale delta {:.3}", largest.2, largest.0, largest.1, largest.3));
+                }
+            }
+            // The first timed frame should release, not pause or snap.
+            let first = sample(&app);
+            app.update();
+            let anim = app.world().get::<Anim>(root).unwrap();
+            assert!(anim.time > clock.0);
+            if let Some(next) = replacement {
+                assert!(
+                    anim.action
+                        .is_some_and(|(m, phase)| m == next && phase > 0.0)
+                );
+            } else {
+                assert!(anim.action.is_none());
+            }
+            for ((i, old), (j, new)) in first.iter().zip(sample(&app)) {
+                assert_eq!(*i, j);
+                let delta = old.translation.distance(new.translation)
+                    / if j == J::Lift as usize { scale } else { 1.0 };
+                let angle = old.rotation.angle_between(new.rotation);
+                if delta > 0.10 || angle > 0.4 || old.scale.distance(new.scale) > 0.15 {
+                    failures.push(format!("{model:?}/{replacement:?}/first timed release attachment {j}: {delta:.3}m, {angle:.3}rad"));
+                }
+            }
+            app.world_mut()
+                .get_mut::<Anim>(root)
+                .unwrap()
+                .cancel_action();
+            for _ in 0..45 {
+                app.update();
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn interrupted_segmented_motion_preserves_the_native_link_lengths() {
+    use super::geometry::snake_link;
+    let length = snake_link(0.0, 0.0).length();
+    let mut failures = Vec::new();
+    for model in [CreatureModel::Snake, CreatureModel::Rattlesnake] {
+        let (mut app, root) = animate_look(Look::of(model, 42), 12, |_| Vec3::ZERO);
+        let action = Move::for_ability("basic_melee", None);
+        for phase in [0.2, action.impact(), 0.65] {
+            for replacement in [None, Some(Move::Strike)] {
+                app.world_mut().get_mut::<Anim>(root).unwrap().act(action);
+                for _ in 0..120 {
+                    app.update();
+                    if app
+                        .world()
+                        .get::<Anim>(root)
+                        .unwrap()
+                        .action
+                        .is_some_and(|(_, t)| t >= phase)
+                    {
+                        break;
+                    }
+                }
+                let sample = |app: &App| {
+                    let world = app.world();
+                    let rig = world.get::<Rig>(root).unwrap();
+                    rig.segments
+                        .windows(2)
+                        .map(|pair| {
+                            let a = world.get::<Transform>(pair[0]).unwrap().translation;
+                            let b = world.get::<Transform>(pair[1]).unwrap().translation;
+                            a.distance(b)
+                        })
+                        .collect::<Vec<_>>()
+                };
+                let before = sample(&app);
+                assert!(
+                    !before.is_empty() && before.iter().all(|d| (d - length).abs() < 0.0001),
+                    "{model:?}: native path must have fixed-length links {before:?}"
+                );
+                {
+                    let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+                    if let Some(next) = replacement {
+                        anim.act(next);
+                    } else {
+                        anim.cancel_action();
+                    }
+                }
+                let mut peak = 0.0_f32;
+                for _ in 0..12 {
+                    app.update();
+                    for d in sample(&app) {
+                        peak = peak.max((d - length).abs());
+                    }
+                }
+                if peak > 0.001 {
+                    failures.push(format!(
+                        "{model:?}/{phase:.2}/{replacement:?}: maximum link-length error {peak:.4}m"
+                    ));
+                }
+                app.world_mut()
+                    .get_mut::<Anim>(root)
+                    .unwrap()
+                    .cancel_action();
+                for _ in 0..45 {
+                    app.update();
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn stationary_biped_interruption_releases_world_pose_without_a_first_frame_jump() {
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    let mut failures = Vec::new();
+    for model in [
+        CreatureModel::Human,
+        CreatureModel::Sentinel,
+        CreatureModel::Phantom,
+        CreatureModel::Vampire,
+        CreatureModel::Troll,
+        CreatureModel::Ghost,
+        CreatureModel::SolidGhost,
+    ] {
+        let (mut app, root) = animate_look(Look::of(model, 42), 12, |_| Vec3::ZERO);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1.0 / 60.0,
+        )));
+        let sample = |app: &App| {
+            let world = app.world();
+            let rig = world.get::<Rig>(root).unwrap();
+            [
+                J::Head,
+                J::Torso,
+                J::Hips,
+                J::HandL,
+                J::HandR,
+                J::FootL,
+                J::FootR,
+            ]
+            .into_iter()
+            .filter_map(|joint| {
+                let mut id = rig.joint(joint)?;
+                let mut frame = Affine3A::IDENTITY;
+                loop {
+                    frame = world.get::<Transform>(id)?.compute_affine() * frame;
+                    if id == root {
+                        break;
+                    }
+                    id = world.get::<ChildOf>(id)?.parent();
+                }
+                Some((joint, frame.transform_point3(Vec3::ZERO)))
+            })
+            .collect::<Vec<_>>()
+        };
+        let actions = if matches!(model, CreatureModel::Ghost | CreatureModel::SolidGhost) {
+            &[Move::Strike, Move::Strike.for_body(model, false)][..]
+        } else {
+            &[Move::Strike][..]
+        };
+        for &action in actions {
+            for phase in [0.2, action.impact(), 0.65] {
+                for next in [None, Some(Move::Gesture)] {
+                    app.world_mut().get_mut::<Anim>(root).unwrap().act(action);
+                    for _ in 0..120 {
+                        app.update();
+                        if app
+                            .world()
+                            .get::<Anim>(root)
+                            .unwrap()
+                            .action
+                            .is_some_and(|(_, t)| t >= phase)
+                        {
+                            break;
+                        }
+                    }
+                    let clock = app.world().get::<Anim>(root).unwrap();
+                    assert!(
+                        clock
+                            .action
+                            .is_some_and(|(m, t)| m == action && t >= phase && t < 1.0)
+                    );
+                    let before = sample(&app);
+                    let scale = app.world().get::<Rig>(root).unwrap().scale;
+                    {
+                        let mut a = app.world_mut().get_mut::<Anim>(root).unwrap();
+                        if let Some(next) = next {
+                            a.act(next);
+                        } else {
+                            a.cancel_action();
+                        }
+                    }
+                    if matches!(model, CreatureModel::Ghost | CreatureModel::SolidGhost) {
+                        let clock = app
+                            .world()
+                            .get::<Anim>(root)
+                            .map(|a| (a.time, a.walk, a.action))
+                            .unwrap();
+                        for repeat in 0..2 {
+                            let world = app.world_mut();
+                            world.entity_mut(root).insert(animation::PoseRefresh);
+                            let mut refresh = Schedule::default();
+                            refresh.add_systems(animation::refresh_pose);
+                            refresh.run(world);
+                            assert_eq!(
+                                world
+                                    .get::<Anim>(root)
+                                    .map(|a| (a.time, a.walk, a.action))
+                                    .unwrap(),
+                                clock
+                            );
+                            for ((joint, old), (actual, current)) in before.iter().zip(sample(&app))
+                            {
+                                assert_eq!(*joint, actual);
+                                let jump = old.distance(current) / scale;
+                                if jump > 0.005 {
+                                    failures.push(format!("{model:?}/{action:?}/{phase:.2}/{next:?}/{joint:?}: zero time {repeat} moved {jump:.3}m"));
+                                }
+                            }
+                        }
+                    }
+                    app.update();
+                    for ((joint, old), (actual, current)) in before.iter().zip(sample(&app)) {
+                        assert_eq!(*joint, actual);
+                        let jump = old.distance(current) / scale;
+                        if jump > 0.12 {
+                            failures.push(format!("{model:?}/{action:?}/{phase:.2}/{next:?}/{joint:?}: normalized first-frame movement {jump:.3}m"));
+                        }
+                    }
+                    app.world_mut()
+                        .get_mut::<Anim>(root)
+                        .unwrap()
+                        .cancel_action();
+                    for _ in 0..45 {
+                        app.update();
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn interrupted_winged_actions_preserve_actual_wing_and_airborne_body_pose() {
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    let mut failures = Vec::new();
+    for (model, airborne) in [
+        (CreatureModel::Fairy, false),
+        (CreatureModel::Fairy, true),
+        (CreatureModel::DarkAngel, false),
+        (CreatureModel::DarkAngel, true),
+        (CreatureModel::Griffin, false),
+        (CreatureModel::Griffin, true),
+        (CreatureModel::DragonWhelp, false),
+        (CreatureModel::DragonWhelp, true),
+        (CreatureModel::Kestrel, true),
+    ] {
+        let at = if airborne { Vec3::Y * 2.0 } else { Vec3::ZERO };
+        let (mut app, root) = animate_look(Look::of(model, 42), 12, |_| at);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1.0 / 60.0,
+        )));
+        app.world_mut()
+            .get_mut::<Anim>(root)
+            .unwrap()
+            .set_flight(airborne, false);
+        for _ in 0..18 {
+            app.update();
+        }
+        let sample = |app: &App| {
+            let world = app.world();
+            let rig = world.get::<Rig>(root).unwrap();
+            [
+                J::Lift,
+                J::Head,
+                J::Torso,
+                J::Hips,
+                J::HandL,
+                J::HandR,
+                J::FootL,
+                J::FootR,
+                J::WingL,
+                J::WingR,
+                J::WingTipL,
+                J::WingTipR,
+            ]
+            .into_iter()
+            .filter_map(|joint| {
+                let mut id = rig.joint(joint)?;
+                let mut frame = Affine3A::IDENTITY;
+                loop {
+                    frame = world.get::<Transform>(id)?.compute_affine() * frame;
+                    if id == root {
+                        break;
+                    }
+                    id = world.get::<ChildOf>(id)?.parent();
+                }
+                Some((
+                    joint,
+                    frame.transform_point3(Vec3::ZERO),
+                    frame.transform_vector3(Vec3::Z).normalize_or_zero(),
+                ))
+            })
+            .collect::<Vec<_>>()
+        };
+        let action = Move::Strike.for_body(model, false);
+        for phase in [0.2, action.impact(), 0.65] {
+            for replacement in [None, Some(Move::Gesture)] {
+                let world = app.world_mut();
+                world.get_mut::<Anim>(root).unwrap().act(action);
+                for _ in 0..120 {
+                    app.update();
+                    if app
+                        .world()
+                        .get::<Anim>(root)
+                        .unwrap()
+                        .action
+                        .is_some_and(|(_, t)| t >= phase)
+                    {
+                        break;
+                    }
+                }
+                let a = app.world().get::<Anim>(root).unwrap();
+                assert!(
+                    a.action
+                        .is_some_and(|(mv, t)| mv == action && t >= phase && t < 1.)
+                );
+                assert_eq!(a.flight, if airborne { 1. } else { 0. });
+                let before = sample(&app);
+                let scale = app.world().get::<Rig>(root).unwrap().scale;
+                {
+                    let mut a = app.world_mut().get_mut::<Anim>(root).unwrap();
+                    match replacement {
+                        Some(next) => a.act(next),
+                        None => a.cancel_action(),
+                    };
+                }
+                let clock = app
+                    .world()
+                    .get::<Anim>(root)
+                    .map(|a| (a.time, a.walk, a.flight, a.action))
+                    .unwrap();
+                for repeat in 0..2 {
+                    let world = app.world_mut();
+                    world.entity_mut(root).insert(animation::PoseRefresh);
+                    let mut refresh = Schedule::default();
+                    refresh.add_systems(animation::refresh_pose);
+                    refresh.run(world);
+                    assert_eq!(
+                        world
+                            .get::<Anim>(root)
+                            .map(|a| (a.time, a.walk, a.flight, a.action))
+                            .unwrap(),
+                        clock
+                    );
+                    for ((joint, old, direction), (actual, current, axis)) in
+                        before.iter().zip(sample(&app))
+                    {
+                        assert_eq!(*joint, actual);
+                        if airborne
+                            || matches!(joint, J::WingL | J::WingR | J::WingTipL | J::WingTipR)
+                        {
+                            let shift = old.distance(current) / scale;
+                            let turn = direction.angle_between(axis);
+                            if shift > 0.005 || turn > 0.015 {
+                                failures.push(format!("{model:?}/{airborne}/{phase:.2}/{replacement:?}/{joint:?}/{repeat}: {shift:.3}m {turn:.3}rad"));
+                            }
+                        }
+                    }
+                }
+                app.update();
+                for ((joint, old, _), (actual, current, _)) in before.iter().zip(sample(&app)) {
+                    assert_eq!(*joint, actual);
+                    let shift = old.distance(current) / scale;
+                    if airborne && shift > 0.20 {
+                        failures.push(format!("{model:?}/{airborne}/{phase:.2}/{replacement:?}/{joint:?} first frame: {shift:.3}m"));
+                    }
+                }
+                app.world_mut()
+                    .get_mut::<Anim>(root)
+                    .unwrap()
+                    .cancel_action();
+                for _ in 0..45 {
+                    app.update();
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} interruption jumps:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn signature_winged_actions_and_landing_release_the_actual_presented_pose() {
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    let mut failures = Vec::new();
+    for (model, action) in [
+        (CreatureModel::Griffin, Move::Fear),
+        (CreatureModel::DragonWhelp, Move::Breath(Accent::Ember)),
+        (CreatureModel::Fairy, Move::Strike),
+        (CreatureModel::DarkAngel, Move::Strike),
+    ] {
+        for (airborne, landing) in [(false, false), (true, false), (true, true)] {
+            let (mut app, root) = animate_look(Look::of(model, 42), 12, |_| Vec3::ZERO);
+            app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+                1.0 / 60.0,
+            )));
+            app.world_mut()
+                .get_mut::<Anim>(root)
+                .unwrap()
+                .set_flight(airborne, false);
+            for _ in 0..18 {
+                app.update();
+            }
+            let sample = |app: &App| {
+                let world = app.world();
+                let rig = world.get::<Rig>(root).unwrap();
+                [
+                    J::Head,
+                    J::Neck,
+                    J::Jaw,
+                    J::Snout,
+                    J::WingL,
+                    J::WingR,
+                    J::WingTipL,
+                    J::WingTipR,
+                    J::HoofBL,
+                    J::HoofBR,
+                    J::FootL,
+                    J::FootR,
+                ]
+                .into_iter()
+                .filter_map(|joint| {
+                    let mut id = rig.joint(joint)?;
+                    let mut frame = Affine3A::IDENTITY;
+                    loop {
+                        frame = world.get::<Transform>(id)?.compute_affine() * frame;
+                        if id == root {
+                            break;
+                        }
+                        id = world.get::<ChildOf>(id)?.parent();
+                    }
+                    let axes = [Vec3::X, Vec3::Y, Vec3::Z]
+                        .map(|v| frame.transform_vector3(v).normalize_or_zero());
+                    Some((joint, frame.transform_point3(Vec3::ZERO), axes))
+                })
+                .collect::<Vec<_>>()
+            };
+            app.world_mut().get_mut::<Anim>(root).unwrap().act(action);
+            for _ in 0..120 {
+                app.update();
+                if app
+                    .world()
+                    .get::<Anim>(root)
+                    .unwrap()
+                    .action
+                    .is_some_and(|(_, t)| t >= action.impact())
+                {
+                    break;
+                }
+            }
+            if landing {
+                app.world_mut()
+                    .get_mut::<Anim>(root)
+                    .unwrap()
+                    .set_flight(false, false);
+                for _ in 0..12 {
+                    app.update();
+                }
+                let a = app.world().get::<Anim>(root).unwrap();
+                assert!(
+                    a.flight > 0.0 && a.flight < 0.15,
+                    "landing edge {}",
+                    a.flight
+                );
+            }
+            assert!(app.world().get::<Anim>(root).unwrap().action.is_some());
+            let before = sample(&app);
+            let scale = app.world().get::<Rig>(root).unwrap().scale;
+            app.world_mut()
+                .get_mut::<Anim>(root)
+                .unwrap()
+                .act(Move::Gesture);
+            let clock = app
+                .world()
+                .get::<Anim>(root)
+                .map(|a| (a.time, a.walk, a.flight, a.action))
+                .unwrap();
+            for pass in 0..3 {
+                if pass < 2 {
+                    let world = app.world_mut();
+                    world.entity_mut(root).insert(animation::PoseRefresh);
+                    let mut refresh = Schedule::default();
+                    refresh.add_systems(animation::refresh_pose);
+                    refresh.run(world);
+                    assert_eq!(
+                        world
+                            .get::<Anim>(root)
+                            .map(|a| (a.time, a.walk, a.flight, a.action))
+                            .unwrap(),
+                        clock
+                    );
+                } else {
+                    app.update();
+                }
+                for ((joint, old, axes), (actual, current, after)) in
+                    before.iter().zip(sample(&app))
+                {
+                    assert_eq!(*joint, actual);
+                    let shift = old.distance(current) / scale;
+                    let turn = axes
+                        .iter()
+                        .zip(after)
+                        .map(|(old, new)| old.angle_between(new))
+                        .fold(0.0_f32, f32::max);
+                    if (pass < 2 && (shift > 0.005 || turn > 0.015)) || (pass == 2 && shift > 0.2) {
+                        failures.push(format!("{model:?}/{action:?}/{airborne}/{landing}/{joint:?}/{pass}: {shift:.3}m {turn:.3}rad"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} signature or landing jumps:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn interrupted_ground_actions_keep_secondary_appendages_continuous() {
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    let mut failures = Vec::new();
+    for (model, action, expected) in [
+        (CreatureModel::Unicorn, Move::Strike, &[J::Tail][..]),
+        (
+            CreatureModel::Hellhound,
+            Move::Strike,
+            &[J::SecondHead, J::SecondJaw][..],
+        ),
+        (
+            CreatureModel::Salamander,
+            Move::Strike,
+            &[J::Tail, J::TailTip][..],
+        ),
+        (
+            CreatureModel::BileDemon,
+            Move::Strike,
+            &[J::FlailL, J::FlailR][..],
+        ),
+        (CreatureModel::Griffin, Move::Fear, &[J::Tail][..]),
+        (
+            CreatureModel::DragonWhelp,
+            Move::Breath(Accent::Ember),
+            &[J::Tail][..],
+        ),
+        (CreatureModel::Centaur, Move::Strike, &[J::Tail][..]),
+    ] {
+        let (mut app, root) = animate_look(Look::of(model, 42), 12, |_| Vec3::ZERO);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1.0 / 60.0,
+        )));
+        let sample = |app: &App| {
+            let world = app.world();
+            let rig = world.get::<Rig>(root).unwrap();
+            expected
+                .iter()
+                .filter_map(|&joint| {
+                    let id = rig.joint(joint)?;
+                    let transform = *world.get::<Transform>(id)?;
+                    Some((joint, transform))
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(
+            !sample(&app).is_empty(),
+            "{model:?} lacks all expected joints"
+        );
+        for phase in [0.2, action.impact(), 0.65] {
+            for replacement in [None, Some(Move::Gesture)] {
+                app.world_mut().get_mut::<Anim>(root).unwrap().act(action);
+                for _ in 0..120 {
+                    app.update();
+                    if app
+                        .world()
+                        .get::<Anim>(root)
+                        .unwrap()
+                        .action
+                        .is_some_and(|(_, t)| t >= phase)
+                    {
+                        break;
+                    }
+                }
+                assert!(
+                    app.world()
+                        .get::<Anim>(root)
+                        .unwrap()
+                        .action
+                        .is_some_and(|(mv, t)| mv == action && t >= phase && t < 1.)
+                );
+                let before = sample(&app);
+                {
+                    let mut a = app.world_mut().get_mut::<Anim>(root).unwrap();
+                    match replacement {
+                        Some(next) => a.act(next),
+                        None => a.cancel_action(),
+                    };
+                }
+                let clock = app
+                    .world()
+                    .get::<Anim>(root)
+                    .map(|a| (a.time, a.walk, a.flight, a.action))
+                    .unwrap();
+                let scale = app.world().get::<Rig>(root).unwrap().scale;
+                for pass in 0..2 {
+                    let world = app.world_mut();
+                    world.entity_mut(root).insert(animation::PoseRefresh);
+                    let mut refresh = Schedule::default();
+                    refresh.add_systems(animation::refresh_pose);
+                    refresh.run(world);
+                    assert_eq!(
+                        world
+                            .get::<Anim>(root)
+                            .map(|a| (a.time, a.walk, a.flight, a.action))
+                            .unwrap(),
+                        clock
+                    );
+                    for ((joint, old), (actual, next)) in before.iter().zip(sample(&app)) {
+                        assert_eq!(*joint, actual);
+                        let shift = old.translation.distance(next.translation) / scale;
+                        let turn = old.rotation.angle_between(next.rotation);
+                        if shift > 0.005 || turn > 0.015 {
+                            failures.push(format!("{model:?}/{phase:.2}/{replacement:?}/{joint:?}/{pass}: {shift:.3}m {turn:.3}rad"));
+                        }
+                    }
+                }
+                app.update();
+                for ((joint, old), (actual, next)) in before.iter().zip(sample(&app)) {
+                    assert_eq!(*joint, actual);
+                    let shift = old.translation.distance(next.translation) / scale;
+                    let turn = old.rotation.angle_between(next.rotation);
+                    if shift > 0.12 || turn > 0.30 {
+                        failures.push(format!("{model:?}/{phase:.2}/{replacement:?}/{joint:?} first timed frame: {shift:.3}m {turn:.3}rad"));
+                    }
+                }
+                app.world_mut()
+                    .get_mut::<Anim>(root)
+                    .unwrap()
+                    .cancel_action();
+                for _ in 0..45 {
+                    app.update();
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} secondary articulation jumps:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn moving_death_entry_releases_the_last_presented_stride_without_a_snap() {
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    let mut violations = Vec::new();
+    for model in [
+        CreatureModel::Human,
+        CreatureModel::Orc,
+        CreatureModel::Salamander,
+        CreatureModel::Emu,
+        CreatureModel::Quagga,
+        CreatureModel::Hellhound,
+        CreatureModel::Centaur,
+    ] {
+        for motion in [
+            DeathMotion::Collapse,
+            DeathMotion::Stagger,
+            DeathMotion::Dramatic,
+        ] {
+            for (frames, preroll, delay) in [(33, false, 0.0), (39, false, 0.12), (45, true, 0.0)] {
+                let (mut app, root) =
+                    animate_look(Look::of(model, 42), frames, |n| Vec3::Z * n as f32 * 0.025);
+                app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+                    1.0 / 60.0,
+                )));
+                let sample = |app: &App| {
+                    let world = app.world();
+                    let rig = world.get::<Rig>(root).unwrap();
+                    rig.joints
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(j, id)| Some((j, *world.get::<Transform>((*id)?)?)))
+                        .collect::<Vec<_>>()
+                };
+                let a = app.world().get::<Anim>(root).unwrap();
+                assert!(
+                    a.speed > 0.2 && a.action.is_none(),
+                    "{model:?}: active moving fixture"
+                );
+                let mut previous = sample(&app);
+                let scale = app.world().get::<Rig>(root).unwrap().scale;
+                {
+                    let mut a = app.world_mut().get_mut::<Anim>(root).unwrap();
+                    a.start_death(motion, preroll);
+                    a.death_entry.as_mut().unwrap().impact_delay = delay;
+                    a.dead = a
+                        .dead
+                        .map(|phase| phase - delay / DeathMotion::Collapse.duration());
+                }
+                let mut past_impact = false;
+                for frame in 0..48 {
+                    app.update();
+                    let now = sample(&app);
+                    let phase = app.world().get::<Anim>(root).unwrap().dead.unwrap();
+                    if frame == 0 || (phase >= 0.0 && !past_impact) {
+                        for ((joint, old), (actual, new)) in previous.iter().zip(&now) {
+                            assert_eq!(joint, actual);
+                            let turn = old.rotation.angle_between(new.rotation);
+                            let shift = old.translation.distance(new.translation) / scale;
+                            if turn > 0.25 || shift > 0.065 {
+                                violations.push(format!("{model:?}/{motion:?}/{frames}/{preroll}/{delay}/{frame}/joint {joint}: {shift:.3}m {turn:.3}rad"));
+                            }
+                        }
+                    }
+                    if phase >= 0.0 {
+                        if past_impact {
+                            break;
+                        }
+                        past_impact = true;
+                    }
+                    previous = now;
+                }
+                assert!(past_impact, "{model:?}/{motion:?}: death must advance");
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "{} moving death jumps:\n{}",
+        violations.len(),
+        violations.join("\n")
+    );
 }

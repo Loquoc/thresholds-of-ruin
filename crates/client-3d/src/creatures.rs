@@ -1906,6 +1906,26 @@ impl Move {
         }
     }
 
+    /// The simple hand/head cues leave leg choreography available to the
+    /// actual rig's travel contract, rather than owning a physical step.
+    fn upper_body_stride_cue(self) -> bool {
+        matches!(self, Self::Gesture | Self::Focus | Self::Projectile(_))
+    }
+
+    /// Retain the incoming contact memory until the actual rig admits its
+    /// stride or a jump gathers. Other cues must transfer or release it.
+    fn retains_walk_at_entry(self, support: Option<StrikeEntrySupport>) -> bool {
+        // A gesture can leave a biped's legs alone, but the same cue on
+        // a bird or four-foot body owns a different support choreography.
+        match support {
+            Some(StrikeEntrySupport::Bird) => false,
+            Some(StrikeEntrySupport::FourFoot) => self == Self::Jump,
+            Some(StrikeEntrySupport::Biped) | None => {
+                self == Self::Jump || self.upper_body_stride_cue()
+            }
+        }
+    }
+
     fn uses_ground_contact_handoff(self) -> bool {
         // All these use the shared grounded action or authored beast contact
         // path. Gestures, spells, guards, jumps and projectile cues own their
@@ -2052,6 +2072,8 @@ impl StrikeEntryTransfer {
 #[derive(Default)]
 struct WalkContacts {
     rig: Option<Entity>,
+    /// The admitted rig's actual support role, not the next action's guess.
+    support: Option<StrikeEntrySupport>,
     feet: [Option<WalkFoot>; 4],
     blend: f32,
     settle: Option<f32>,
@@ -2329,10 +2351,9 @@ impl Anim {
         if facing.is_some() {
             self.target_yaw = facing;
         }
-        if self.action.is_some() {
-            self.transition.begin(Some(action));
-        }
-        self.strike_entry = if self.action.is_none() {
+        let interrupted = self.action.is_some();
+        let retain_walk = !interrupted && action.retains_walk_at_entry(self.contacts.support);
+        self.strike_entry = if !interrupted {
             self.contacts
                 .strike_entry
                 .take()
@@ -2340,13 +2361,17 @@ impl Anim {
         } else {
             None
         };
+        // Release existing world support through the generic displayed-pose
+        // transfer when neither the new cue nor its authored handoff owns it.
+        // An interrupted action already uses that same transfer.
+        if interrupted
+            || (!retain_walk && self.contacts.rig.is_some() && self.strike_entry.is_none())
+        {
+            self.transition.begin(Some(action));
+        }
         // Preserve the incoming stride for upper-body cues and jump entry.
         // The pose system releases support on takeoff or for unsupported rigs.
-        if !matches!(
-            action,
-            Move::Jump | Move::Gesture | Move::Focus | Move::Projectile(_)
-        ) || self.action.is_some()
-        {
+        if !retain_walk {
             self.contacts = WalkContacts::default();
         }
         self.action = Some((action, 0.0));
@@ -2385,7 +2410,14 @@ impl Anim {
             ghost_bank: self.ghost_bank,
             action: self.action,
         });
-        self.transition = Default::default();
+        // A moving body has an actual displayed stride even without an
+        // action cue. Reuse the same published-pose handoff while the
+        // remaining motion/support settles; a corpse created at rest
+        // does not need this transfer.
+        let releasing_motion = self.speed > 0.01
+            || self.contacts.blend > 0.01
+            || self.contacts.settle.is_some();
+        self.transition.begin_death(self.action.is_some() || releasing_motion);
         self.death_motion = motion;
         self.dead = Some(if face_corridor { -0.35 } else { 0.0 });
         self.action = None;

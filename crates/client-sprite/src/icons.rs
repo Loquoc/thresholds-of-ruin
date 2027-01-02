@@ -250,7 +250,52 @@ fn shade(Rgb(channels): Rgb, step: usize) -> u32 {
     u32::from_be_bytes([0, r, g, b]).max(1)
 }
 
+// The staff's original shaft has its own authored six-value wood ramp,
+// independent of its metal head and the surrounding leather/blue details.
+const FOCUS_WOOD: [u32; 6] = [0x2b1e32, 0x4a2930, 0x6e3e32, 0x95552d, 0xc28549, 0xf4ba78];
+
+/// Reuse the actual inventory/floor artwork as the source of held material
+/// colors. Device variants share the neutral outline and painted shade slots,
+/// so the held cutout can retain its own pose and grip without duplicating a
+/// second appearance catalog. Cache the two bounded families once.
+pub(crate) fn focus_material_ramp(model: ItemModel, surface: ItemSurface) -> Option<[u32; 6]> {
+    type Ramps = [[u32; 6]; 14];
+    static METALS: OnceLock<Ramps> = OnceLock::new();
+    static WOODS: OnceLock<Ramps> = OnceLock::new();
+
+    let prepare = |model, variant: fn(u8) -> ItemSurface, source: [u32; 6]| {
+        let neutral = &atlas()[shape(model)];
+        let positions = source.map(|color| {
+            neutral
+                .0
+                .iter()
+                .position(|&at| at == color)
+                .expect("authored device shade")
+        });
+        std::array::from_fn(|i| {
+            let tile = finished(model, variant(i as u8));
+            positions.map(|at| tile.0[at])
+        })
+    };
+    let mut ramp = match (model, surface.base()) {
+        (ItemModel::Wand, ItemSurface::Wand(i @ 0..=13)) => METALS
+            .get_or_init(|| prepare(ItemModel::Wand, ItemSurface::Wand, STEEL))[usize::from(i)],
+        (ItemModel::Staff, ItemSurface::Staff(i @ 0..=13)) => WOODS
+            .get_or_init(|| prepare(ItemModel::Staff, ItemSurface::Staff, FOCUS_WOOD))
+            [usize::from(i)],
+        _ => return None,
+    };
+    if let Some(coat) = surface.finish() {
+        recolor_pixels(&mut ramp, coat);
+    }
+    Some(ramp)
+}
+
 fn recolor(tile: &mut Tile, coat: Livery) {
+    recolor_pixels(&mut tile.0, coat);
+}
+
+fn recolor_pixels(pixels: &mut [u32], coat: Livery) {
     let metal = coat.metal.map(alloy);
     let slots = [
         (BLUE, coat.primary),
@@ -260,7 +305,7 @@ fn recolor(tile: &mut Tile, coat: Livery) {
         (STEEL, metal),
         (IRON, metal),
     ];
-    for pixel in &mut tile.0 {
+    for pixel in pixels {
         if *pixel == 0 {
             continue;
         }
@@ -555,11 +600,47 @@ mod tests {
             let dressed = finished(kind, surface.with_finish(Livery::CRIMSON));
             assert_ne!(dressed, base);
             assert_ne!(dressed, item(kind));
-            assert!(base
-                .0
-                .iter()
-                .zip(dressed.0)
-                .all(|(&a, b)| (a == 0) == (b == 0)));
+            assert!(
+                base.0
+                    .iter()
+                    .zip(dressed.0)
+                    .all(|(&a, b)| (a == 0) == (b == 0))
+            );
+        }
+    }
+
+    #[test]
+    fn held_focus_ramps_match_every_authored_icon_material_pixel() {
+        type Variant = fn(u8) -> ItemSurface;
+        for (model, variant, source) in [
+            (ItemModel::Wand, ItemSurface::Wand as Variant, STEEL),
+            (ItemModel::Staff, ItemSurface::Staff as Variant, FOCUS_WOOD),
+        ] {
+            let neutral = item(model);
+            let coat = Livery {
+                trim: Some(Rgb::hex(0x8cc8ff)),
+                metal: Some(Metal::Bronze),
+                ..Livery::default()
+            };
+            for id in 0..14 {
+                for surface in [variant(id), variant(id).with_finish(coat)] {
+                    let actual = finished(model, surface);
+                    let ramp = focus_material_ramp(model, surface).unwrap();
+                    for (step, shade) in source.iter().enumerate() {
+                        let samples = neutral
+                            .0
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, pixel)| *pixel == shade);
+                        let mut count = 0;
+                        for (at, _) in samples {
+                            assert_eq!(actual.0[at], ramp[step]);
+                            count += 1;
+                        }
+                        assert!(count > 0);
+                    }
+                }
+            }
         }
     }
 }

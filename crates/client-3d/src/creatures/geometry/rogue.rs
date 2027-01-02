@@ -3153,7 +3153,7 @@ fn reptile_skull(p: &mut Parts, l: &Look, length: f32) -> Sculpt {
         0.019,
         Vec3::new(0.85, 0.2, 0.48),
     );
-    let nostrils = super::muzzle_parts::NostrilPair::seat_above(
+    let nostrils = super::muzzle_parts::PairedRecess::seat_above(
         &mut skull,
         Vec3::new(0.0, 0.20, 0.245 * length),
         0.025,
@@ -3207,7 +3207,7 @@ fn whelp_head(p: &mut Parts, l: &Look) {
         size,
         Vec3::new(0.73, 0.09, 0.78),
     );
-    let nostrils = super::muzzle_parts::NostrilPair::seat_above(
+    let nostrils = super::muzzle_parts::PairedRecess::seat_above(
         &mut skull,
         Vec3::new(0., 0.20, 0.19),
         0.032,

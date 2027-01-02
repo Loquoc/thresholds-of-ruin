@@ -1321,10 +1321,36 @@ pub(super) fn ear_mounts(
     })
 }
 
+/// Shape the cranium's existing silhouette with real hollow orbits. The
+/// paired recess owns both the depth and the dark cavity pigment.
+fn skeleton_cranium(p: &mut Parts, l: &Look) {
+    use crate::sdf::{Sculpt, Shape::Ellipsoid};
+    let mut skull = Sculpt::default();
+    skull.add(
+        Ellipsoid(V::Y * 0.147, V::new(0.124, 0.132, 0.124)),
+        0.0,
+    );
+    let orbits = super::muzzle_parts::PairedRecess::seat(
+        &mut skull,
+        V::new(0.0, 0.15, 0.28),
+        0.051,
+        V::new(0.042, 0.045, 0.060),
+    );
+    skull.mesh(
+        &mut p.skin,
+        V::new(-0.132, 0.006, -0.132),
+        V::new(0.132, 0.288, 0.132),
+        0.010,
+        &|at, _| l.skin.lerp(INK, orbits.coverage(at)),
+    );
+}
+
 pub(super) fn head(p: &mut Parts, l: &Look, wear: Headwear) -> bool {
     let custom = matches!(l.model, Skeleton | Imp | Salamander);
     let uncovered = wear.exposes_horn_mounts();
-    if custom {
+    if l.model == Skeleton {
+        skeleton_cranium(p, l);
+    } else if custom {
         let radius = if l.model == Imp && uncovered {
             0.168
         } else {
@@ -1435,12 +1461,6 @@ pub(super) fn head(p: &mut Parts, l: &Look, wear: Headwear) -> bool {
             HornedReaper if uncovered => reaper_crown(p, l, s),
             HornedReaper => reaper_horn(p, l, s),
             BileDemon => bile_horn(p, s),
-            Skeleton => oval(
-                &mut p.matte,
-                v(0.051, 0.15, 0.106),
-                V::new(0.046, 0.049, 0.026),
-                INK,
-            ),
             Imp => {
                 let z = if uncovered { 0.14 } else { 0.097 };
                 if !wear.covers_eyes() {
@@ -2284,5 +2304,32 @@ fn dungeon_reaper_ornaments_leave_fitted_eyes_visible() {
         let mut accents = Parts::default();
         assert!(!head(&mut accents, &look, Headwear::Bare));
         assert_eq!(accents.glow.surface_triangles().next().is_none(), woman);
+    }
+}
+
+#[test]
+fn skeleton_eye_orbits_are_recessed_in_the_emitted_bone() {
+    for woman in [false, true] {
+        let look = Look::preview_adjusted(Skeleton, 42, |v| v.woman = woman);
+        let mut parts = Parts::default();
+        assert!(head(&mut parts, &look, Headwear::Bare));
+        for side in [-1.0, 1.0] {
+            let center = V::new(side * 0.051, 0.15, 0.0);
+            let orbit = parts.skin.outer_surface(center, V::Z).unwrap();
+            let brow = parts.skin.outer_surface(center.with_y(0.216), V::Z).unwrap();
+            let projecting_eye = parts.matte.outer_surface(center, V::Z);
+            eprintln!(
+                "Skeleton orbital wall z={:.5}, brow z={:.5}, matte front={projecting_eye:?}",
+                orbit.z, brow.z,
+            );
+            assert!(
+                brow.z - orbit.z > 0.023,
+                "orbit must be a carved opening in bone"
+            );
+            assert!(
+                projecting_eye.is_none(),
+                "do not model a dark ball on top of the skull"
+            );
+        }
     }
 }
