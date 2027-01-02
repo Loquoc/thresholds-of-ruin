@@ -4824,3 +4824,19 @@ The paired change in depth was +0.15±0.12. The first two sets gained a third of
 little. Diving carried more games past floor 12, but that lead was gone by floor 20. Amulets and victories are too few to
 show a loss, and none of the results show a gain, so the change was dropped. With the earlier trials that dove from
 floor 3 and explored to floor 20, no tested cutoff has beaten floor 14.
+
+No group of games suggested a conditional version either. Splitting the 218 games that reached floor 9 into thirds by
+maximum Health, food, current Health or arrival time gave no third a change larger than two standard errors.
+
+### Interrupted rests, phantoms and fainting
+
+Replays of the current bot (600 games) were searched for losses on the deeper floors. None pointed to a new rule.
+
+- **Interrupted rests.** On floors 8 and below, 790 rests were interrupted and 128 were followed by death within 6,000
+  ticks. Neither the resting place nor the warning explains it. Deaths followed 20% of interruptions on stairs and 15%
+  elsewhere. A monster first seen six or more squares away was about as deadly as one first seen adjacent. Low Health
+  matters most, and resting is the cure for that.
+- **Phantoms.** On floors 12 and below, 15 of 281 fights with an unseen body ended in death. Twelve of those began with
+  30–49 Health. Breaking off such fights was the older rule and did worse.
+- **Fainting.** A starving player loses about half its time to fainting, so a floor that looks stuck is often only slow.
+  One game showed no new squares for 16,000 ticks while it walked an ordinary 30-square route between faints.
