@@ -4783,3 +4783,25 @@ Inventory and floor records from replays of the current bot were checked for fou
   1% of the time after food fell to 300 units. Exploring took 62% and searching 15%.
 - **Long searches are rare.** Searching takes 5% of all time. Only 36 of 4,363 floors needed more than 40,000 ticks of it,
   and the player got off 33 of those.
+
+### Fresh games and repeated early deaths
+
+Recent rules were all judged on the same 480 games, so the bot was also run on 120 dungeons never used before. Its
+results held:
+
+| | 480 tuning games | 120 fresh games |
+| --- | --- | --- |
+| Mean deepest floor | 9.1 | 9.2 |
+| Victories | 5 | 2 |
+| Amulets | 10 | 2 |
+| Dead by floor 3 | 112 (23%) | 33 (28%) |
+
+Early deaths depend partly on the dungeon. Earlier trials replayed the 480 dungeons with small differences in play. Counting
+only replays that ended at different times, 30% died by floor 4. Where one replay did, another of the same dungeon did so 57%
+of the time. Some of this is overstated, because two replays can share most of their play before they part.
+
+The repeated deaths were not mainly ambushes at the stairs. Of about 2,300 arrivals on floors 2–6, 28 met four or more
+monsters within eight squares, and 12 of those ended in death within 12,000 ticks. In 150 of the 195 deaths by floor 4, no
+more than two monsters were within eight squares at any time in the last 6,000 ticks. In the eight repeated deaths read in
+full, a rattlesnake was adjacent in six. Earlier trials of ways to fight or avoid rattlesnakes did not help, so no new rule
+follows from this.
