@@ -505,7 +505,7 @@ pub fn animate(
         }
         let steer = match anim.action {
             None => true,
-            Some((Move::Gesture | Move::Focus | Move::Projectile(_), _)) => {
+            Some((action, _)) if action.keeps_biped_stride() => {
                 rig.plan == Plan::Biped && !anim.action_has_target
             }
             _ => false,
@@ -2677,7 +2677,7 @@ fn uses_walk_support(rig: &Rig, a: &Anim) -> bool {
     match a.action {
         None => true,
         // These cues leave a moving character free to keep walking.
-        Some((Move::Gesture | Move::Focus | Move::Projectile(_), _)) => rig.plan == Plan::Biped,
+        Some((action, _)) if action.keeps_biped_stride() => rig.plan == Plan::Biped,
         // Keep the incoming foot anchors through the gather. Seed fresh
         // anchors on landing so they are ready before the knees straighten.
         Some((Move::Jump, t)) if rig.plan == Plan::Biped || four_foot_support(rig) => {

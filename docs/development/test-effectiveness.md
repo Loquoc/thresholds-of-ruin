@@ -4990,3 +4990,39 @@ support, contact, garment and motion tests passed (one optional
 CPU diagnostic ignored), with strict Clippy and the exact native
 renderer build. These results assess the motion and support
 contracts; they do not claim a frame-rate improvement.
+
+### Preserve the displayed walk pose when a cue releases support
+
+A full-body cue could clear the incoming world-walk contacts before
+the ordinary action's first displayed pose. The existing shared
+interruption transfer only started when another action was active,
+so the new cue snapped a visible foot while its own clock was
+still at zero. Preserve the incoming support for stride-compatible
+upper-body cues and jump entry, or admit the authored physical
+attack handoff. Otherwise a retiring world-walk owner enters the
+same short displayed-pose transfer used for interrupted actions.
+The shared stride contract also defines support admission and
+untargeted steering; no separate per-cue pose or timer is needed.
+
+The regression uses two actual rigs through successive real
+walking, cue, zero-time refresh and cancellation cycles. Fourteen
+cue classes exercise both planted stances, including targeted
+and untargeted cues, stride-preserving controls and the authored
+strike entry. Repeating the refresh does not advance clocks or
+change the incoming foot positions. The earlier first-red
+fixture measured up to 39.1 normalized mm of discontinuity;
+the final 56-case fixture measures zero. All 340 selected native
+motion, support, death, recovery and presentation checks passed.
+
+Local 60 Hz renderer captures compare the same walking Human and
+Sentinel changing into a cast. The elapsed frame before the cue
+moves the swinging ankle by 87.7 and 63.7 normalized mm, instead
+of the earlier 199.6 and 138.4; the planted ankles no longer
+move. A separate stop-only control has the same foot positions
+to within 0.001 mm, confirming that the remaining motion belongs
+to the elapsed walk frame, not the zero-time cue. The final
+action expiry and resumed gait match the original support
+coordinates. Sixteen actual matched views and four stop-only
+views were reviewed locally. Strict Clippy, documentation,
+architecture and CI contract checks passed. These are visual
+witnesses, not pixel-perfect CI gates.

@@ -1906,6 +1906,17 @@ impl Move {
         }
     }
 
+    /// These cues do not own a biped's legs or its untargeted steering.
+    fn keeps_biped_stride(self) -> bool {
+        matches!(self, Self::Gesture | Self::Focus | Self::Projectile(_))
+    }
+
+    /// Retain the incoming contact memory until the actual rig admits its
+    /// stride or a jump gathers. Other cues must transfer or release it.
+    fn retains_walk_at_entry(self) -> bool {
+        self == Self::Jump || self.keeps_biped_stride()
+    }
+
     fn uses_ground_contact_handoff(self) -> bool {
         // All these use the shared grounded action or authored beast contact
         // path. Gestures, spells, guards, jumps and projectile cues own their
@@ -2329,10 +2340,9 @@ impl Anim {
         if facing.is_some() {
             self.target_yaw = facing;
         }
-        if self.action.is_some() {
-            self.transition.begin(Some(action));
-        }
-        self.strike_entry = if self.action.is_none() {
+        let interrupted = self.action.is_some();
+        let retain_walk = !interrupted && action.retains_walk_at_entry();
+        self.strike_entry = if !interrupted {
             self.contacts
                 .strike_entry
                 .take()
@@ -2340,13 +2350,17 @@ impl Anim {
         } else {
             None
         };
+        // Release existing world support through the generic displayed-pose
+        // transfer when neither the new cue nor its authored handoff owns it.
+        // An interrupted action already uses that same transfer.
+        if interrupted
+            || (!retain_walk && self.contacts.rig.is_some() && self.strike_entry.is_none())
+        {
+            self.transition.begin(Some(action));
+        }
         // Preserve the incoming stride for upper-body cues and jump entry.
         // The pose system releases support on takeoff or for unsupported rigs.
-        if !matches!(
-            action,
-            Move::Jump | Move::Gesture | Move::Focus | Move::Projectile(_)
-        ) || self.action.is_some()
-        {
+        if !retain_walk {
             self.contacts = WalkContacts::default();
         }
         self.action = Some((action, 0.0));

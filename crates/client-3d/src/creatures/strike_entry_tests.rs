@@ -1124,3 +1124,119 @@ fn alternating_ground_bird_footing_survives_attack_recovery() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+
+#[test]
+fn zero_time_action_entry_preserves_the_actual_incoming_foot_pose() {
+    let mut violations = Vec::new();
+    let mut peak = 0.0_f32;
+    for model in [CreatureModel::Human, CreatureModel::Sentinel] {
+        // Keep the same actual rig through successive walk/cue/cancel
+        // cycles. No reinstated contact seed or manually sought phase.
+        let (mut app, root) = animate_look(Look::of(model, 9), 45, |f| Vec3::Z * f as f32 * 0.025);
+        let step = |app: &mut App| {
+            app.world_mut()
+                .get_mut::<Transform>(root)
+                .unwrap()
+                .translation
+                .z += 0.025;
+            app.update();
+        };
+        for action in [
+            Move::Strike,
+            Move::Gesture,
+            Move::Focus,
+            Move::Projectile(ProjectileMotion::Toss),
+            Move::Jump,
+            Move::Cast(Accent::Ember),
+            Move::Hex,
+            Move::Fear,
+            Move::Drain,
+            Move::Filch,
+            Move::Gaze,
+            Move::Guard(Accent::Gold),
+            Move::Step,
+            Move::Mend,
+        ] {
+            for stance in 0..2 {
+                for _ in 0..80 {
+                    if app
+                        .world()
+                        .get::<Anim>(root)
+                        .unwrap()
+                        .contacts
+                        .strike_entry
+                        .is_some_and(|seed| {
+                            seed.feet[stance].planted && !seed.feet[1 - stance].planted
+                        })
+                    {
+                        break;
+                    }
+                    step(&mut app);
+                }
+                let anim = app.world().get::<Anim>(root).unwrap();
+                assert!(
+                    anim.contacts
+                        .strike_entry
+                        .is_some_and(|s| s.feet[stance].planted && !s.feet[1 - stance].planted)
+                );
+                let before = ankles(&app, root);
+                let scale = app.world().get::<Rig>(root).unwrap().scale;
+                let facing = (stance == 1).then_some(anim.yaw + 0.8);
+                app.world_mut()
+                    .get_mut::<Anim>(root)
+                    .unwrap()
+                    .act_facing(action, facing);
+                let anim = app.world().get::<Anim>(root).unwrap();
+                let clock = (
+                    anim.time,
+                    anim.walk,
+                    anim.action,
+                    anim.speed,
+                    anim.contacts.rig,
+                );
+                for repeat in 0..2 {
+                    let world = app.world_mut();
+                    world.entity_mut(root).insert(animation::PoseRefresh);
+                    let mut refresh = Schedule::default();
+                    refresh.add_systems(animation::refresh_pose);
+                    refresh.run(world);
+                    let anim = world.get::<Anim>(root).unwrap();
+                    assert_eq!(
+                        (
+                            anim.time,
+                            anim.walk,
+                            anim.action,
+                            anim.speed,
+                            anim.contacts.rig
+                        ),
+                        clock
+                    );
+                    let after = ankles(&app, root);
+                    let distances = [0, 1].map(|i| before[i].distance(after[i]) / scale);
+                    peak = peak.max(distances[0]).max(distances[1]);
+                    if distances.iter().any(|d| *d > 0.005) {
+                        violations.push(format!(
+                            "{model:?}/{action:?}/stance{stance}/repeat{repeat}: {distances:.3?}"
+                        ));
+                    }
+                }
+                app.world_mut()
+                    .get_mut::<Anim>(root)
+                    .unwrap()
+                    .cancel_action();
+                // Allow the real transfer and walk support to settle
+                // before the next cue, without constructing another rig.
+                for _ in 0..24 {
+                    step(&mut app);
+                }
+            }
+        }
+    }
+    eprintln!("zero-time action entry peak normalized ankle displacement {peak:.4}");
+    assert!(
+        violations.is_empty(),
+        "a cue changed the published support without advancing time:\n{}",
+        violations.join("\n")
+    );
+}
