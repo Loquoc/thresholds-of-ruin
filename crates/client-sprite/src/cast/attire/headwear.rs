@@ -34,7 +34,7 @@ pub(super) fn apply_base(base: HeadBase, target: &mut Tile, frame: Pose) {
 }
 
 const FACINGS: usize = 5;
-const STYLES: usize = 8;
+const STYLES: usize = 9;
 
 /// The rendered adventurer's ornamental hood yields to a narrow hat.
 /// The same authored underlay works across hat forms and motion cues.
@@ -138,6 +138,7 @@ impl FinishChannel {
     }
 }
 
+const PLUME_COVERTS: Ramp = [0x594649, 0x96827c, 0xc9bda7, 0xe7dfc3, 0xfff4df];
 const CREST_BRUSH: Ramp = [0x4a202b, 0x7a2833, 0xad363a, 0xd85842, 0xf08b62];
 const ETCHED_PATINA: Ramp = [0x17383a, 0x245b57, 0x428077, 0x7eb1a0, 0xc5d9b5];
 const FEDORA_BAND: Ramp = [0x25202c, 0x41323b, 0x5b454e, 0x78606a, 0xa0828c];
@@ -232,6 +233,16 @@ pub(super) fn form(
             FormFinish::Channels(&[
                 (STEEL, FinishChannel::Metal),
                 (CREST_BRUSH, FinishChannel::Primary),
+                (GOLD, FinishChannel::Trim),
+            ]),
+        ),
+        WearableLook::PlumedHelmet if piece == Piece::Helm => (
+            8,
+            None,
+            FormFinish::Channels(&[
+                (STEEL, FinishChannel::Metal),
+                (CREST_BRUSH, FinishChannel::Primary),
+                (PLUME_COVERTS, FinishChannel::Secondary),
                 (GOLD, FinishChannel::Trim),
             ]),
         ),
@@ -723,6 +734,58 @@ mod tests {
                         remap_color(source, GOLD, trim)
                     };
                     assert_eq!(actual, expected, "independent brush, metal and trim");
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn plumed_helmet_preserves_independent_feather_layers_through_every_pose() {
+        use crate::cast::motion::review_equipment_poses;
+        use tor_protocol::livery::{Metal, Rgb};
+        const COVERTS: Ramp = [0x594649, 0x96827c, 0xc9bda7, 0xe7dfc3, 0xfff4df];
+
+        review_equipment_poses(|frame| {
+            let ordinary = frame.gear(Piece::Helm as usize, false);
+            for base in [HeadBase::Native, HeadBase::HighCrown, HeadBase::Delver] {
+                let plume = form(
+                    Some(WearableLook::PlumedHelmet),
+                    Piece::Helm,
+                    frame,
+                    &ordinary,
+                    base,
+                )
+                .expect("plumed helmet keeps its broad feather form in every pose");
+                let original = plume.art.clone();
+                for ramp in [CREST_BRUSH, COVERTS, STEEL, GOLD] {
+                    assert!(original.0.iter().any(|p| ramp.contains(p)));
+                }
+                let finish = Livery {
+                    primary: Some(Rgb::hex(COVERTS[2])),
+                    secondary: Some(Rgb::hex(STEEL[2])),
+                    trim: Some(Rgb::hex(CREST_BRUSH[2])),
+                    metal: Some(Metal::Bronze),
+                    ..Livery::default()
+                };
+                let painted = plume.finished(Piece::Helm, Some(finish));
+                let feathers = dyed_ramp(finish.primary.unwrap());
+                let coverts = dyed_ramp(finish.secondary.unwrap());
+                let metal = dyed_ramp(metal(finish.metal.unwrap()));
+                let trim = dyed_ramp(finish.trim.unwrap());
+                for (actual, source) in painted.0.into_iter().zip(original.0) {
+                    let expected = if CREST_BRUSH.contains(&source) {
+                        remap_color(source, CREST_BRUSH, feathers)
+                    } else if COVERTS.contains(&source) {
+                        remap_color(source, COVERTS, coverts)
+                    } else if STEEL.contains(&source) {
+                        remap_color(source, STEEL, metal)
+                    } else {
+                        remap_color(source, GOLD, trim)
+                    };
+                    assert_eq!(
+                        actual, expected,
+                        "independent feather, covert, metal and trim"
+                    );
                 }
             }
         });

@@ -3195,7 +3195,7 @@ fn disclosed_fedora_survives_actual_stride_mirrored_reach_and_removal_at_play_sc
     review_delver_hat_motion(
         "fedora",
         &[(Direction::East, (1, 0)), (Direction::NorthWest, (-1, -1))],
-        &[WearableLook::Fedora, WearableLook::LeatherHat],
+        &[Some(WearableLook::Fedora), Some(WearableLook::LeatherHat)],
     );
 }
 
@@ -3212,14 +3212,14 @@ fn disclosed_conical_hat_survives_directional_stride_and_reach() {
             (Direction::North, (0, -1)),
             (Direction::NorthWest, (-1, -1)),
         ],
-        &[WearableLook::ConicalHat],
+        &[Some(WearableLook::ConicalHat)],
     );
 }
 
 fn review_delver_hat_motion(
     name: &str,
     directions: &[(Direction, (i32, i32))],
-    styles: &[model::WearableLook],
+    styles: &[Option<model::WearableLook>],
 ) {
     use model::{CreatureModel, ItemModel, WorkCue};
     let output = std::env::var_os("TOR_SPRITE_SMALL_ART_CAPTURE").map(std::path::PathBuf::from);
@@ -3234,7 +3234,7 @@ fn review_delver_hat_motion(
                 .collect();
             old.actors[0].model = CreatureModel::Human;
             old.actors[0].wearing.head = Some(ItemModel::LeatherArmor);
-            old.actors[0].wearing.head_look = Some(style);
+            old.actors[0].wearing.head_look = style;
             let mut next = old.clone();
             next.activity
                 .spans
@@ -3256,8 +3256,10 @@ fn review_delver_hat_motion(
                     false,
                 );
                 if let Some(dir) = &output {
+                    let style = style
+                        .map_or_else(|| "GenericHelm".to_owned(), |s| format!("{s:?}"));
                     canvas
-                        .save(&dir.join(format!("{name}-{style:?}-{direction:?}-{label}.png")))
+                        .save(&dir.join(format!("{name}-{style}-{direction:?}-{label}.png")))
                         .unwrap();
                 }
                 canvas.pixels
@@ -3308,8 +3310,8 @@ fn review_delver_hat_motion(
 fn disclosed_fedora_fits_native_body_slots_through_motion() {
     use model::WearableLook;
     review_native_hat_motion(&[
-        (WearableLook::LeatherHat, "ordinary", None),
-        (WearableLook::Fedora, "fedora", None),
+        (Some(WearableLook::LeatherHat), "ordinary", None),
+        (Some(WearableLook::Fedora), "fedora", None),
     ]);
 }
 
@@ -3318,8 +3320,8 @@ fn disclosed_fedora_uses_native_crown_and_band_finishes() {
     use model::WearableLook;
     use tor_protocol::livery::Livery;
     review_native_hat_motion(&[
-        (WearableLook::Fedora, "fedora-crimson", Some(Livery::CRIMSON)),
-        (WearableLook::Fedora, "fedora-royal", Some(Livery::ROYAL)),
+        (Some(WearableLook::Fedora), "fedora-crimson", Some(Livery::CRIMSON)),
+        (Some(WearableLook::Fedora), "fedora-royal", Some(Livery::ROYAL)),
     ]);
 }
 
@@ -3328,9 +3330,9 @@ fn disclosed_conical_hat_fits_native_body_and_uses_its_finish() {
     use model::WearableLook;
     use tor_protocol::livery::Livery;
     review_native_hat_motion(&[
-        (WearableLook::ConicalHat, "conical", None),
+        (Some(WearableLook::ConicalHat), "conical", None),
         (
-            WearableLook::ConicalHat,
+            Some(WearableLook::ConicalHat),
             "conical-crimson",
             Some(Livery::CRIMSON),
         ),
@@ -3342,25 +3344,25 @@ fn disclosed_dented_pot_fits_native_head_and_materials_through_motion() {
     use model::WearableLook;
     use tor_protocol::livery::Livery;
     review_native_hat_motion(&[
-        (WearableLook::PlumedHelmet, "pot-control", None),
+        (None, "pot-control", None),
         (
-            WearableLook::PlumedHelmet,
+            None,
             "pot-control-crimson",
             Some(Livery::CRIMSON),
         ),
         (
-            WearableLook::PlumedHelmet,
+            None,
             "pot-control-royal",
             Some(Livery::ROYAL),
         ),
-        (WearableLook::DentedPot, "dented-pot", None),
+        (Some(WearableLook::DentedPot), "dented-pot", None),
         (
-            WearableLook::DentedPot,
+            Some(WearableLook::DentedPot),
             "dented-pot-crimson",
             Some(Livery::CRIMSON),
         ),
         (
-            WearableLook::DentedPot,
+            Some(WearableLook::DentedPot),
             "dented-pot-royal",
             Some(Livery::ROYAL),
         ),
@@ -3380,7 +3382,7 @@ fn disclosed_dented_pot_follows_delver_stride_reach_and_removal() {
             (Direction::North, (0, -1)),
             (Direction::NorthWest, (-1, -1)),
         ],
-        &[WearableLook::PlumedHelmet, WearableLook::DentedPot],
+        &[None, Some(WearableLook::DentedPot)],
     );
 }
 
@@ -3389,14 +3391,14 @@ fn disclosed_hard_hat_fits_native_head_and_keeps_directional_lamp() {
     use model::WearableLook;
     use tor_protocol::livery::Livery;
     review_native_hat_motion(&[
-        (WearableLook::HardHat, "hard-hat", None),
+        (Some(WearableLook::HardHat), "hard-hat", None),
         (
-            WearableLook::HardHat,
+            Some(WearableLook::HardHat),
             "hard-hat-crimson",
             Some(Livery::CRIMSON),
         ),
         (
-            WearableLook::HardHat,
+            Some(WearableLook::HardHat),
             "hard-hat-royal",
             Some(Livery::ROYAL),
         ),
@@ -3416,7 +3418,7 @@ fn disclosed_hard_hat_follows_delver_stride_reach_and_removal() {
             (Direction::North, (0, -1)),
             (Direction::NorthWest, (-1, -1)),
         ],
-        &[WearableLook::HardHat],
+        &[Some(WearableLook::HardHat)],
     );
 }
 
@@ -3425,14 +3427,14 @@ fn disclosed_etched_helmet_fits_native_head_and_ornament_finishes() {
     use model::WearableLook;
     use tor_protocol::livery::Livery;
     review_native_hat_motion(&[
-        (WearableLook::EtchedHelmet, "etched", None),
+        (Some(WearableLook::EtchedHelmet), "etched", None),
         (
-            WearableLook::EtchedHelmet,
+            Some(WearableLook::EtchedHelmet),
             "etched-crimson",
             Some(Livery::CRIMSON),
         ),
         (
-            WearableLook::EtchedHelmet,
+            Some(WearableLook::EtchedHelmet),
             "etched-royal",
             Some(Livery::ROYAL),
         ),
@@ -3452,7 +3454,7 @@ fn disclosed_etched_helmet_follows_delver_stride_reach_and_removal() {
             (Direction::North, (0, -1)),
             (Direction::NorthWest, (-1, -1)),
         ],
-        &[WearableLook::EtchedHelmet],
+        &[Some(WearableLook::EtchedHelmet)],
     );
 }
 
@@ -3461,14 +3463,14 @@ fn disclosed_crested_helmet_fits_native_head_and_brush_finishes() {
     use model::WearableLook;
     use tor_protocol::livery::Livery;
     review_native_hat_motion(&[
-        (WearableLook::CrestedHelmet, "crested", None),
+        (Some(WearableLook::CrestedHelmet), "crested", None),
         (
-            WearableLook::CrestedHelmet,
+            Some(WearableLook::CrestedHelmet),
             "crested-crimson",
             Some(Livery::CRIMSON),
         ),
         (
-            WearableLook::CrestedHelmet,
+            Some(WearableLook::CrestedHelmet),
             "crested-royal",
             Some(Livery::ROYAL),
         ),
@@ -3488,13 +3490,49 @@ fn disclosed_crested_helmet_follows_delver_stride_reach_and_removal() {
             (Direction::North, (0, -1)),
             (Direction::NorthWest, (-1, -1)),
         ],
-        &[WearableLook::CrestedHelmet],
+        &[Some(WearableLook::CrestedHelmet)],
+    );
+}
+
+#[test]
+fn disclosed_plumed_helmet_fits_native_heads_and_its_feather_finishes() {
+    use model::WearableLook;
+    use tor_protocol::livery::Livery;
+    review_native_hat_motion(&[
+        (Some(WearableLook::PlumedHelmet), "plumed", None),
+        (
+            Some(WearableLook::PlumedHelmet),
+            "plumed-crimson",
+            Some(Livery::CRIMSON),
+        ),
+        (
+            Some(WearableLook::PlumedHelmet),
+            "plumed-royal",
+            Some(Livery::ROYAL),
+        ),
+    ]);
+}
+
+#[test]
+fn disclosed_plumed_helmet_follows_delver_stride_reach_and_removal() {
+    use model::WearableLook;
+    review_delver_hat_motion(
+        "plumed",
+        &[
+            (Direction::East, (1, 0)),
+            (Direction::SouthEast, (1, 1)),
+            (Direction::South, (0, 1)),
+            (Direction::NorthEast, (1, -1)),
+            (Direction::North, (0, -1)),
+            (Direction::NorthWest, (-1, -1)),
+        ],
+        &[Some(WearableLook::PlumedHelmet)],
     );
 }
 
 fn review_native_hat_motion(
     styles: &[(
-        model::WearableLook,
+        Option<model::WearableLook>,
         &str,
         Option<tor_protocol::livery::Livery>,
     )],
@@ -3522,7 +3560,7 @@ fn review_native_hat_motion(
                 |actor, _| {
                     actor.gender = gender;
                     actor.wearing.head = Some(ItemModel::LeatherArmor);
-                    actor.wearing.head_look = Some(style);
+                    actor.wearing.head_look = style;
                     actor.wearing.finishes.head = finish;
                     actor.wearing.weapons[0] = Some(ItemModel::LongSword);
                     if model == CreatureModel::BlueSentinel {

@@ -6072,3 +6072,27 @@ the full native run; local visual review is not a CI pixel gate.
 All 463 native and 72 integration tests passed (one optional
 ignored), plus strict all-target Clippy, documentation,
 architecture, CI registry and usage checks.
+
+### Authored plumed helmet and explicit generic control
+
+The plumed helmet uses broad directional feather art, with the
+red upper plume, cream coverts, iron shell and trim assigned to
+four independent material channels. The compact authored
+silhouette fits all motion anchors without changing the helmet's
+face opening or the wearer's body pose. The generic helmet
+review now explicitly supplies no appearance look instead of
+using a named look that happens not to have authored art yet.
+
+The first-red test witnessed the absent form. The final test
+checks all four source ramps, including crossed primary,
+secondary, metal and trim finishes, on every motion anchor
+and native, high-crown and Delver bases. Reviewed 168 matched
+native body/finish/pose frames and 54 small board frames through
+directional movement, reaching, pickup and removal. All previous
+2,443 wide, 984 small, 16 fall and 150 rooted/sliding views
+remain identical (54 generic control filenames now say
+GenericHelm); all 222 focused views equal the full native
+run. These are local review evidence, not a CI pixel gate.
+All 466 native and 72 integration tests passed (one optional
+ignored), plus strict all-target Clippy, documentation,
+architecture, CI registry and usage checks.
