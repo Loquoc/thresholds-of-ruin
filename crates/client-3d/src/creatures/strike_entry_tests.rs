@@ -2420,3 +2420,88 @@ fn interrupted_ground_actions_keep_secondary_appendages_continuous() {
         failures.join("\n")
     );
 }
+
+#[test]
+fn moving_death_entry_releases_the_last_presented_stride_without_a_snap() {
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    let mut violations = Vec::new();
+    for model in [
+        CreatureModel::Human,
+        CreatureModel::Orc,
+        CreatureModel::Salamander,
+        CreatureModel::Emu,
+        CreatureModel::Quagga,
+        CreatureModel::Hellhound,
+        CreatureModel::Centaur,
+    ] {
+        for motion in [
+            DeathMotion::Collapse,
+            DeathMotion::Stagger,
+            DeathMotion::Dramatic,
+        ] {
+            for (frames, preroll, delay) in [(33, false, 0.0), (39, false, 0.12), (45, true, 0.0)] {
+                let (mut app, root) =
+                    animate_look(Look::of(model, 42), frames, |n| Vec3::Z * n as f32 * 0.025);
+                app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+                    1.0 / 60.0,
+                )));
+                let sample = |app: &App| {
+                    let world = app.world();
+                    let rig = world.get::<Rig>(root).unwrap();
+                    rig.joints
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(j, id)| Some((j, *world.get::<Transform>((*id)?)?)))
+                        .collect::<Vec<_>>()
+                };
+                let a = app.world().get::<Anim>(root).unwrap();
+                assert!(
+                    a.speed > 0.2 && a.action.is_none(),
+                    "{model:?}: active moving fixture"
+                );
+                let mut previous = sample(&app);
+                let scale = app.world().get::<Rig>(root).unwrap().scale;
+                {
+                    let mut a = app.world_mut().get_mut::<Anim>(root).unwrap();
+                    a.start_death(motion, preroll);
+                    a.death_entry.as_mut().unwrap().impact_delay = delay;
+                    a.dead = a
+                        .dead
+                        .map(|phase| phase - delay / DeathMotion::Collapse.duration());
+                }
+                let mut past_impact = false;
+                for frame in 0..48 {
+                    app.update();
+                    let now = sample(&app);
+                    let phase = app.world().get::<Anim>(root).unwrap().dead.unwrap();
+                    if frame == 0 || (phase >= 0.0 && !past_impact) {
+                        for ((joint, old), (actual, new)) in previous.iter().zip(&now) {
+                            assert_eq!(joint, actual);
+                            let turn = old.rotation.angle_between(new.rotation);
+                            let shift = old.translation.distance(new.translation) / scale;
+                            if turn > 0.25 || shift > 0.065 {
+                                violations.push(format!("{model:?}/{motion:?}/{frames}/{preroll}/{delay}/{frame}/joint {joint}: {shift:.3}m {turn:.3}rad"));
+                            }
+                        }
+                    }
+                    if phase >= 0.0 {
+                        if past_impact {
+                            break;
+                        }
+                        past_impact = true;
+                    }
+                    previous = now;
+                }
+                assert!(past_impact, "{model:?}/{motion:?}: death must advance");
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "{} moving death jumps:\n{}",
+        violations.len(),
+        violations.join("\n")
+    );
+}

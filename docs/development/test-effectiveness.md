@@ -5226,3 +5226,26 @@ instead of immediately snapping to the neutral arc. Local
 visual inspection is not a CI pixel gate.
 All 547 selected native tests, strict Clippy, documentation,
 architecture, CI registry and usage checks passed.
+
+### Release the actual stride into death
+
+A native pose-continuity survey found 449 abrupt first-frame
+joint changes when moving grounded bipeds, birds and quadrupeds
+entered a death animation, including immediate, delayed and
+corridor starts of all three death variants. The largest observed
+joint change exceeded 1.3 radians. The same release from the
+actual presentation used for an interrupted action now also
+applies when physical walking or settling support is active.
+It preserves the current lower-chain and secondary articulation
+until the existing death pose takes over, without changing the
+authoritative death timing or its completed corpse pose.
+
+The focused regression and 579 selected native animation,
+geometry and support tests passed; strict Clippy, documentation,
+architecture, registry and usage checks passed. Reviewed 36
+matched local renderer views covering Human, Orc, Emu, Centaur,
+Quagga, Hellhound and stationary controls. All eight pre-entry
+and eight late comparison views, and the stationary entry
+controls, remained identical. The moving first-frame views now
+retain the actual stride rather than snapping into straight legs.
+Local inspection is not a pixel-perfect CI gate.

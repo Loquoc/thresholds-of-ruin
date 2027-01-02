@@ -2410,7 +2410,14 @@ impl Anim {
             ghost_bank: self.ghost_bank,
             action: self.action,
         });
-        self.transition.begin_death(self.action.is_some());
+        // A moving body has an actual displayed stride even without an
+        // action cue. Reuse the same published-pose handoff while the
+        // remaining motion/support settles; a corpse created at rest
+        // does not need this transfer.
+        let releasing_motion = self.speed > 0.01
+            || self.contacts.blend > 0.01
+            || self.contacts.settle.is_some();
+        self.transition.begin_death(self.action.is_some() || releasing_motion);
         self.death_motion = motion;
         self.dead = Some(if face_corridor { -0.35 } else { 0.0 });
         self.action = None;
