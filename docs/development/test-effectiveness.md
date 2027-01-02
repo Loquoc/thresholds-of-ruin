@@ -6024,3 +6024,25 @@ views match the final full native run. All 457 native tests and
 72 integration tests passed (one optional ignored), with strict
 all-target Clippy, documentation, architecture, CI registry and
 usage checks.
+
+### Authored etched helmet
+
+The native patinated green helmet and brass ornament now have
+one independent Sprite form in each of the five authored views.
+The helmet follows the existing full-cover headwear seat, with
+disjoint metal and ornament ramps and the shared single-pass
+material finish. It retains the original face opening and cheek
+coverage rather than merely changing the generic gold stripe.
+
+A first-red test reproduced the missing form and now verifies its
+material ownership on every motion anchor, including crossed
+custom tint inputs and the native, high-crown and Delver heads.
+Local review compared 168 matched native body/finish/pose frames
+and 54 small Delver board frames through travel, reaching,
+pickup and removal. All prior 2,107 wide, 876 small, 16 fall and
+150 rooted/sliding board captures remained identical; the 222
+focused renders match the full native run. These comparisons
+are local review evidence, not an image equality CI gate.
+All 460 native and 72 integration tests passed (one optional
+ignored), plus strict all-target Clippy, documentation,
+architecture, CI registry and usage checks.

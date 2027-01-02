@@ -3420,6 +3420,42 @@ fn disclosed_hard_hat_follows_delver_stride_reach_and_removal() {
     );
 }
 
+#[test]
+fn disclosed_etched_helmet_fits_native_head_and_ornament_finishes() {
+    use model::WearableLook;
+    use tor_protocol::livery::Livery;
+    review_native_hat_motion(&[
+        (WearableLook::EtchedHelmet, "etched", None),
+        (
+            WearableLook::EtchedHelmet,
+            "etched-crimson",
+            Some(Livery::CRIMSON),
+        ),
+        (
+            WearableLook::EtchedHelmet,
+            "etched-royal",
+            Some(Livery::ROYAL),
+        ),
+    ]);
+}
+
+#[test]
+fn disclosed_etched_helmet_follows_delver_stride_reach_and_removal() {
+    use model::WearableLook;
+    review_delver_hat_motion(
+        "etched",
+        &[
+            (Direction::East, (1, 0)),
+            (Direction::SouthEast, (1, 1)),
+            (Direction::South, (0, 1)),
+            (Direction::NorthEast, (1, -1)),
+            (Direction::North, (0, -1)),
+            (Direction::NorthWest, (-1, -1)),
+        ],
+        &[WearableLook::EtchedHelmet],
+    );
+}
+
 fn review_native_hat_motion(
     styles: &[(
         model::WearableLook,

@@ -34,7 +34,7 @@ pub(super) fn apply_base(base: HeadBase, target: &mut Tile, frame: Pose) {
 }
 
 const FACINGS: usize = 5;
-const STYLES: usize = 6;
+const STYLES: usize = 7;
 
 /// The rendered adventurer's ornamental hood yields to a narrow hat.
 /// The same authored underlay works across hat forms and motion cues.
@@ -138,6 +138,7 @@ impl FinishChannel {
     }
 }
 
+const ETCHED_PATINA: Ramp = [0x17383a, 0x245b57, 0x428077, 0x7eb1a0, 0xc5d9b5];
 const FEDORA_BAND: Ramp = [0x25202c, 0x41323b, 0x5b454e, 0x78606a, 0xa0828c];
 
 impl Form {
@@ -206,6 +207,14 @@ pub(super) fn form(
             Some(11),
             FormFinish::Channels([
                 (STEEL, FinishChannel::Metal),
+                (GOLD, FinishChannel::Trim),
+            ]),
+        ),
+        WearableLook::EtchedHelmet if piece == Piece::Helm => (
+            6,
+            None,
+            FormFinish::Channels([
+                (ETCHED_PATINA, FinishChannel::Metal),
                 (GOLD, FinishChannel::Trim),
             ]),
         ),
@@ -611,6 +620,48 @@ mod tests {
                     remap_color(pixel, FEDORA_BAND, alias_secondary_ramp)
                 };
                 assert_eq!(crossed.0[i], expected, "finish channels must not cascade");
+            }
+        });
+    }
+
+    #[test]
+    fn etched_helmet_keeps_its_native_metal_and_ornament_on_all_motion_anchors() {
+        use crate::cast::motion::review_equipment_poses;
+        use tor_protocol::livery::{Metal, Rgb};
+        const PATINA: Ramp = [0x17383a, 0x245b57, 0x428077, 0x7eb1a0, 0xc5d9b5];
+
+        review_equipment_poses(|frame| {
+            let ordinary = frame.gear(Piece::Helm as usize, false);
+            for base in [HeadBase::Native, HeadBase::HighCrown, HeadBase::Delver] {
+                let etched = form(
+                    Some(WearableLook::EtchedHelmet),
+                    Piece::Helm,
+                    frame,
+                    &ordinary,
+                    base,
+                )
+                .expect("the etched helmet has separately authored metal and trim");
+                let original = etched.art.clone();
+                assert_ne!(original, ordinary);
+                assert!(original.0.iter().any(|p| PATINA.contains(p)));
+                assert!(original.0.iter().any(|p| GOLD.contains(p)));
+                let finish = Livery {
+                    metal: Some(Metal::Iron),
+                    trim: Some(Rgb::hex(PATINA[2])),
+                    primary: Some(Rgb::hex(0x49a58a)),
+                    ..Livery::default()
+                };
+                let painted = etched.finished(Piece::Helm, Some(finish));
+                let metal = dyed_ramp(metal(finish.metal.unwrap()));
+                let trim = dyed_ramp(finish.trim.unwrap());
+                for (actual, source) in painted.0.into_iter().zip(original.0) {
+                    let expected = if PATINA.contains(&source) {
+                        remap_color(source, PATINA, metal)
+                    } else {
+                        remap_color(source, GOLD, trim)
+                    };
+                    assert_eq!(actual, expected, "independent metal and etched ornament");
+                }
             }
         });
     }
