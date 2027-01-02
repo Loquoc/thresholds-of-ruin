@@ -4732,3 +4732,25 @@ Real games kept little of that. The table covers the 2,964 floors that both vers
 The mean deepest floor changed by +0.06 ± 0.28. The four seed sets gave +0.17, −0.44, +1.00 and −0.48. Victories went
 from five to seven and amulets from 10 to 13, while deaths by floor 3 went from 112 to 118. The rule was dropped: a saving
 of about 1%, itself uncertain, does not justify another rule.
+
+### Staying on a floor for food that is probably there
+
+When food runs short the bot stops exploring and takes the stairs. Yet the dungeon always places food on the fourth new
+floor in a row without any, so some floors are much likelier than others to hold it. In the 480 games of the current bot,
+fully explored floors gave food 41% of the time, but 80% after three floors without. About 140 floors were left early
+with at least a 40% chance of unseen food.
+
+The trial estimated that chance from the floors seen so far. A bot short of food kept exploring while the chance was at
+least 35% and 150 units of food remained. The estimate itself was sound: floors rated at 70% or more gave food 62–89% of
+the time.
+
+| 480 pairs of games | Before | After |
+| --- | --- | --- |
+| Mean deepest floor (paired difference +0.01 ± 0.06) | 9.1 | 9.2 |
+| Games that ended with 150 units of food or less | 28 | 25 |
+| Victories | 5 | 5 |
+| Amulets | 10 | 10 |
+| Dead by floor 3 | 112 | 112 |
+
+Few games changed, and most of those that starved before still did. They typically reached the likely floor with too little
+food left to search it, or explored it almost fully and found nothing. The rule was dropped.
