@@ -1,0 +1,61 @@
+//! The underlying animated cloth torso is selected by real torso ownership.
+//! A native decorative breastplate yields to either an actual shirt or
+//! armor, without removing the separately owned native head and footwear.
+use super::{
+    GOLD, Pose, Ramp, STEEL, TEAL, Tile, Wearing, dye, dyed_ramp, metal, remap, remap_color,
+    slot_art::SlotPatch,
+};
+use crate::cast::body_art::BodyArt;
+
+#[derive(Clone, Copy)]
+pub(super) enum TorsoBase {
+    Native,
+    Uniform,
+}
+
+pub(super) fn replace_base(
+    base: TorsoBase,
+    tile: &mut Tile,
+    worn: &Wearing,
+    frame: Pose,
+    native_cloth: Ramp,
+) -> bool {
+    if !matches!(base, TorsoBase::Uniform) || (worn.body.is_none() && worn.shirt_look.is_none()) {
+        return false;
+    }
+    static CLOTH: BodyArt = BodyArt::new(include_bytes!("../../../assets/uniform-torso-base.png"));
+    static NATIVE_HEAD: SlotPatch = SlotPatch::new(include_bytes!(
+        "../../../assets/uniform-torso-native-head.png"
+    ));
+    let (cycle, phase) = frame.cycle_phase();
+    *tile = CLOTH.frame(cycle, phase);
+
+    let guard = worn.guard_livery.unwrap_or_default();
+    let native = guard.primary.map_or(native_cloth, dyed_ramp);
+    let fabric = if worn.shirt_look.is_some() {
+        worn.finishes
+            .shirt
+            .and_then(|finish| finish.primary)
+            .map_or(TEAL, dyed_ramp)
+    } else {
+        native
+    };
+    remap(tile, TEAL, fabric);
+    // The authored steel here belongs to the native footwear; skin and
+    // trousers have independent colors and cannot acquire this metal.
+    dye(tile, STEEL, guard.metal.map(metal));
+    if worn.head.is_none() {
+        let trim = guard.trim.map_or(GOLD, dyed_ramp);
+        let steel = guard.metal.map(metal).map_or(STEEL, dyed_ramp);
+        NATIVE_HEAD.apply_mapped(tile, frame, |color| {
+            if TEAL.contains(&color) {
+                remap_color(color, TEAL, native)
+            } else if STEEL.contains(&color) {
+                remap_color(color, STEEL, steel)
+            } else {
+                remap_color(color, GOLD, trim)
+            }
+        });
+    }
+    true
+}

@@ -5804,3 +5804,34 @@ wide, 576 small, 16 fall and 150 rooted/sliding captures were unchanged.
 All 432 native tests, 72 integrations (one optional live check
 ignored), strict all-target Clippy and scoped formatting passed.
 Captures are local visual review, not a pixel-perfect CI gate.
+
+### Equipped torso ownership replaces the native uniform breastplate
+
+The three Sentinel designs shared a decorative breastplate and
+shoulders that remained visible around an equipped shirt. A native
+uniform now supplies one authored underlying cloth torso, selected
+only when an actual shirt or armor is disclosed. The separate
+native head layer remains when no real head slot replaces it;
+the trousers, footwear, head materials, and real shirt fabric
+keep independent color ownership. A real worn armor still takes
+precedence over the shirt. The original unequipped uniform, other
+body eligibility, and held equipment remain intact.
+
+Both first-red witnesses failed: decorative steel still occupied
+the shirt shoulders, and its own finish never reached the sleeves.
+The revised tests check the actual shoulder artwork, real armor
+priority, original crest colors, independent shirt dye and native
+head/boot controls, and motion through equipped silhouettes.
+The shared sparse slot patch decoder uses the same authored pose
+clock as the body and headwear atlas; there is no runtime pixel
+region guess or model-specific collision workaround.
+
+Local review inspected 168 actual board captures across the three
+Sentinel variants with an explicit Royal livery, four wardrobe
+combinations and melee/casting. Another 48 smaller lit/unlit
+captures show the distinct native crests with a separately
+finished green shirt, at both gameplay sizes. The previous 1,078
+wide, 576 small, 16 fall and 150 rooted/sliding captures were
+unchanged. All 436 native tests, 72 integrations (one optional
+live check ignored), and strict all-target Clippy passed. Local
+captures support visual review, not a pixel-perfect CI gate.

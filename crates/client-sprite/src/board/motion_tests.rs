@@ -3064,3 +3064,128 @@ fn headwear_keeps_actual_delver_direction_and_stride() {
         assert!(changes(&frames[0][2], &frames[1][2]) >= 12);
     }
 }
+#[test]
+fn uniform_torso_replacement_retains_independent_head_and_held_motion() {
+    use model::{CreatureModel, ItemModel, WearableLook};
+    use tor_protocol::livery::Livery;
+    for (model, label) in [
+        (CreatureModel::Sentinel, "sentinel"),
+        (CreatureModel::RedSentinel, "red-sentinel"),
+        (CreatureModel::BlueSentinel, "blue-sentinel"),
+    ] {
+        for (variant, body, head, shirt) in [
+            ("shirt", None, None, true),
+            ("shirt-skull", None, Some(WearableLook::IronSkullCap), true),
+            ("leather", Some(ItemModel::LeatherArmor), None, false),
+            (
+                "plate-visor",
+                Some(ItemModel::PlateMail),
+                Some(WearableLook::VisoredHelmet),
+                true,
+            ),
+        ] {
+            for (motion, pose, held) in [
+                ("melee", ActivityPosture::Melee, ItemModel::LongSword),
+                ("cast", ActivityPosture::Casting, ItemModel::Wand),
+            ] {
+                concept_art_motion_review_equipment(
+                    model,
+                    &format!("torso-{label}-{variant}-{motion}"),
+                    pose,
+                    None,
+                    true,
+                    480,
+                    |actor, _| {
+                        actor.wearing.guard_livery = Some(Livery::ROYAL);
+                        actor.wearing.body = body;
+                        actor.wearing.head = head.map(|_| ItemModel::RingMail);
+                        actor.wearing.head_look = head;
+                        actor.wearing.shirt_look = shirt.then_some(WearableLook::TShirt);
+                        actor.wearing.finishes.shirt = shirt.then_some(Livery::CRIMSON);
+                        actor.wearing.weapons[0] = Some(held);
+                    },
+                );
+            }
+        }
+    }
+}
+#[test]
+fn uniform_torso_replacement_is_readable_at_normal_sizes_in_native_liveries() {
+    use model::{CreatureModel, ItemModel, WearableLook};
+    use tor_protocol::livery::Livery;
+    let output = std::env::var_os("TOR_SPRITE_SMALL_ART_CAPTURE").map(std::path::PathBuf::from);
+    if let Some(dir) = &output {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    for (model, name) in [
+        (CreatureModel::Sentinel, "sentinel"),
+        (CreatureModel::RedSentinel, "red"),
+        (CreatureModel::BlueSentinel, "blue"),
+    ] {
+        for (lit, lighting) in [(true, "lit"), (false, "unlit")] {
+            let mut before = stage();
+            for cell in &mut before.visible {
+                if cell.position != before.feet {
+                    cell.lit = lit;
+                }
+            }
+            let actor = foe(&mut before);
+            before.actors[1].model = model;
+            before.actors[1].wearing.shirt_look = Some(WearableLook::TShirt);
+            before.actors[1].wearing.finishes.shirt = Some(Livery::VERDANT);
+            before.actors[1].wearing.weapons[0] = Some(ItemModel::LongSword);
+            // No guard livery override: the native decorative head retains
+            // each model's own colors, distinct from the real green shirt.
+            assert!(before.actors[1].wearing.guard_livery.is_none());
+            let mut armed = before.clone();
+            let mut strike = activity(
+                &armed,
+                SpanKind::WindUp {
+                    posture: ActivityPosture::Melee,
+                },
+            );
+            strike.actor = actor;
+            strike.strikes.push(StrikeMark {
+                tick: 50,
+                ordinal: Some(0),
+            });
+            armed.activity.spans.push((1, strike));
+            for size in [48, 64] {
+                let mut board = Board::default();
+                board.update(None, &before, 0);
+                let draw =
+                    |b: &mut Board, view: &View, at, label: &str| {
+                        let width = 7 * size;
+                        let mut canvas = Canvas::new(width, 2 * size);
+                        b.draw(
+                            view,
+                            &mut canvas,
+                            Lens {
+                                x: width / 2,
+                                y: size,
+                                size,
+                            },
+                            at,
+                            None,
+                            false,
+                        );
+                        if let Some(dir) = &output {
+                            canvas
+                                .save(&dir.join(format!(
+                                    "torso-native-{name}-{size}-{lighting}-{label}.png"
+                                )))
+                                .unwrap();
+                        }
+                        canvas.pixels
+                    };
+                draw(&mut board, &before, 0, "idle");
+                board.update(Some(&before), &armed, 1000);
+                let wind = draw(&mut board, &armed, 1040, "wind");
+                let contact = draw(&mut board, &armed, 1150, "contact");
+                let recovery = draw(&mut board, &armed, 1260, "recovery");
+                assert!(changes(&wind, &contact) > 40);
+                assert!(changes(&contact, &recovery) > 40);
+            }
+        }
+    }
+}

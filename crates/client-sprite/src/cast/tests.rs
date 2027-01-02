@@ -2863,3 +2863,112 @@ fn equipped_headwear_replaces_the_uniforms_decorative_crest() {
         assert_eq!(actor(&actor_with_slot, 0), native);
     }
 }
+// Future body-layer study: a real shirt replaces the native decorative
+// breastplate/shoulders, not merely its central colored panel. A real
+// worn armor piece still takes priority.
+#[test]
+fn equipped_shirt_replaces_the_uniform_decorative_torso_not_real_armor() {
+    use tor_client_3d_model::WearableLook;
+    for model in [
+        CreatureModel::Sentinel,
+        CreatureModel::RedSentinel,
+        CreatureModel::BlueSentinel,
+    ] {
+        let mut who = figure(model);
+        let native = actor(&who, 0);
+        let shoulder_steel = |tile: &Tile| {
+            (18..22)
+                .flat_map(|y| (5..10).chain(23..27).map(move |x| y * EDGE + x))
+                .filter(|&i| {
+                    matches!(
+                        tile.0[i],
+                        0x343453 | 0x465575 | 0x748cb2 | 0xa8c8d2 | 0xdce6d7
+                    )
+                })
+                .count()
+        };
+        let before = shoulder_steel(&native);
+        assert!(before > 10, "{model:?} native decorative torso");
+        who.wearing.shirt_look = Some(WearableLook::TShirt);
+        let shirt = actor(&who, 0);
+        // A torso replacement cannot remove or recolor the independent
+        // native head slot, including the exact original crest livery.
+        assert_eq!(&shirt.0[..EDGE * 10], &native.0[..EDGE * 10]);
+        assert!(
+            shoulder_steel(&shirt) < before / 2,
+            "{model:?}: decorative steel still owns the cloth shoulders"
+        );
+        who.wearing.body = Some(ItemModel::PlateMail);
+        let armor = actor(&who, 0);
+        assert!(
+            shoulder_steel(&armor) > shoulder_steel(&shirt),
+            "equipped armor must retain its own visible steel"
+        );
+    }
+}
+#[test]
+fn uniform_torso_uses_equipped_shirt_material_without_tinting_native_head_or_boots() {
+    use tor_client_3d_model::WearableLook;
+    use tor_protocol::livery::{Livery, Rgb};
+
+    for model in [
+        CreatureModel::Sentinel,
+        CreatureModel::RedSentinel,
+        CreatureModel::BlueSentinel,
+    ] {
+        let mut guard = figure(model);
+        guard.wearing.guard_livery = Some(Livery::ROYAL);
+        guard.wearing.shirt_look = Some(WearableLook::TShirt);
+        guard.wearing.finishes.shirt = Some(Livery {
+            primary: Some(Rgb::hex(0xaa162c)),
+            ..Default::default()
+        });
+        for head in [
+            None,
+            Some(WearableLook::IronSkullCap),
+            Some(WearableLook::VisoredHelmet),
+        ] {
+            guard.wearing.head = head.map(|_| ItemModel::RingMail);
+            guard.wearing.head_look = head;
+            let red = actor(&guard, 0);
+            guard.wearing.finishes.shirt = Some(Livery {
+                primary: Some(Rgb::hex(0x215637)),
+                ..Default::default()
+            });
+            let green = actor(&guard, 0);
+            assert_eq!(
+                &red.0[..EDGE * 16],
+                &green.0[..EDGE * 16],
+                "shirt dye cannot change the head"
+            );
+            assert_eq!(
+                &red.0[EDGE * 26..],
+                &green.0[EDGE * 26..],
+                "shirt dye cannot change native footwear"
+            );
+            let side_fabric =
+                (18..22).flat_map(|y| (5..10).chain(23..27).map(move |x| y * EDGE + x));
+            assert!(
+                side_fabric.filter(|&i| red.0[i] != green.0[i]).count() >= 4,
+                "shirt material must reach the sleeves"
+            );
+            guard.wearing.finishes.shirt = Some(Livery {
+                primary: Some(Rgb::hex(0xaa162c)),
+                ..Default::default()
+            });
+        }
+        // Actual independently worn armor and headwear keep their own
+        // silhouettes even with a shirt underneath, in every motion cycle.
+        let mut plate = guard.clone();
+        plate.wearing.body = Some(ItemModel::PlateMail);
+        let mut leather = guard.clone();
+        leather.wearing.body = Some(ItemModel::LeatherArmor);
+        for phase in 0..8 {
+            for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+                let shirt = action(&guard, motion, phase, 1, 0);
+                assert!(shirt != action(&plate, motion, phase, 1, 0));
+                assert!(shirt != action(&leather, motion, phase, 1, 0));
+            }
+        }
+    }
+}

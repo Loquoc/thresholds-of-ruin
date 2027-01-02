@@ -41,20 +41,20 @@ fn decode(bytes: &'static [u8]) -> Vec<Tile> {
 
 /// One authored body/optics combination; cache the decoded frames only
 /// when that presentation is actually disclosed.
-struct BodyArt {
+pub(super) struct BodyArt {
     bytes: &'static [u8],
     frames: OnceLock<Vec<Tile>>,
 }
 
 impl BodyArt {
-    const fn new(bytes: &'static [u8]) -> Self {
+    pub(super) const fn new(bytes: &'static [u8]) -> Self {
         Self {
             bytes,
             frames: OnceLock::new(),
         }
     }
 
-    fn frame(&self, cycle: PoseCycle, phase: usize) -> Tile {
+    pub(super) fn frame(&self, cycle: PoseCycle, phase: usize) -> Tile {
         let frames = self.frames.get_or_init(|| decode(self.bytes));
         frames[cycle.atlas_index(phase)].clone()
     }

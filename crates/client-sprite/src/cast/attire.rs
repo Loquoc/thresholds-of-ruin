@@ -4,7 +4,10 @@ use super::{Actor, CreatureModel, EDGE, Tile, grip_layout::GripLayout, motion::P
 use tor_client_3d_model::{ItemModel, ItemSurface, WearableLook, Wearing};
 use tor_protocol::livery::{Emblem, Livery, Metal, Rgb};
 mod headwear;
+mod slot_art;
+mod torso;
 use headwear::HeadBase;
+use torso::TorsoBase;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Piece {
@@ -71,41 +74,60 @@ struct Presentation {
     clothing: ClothingLayout,
     grips: GripLayout,
     head_base: HeadBase,
+    torso_base: TorsoBase,
 }
 
 fn presentation(actor: &Actor) -> Option<Presentation> {
     use CreatureModel::*;
-    let (clothing, grips, head_base) = match actor.model {
+    let (clothing, grips, head_base, torso_base) = match actor.model {
         Human | Humanoid | DarkElf => (
             ClothingLayout::Clothes,
             GripLayout::STANDARD,
             HeadBase::Native,
+            TorsoBase::Native,
         ),
         Scout => (
             ClothingLayout::Clothes,
             GripLayout::STANDARD,
             HeadBase::Scout,
+            TorsoBase::Native,
         ),
         Placeholder if actor.is_self => (
             ClothingLayout::Clothes,
             GripLayout::STANDARD,
             HeadBase::Native,
+            TorsoBase::Native,
         ),
         Sentinel | RedSentinel | BlueSentinel => (
             ClothingLayout::Uniform,
             GripLayout::STANDARD,
             HeadBase::Uniform,
+            TorsoBase::Uniform,
         ),
-        Mage | RedMage => (ClothingLayout::Robe, GripLayout::STANDARD, HeadBase::Native),
+        Mage | RedMage => (
+            ClothingLayout::Robe,
+            GripLayout::STANDARD,
+            HeadBase::Native,
+            TorsoBase::Native,
+        ),
         Goblin | Hobgoblin | Orc | Troll | Giant | HornedReaper | Skeleton | Zombie | Vampire
-        | Leprechaun | Nymph | Medusa | DarkAngel => {
-            (ClothingLayout::None, GripLayout::STANDARD, HeadBase::Native)
-        }
-        Centaur => (ClothingLayout::None, GripLayout::MOUNTED, HeadBase::Native),
+        | Leprechaun | Nymph | Medusa | DarkAngel => (
+            ClothingLayout::None,
+            GripLayout::STANDARD,
+            HeadBase::Native,
+            TorsoBase::Native,
+        ),
+        Centaur => (
+            ClothingLayout::None,
+            GripLayout::MOUNTED,
+            HeadBase::Native,
+            TorsoBase::Native,
+        ),
         Drider => (
             ClothingLayout::None,
             GripLayout::ARACHNID_UPPER,
             HeadBase::Native,
+            TorsoBase::Native,
         ),
         // Do not draw a grasping attachment where the body art does not
         // yet declare one (e.g. a snake's head).
@@ -115,6 +137,7 @@ fn presentation(actor: &Actor) -> Option<Presentation> {
         clothing,
         grips,
         head_base,
+        torso_base,
     })
 }
 
@@ -173,29 +196,35 @@ pub(super) fn dress(tile: &mut Tile, actor: &Actor, frame: Pose) {
         clothing,
         grips,
         head_base,
+        torso_base,
     }) = presentation(actor)
     else {
         return;
     };
     if clothing != ClothingLayout::None {
-        if let Some(livery) = wearing.guard_livery {
-            let cloth = match model {
-                RedSentinel | RedMage => RED,
-                BlueSentinel => BLUE,
-                Mage | DarkElf => VIOLET,
-                Scout => GREEN,
-                _ => TEAL,
-            };
-            dye(tile, cloth, livery.primary);
-            if clothing == ClothingLayout::Uniform {
-                dye(tile, STEEL, livery.metal.map(metal));
-                dye(tile, GOLD, livery.trim);
+        let cloth = match model {
+            RedSentinel | RedMage => RED,
+            BlueSentinel => BLUE,
+            Mage | DarkElf => VIOLET,
+            Scout => GREEN,
+            _ => TEAL,
+        };
+        // A real torso slot selects its authored underlay. Its shirt
+        // fabric and separately owned native head/boots use their own
+        // material channels, rather than tinting the flattened result.
+        if !torso::replace_base(torso_base, tile, wearing, frame, cloth) {
+            if let Some(livery) = wearing.guard_livery {
+                dye(tile, cloth, livery.primary);
+                if clothing == ClothingLayout::Uniform {
+                    dye(tile, STEEL, livery.metal.map(metal));
+                    dye(tile, GOLD, livery.trim);
+                }
+            }
+            if clothing != ClothingLayout::Robe && wearing.head.is_some() {
+                headwear::apply_base(head_base, tile, frame);
             }
         }
         if clothing != ClothingLayout::Robe {
-            if wearing.head.is_some() {
-                headwear::apply_base(head_base, tile, frame);
-            }
             clothes(tile, wearing, frame);
         }
     }
@@ -348,21 +377,34 @@ fn shade(base: Rgb, other: Rgb, parts: u16) -> u32 {
     u32::from_be_bytes([0, r, g, b]).max(1)
 }
 
-fn dye(tile: &mut Tile, source: Ramp, color: Option<Rgb>) {
-    let Some(base) = color else { return };
+fn dyed_ramp(base: Rgb) -> Ramp {
     let dark = Rgb::hex(0x111327);
     let light = Rgb::hex(0xfff7da);
-    let target = [
+    [
         shade(base, dark, 3),
         shade(base, dark, 1),
         shade(base, light, 0),
         shade(base, light, 1),
         shade(base, light, 3),
-    ];
+    ]
+}
+
+fn remap(tile: &mut Tile, source: Ramp, target: Ramp) {
     for pixel in &mut tile.0 {
-        if let Some(i) = source.iter().position(|&ink| ink == *pixel) {
-            *pixel = target[i];
-        }
+        *pixel = remap_color(*pixel, source, target);
+    }
+}
+
+fn remap_color(color: u32, source: Ramp, target: Ramp) -> u32 {
+    source
+        .iter()
+        .position(|&ink| ink == color)
+        .map_or(color, |i| target[i])
+}
+
+fn dye(tile: &mut Tile, source: Ramp, color: Option<Rgb>) {
+    if let Some(base) = color {
+        remap(tile, source, dyed_ramp(base));
     }
 }
 
