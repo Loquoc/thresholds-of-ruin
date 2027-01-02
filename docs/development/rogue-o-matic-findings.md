@@ -4769,3 +4769,17 @@ nine ended less deep and two on the same floor. Both rules were dropped without 
 
 Hold-monster helps less than its name suggests. Each monster gets a resistance roll, and hitting a held monster frees it.
 Both are intended server behavior.
+
+### Armor, forgotten items and long searches
+
+Inventory and floor records from replays of the current bot were checked for four suspected losses. None justified a rule.
+
+- **Trying unknown armor pays.** In 204 games the bot changed armor 195 times. Twelve suits (6%) turned out to be cursed
+  and averaged a third of a point less protection than the suit they replaced. The other 183 averaged two points more.
+  Most armor is lost later: on floors 9–12 it loses almost a point per floor to rust.
+- **Little is left behind.** The bot returns for food and arrows it remembers, but not for other items. In 64 descents it
+  left no armor and eight scrolls, potions or rings, six of them with a monster in view.
+- **Arrows do not waste the last food.** In the 28 games that ended with 150 units of food or less, recovering arrows took
+  1% of the time after food fell to 300 units. Exploring took 62% and searching 15%.
+- **Long searches are rare.** Searching takes 5% of all time. Only 36 of 4,363 floors needed more than 40,000 ticks of it,
+  and the player got off 33 of those.
