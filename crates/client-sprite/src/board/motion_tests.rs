@@ -2886,3 +2886,139 @@ fn native_airborne_insects_land_then_fade_or_reveal_disclosed_corpse() {
         }
     }
 }
+
+#[test]
+fn disclosed_held_focus_materials_remain_readable_through_casting() {
+    use model::{CreatureModel, ItemModel, ItemSurface};
+    for (kind, surface, name) in [
+        (
+            ItemModel::Wand,
+            ItemSurface::Wand(1),
+            "held-focus-bronze-wand",
+        ),
+        (
+            ItemModel::Wand,
+            ItemSurface::Wand(10),
+            "held-focus-silver-wand",
+        ),
+        (
+            ItemModel::Staff,
+            ItemSurface::Staff(1),
+            "held-focus-birch-staff",
+        ),
+        (
+            ItemModel::Staff,
+            ItemSurface::Staff(6),
+            "held-focus-mahogany-staff",
+        ),
+    ] {
+        concept_art_motion_review_equipment(
+            CreatureModel::Mage,
+            name,
+            ActivityPosture::Casting,
+            None,
+            true,
+            480,
+            |actor, _| {
+                actor.wearing.weapons[0] = Some(kind);
+                actor.wearing.weapon_surfaces[0] = surface;
+            },
+        );
+    }
+}
+#[test]
+fn held_focus_materials_remain_distinct_on_disclosed_small_boards() {
+    use model::{CreatureModel, ItemModel, ItemSurface};
+    let output = std::env::var_os("TOR_SPRITE_SMALL_ART_CAPTURE").map(std::path::PathBuf::from);
+    if let Some(dir) = &output {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    for (kind, variants) in [
+        (
+            ItemModel::Wand,
+            [
+                ("bronze", ItemSurface::Wand(1)),
+                ("silver", ItemSurface::Wand(10)),
+            ],
+        ),
+        (
+            ItemModel::Staff,
+            [
+                ("birch", ItemSurface::Staff(1)),
+                ("mahogany", ItemSurface::Staff(6)),
+            ],
+        ),
+    ] {
+        for (lit, lighting) in [(true, "lit"), (false, "unlit")] {
+            for size in [48, 64] {
+                let frames = variants.map(|(name, surface)| {
+                    let mut before = stage();
+                    for cell in &mut before.visible {
+                        if cell.position != before.feet {
+                            cell.lit = lit;
+                        }
+                    }
+                    let actor = foe(&mut before);
+                    before.actors[1].model = CreatureModel::Mage;
+                    before.actors[1].wearing.weapons[0] = Some(kind);
+                    before.actors[1].wearing.weapon_surfaces[0] = surface;
+                    let mut armed = before.clone();
+                    let mut strike = activity(
+                        &armed,
+                        SpanKind::WindUp {
+                            posture: ActivityPosture::Casting,
+                        },
+                    );
+                    strike.actor = actor;
+                    strike.strikes.push(StrikeMark {
+                        tick: 50,
+                        ordinal: Some(0),
+                    });
+                    armed.activity.spans.push((1, strike));
+                    let mut board = Board::default();
+                    board.update(None, &before, 0);
+                    let draw = |board: &mut Board, view: &View, at, label: &str| {
+                        let width = 7 * size;
+                        let mut canvas = Canvas::new(width, 2 * size);
+                        board.draw(
+                            view,
+                            &mut canvas,
+                            Lens {
+                                x: width / 2,
+                                y: size,
+                                size,
+                            },
+                            at,
+                            None,
+                            false,
+                        );
+                        if let Some(dir) = &output {
+                            canvas
+                                .save(&dir.join(format!(
+                                    "held-focus-{name}-{size}-{lighting}-{label}.png"
+                                )))
+                                .unwrap();
+                        }
+                        canvas.pixels
+                    };
+                    let idle = draw(&mut board, &before, 0, "idle");
+                    board.update(Some(&before), &armed, 1000);
+                    let wind = draw(&mut board, &armed, 1040, "wind");
+                    let contact = draw(&mut board, &armed, 1150, "contact");
+                    let recovery = draw(&mut board, &armed, 1260, "recovery");
+                    assert!(changes(&wind, &contact) > 40);
+                    assert!(changes(&contact, &recovery) > 40);
+                    [idle, wind, contact, recovery]
+                });
+                // A casting flash may completely cover the focus at contact.
+                // The resting and wind-up material must still be readable.
+                for phase in 0..2 {
+                    assert!(
+                        changes(&frames[0][phase], &frames[1][phase]) > 0,
+                        "{kind:?} {size} {lighting} phase {phase}"
+                    );
+                }
+            }
+        }
+    }
+}

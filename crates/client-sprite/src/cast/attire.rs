@@ -1,7 +1,7 @@
 //! Equipment shares its wearer's canvas. The same livery and slot rules
 //! apply to the resting cutouts and to the moving hand and boot anchors.
-use super::{grip_layout::GripLayout, motion::Pose, Actor, CreatureModel, Tile, EDGE};
-use tor_client_3d_model::{ItemModel, WearableLook, Wearing};
+use super::{Actor, CreatureModel, EDGE, Tile, grip_layout::GripLayout, motion::Pose};
+use tor_client_3d_model::{ItemModel, ItemSurface, WearableLook, Wearing};
 use tor_protocol::livery::{Emblem, Livery, Metal, Rgb};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -88,17 +88,17 @@ fn presentation(actor: &Actor) -> Option<Presentation> {
     Some(Presentation { clothing, grips })
 }
 
-fn shown_grips(who: &Actor) -> [Option<(Piece, Option<Livery>)>; 2] {
+fn shown_grips(who: &Actor) -> [Option<(Piece, ItemSurface)>; 2] {
     if presentation(who).is_none() {
         return [None; 2];
     }
     grip_pieces(&who.wearing)
 }
 
-fn grip_pieces(wearing: &Wearing) -> [Option<(Piece, Option<Livery>)>; 2] {
+fn grip_pieces(wearing: &Wearing) -> [Option<(Piece, ItemSurface)>; 2] {
     wearing.held_grips().map(|held| {
         let (kind, surface) = held?;
-        Some((grip(kind)?, surface.finish()))
+        Some((grip(kind)?, surface))
     })
 }
 
@@ -163,8 +163,8 @@ pub(super) fn dress(tile: &mut Tile, actor: &Actor, frame: Pose) {
     }
 
     for (hand, held) in grip_pieces(wearing).into_iter().enumerate() {
-        if let Some((piece, finish)) = held {
-            let art = gear_art(piece, frame, finish, hand != 0);
+        if let Some((piece, surface)) = held {
+            let art = held_art(piece, frame, surface, hand != 0);
             stamp(tile, &grips.retarget(art, frame, hand));
         }
     }
@@ -213,16 +213,53 @@ fn layer(target: &mut Tile, piece: Piece, frame: Pose, livery: Option<Livery>, o
 
 fn gear_art(piece: Piece, frame: Pose, livery: Option<Livery>, offhand: bool) -> Tile {
     let mut art = frame.gear(piece as usize, offhand);
+    finish_gear(&mut art, piece, livery);
+    art
+}
+
+fn finish_gear(art: &mut Tile, piece: Piece, livery: Option<Livery>) {
     if let Some(finish) = livery {
-        dye(&mut art, TEAL, finish.primary);
-        dye(&mut art, STEEL, finish.metal.map(metal));
-        dye(&mut art, GOLD, finish.trim);
+        dye(art, TEAL, finish.primary);
+        dye(art, STEEL, finish.metal.map(metal));
+        dye(art, GOLD, finish.trim);
         if piece == Piece::Shield {
             if let Some(mark) = finish.emblem {
-                emblem(&mut art, mark, finish);
+                emblem(art, mark, finish);
             }
         } else {
-            dye(&mut art, HIDE, finish.leather);
+            dye(art, HIDE, finish.leather);
+        }
+    }
+}
+
+fn held_art(piece: Piece, frame: Pose, surface: ItemSurface, offhand: bool) -> Tile {
+    let model = match piece {
+        Piece::Wand => ItemModel::Wand,
+        Piece::Staff => ItemModel::Staff,
+        _ => return gear_art(piece, frame, surface.finish(), offhand),
+    };
+    let Some(ramp) = crate::icons::focus_material_ramp(model, surface) else {
+        return gear_art(piece, frame, surface.finish(), offhand);
+    };
+    let source = frame.gear(piece as usize, offhand);
+    let mut art = source.clone();
+    finish_gear(&mut art, piece, surface.finish());
+
+    // Assign only existing material-paint channels, based on original
+    // cutout pixels. Staff wood and wand head/metal never change silhouette,
+    // grip, highlight bands, or the remaining explicitly finished details.
+    const STEPS: [usize; 5] = [0, 1, 2, 4, 5];
+    for (pixel, &original) in art.0.iter_mut().zip(&source.0) {
+        let step = match piece {
+            Piece::Staff => HIDE.iter().position(|&color| color == original),
+            Piece::Wand => [TEAL, STEEL, BLUE]
+                .iter()
+                .find_map(|colors| colors.iter().position(|&color| color == original))
+                .or_else(|| (original == GREEN[0]).then_some(0)),
+            _ => None,
+        };
+        if let Some(step) = step {
+            *pixel = ramp[STEPS[step]];
         }
     }
     art

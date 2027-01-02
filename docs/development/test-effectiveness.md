@@ -5710,3 +5710,28 @@ zero alpha. This caught an intermediate encoder that produced
 opaque black background pixels despite identical decoded board
 art. Correcting alpha preserves every RGB sample and all unrelated
 atlas pixels.
+
+### Disclosed held wand and staff materials
+
+The held Sprite cutout previously received only the optional livery,
+losing the actual disclosed wand metal or staff wood. The shared grip
+composition now retains the entire surface descriptor. It derives
+bounded, cached material shade ramps through the existing floor and
+inventory icon resolver, reuses the authored animated cutout, and
+leaves the grip and remaining finish details intact. Invalid and
+mismatched appearances retain the neutral cutout.
+
+The first-red witness reproduced identical bronze and silver wands
+in the Human's main hand. Focused checks cover both grips, ordinary,
+mounted, and arachnid-upper layouts, resting, stride and casting
+poses, finish details, and all fourteen materials in each family.
+The atlas contract verifies every corresponding painted shade slot
+against the actual finished icon. Local board images show the warm
+bronze and pale silver, pale birch and red-brown mahogany in the same
+seven held poses without changing the silhouettes or casting cues.
+
+Local review also compared 64 smaller lit/unlit board frames; all
+824 earlier wide, 400 small, 16 fall and 150 rooted/sliding captures
+were unchanged. All 421 native tests, 72 integrations (one optional
+live check ignored), strict all-target Clippy and scoped formatting
+passed. These local images are not a pixel-perfect CI gate.

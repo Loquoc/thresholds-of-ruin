@@ -2642,3 +2642,82 @@ fn resting_atlas_uses_transparency_for_clear_pixels() {
             .all(|rgba| rgba[..3] != [0, 0, 0] || rgba[3] == 0)
     );
 }
+
+#[test]
+fn held_focus_material_follows_the_disclosed_surface_across_grips_and_poses() {
+    use std::collections::HashSet;
+    use tor_client_3d_model::ItemSurface;
+    use tor_protocol::livery::{Livery, Rgb};
+
+    let finish = Livery {
+        trim: Some(Rgb::hex(0x8cc8ff)),
+        ..Livery::default()
+    };
+    for (kind, a, b, invalid, mismatch) in [
+        (
+            ItemModel::Wand,
+            ItemSurface::Wand(1),
+            ItemSurface::Wand(10),
+            ItemSurface::Wand(14),
+            ItemSurface::Staff(1),
+        ),
+        (
+            ItemModel::Staff,
+            ItemSurface::Staff(1),
+            ItemSurface::Staff(6),
+            ItemSurface::Staff(14),
+            ItemSurface::Wand(1),
+        ),
+    ] {
+        for model in [
+            CreatureModel::Human,
+            CreatureModel::Centaur,
+            CreatureModel::Drider,
+        ] {
+            for hand in 0..2 {
+                let mut who = figure(model);
+                who.is_self = model == CreatureModel::Human;
+                who.wearing.weapons[hand] = Some(kind);
+                let draw = |surface, pose: &dyn Fn(&Actor) -> Tile| {
+                    let mut actor = who.clone();
+                    actor.wearing.weapon_surfaces[hand] = surface;
+                    pose(&actor)
+                };
+                let check = |pose: &dyn Fn(&Actor) -> Tile| {
+                    let x = draw(a, pose);
+                    let y = draw(b, pose);
+                    assert_ne!(x, y, "{model:?} {kind:?} hand {hand}");
+                    assert!(x.0.iter().zip(y.0).all(|(&a, b)| (a == 0) == (b == 0)));
+                    let neutral = draw(ItemSurface::Neutral, pose);
+                    assert_eq!(draw(invalid, pose), neutral);
+                    assert_eq!(draw(mismatch, pose), neutral);
+                    assert_ne!(
+                        draw(a.with_finish(finish), pose),
+                        draw(b.with_finish(finish), pose)
+                    );
+                };
+                check(&|who| actor(who, 0));
+                for phase in [0, 2, 4, 6] {
+                    check(&|who| walking(who, phase, 1, 0));
+                    check(&|who| action(who, Motion::Cast, phase, -1, 0));
+                }
+            }
+        }
+        let mut who = figure(CreatureModel::Human);
+        who.wearing.weapons[0] = Some(kind);
+        let distinct: HashSet<_> = (0..14)
+            .map(|i| {
+                who.wearing.weapon_surfaces[0] = if kind == ItemModel::Wand {
+                    ItemSurface::Wand(i)
+                } else {
+                    ItemSurface::Staff(i)
+                };
+                actor(&who, 0).0
+            })
+            .collect();
+        assert!(
+            distinct.len() >= 12,
+            "{kind:?}: material palette is not distinct"
+        );
+    }
+}
