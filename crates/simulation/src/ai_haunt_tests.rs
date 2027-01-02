@@ -611,6 +611,61 @@ fn seeing_its_pack_leader_die_frightens_a_creature_more() {
     );
 }
 
+/// Send `creature` into flight as its own decision would, and report the fear
+/// `witness` then feels.
+fn fear_at_flight_of(game: &mut Game, creature: ActorId, witness: ActorId) -> u32 {
+    let mut ai = game.combat.ai[&creature].clone();
+    ai.state = State::Flee;
+    let behavior = game.actors[&creature].behavior.clone();
+    game.install_ai_decision(creature, ai, behavior).unwrap();
+    game.actors[&witness]
+        .behavior
+        .fear_at(game.actor_clock(witness))
+}
+
+#[test]
+fn seeing_its_pack_leader_take_flight_frightens_a_follower_once() {
+    let Arena { mut game, foes, .. } = pack_at_even_odds(test_creatures::species());
+    let (leader, follower) = (foes[0], foes[1]);
+    assert_eq!(fear_at_flight_of(&mut game, leader, follower), 20);
+    // Still fleeing: the flight that goes on frightens no further.
+    assert_eq!(fear_at_flight_of(&mut game, leader, follower), 20);
+    // Even odds leave 25; fear 20 adds 10 and the leader near takes 5.
+    assert_eq!(threshold(&game, follower), 30);
+    // A follower's flight says nothing to its leader.
+    let Arena { mut game, foes, .. } = pack_at_even_odds(test_creatures::species());
+    assert_eq!(fear_at_flight_of(&mut game, foes[1], foes[0]), 0);
+}
+
+#[test]
+fn flight_frightens_only_a_seeing_pack_member_that_can_fear() {
+    for species in [
+        species_with(|policy| policy.pack = false),
+        species_with(|policy| policy.bravery = 100),
+    ] {
+        let Arena { mut game, foes, .. } = pack_at_even_odds(species);
+        assert_eq!(fear_at_flight_of(&mut game, foes[0], foes[1]), 0);
+    }
+    // Another pack.
+    let Arena { mut game, foes, .. } = pack_at_even_odds(test_creatures::species());
+    game.configure_haunt(foes[1], None, Some(2), vec![])
+        .unwrap();
+    assert_eq!(fear_at_flight_of(&mut game, foes[0], foes[1]), 0);
+    // A wall between them.
+    let walls: Vec<_> = (0..7).map(|y| (4, y)).collect();
+    let Arena { mut game, foes, .. } = room(test_creatures::species(), &walls, &[(2, 3), (6, 3)]);
+    for foe in &foes {
+        game.configure_haunt(*foe, None, Some(1), vec![]).unwrap();
+    }
+    assert!(!game
+        .observe(foes[1])
+        .unwrap()
+        .visible_actors
+        .iter()
+        .any(|row| row.id == foes[0]));
+    assert_eq!(fear_at_flight_of(&mut game, foes[0], foes[1]), 0);
+}
+
 #[test]
 fn beyond_a_portal_the_home_range_is_measured_by_the_route() {
     // Two rooms joined by a portal; the creature starts in the first.

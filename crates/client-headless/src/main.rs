@@ -412,6 +412,9 @@ fn emit(
         fields["user_messages"] = serde_json::json!(if outcome {
             tor_client_common::narration::user_messages(connection.state.narration_lines())
         } else { Vec::new() });
+        fields["perceived"] = serde_json::json!(if outcome {
+            tor_client_common::narration::perceptions(connection.state.narration_lines())
+        } else { Vec::new() });
         fields["input_context"] = serde_json::json!(connection.state.input_context());
         fields["history"] = serde_json::json!(connection.state.history());
         fields["travel"] = serde_json::json!(connection.state.travel());

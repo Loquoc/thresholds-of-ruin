@@ -178,6 +178,12 @@ impl GenericTemplate {
             if let Some(bounds) = node.get::<crate::picking::LooseBounds>().cloned() {
                 cmd.insert(bounds);
             }
+            if node.contains::<crate::picking::AuthoredPickBounds>() {
+                cmd.insert(crate::picking::AuthoredPickBounds);
+            }
+            if node.contains::<bevy::camera::visibility::DynamicSkinnedMeshBounds>() {
+                cmd.insert(bevy::camera::visibility::DynamicSkinnedMeshBounds);
+            }
             if node.contains::<BodySurface>() {
                 cmd.insert(BodySurface);
             }
@@ -705,6 +711,7 @@ impl Prepared {
             transfer!(crate::props::SoftBone);
             transfer!(Aabb);
             transfer!(crate::picking::LooseBounds);
+            transfer!(crate::picking::AuthoredPickBounds);
             transfer!(BodySurface);
             transfer!(bevy::camera::visibility::DynamicSkinnedMeshBounds);
             transfer!(AuthoredCentaurSpear);

@@ -703,6 +703,10 @@ pub fn read_effect_style<'de, D: serde::Deserializer<'de>>(
 pub struct AbilityDef {
     pub effect_visual: EffectVisual,
     pub effect_style: Option<String>,
+    /// How many steps the ability is heard from its user's cell each time it
+    /// goes off, besides any attack's noise. Unset makes no sound of its own.
+    #[serde(default)]
+    pub sound: Option<u8>,
     #[serde(default)]
     pub cancellable: bool,
     pub interaction: Interaction,
@@ -750,6 +754,8 @@ impl<'de> serde::Deserialize<'de> for AbilityDef {
             #[serde(default, deserialize_with = "read_effect_style")]
             effect_style: Option<String>,
             #[serde(default)]
+            sound: Option<u8>,
+            #[serde(default)]
             cancellable: bool,
             interaction: Interaction,
             id: AbilityId,
@@ -774,6 +780,7 @@ impl<'de> serde::Deserialize<'de> for AbilityDef {
         Ok(Self {
             effect_visual: fields.effect_visual,
             effect_style: fields.effect_style,
+            sound: fields.sound,
             cancellable: fields.cancellable,
             interaction: fields.interaction,
             invocation: fields.invocation,
@@ -1511,6 +1518,8 @@ pub struct ConditionDef {
     pub detecting_monsters: bool,
     /// Opt-in pure, target-wide temporary visual disorientation.
     pub hallucinating: bool,
+    /// This condition is sleep: its owner is told of growing drowsy and waking.
+    pub sleeping: bool,
     pub id: ConditionId,
     pub family: ConditionFamilyId,
     pub lifecycle: ConditionLifecycle,
@@ -1553,6 +1562,8 @@ impl<'de> Deserialize<'de> for ConditionDef {
             detecting_monsters: bool,
             #[serde(default)]
             hallucinating: bool,
+            #[serde(default)]
+            sleeping: bool,
             id: ConditionId,
             family: ConditionFamilyId,
             lifecycle: ConditionLifecycle,
@@ -1570,6 +1581,7 @@ impl<'de> Deserialize<'de> for ConditionDef {
         Ok(Self {
             detecting_monsters: fields.detecting_monsters,
             hallucinating: fields.hallucinating,
+            sleeping: fields.sleeping,
             id: fields.id,
             family: fields.family,
             lifecycle: fields.lifecycle,
@@ -1868,6 +1880,12 @@ fn validate_condition(
         d.preparation != ConditionPreparation::Pause || !d.restrictions.is_empty(),
         "condition_pause_scope",
     )?;
+    bound(
+        !d.sleeping
+            || d.restrictions
+                .contains(&ConditionRestriction::VoluntaryActions),
+        "sleeping_condition_shape",
+    )?;
     // Protected operations cannot be removed by capacity/reconciliation
     // pressure. Only the bounded confusion probability is also safe:
     // it cannot invalidate numeric stats, reach, grants or interactions.
@@ -2006,6 +2024,11 @@ fn validate_ability(
     bound(
         effect_style_valid(d.effect_style.as_deref()),
         "ability_effect_style",
+    )?;
+    bound(
+        d.sound
+            .is_none_or(|loudness| (1..=crate::sound::MAX_ABILITY_LOUDNESS).contains(&loudness)),
+        "ability_sound",
     )?;
     let detects = match &d.strikes {
         StrikeSource::Authored { strikes } => strikes
@@ -4107,6 +4130,7 @@ mod tests {
         document.conditions.push(ConditionDef {
             detecting_monsters: false,
             hallucinating: false,
+            sleeping: false,
             id: ConditionId::new("fixture_repeatable_lock").unwrap(),
             family: ConditionFamilyId::new("fixture_repeatable_lock").unwrap(),
             lifecycle: ConditionLifecycle::Timed,
@@ -4240,6 +4264,7 @@ mod tests {
         doc.conditions.push(ConditionDef {
             detecting_monsters: false,
             hallucinating: false,
+            sleeping: false,
             id: ConditionId::new("marked").unwrap(),
             family: crate::content_ids::ConditionFamilyId::new("marked").unwrap(),
             lifecycle: crate::rules::ConditionLifecycle::Timed,

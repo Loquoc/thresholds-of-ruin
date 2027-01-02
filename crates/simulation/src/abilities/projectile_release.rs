@@ -64,6 +64,7 @@ impl Game {
         completion.spent_items = preparation.item_lineage();
         let released = self.extract_reserved_item_unit(&mut preparation)?;
         self.apply_outcome(completion)?;
+        let used_at = self.actors[&actor].location;
         let effect_origin = self.capture_projectile_effect_origin(actor)?;
         let object_origin = self.capture_effect_object(&released, &effect_origin)?;
         let impact = self.trace_projectile_flight(
@@ -141,6 +142,7 @@ impl Game {
             flow.consumed_items.insert(item, 1);
             self.record_survival(actor, &flow);
         }
+        self.emit_ability_sound(actor, used_at, &plan.ability)?;
         self.finish_projectile_sequence(actor, preparation.intention)
     }
 

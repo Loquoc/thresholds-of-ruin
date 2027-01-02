@@ -36,8 +36,8 @@ mod plan_validation;
 pub(crate) use plan_validation::PlanSourceContext;
 mod cancelled_payload;
 mod contact_execution;
-mod contact_narration;
-pub(crate) use contact_narration::is_natural_bite;
+mod contact_perception;
+pub(crate) use contact_perception::is_natural_bite;
 mod contact_policy;
 mod contact_trace;
 mod ray;
@@ -212,6 +212,9 @@ mod room_light_tests;
 #[cfg(test)]
 mod equipment_magic_tests;
 
+#[cfg(test)]
+#[path = "abilities/ability_sound_tests.rs"]
+mod ability_sound_tests;
 #[cfg(test)]
 mod weapon_selection_tests;
 

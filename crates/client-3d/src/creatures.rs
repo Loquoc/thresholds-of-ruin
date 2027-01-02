@@ -90,7 +90,7 @@ enum BodyChoice {
 
 /// Visual hand sockets, in the same order as Wearing::held_grips.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum GripSide {
+pub enum GripSide {
     Right,
     Left,
 }
@@ -1740,6 +1740,15 @@ impl Rig {
     }
 }
 
+/// Visual release choices supported by the disclosed grip. A missing or
+/// ambiguous launcher uses body language rather than a made-up equipment cue.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ProjectileMotion {
+    Launch(GripSide, tor_client_3d_model::ItemModel),
+    Toss,
+    Brace,
+}
+
 /// What a creature is doing: one motion for each kind of ability.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Move {
@@ -1787,6 +1796,8 @@ pub enum Move {
     Gaze,
     /// A venomous or corroding bite.
     Bite(Accent),
+    /// A physical projectile release from a disclosed source.
+    Projectile(ProjectileMotion),
     /// A jump straight up on the spot: crouch, spring, flight and landing.
     Jump,
 }
@@ -1861,6 +1872,7 @@ impl Move {
             Move::Breath(_) => 1.2,
             Move::Gaze => 1.0,
             Move::Bite(_) => 0.6,
+            Move::Projectile(_) => 0.72,
             Move::Jump => 1.15,
         }
     }
@@ -1888,14 +1900,33 @@ impl Move {
             Move::Breath(_) => 0.5,
             Move::Gaze => 0.5,
             Move::Bite(_) => 0.42,
+            Move::Projectile(_) => 0.5,
             // The moment she leaves the ground.
             Move::Jump => JUMP_TAKEOFF,
         }
     }
 
-    /// These humanoid upper-body cues reserve their gesture for available grips. Native
-    /// weapon carriage should not release an occupied hand during them.
-    fn uses_free_grip_gesture(self) -> bool {
+    fn uses_ground_contact_handoff(self) -> bool {
+        // All these use the shared grounded action or authored beast contact
+        // path. Gestures, spells, guards, jumps and projectile cues own their
+        // separate support contracts and must not borrow this transfer.
+        matches!(
+            self,
+            Move::Strike
+                | Move::Thrust
+                | Move::Bash
+                | Move::Shove
+                | Move::Heavy
+                | Move::Hook
+                | Move::Touch(_)
+                | Move::Bite(_)
+                | Move::Combo(_)
+        )
+    }
+
+    /// Upper-body cues share the physical hand frame across body plans.
+    /// Each cue owns only the grips permitted by its presentation.
+    fn uses_hand_cue(self) -> bool {
         matches!(
             self,
             Self::Cast(_)
@@ -1905,6 +1936,7 @@ impl Move {
                 | Self::Filch
                 | Self::Gaze
                 | Self::Drain
+                | Self::Projectile(_)
         )
     }
 
@@ -1918,6 +1950,7 @@ impl Move {
                 | Move::Step
                 | Move::Focus
                 | Move::Mend
+                | Move::Projectile(_)
                 | Move::Jump
         )
     }
@@ -1977,12 +2010,21 @@ struct StrikeEntryFoot {
     planted: bool,
 }
 
+/// A real grounded rig can pass its presented feet to a compatible action.
+/// This is independent of the eventual ability and independent of species.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StrikeEntrySupport {
+    Biped,
+    Bird,
+    FourFoot,
+}
+
 #[derive(Clone, Copy)]
 struct StrikeEntry {
     rig: Entity,
     time: f32,
     root: Vec3,
-    action: Move,
+    support: StrikeEntrySupport,
     feet: [StrikeEntryFoot; 2],
     rear_feet: Option<[StrikeEntryFoot; 2]>,
 }
@@ -1990,15 +2032,20 @@ struct StrikeEntry {
 #[derive(Clone, Copy)]
 struct StrikeEntryTransfer {
     seed: StrikeEntry,
+    action: Move,
     cue_time: f32,
 }
 
 impl StrikeEntryTransfer {
-    fn admit(seed: StrikeEntry, cue_time: f32) -> Option<Self> {
+    fn admit(seed: StrikeEntry, action: Move, cue_time: f32) -> Option<Self> {
         const MAX_SEED_AGE_SECS: f32 = 0.08;
-        (0.0..=MAX_SEED_AGE_SECS)
-            .contains(&(cue_time - seed.time))
-            .then_some(Self { seed, cue_time })
+        (action.uses_ground_contact_handoff()
+            && (0.0..=MAX_SEED_AGE_SECS).contains(&(cue_time - seed.time)))
+        .then_some(Self {
+            seed,
+            action,
+            cue_time,
+        })
     }
 }
 
@@ -2289,14 +2336,17 @@ impl Anim {
             self.contacts
                 .strike_entry
                 .take()
-                .filter(|seed| seed.action == action)
-                .and_then(|seed| StrikeEntryTransfer::admit(seed, self.time))
+                .and_then(|seed| StrikeEntryTransfer::admit(seed, action, self.time))
         } else {
             None
         };
         // Preserve the incoming stride for upper-body cues and jump entry.
         // The pose system releases support on takeoff or for unsupported rigs.
-        if !matches!(action, Move::Jump | Move::Gesture | Move::Focus) || self.action.is_some() {
+        if !matches!(
+            action,
+            Move::Jump | Move::Gesture | Move::Focus | Move::Projectile(_)
+        ) || self.action.is_some()
+        {
             self.contacts = WalkContacts::default();
         }
         self.action = Some((action, 0.0));

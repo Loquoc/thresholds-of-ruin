@@ -272,7 +272,11 @@ pub enum CombatEventView {
         reason: Option<StrikeUnavailableReason>,
     },
     /// The observer's own standalone status; no hidden causer is disclosed.
-    Condition { condition: crate::ContentRef },
+    Condition {
+        condition: crate::ContentRef,
+        /// A bear trap sprang and holds the observer with this condition.
+        bear_trap: bool,
+    },
     /// The observer's own attack preparation was interrupted.
     Interrupted { actor: ActorTarget },
     /// A disclosed actor died; the cause is a category, never a causer.

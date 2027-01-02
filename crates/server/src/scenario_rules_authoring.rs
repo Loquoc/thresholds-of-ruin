@@ -86,6 +86,8 @@ impl<'de> Deserialize<'de> for Ability {
             #[serde(default, deserialize_with = "read_effect_style")]
             effect_style: Option<String>,
             #[serde(default)]
+            sound: Option<u8>,
+            #[serde(default)]
             cancellable: bool,
             interaction: Interaction,
             id: AbilityId,
@@ -114,6 +116,7 @@ impl<'de> Deserialize<'de> for Ability {
         Ok(Self(AbilityDef {
             effect_visual: fields.effect_visual,
             effect_style: fields.effect_style,
+            sound: fields.sound,
             cancellable: fields.cancellable,
             interaction: fields.interaction,
             id: fields.id,

@@ -93,6 +93,7 @@ use diagnostics::capture;
 mod camera;
 mod character;
 mod playback;
+mod presentation;
 mod scene;
 mod screen;
 mod settings;
@@ -925,7 +926,7 @@ struct Game {
     /// Corpse models by item, with the cell each lies in, kept between views.
     corpses: HashMap<tor_protocol::ItemTarget, CachedCorpse>,
     /// Combat events due to be acted out now.
-    pending: Vec<Happening>,
+    pending: Vec<presentation::Event>,
     // An outcome may announce death before the next picture removes the actor.
     // Only active actor IDs may enter this set; departure consumes the cue.
     revealed_deaths: HashSet<ActorTarget>,

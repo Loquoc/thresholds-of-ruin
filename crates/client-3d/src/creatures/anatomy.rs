@@ -1,7 +1,7 @@
 //! Resolved body dimensions shared by generation, garment fitting and motion.
 //! Existing family recipes resolve linked build silhouettes here. Storybook
 //! mesh scales enlarge masses separately from the body's joint landmarks.
-use super::{Look, Plan, Style, Vec2, Vec3, J};
+use super::{J, Look, Plan, Style, Vec2, Vec3};
 
 /// Canonical uncovered humanoid cranium, before the shared head presentation frame.
 /// Sex and build currently vary the face below it, not this skull ellipsoid.
@@ -646,8 +646,10 @@ pub(crate) struct Bust {
     /// centre it leaves from, set just inside the wall.
     pub slope: f32,
     pub slope_start: Vec3,
-    /// Volume scale of each side, left then right.
-    pub sides: [f32; 2],
+    /// Linear radius scales of the resolved side volumes, left then right.
+    /// The cube roots are invariant for this body; coverage, pigment and
+    /// fitting queries should not recompute them at every point.
+    side_radius_scales: [f32; 2],
     /// The chest it is fitted to.
     pub wall: ChestWall,
 }
@@ -802,20 +804,15 @@ impl Bust {
             radii,
             slope,
             slope_start: start.extend(wall.front(start.x, start.y) - slope * 0.75),
-            sides: lean,
+            side_radius_scales: lean.map(f32::cbrt),
             wall,
         }
     }
 
-    fn side_scale(&self, side: f32) -> f32 {
-        self.sides[usize::from(side > 0.0)]
-    }
-
     /// The lower fullness of one side (-1 left, 1 right), grown outward.
     pub fn mass(&self, side: f32, grow: f32) -> (Vec3, Vec3) {
-        let k = self.side_scale(side);
         let c = self.center;
-        let radii = self.radii * k.cbrt();
+        let radii = self.radii * self.side_radius_scales[usize::from(side > 0.0)];
         // A fuller side sits a little lower, its front kept on the same wall.
         let y = c.y - (radii.y - self.radii.y);
         let z = c.z + (radii.z - self.radii.z) * 0.5;
@@ -998,11 +995,7 @@ impl HumanoidBody {
 
     /// The socket belongs to the anatomy, not the size of its current glove.
     pub fn grip_scale(self) -> f32 {
-        if self.skeletal {
-            1.0
-        } else {
-            HAND_SCALE
-        }
+        if self.skeletal { 1.0 } else { HAND_SCALE }
     }
 
     pub fn pelvis_radii(self) -> Vec3 {
@@ -1037,6 +1030,105 @@ mod torso_core_tests {
     use super::super::{CreatureModel, Variant};
     use super::*;
     use bevy::prelude::default;
+
+    fn reference_mass(bust: &Bust, volumes: [f32; 2], side: f32, grow: f32) -> (Vec3, Vec3) {
+        let r = bust.radii * volumes[usize::from(side > 0.0)].cbrt();
+        let c = bust.center;
+        (
+            Vec3::new(
+                side * c.x,
+                c.y - (r.y - bust.radii.y),
+                c.z + (r.z - bust.radii.z) * 0.5,
+            ),
+            r + Vec3::splat(grow),
+        )
+    }
+
+    #[test]
+    fn resolved_bust_radius_scales_preserve_exact_mass_and_growth() {
+        for model in [
+            CreatureModel::Human,
+            CreatureModel::Nymph,
+            CreatureModel::DarkElf,
+            CreatureModel::DarkAngel,
+            CreatureModel::Drider,
+        ] {
+            for build in 0..3 {
+                for lean in 0..3 {
+                    let volumes = match lean {
+                        1 => [1.05, 0.95],
+                        2 => [0.95, 1.05],
+                        _ => [1.0, 1.0],
+                    };
+                    for form in 0..8 {
+                        let look = Look::with_choice(
+                            model,
+                            42,
+                            Some(Variant {
+                                woman: true,
+                                build,
+                                bust_lean: lean,
+                                bust_form: form,
+                                ..default()
+                            }),
+                        );
+                        let bust = HumanoidBody::resolve(&look).bust.unwrap();
+                        for side in [-1.0, -0.5, 0.0, 0.5, 1.0] {
+                            for grow in [-0.01, 0.0, 0.015, 0.04] {
+                                assert_eq!(
+                                    bust.mass(side, grow),
+                                    reference_mass(&bust, volumes, side, grow)
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn profile_repeated_resolved_side_mass_queries() {
+        if !crate::props::profile_builds() {
+            return;
+        }
+        use std::{hint::black_box, time::Instant};
+        let look = Look::with_choice(
+            CreatureModel::DarkElf,
+            42,
+            Some(Variant {
+                woman: true,
+                bust_lean: 1,
+                ..default()
+            }),
+        );
+        let bust = HumanoidBody::resolve(&look).bust.unwrap();
+        let volumes = [1.05, 0.95];
+        let run = |cached: bool| {
+            let start = Instant::now();
+            for i in 0..500_000 {
+                let side = black_box(if i & 1 == 0 { -1.0 } else { 1.0 });
+                let grow = black_box((i % 5) as f32 * 0.005);
+                let bust = black_box(&bust);
+                let mass = if cached {
+                    bust.mass(side, grow)
+                } else {
+                    reference_mass(bust, black_box(volumes), side, grow)
+                };
+                black_box(mass);
+            }
+            start.elapsed().as_secs_f64() * 1000.0
+        };
+        for i in 0..5 {
+            let (reference, prepared) = if i & 1 == 0 {
+                (run(false), run(true))
+            } else {
+                let prepared = run(true);
+                (run(false), prepared)
+            };
+            println!("side_mass_profile reference_ms={reference:.3} prepared_ms={prepared:.3}");
+        }
+    }
 
     #[test]
     fn torso_core_landmarks_track_real_body_dimensions_and_keep_dimorphism() {

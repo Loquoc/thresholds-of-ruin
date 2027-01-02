@@ -68,6 +68,7 @@ fn expiring_resource_sequence() -> (Game, crate::IntentionId) {
             rules.conditions.push(ConditionDef {
                 detecting_monsters: false,
                 hallucinating: false,
+                sleeping: false,
                 id: borrowed.clone(),
                 family: crate::content_ids::ConditionFamilyId::new(borrowed.as_str()).unwrap(),
                 lifecycle: crate::rules::ConditionLifecycle::Timed,

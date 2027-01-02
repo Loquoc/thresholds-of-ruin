@@ -1,7 +1,7 @@
 {
   "validator": "tor-scenario-53",
   "ruleset": "interactions-v75",
-  "ruleset_hash": "887ed3cb926e3a125abe04e0c8bd430288ad32893f1b8e64216eeac2f49b9521",
+  "ruleset_hash": "865757c45c1c68115103044232095353b2b30d61ac2440fa71fcc9630b8e979f",
   "ruleset_dependencies": {
     "interactions-v75": "1e4bf2d593d49f00d5b6fc302a2e03d58b6aa4fe4fd926010fb035b90c055d75"
   },
@@ -12,6 +12,6 @@
     "scenario.toml": "c3256a8904821a661ee1a1632c0077e6ee4f7a29a6aa4c2967194519a24f5479"
   },
   "regions": 5,
-  "model_hash": "5fdbe600f38c6ba6f8c72ec9d487b163839d858edfbe6fdeb57c8221ab20834b",
+  "model_hash": "f765b88018c7787537d92fcd8bb68bb19b78036163ee02509b9969fe6f878303",
   "coverage": "all authored regions and character starts; descriptor structural bounds; deterministic sampled groups at seeds 0, 1, 42 under explicit work budget; no all-seed or winnability proof"
 }

@@ -253,6 +253,7 @@ mod personal_condition_tests {
             remaining_ticks: Some(17),
             appearance: EffectAppearance::StatusIndicator,
             cue: EffectCue::Status,
+            bear_trap: false,
         };
         combat.own_stats.as_mut().unwrap().conditions = vec![condition.clone()];
         let active = lines(Some(&combat)).join("\n");

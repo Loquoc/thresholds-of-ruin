@@ -132,38 +132,6 @@ impl Game {
         }
     }
 
-    pub(crate) fn narrate_gameplay(&mut self, actor: ActorId, text: String) {
-        self.narrate_gameplay_with_item_detail(actor, text, None);
-    }
-
-    pub(crate) fn narrate_gameplay_with_item_detail(
-        &mut self,
-        actor: ActorId,
-        text: String,
-        private_item_detail: Option<String>,
-    ) {
-        if self
-            .script_report
-            .gameplay_narration
-            .iter()
-            .filter(|cue| cue.audience == Audience::Actor(actor))
-            .take(super::MAX_GAMEPLAY_NARRATION_LINES)
-            .count()
-            == super::MAX_GAMEPLAY_NARRATION_LINES
-        {
-            return;
-        }
-        let segments = vec![super::MessageSegment::Text(text)];
-        debug_assert!(super::valid_message(&segments));
-        self.script_report.gameplay_narration.push(ScriptMessage {
-            tick: self.tick,
-            audience: Audience::Actor(actor),
-            style: super::MessageStyle::Narration,
-            segments,
-            private_item_detail,
-        });
-    }
-
     pub(crate) fn record_action_interruption(
         &mut self,
         actor: ActorId,
@@ -197,7 +165,7 @@ impl Game {
             || rows
                 .iter()
                 .filter(|row| row.recipient() == actor)
-                .nth(super::MAX_GAMEPLAY_NARRATION_LINES - 1)
+                .nth(crate::perceived::MAX_PERCEIVED - 1)
                 .is_some()
         {
             return;
@@ -344,14 +312,14 @@ impl Game {
         );
     }
 
-    /// A sound `loudness` steps loud that `source` made at each of
+    /// A sound `loudness` steps loud that `source`, if anyone, made at each of
     /// `origins`, reaching the cells `heard` bindings listen at. Each bound
     /// cell hears it once, from the origin loudest there. Only bound cells
     /// are looked at.
     #[inline]
     pub(crate) fn note_heard(
         &mut self,
-        source: ActorId,
+        source: Option<ActorId>,
         origins: &[Location],
         sound: super::HeardSound,
         loudness: u8,
@@ -366,7 +334,7 @@ impl Game {
     #[inline(never)]
     fn match_heard(
         &mut self,
-        source: ActorId,
+        source: Option<ActorId>,
         origins: &[Location],
         sound: super::HeardSound,
         loudness: u8,
@@ -390,7 +358,7 @@ impl Game {
             };
             self.note_hook(
                 HookKind::Heard,
-                Some(source),
+                source,
                 |_| {
                     Some(FactKeys {
                         cell: Some(anchor),
@@ -806,7 +774,6 @@ impl Game {
                     audience: *audience,
                     style: *style,
                     segments: segments.clone(),
-                    private_item_detail: None,
                 });
             }
             ScriptEffect::SetVar { scope, name, value } => {
@@ -1108,7 +1075,9 @@ impl Game {
             |_| Some(FactKeys::at(base)),
             |_, _| Some(FactSubject::Door { at: base, open }),
         );
-        Ok(())
+        // Nobody moved it, so whoever hears it may wonder.
+        self.emit_sound(None, base, crate::sound::Sound::Door { open })
+            .map_err(|_| "door sound failed")
     }
 
     fn script_end_run(

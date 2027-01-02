@@ -28,9 +28,12 @@ fn activity(v: &View, kind: SpanKind) -> ActorSpan {
     }
 }
 fn frame(b: &mut Board, v: &View, ms: u64) -> Vec<u32> {
-    let mut c = Canvas::new(320, 144);
+    wide_frame(b, v, ms, 320)
+}
+fn wide_frame(b: &mut Board, v: &View, ms: u64, width: i32) -> Vec<u32> {
+    let mut c = Canvas::new(width, 144);
     let lens = Lens {
-        x: 160,
+        x: width / 2,
         y: 72,
         size: 72,
     };
@@ -262,6 +265,7 @@ fn reactions_are_aligned_with_the_release_and_confirmed_outcome() {
     v.activity.spans.push((2, action));
     v.events.push(Happening::Effect {
         caster,
+        source: None,
         ability: None,
         tick: 50,
         timing: EffectTiming::Instant,
@@ -300,6 +304,216 @@ fn reactions_are_aligned_with_the_release_and_confirmed_outcome() {
             !b.sample(&v).impact,
             "an applied ability need not cause injury"
         );
+    }
+}
+
+#[test]
+fn physical_release_uses_its_disclosed_source_not_the_later_picture() {
+    use model::{EffectSource, ItemModel};
+    use tor_protocol::{
+        ContentRef, EffectAppearance, EffectCue, EffectDelivery, EffectPresentation, EffectTiming,
+    };
+    let bow = Some(ItemModel::Shortbow);
+    let crossbow = Some(ItemModel::Crossbow);
+    let mut violations = Vec::new();
+    for (name, ability, before, after, moved, disclosed, expected) in [
+        (
+            "stable launch",
+            "rogue.launch",
+            [bow, None],
+            [bow, None],
+            false,
+            true,
+            "bow",
+        ),
+        (
+            "throw beside bow",
+            "rogue.throw",
+            [bow, None],
+            [bow, None],
+            false,
+            true,
+            "toss",
+        ),
+        (
+            "later bow",
+            "rogue.throw",
+            [None, None],
+            [bow, None],
+            false,
+            true,
+            "toss",
+        ),
+        (
+            "swapped launcher",
+            "rogue.launch",
+            [bow, None],
+            [crossbow, None],
+            false,
+            true,
+            "idle",
+        ),
+        (
+            "moved launcher",
+            "rogue.launch",
+            [bow, None],
+            [bow, None],
+            true,
+            true,
+            "idle",
+        ),
+        (
+            "ambiguous launcher",
+            "rogue.launch",
+            [bow, crossbow],
+            [bow, crossbow],
+            false,
+            true,
+            "brace",
+        ),
+        (
+            "hidden origin",
+            "rogue.launch",
+            [bow, None],
+            [bow, None],
+            false,
+            false,
+            "idle",
+        ),
+    ] {
+        let mut old = stage();
+        old.actors[0].wearing.weapons = before;
+        let mut v = old.clone();
+        v.actors[0].wearing.weapons = after;
+        let origin = old.feet;
+        if moved {
+            v.actors[0].position = cell(1, 0).position;
+            v.feet = v.actors[0].position;
+        }
+        let caster = Some(old.actors[0].id);
+        let segments = if disclosed {
+            vec![vec![origin, cell(1, 0).position, cell(2, 0).position]]
+        } else {
+            vec![vec![cell(1, 0).position, cell(2, 0).position]]
+        };
+        v.events.push(Happening::Effect {
+            caster,
+            source: EffectSource::from_picture(caster, segments[0][0], &old.actors),
+            ability: Some(ContentRef {
+                id: ability.into(),
+                name: "shot".into(),
+            }),
+            tick: 50,
+            timing: EffectTiming::Instant,
+            presentation: EffectPresentation::neutral(EffectAppearance::Missile),
+            object_model: Some(ItemModel::Arrow),
+            delivery: EffectDelivery::Projectile,
+            cue: EffectCue::Physical,
+            segments,
+        });
+        let mut b = Board::default();
+        b.update(None, &old, 0);
+        b.update(Some(&old), &v, 1000);
+        frame(&mut b, &v, 1020);
+        let observed = b.sample(&v).pose;
+        if observed != expected {
+            violations.push(format!("{name}: {observed}, expected {expected}"));
+        }
+        let mut effect_seen = false;
+        for age in (40..=600).step_by(40) {
+            let pixels = frame(&mut b, &v, 1000 + age);
+            if [40, 120, 200, 320].contains(&age) {
+                if let Some(dir) = std::env::var_os("TOR_SPRITE_PROJECTILE_CAPTURE") {
+                    let dir = std::path::PathBuf::from(dir);
+                    std::fs::create_dir_all(&dir).unwrap();
+                    let mut c = Canvas::new(320, 144);
+                    c.pixels.clone_from(&pixels);
+                    c.save(&dir.join(format!("{}-{age:04}.png", name.replace(' ', "-"))))
+                        .unwrap();
+                }
+            }
+            if matches!(expected, "toss" | "brace") {
+                // A physical open-handed motion shares the body sheet, not
+                // the magical spell accent. Only authoritative flight draws.
+                let figure = b.playback.figure(&v.actors[0], 72, 0);
+                let mut accent = Canvas::new(320, 144);
+                figure.accent(&mut accent, 160, 72, 72);
+                assert!(
+                    accent.pixels.iter().all(|&pixel| pixel == INK),
+                    "{name}: a physical release must not invent a magic aura"
+                );
+            }
+            effect_seen |= b.sample(&v).effect;
+        }
+        assert!(effect_seen, "{name}: visible flight must remain");
+    }
+    assert!(violations.is_empty(), "{}", violations.join("\n"));
+}
+
+#[test]
+fn a_completed_projectile_cannot_reuse_a_stale_windup_but_a_live_one_continues() {
+    use model::{EffectSource, ItemModel};
+    use tor_protocol::{
+        ContentRef, EffectAppearance, EffectCue, EffectDelivery, EffectPresentation, EffectTiming,
+    };
+    let mut old = stage();
+    old.actors[0].wearing.weapons[0] = Some(ItemModel::Shortbow);
+    let id = old.actors[0].id;
+    for (name, ability, disclosed, expected, open) in [
+        ("real windup", "rogue.launch", false, "bow", true),
+        (
+            "valid toss replaces bow hint",
+            "rogue.throw",
+            true,
+            "toss",
+            false,
+        ),
+        (
+            "hidden fragment closes old hint",
+            "rogue.launch",
+            false,
+            "idle",
+            false,
+        ),
+    ] {
+        let mut v = old.clone();
+        let mut span = activity(&v, SpanKind::OwnWork);
+        if open {
+            span.end = SpanEnd::Open;
+            v.can_act = false;
+            v.hud.attacking = Some("Preparing");
+        } else {
+            let first = if disclosed {
+                v.feet
+            } else {
+                cell(1, 0).position
+            };
+            v.events.push(Happening::Effect {
+                caster: Some(id),
+                source: EffectSource::from_picture(Some(id), first, &old.actors),
+                ability: Some(ContentRef {
+                    id: ability.into(),
+                    name: "shot".into(),
+                }),
+                tick: 100,
+                timing: EffectTiming::Instant,
+                presentation: EffectPresentation::neutral(EffectAppearance::Missile),
+                object_model: Some(ItemModel::Arrow),
+                delivery: EffectDelivery::Projectile,
+                cue: EffectCue::Physical,
+                segments: vec![vec![first, cell(2, 0).position]],
+            });
+        }
+        v.activity.spans.push((0, span));
+        let mut b = Board::default();
+        b.update(None, &old, 0);
+        b.intend(
+            &old,
+            &Cmd::Projectile(model::ProjectileStep::Fire(Direction::East)),
+        );
+        b.update(Some(&old), &v, 1000);
+        frame(&mut b, &v, 1020);
+        assert_eq!(b.sample(&v).pose, expected, "{name}");
     }
 }
 
@@ -400,6 +614,309 @@ fn hand_effects(old: &View, v: &View) -> Vec<u32> {
 }
 
 #[test]
+fn a_confirmed_pickup_hands_the_ground_sprite_to_the_reach() {
+    use model::{ItemModel, ItemSurface, WorkCue};
+
+    let mut old = stage();
+    let mut potion = crate::tests::observed_view(crate::tests::skills::aid())
+        .items
+        .remove(0);
+    potion.model = ItemModel::Potion;
+    potion.surface = ItemSurface::Potion(4);
+    potion.position = cell(1, 0).position;
+    potion.quantity = 1;
+    let id = potion.id;
+    old.items.push(potion);
+    let mut fresh = stage();
+    fresh.picture_sequence = old.picture_sequence + 1;
+    fresh.work.push(WorkCue::Took {
+        item: id,
+        result: id,
+        quantity: 1,
+        sequence: old.picture_sequence + 1,
+    });
+    let mut stale = old.clone();
+    stale.picture_current = false;
+    stale.work = fresh.work.clone();
+
+    let mut reference = Board::default();
+    reference.update(None, &old, 0);
+    let standing = frame(&mut reference, &old, 0);
+    reference = Board::default();
+    reference.update(None, &fresh, 0);
+    let empty = frame(&mut reference, &fresh, 0);
+    let region = |a: &[u32], b: &[u32]| {
+        (0..144)
+            .flat_map(|y| (202..262).map(move |x| y * 320 + x))
+            .filter(|&i| a[i] != b[i])
+            .count()
+    };
+    assert!(
+        region(&standing, &empty) > 50,
+        "fixture needs visible ground art"
+    );
+    let mut violations = Vec::new();
+    for (label, v) in [("current", &fresh), ("retained", &stale)] {
+        let mut board = Board::default();
+        board.update(None, &old, 0);
+        board.update(Some(&old), v, 1000);
+        let early = frame(&mut board, v, 1000);
+        if region(&early, &standing) != 0 {
+            violations.push(format!("{label}: ground item vanishes before reach"));
+        }
+        for age in (20..=340).step_by(20) {
+            let pixels = frame(&mut board, v, 1000 + age);
+            if age % 40 == 0 {
+                if let Some(dir) = std::env::var_os("TOR_SPRITE_PICKUP_CAPTURE") {
+                    let dir = std::path::PathBuf::from(dir);
+                    std::fs::create_dir_all(&dir).unwrap();
+                    let mut image = Canvas::new(320, 144);
+                    image.pixels.clone_from(&pixels);
+                    image
+                        .save(&dir.join(format!("{label}-{age:04}.png")))
+                        .unwrap();
+                }
+            }
+        }
+        let late = frame(&mut board, v, 1360);
+        if region(&late, &empty) != 0 {
+            violations.push(format!("{label}: picked item remains on floor after reach"));
+        }
+    }
+    assert!(violations.is_empty(), "{}", violations.join("\n"));
+}
+
+#[test]
+fn ground_transfer_projection_keeps_partials_and_reconciles_by_outcome_sequence() {
+    use model::{ItemModel, WorkCue};
+    use tor_protocol::ItemTarget;
+
+    let mut old = stage();
+    old.picture_sequence = 100;
+    let mut potion = crate::tests::observed_view(crate::tests::skills::aid())
+        .items
+        .remove(0);
+    potion.model = ItemModel::Potion;
+    potion.position = cell(1, 0).position;
+    potion.quantity = 3;
+    let id = potion.id;
+    let mut twin = potion.clone();
+    twin.id = ItemTarget::from_digest([131; 32]);
+    let twin_id = twin.id;
+    old.items = vec![potion, twin];
+    let take = |quantity, sequence| WorkCue::Took {
+        item: id,
+        result: id,
+        quantity,
+        sequence,
+    };
+    let rows = |b: &Board, v: &View| {
+        b.playback
+            .ground_rows(v)
+            .unwrap_or_else(|| v.items.iter().collect())
+            .into_iter()
+            .map(|i| i.id)
+            .collect::<Vec<_>>()
+    };
+    let advance = |b: &mut Board, v: &View, start: u64| {
+        for age in (0..=400).step_by(40) {
+            frame(b, v, start + age);
+        }
+    };
+    let mut b = Board::default();
+    b.update(None, &old, 0);
+    let mut v = old.clone();
+    v.picture_current = false;
+    v.work = vec![take(1, 101)];
+    b.update(Some(&old), &v, 1000);
+    advance(&mut b, &v, 1000);
+    assert_eq!(rows(&b, &v), [id, twin_id], "partial stack must remain");
+    let first = v.clone();
+    // Re-present the same outcome: it must not debit or animate again.
+    v.work = vec![take(1, 101)];
+    b.update(Some(&first), &v, 1500);
+    advance(&mut b, &v, 1500);
+    assert_eq!(rows(&b, &v), [id, twin_id]);
+    assert_eq!(b.sample(&v).pose, "idle");
+    // A second confirmed transfer consumes the exact remaining original.
+    let prior = v.clone();
+    v.work = vec![take(2, 103)];
+    b.update(Some(&prior), &v, 2000);
+    assert_eq!(rows(&b, &v), [id, twin_id], "keep until contact");
+    advance(&mut b, &v, 2000);
+    assert_eq!(
+        rows(&b, &v),
+        [twin_id],
+        "only exact original fully consumed"
+    );
+    let prior = v.clone();
+    v.work.clear();
+    b.update(Some(&prior), &v, 2500);
+    assert_eq!(
+        rows(&b, &v),
+        [twin_id],
+        "stale outcome stays hidden after playback"
+    );
+    // A newer picture covers the first take, not the second. Its reduced
+    // stack is still consumed by the outstanding second transfer.
+    let prior = v.clone();
+    v.picture_sequence = 102;
+    v.items[0].quantity = 2;
+    b.update(Some(&prior), &v, 2600);
+    assert_eq!(rows(&b, &v), [twin_id]);
+    // A committed drop into the same exact floor stack reverses that debit.
+    let prior = v.clone();
+    v.work = vec![WorkCue::Dropped {
+        item: id,
+        result: id,
+        quantity: 1,
+        sequence: 104,
+    }];
+    b.update(Some(&prior), &v, 2700);
+    advance(&mut b, &v, 2700);
+    assert_eq!(rows(&b, &v), [id, twin_id], "known remainder returns");
+    // Once a picture covers all transfers the renderer follows it, including
+    // a reappearing exact ID with no outstanding debits.
+    let prior = v.clone();
+    v.picture_sequence = 105;
+    v.picture_current = true;
+    v.items[0].quantity = 1;
+    v.work.clear();
+    b.update(Some(&prior), &v, 3200);
+    assert_eq!(rows(&b, &v), [id, twin_id]);
+    assert!(b.playback.ground_rows(&v).is_none());
+}
+
+#[test]
+fn a_caught_up_picture_does_not_erase_the_remainder_of_an_older_partial_pickup_early() {
+    use model::WorkCue;
+    let mut old = stage();
+    old.picture_sequence = 100;
+    let mut item = crate::tests::observed_view(crate::tests::skills::aid())
+        .items
+        .remove(0);
+    item.position = cell(1, 0).position;
+    item.quantity = 3;
+    let id = item.id;
+    old.items.push(item);
+    let take = |quantity, sequence| WorkCue::Took {
+        item: id,
+        result: id,
+        quantity,
+        sequence,
+    };
+    let rows = |b: &Board, v: &View| {
+        b.playback
+            .ground_rows(v)
+            .unwrap_or_else(|| v.items.iter().collect())
+            .into_iter()
+            .map(|i| i.id)
+            .collect::<Vec<_>>()
+    };
+    let mut b = Board::default();
+    b.update(None, &old, 0);
+    let mut retained = old.clone();
+    retained.picture_current = false;
+    retained.work = vec![take(1, 101)];
+    b.update(Some(&old), &retained, 1000);
+    for age in (0..=300).step_by(20) {
+        frame(&mut b, &retained, 1000 + age);
+    }
+    assert_eq!(rows(&b, &retained), [id]);
+    let mut caught = stage();
+    caught.picture_sequence = 103;
+    caught.work = vec![take(2, 102)];
+    b.update(Some(&retained), &caught, 1400);
+    assert_eq!(
+        rows(&b, &caught),
+        [id],
+        "the remaining old stack must survive until contact"
+    );
+    for age in (0..=300).step_by(20) {
+        frame(&mut b, &caught, 1400 + age);
+    }
+    assert!(rows(&b, &caught).is_empty());
+}
+
+#[test]
+fn a_batch_pickup_reserves_the_old_pile_until_contact_but_never_restores_lost_sight() {
+    use model::{ItemModel, WorkCue};
+    use tor_protocol::ItemTarget;
+
+    let mut old = stage();
+    old.picture_sequence = 20;
+    let mut first = crate::tests::observed_view(crate::tests::skills::aid())
+        .items
+        .remove(0);
+    first.model = ItemModel::Potion;
+    first.position = cell(1, 0).position;
+    first.quantity = 1;
+    let mut middle = first.clone();
+    middle.id = ItemTarget::from_digest([131; 32]);
+    let mut last = first.clone();
+    last.id = ItemTarget::from_digest([132; 32]);
+    let ids = [first.id, middle.id, last.id];
+    old.items = vec![first, middle.clone(), last];
+    let took = |item| WorkCue::Took {
+        item,
+        result: item,
+        quantity: 1,
+        sequence: 21,
+    };
+    let rows = |b: &Board, v: &View| {
+        b.playback
+            .ground_rows(v)
+            .unwrap_or_else(|| v.items.iter().collect())
+            .into_iter()
+            .map(|i| i.id)
+            .collect::<Vec<_>>()
+    };
+    for retained in [false, true] {
+        let mut v = old.clone();
+        if retained {
+            v.picture_current = false;
+        } else {
+            v.picture_sequence = 21;
+            v.items = vec![middle.clone()];
+        }
+        v.work = vec![took(ids[0]), took(ids[2])];
+        let mut b = Board::default();
+        b.update(None, &old, 0);
+        b.update(Some(&old), &v, 1000);
+        assert_eq!(rows(&b, &v), ids, "old three pile slots before contact");
+        for age in (0..=300).step_by(20) {
+            frame(&mut b, &v, 1000 + age);
+        }
+        assert_eq!(rows(&b, &v), [ids[1]], "only the unselected twin remains");
+    }
+    let mut unseen = stage();
+    unseen.picture_sequence = 21;
+    unseen.visible.retain(|c| c.position != cell(1, 0).position);
+    unseen.work = vec![took(ids[0])];
+    let mut b = Board::default();
+    b.update(None, &old, 0);
+    b.update(Some(&old), &unseen, 1000);
+    assert!(
+        rows(&b, &unseen).is_empty(),
+        "no old item restored outside current sight"
+    );
+
+    let mut b = Board::default();
+    b.update(None, &old, 0);
+    b.intend(&old, &Cmd::Take(ids[0]));
+    let mut rejected = old.clone();
+    rejected.picture_sequence = 21;
+    b.update(Some(&old), &rejected, 1000);
+    frame(&mut b, &rejected, 1200);
+    assert_eq!(
+        rows(&b, &rejected),
+        ids,
+        "intention alone never removes items"
+    );
+    assert_eq!(b.sample(&rejected).pose, "idle");
+}
+
+#[test]
 fn a_picked_up_potion_keeps_its_color_on_the_side_that_was_reached() {
     use model::{ItemModel, ItemSurface, WorkCue};
     let render = |x, finish| {
@@ -413,7 +930,12 @@ fn a_picked_up_potion_keeps_its_color_on_the_side_that_was_reached() {
         let item = potion.id;
         old.items.push(potion);
         let mut v = stage();
-        v.work.push(WorkCue::Took { item, result: item });
+        v.work.push(WorkCue::Took {
+            item,
+            result: item,
+            quantity: 1,
+            sequence: old.picture_sequence + 1,
+        });
         hand_effects(&old, &v)
     };
     for x in [-1, 1] {
@@ -440,7 +962,12 @@ fn using_and_dropping_the_last_bottle_keep_the_finish_from_the_pack() {
     let id = old.inventory[0].id;
     old.inventory[0].model = ItemModel::Potion;
     for cue in [
-        WorkCue::Dropped(id),
+        WorkCue::Dropped {
+            item: id,
+            result: id,
+            quantity: 1,
+            sequence: old.picture_sequence + 1,
+        },
         WorkCue::Handling(ItemWorkKind::Drink, id),
     ] {
         let mut v = stage();
@@ -685,6 +1212,7 @@ fn lethal_flight_lands_before_the_old_body_dissolves() {
     let caster = Some(v.actors[0].id);
     v.events.push(Happening::Effect {
         caster,
+        source: None,
         ability: None,
         tick: 20,
         timing: EffectTiming::Instant,
@@ -719,5 +1247,1357 @@ fn lethal_flight_lands_before_the_old_body_dissolves() {
     for age in (0..750).step_by(50) {
         frame(&mut b, &v, 2000 + age);
         assert!(!b.sample(&v).impact);
+    }
+}
+
+#[test]
+fn witnessed_corpse_waits_for_the_fall_without_hiding_other_piles() {
+    use tor_protocol::{AppearanceSeed, ItemClass, ItemTarget};
+    let mut old = stage();
+    let target = foe(&mut old);
+    let a = old.actors.last_mut().unwrap();
+    a.model = model::CreatureModel::Human;
+    let seed = AppearanceSeed::from_digest([8; 32]);
+    a.appearance_seed = Some(seed);
+    let at = a.position;
+    let gender = a.gender;
+    let item = |id: u8, appearance| model::GroundItem {
+        id: ItemTarget::from_digest([id; 32]),
+        position: at,
+        name: "corpse".into(),
+        description: String::new(),
+        model: model::ItemModel::Corpse,
+        surface: Default::default(),
+        corpse_model: model::CreatureModel::Human,
+        corpse_seed: appearance,
+        corpse_gender: gender,
+        class: ItemClass::Corpse,
+        quantity: 1,
+        reachable: true,
+    };
+    let existing = item(1, Some(seed));
+    old.items.push(existing.clone());
+    let match_item = item(2, Some(seed));
+    let unrelated = item(3, Some(AppearanceSeed::from_digest([9; 32])));
+    let mut v = stage();
+    v.items = vec![existing.clone(), match_item.clone(), unrelated.clone()];
+    v.events.push(Happening::Died(target));
+    let mut b = Board::default();
+    b.update(None, &old, 0);
+    b.update(Some(&old), &v, 1000);
+    assert_eq!(b.playback.corpse_replacement_slot(match_item.id), Some(1));
+    assert!(b.playback.corpse_replacement_slot(existing.id).is_none());
+    assert!(b.playback.corpse_replacement_slot(unrelated.id).is_none());
+    let start = frame(&mut b, &v, 1000);
+    // Inspect actual local board output without making screenshots a CI gate.
+    let review = std::env::var_os("TOR_SPRITE_FALL_CAPTURE").map(std::path::PathBuf::from);
+    if let Some(dir) = &review {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    for t in (1020..=1200).step_by(20) {
+        let pixels = frame(&mut b, &v, t);
+        if let Some(dir) = &review {
+            if t % 40 == 0 {
+                let mut image = Canvas::new(320, 144);
+                image.pixels.clone_from(&pixels);
+                image
+                    .save(&dir.join(format!("departed-{:04}.png", t - 1000)))
+                    .unwrap();
+            }
+        }
+    }
+    let fall = frame(&mut b, &v, 1220);
+    assert!(
+        changes(&start, &fall) > 50,
+        "departed body must move during its fall"
+    );
+    assert!(
+        b.playback.corpse_replacement_slot(match_item.id).is_none(),
+        "the settled corpse must return to ordinary pile draw order before playback expires"
+    );
+    for t in (1240..=1400).step_by(20) {
+        let pixels = frame(&mut b, &v, t);
+        if let Some(dir) = &review {
+            if t % 40 == 0 {
+                let mut image = Canvas::new(320, 144);
+                image.pixels.clone_from(&pixels);
+                image
+                    .save(&dir.join(format!("departed-{:04}.png", t - 1000)))
+                    .unwrap();
+            }
+        }
+    }
+    assert!(b.playback.corpse_replacement_slot(match_item.id).is_none());
+
+    // The same appearance might occur more than once. Never guess which
+    // new pile item belongs to a departure when the witness is ambiguous.
+    v.items.push(item(4, Some(seed)));
+    b.update(Some(&old), &v, 2000);
+    assert!(b.playback.corpse_replacement_slot(match_item.id).is_none());
+    assert!(b
+        .playback
+        .corpse_replacement_slot(ItemTarget::from_digest([4; 32]))
+        .is_none());
+
+    // Even an exact item beyond the displayed pile has no icon to replace.
+    v.items = vec![
+        existing.clone(),
+        unrelated.clone(),
+        item(6, None),
+        match_item.clone(),
+    ];
+    b.update(Some(&old), &v, 2500);
+    assert!(b.playback.corpse_replacement_slot(match_item.id).is_none());
+
+    // Missing appearance evidence and lost sight do not authorize hiding.
+    v.items = vec![item(5, None)];
+    b.update(Some(&old), &v, 3000);
+    assert!(b
+        .playback
+        .corpse_replacement_slot(ItemTarget::from_digest([5; 32]))
+        .is_none());
+    v.items = vec![match_item.clone()];
+    v.visible.retain(|c| c.position != at);
+    b.update(Some(&old), &v, 4000);
+    assert!(b.playback.corpse_replacement_slot(match_item.id).is_none());
+
+    // An undisclosed body uses a generic corpse icon, not a modeled handoff.
+    old.actors.last_mut().unwrap().model = model::CreatureModel::Placeholder;
+    let mut unknown = match_item.clone();
+    unknown.corpse_model = model::CreatureModel::Placeholder;
+    v.items = vec![unknown];
+    v.visible.push(cell(at.x, at.y));
+    b.update(Some(&old), &v, 5000);
+    assert!(b.playback.corpse_replacement_slot(match_item.id).is_none());
+}
+
+#[test]
+fn a_retained_dead_player_waits_for_the_authorized_hit() {
+    use tor_protocol::{
+        AbilityOutcome, EffectAppearance, EffectCue, EffectDelivery, EffectPresentation,
+        EffectTiming,
+    };
+    let mut old = stage();
+    let caster = foe(&mut old);
+    let id = old.actors[0].id;
+    let mut v = old.clone();
+    v.hud.dead = true;
+    v.events.push(Happening::Effect {
+        caster: Some(caster),
+        source: None,
+        ability: None,
+        tick: 20,
+        timing: EffectTiming::Instant,
+        presentation: EffectPresentation::neutral(EffectAppearance::Missile),
+        object_model: None,
+        delivery: EffectDelivery::Projectile,
+        cue: EffectCue::Physical,
+        segments: vec![vec![cell(1, 0).position, v.feet]],
+    });
+    v.events.push(Happening::Ability {
+        caster: Some(caster),
+        target: Some(id),
+        id: "throw".into(),
+        name: "Throw".into(),
+        outcome: AbilityOutcome::Applied,
+        strike: None,
+    });
+    v.events.push(Happening::Died(id));
+    let mut b = Board::default();
+    b.update(None, &old, 0);
+    b.update(Some(&old), &v, 1000);
+    assert!(b.playback.death_pending(id));
+    assert!(!b.playback.figure(&v.actors[0], 72, 0).falling);
+    let before = frame(&mut b, &v, 1000);
+    // Optional local inspection of real board pixels; never required by CI.
+    let review = std::env::var_os("TOR_SPRITE_FALL_CAPTURE").map(std::path::PathBuf::from);
+    if let Some(dir) = &review {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let mut fell = false;
+    for age in (20..1000).step_by(20) {
+        let drawn = frame(&mut b, &v, 1000 + age);
+        if let Some(dir) = &review {
+            if age % 80 == 0 {
+                let mut image = Canvas::new(320, 144);
+                image.pixels.clone_from(&drawn);
+                image
+                    .save(&dir.join(format!("retained-{age:04}.png")))
+                    .unwrap();
+            }
+        }
+        if b.sample(&v).impact {
+            let figure = b.playback.figure(&v.actors[0], 72, 0);
+            assert!(!b.playback.death_pending(id));
+            assert!(figure.falling);
+            fell |= changes(&before, &drawn) > 50;
+        }
+    }
+    assert!(fell, "the retained body must visibly fall");
+    assert!(!b.playback.death_pending(id));
+    let mut figure = b.playback.figure(&v.actors[0], 72, 0);
+    figure.settle_dead(&v.actors[0]);
+    assert_eq!(figure.tile, cast::falling(&v.actors[0], cast::FALL_SETTLED));
+}
+
+#[test]
+fn hobgoblin_art_remains_readable_in_motion_and_with_a_grip() {
+    use tor_client_3d_model::{CreatureModel, ItemModel};
+    concept_art_motion(CreatureModel::Hobgoblin, Some(ItemModel::Mace), "hobgoblin");
+}
+
+#[test]
+fn aquator_art_remains_readable_through_its_contact_sweep() {
+    concept_art_motion(tor_client_3d_model::CreatureModel::Aquator, None, "aquator");
+}
+
+#[test]
+fn xeroc_art_remains_readable_through_its_open_maw_strike() {
+    concept_art_motion(tor_client_3d_model::CreatureModel::Xeroc, None, "xeroc");
+}
+
+#[test]
+fn emu_art_keeps_its_crest_and_neck_during_walk_and_peck() {
+    concept_art_motion(tor_client_3d_model::CreatureModel::Emu, None, "emu");
+}
+
+#[test]
+fn troll_art_keeps_its_ochre_skin_and_tusks_during_armed_motion() {
+    use tor_client_3d_model::{CreatureModel, ItemModel};
+    concept_art_motion(CreatureModel::Troll, Some(ItemModel::Mace), "troll");
+}
+
+#[test]
+fn zombie_art_remains_readable_through_the_reaching_strike() {
+    concept_art_motion(tor_client_3d_model::CreatureModel::Zombie, None, "zombie");
+}
+
+#[test]
+fn black_unicorn_art_remains_readable_during_stride_and_horn_strike() {
+    concept_art_motion(
+        tor_client_3d_model::CreatureModel::BlackUnicorn,
+        None,
+        "black-unicorn",
+    );
+}
+
+#[test]
+fn bat_art_remains_readable_during_flight_and_bite() {
+    concept_art_motion(tor_client_3d_model::CreatureModel::Bat, None, "bat");
+}
+
+#[test]
+fn kestrel_art_remains_readable_during_flight_and_talon_strike() {
+    concept_art_motion(tor_client_3d_model::CreatureModel::Kestrel, None, "kestrel");
+}
+
+#[test]
+fn wraith_art_remains_readable_during_glide_and_reaching_strike() {
+    concept_art_motion(tor_client_3d_model::CreatureModel::Wraith, None, "wraith");
+}
+
+#[test]
+fn griffin_art_remains_readable_during_stride_and_strike() {
+    concept_art_motion(tor_client_3d_model::CreatureModel::Griffin, None, "griffin");
+}
+
+#[test]
+fn griffin_cast_animation_reads_as_a_roar_on_the_board() {
+    concept_art_motion_with_posture(
+        tor_client_3d_model::CreatureModel::Griffin,
+        None,
+        "griffin-roar",
+        ActivityPosture::Casting,
+        Some(("rogue.fear", "Roar")),
+    );
+}
+
+#[test]
+fn medusa_art_remains_readable_during_stride_and_gaze() {
+    concept_art_motion_with_posture(
+        tor_client_3d_model::CreatureModel::Medusa,
+        None,
+        "medusa",
+        ActivityPosture::Casting,
+        Some(("rogue.confusing_gaze", "Confusing Gaze")),
+    );
+}
+
+#[test]
+fn nymph_art_remains_readable_during_stride_and_reach() {
+    concept_art_motion(tor_client_3d_model::CreatureModel::Nymph, None, "nymph");
+}
+
+#[test]
+fn flytrap_art_remains_readable_during_rooted_bite() {
+    concept_art_motion_review(
+        tor_client_3d_model::CreatureModel::Flytrap,
+        None,
+        "flytrap",
+        ActivityPosture::Melee,
+        None,
+        false,
+    );
+}
+
+#[test]
+fn snake_art_remains_readable_during_coiled_motion_and_bite() {
+    concept_art_motion(tor_client_3d_model::CreatureModel::Snake, None, "snake");
+}
+
+#[test]
+fn ice_monster_art_remains_readable_through_its_freezing_touch() {
+    concept_art_motion_with_posture(
+        tor_client_3d_model::CreatureModel::Ice,
+        None,
+        "ice",
+        ActivityPosture::Melee,
+        Some(("rogue.freezing_touch", "Freezing Touch")),
+    );
+}
+
+fn concept_art_motion(
+    model: tor_client_3d_model::CreatureModel,
+    held: Option<tor_client_3d_model::ItemModel>,
+    name: &str,
+) {
+    concept_art_motion_with_posture(model, held, name, ActivityPosture::Melee, None);
+}
+
+fn concept_art_motion_with_posture(
+    model: tor_client_3d_model::CreatureModel,
+    held: Option<tor_client_3d_model::ItemModel>,
+    name: &str,
+    posture: ActivityPosture,
+    ability: Option<(&str, &str)>,
+) {
+    concept_art_motion_review(model, held, name, posture, ability, true);
+}
+
+fn concept_art_motion_review(
+    model: tor_client_3d_model::CreatureModel,
+    held: Option<tor_client_3d_model::ItemModel>,
+    name: &str,
+    posture: ActivityPosture,
+    ability: Option<(&str, &str)>,
+    walking: bool,
+) {
+    concept_art_motion_review_equipment(
+        model,
+        name,
+        posture,
+        ability,
+        walking,
+        320,
+        |actor, striking| {
+            if striking {
+                actor.wearing.weapons[0] = held;
+            }
+        },
+    );
+}
+
+fn concept_art_motion_review_equipment(
+    model: tor_client_3d_model::CreatureModel,
+    name: &str,
+    posture: ActivityPosture,
+    ability: Option<(&str, &str)>,
+    walking: bool,
+    width: i32,
+    configure: impl Fn(&mut model::Actor, bool),
+) {
+    concept_art_motion_review_equipment_facing(
+        model,
+        name,
+        posture,
+        ability,
+        walking,
+        (width, 1),
+        configure,
+    );
+}
+
+fn concept_art_motion_review_equipment_facing(
+    model: tor_client_3d_model::CreatureModel,
+    name: &str,
+    posture: ActivityPosture,
+    ability: Option<(&str, &str)>,
+    walking: bool,
+    (width, side): (i32, i32),
+    configure: impl Fn(&mut model::Actor, bool),
+) {
+    concept_art_motion_review_staged(
+        model,
+        name,
+        posture,
+        ability,
+        walking,
+        (width, side, stage()),
+        configure,
+    );
+}
+
+fn concept_art_motion_review_staged(
+    model: tor_client_3d_model::CreatureModel,
+    name: &str,
+    posture: ActivityPosture,
+    ability: Option<(&str, &str)>,
+    walking: bool,
+    (width, side, mut before): (i32, i32, View),
+    configure: impl Fn(&mut model::Actor, bool),
+) {
+    foe(&mut before);
+    before.actors[1].model = model;
+    configure(&mut before.actors[1], false);
+    before.actors[1].position = cell(side * if walking { 2 } else { 1 }, 0).position;
+    let mut arrived = before.clone();
+    arrived.actors[1].position = cell(side, 0).position;
+    if walking {
+        let mut step = activity(
+            &arrived,
+            SpanKind::Step {
+                from: Some(before.actors[1].position),
+                to: Some(arrived.actors[1].position),
+            },
+        );
+        step.actor = arrived.actors[1].id;
+        arrived.activity.spans.push((0, step));
+    }
+    let mut b = Board::default();
+    b.update(None, &before, 0);
+    let capture = |label: &str, pixels: &[u32]| {
+        if let Some(dir) = std::env::var_os("TOR_SPRITE_CONCEPT_CAPTURE") {
+            let dir = std::path::PathBuf::from(dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut c = Canvas::new(width, 144);
+            c.pixels.copy_from_slice(pixels);
+            c.save(&dir.join(format!("{name}-{label}.png"))).unwrap();
+        }
+    };
+    capture("idle", &wide_frame(&mut b, &before, 0, width));
+    if walking {
+        b.update(Some(&before), &arrived, 1000);
+        let early = wide_frame(&mut b, &arrived, 1020, width);
+        let stride = wide_frame(&mut b, &arrived, 1130, width);
+        assert!(changes(&early, &stride) > 90);
+        capture("walk-start", &early);
+        capture("walk-stride", &stride);
+        capture("walk-end", &wide_frame(&mut b, &arrived, 1500, width));
+    }
+
+    let mut armed = arrived.clone();
+    armed.activity.spans.clear();
+    configure(&mut armed.actors[1], true);
+    let mut strike = activity(&armed, SpanKind::WindUp { posture });
+    strike.actor = armed.actors[1].id;
+    strike.strikes.push(StrikeMark {
+        tick: 50,
+        ordinal: Some(0),
+    });
+    armed.activity.spans.push((1, strike));
+    if let Some((id, name)) = ability {
+        armed.events.push(Happening::Ability {
+            caster: Some(armed.actors[1].id),
+            target: Some(armed.actors[0].id),
+            id: id.into(),
+            name: name.into(),
+            outcome: tor_protocol::AbilityOutcome::Applied,
+            strike: Some(0),
+        });
+    }
+    b.update(Some(&arrived), &armed, 1800);
+    let wind = wide_frame(&mut b, &armed, 1840, width);
+    let contact = wide_frame(&mut b, &armed, 1950, width);
+    let recovery = wide_frame(&mut b, &armed, 2060, width);
+    assert!(changes(&wind, &contact) > 90);
+    assert!(changes(&contact, &recovery) > 90);
+    capture("armed-wind-up", &wind);
+    capture("armed-contact", &contact);
+    capture("armed-recovery", &recovery);
+}
+
+/// A stationary presentation may bend, snap or flash but must not slide
+/// its actual support through the ground. This tests the composed position
+/// (not just the independently authored atlas tile).
+#[test]
+fn rooted_and_sliding_sprite_support_respects_actions_and_reactions() {
+    use model::CreatureModel;
+    use tor_protocol::AbilityOutcome;
+
+    let mut violations = Vec::new();
+    let review = std::env::var_os("TOR_SPRITE_ROOTED_CAPTURE").map(std::path::PathBuf::from);
+    if let Some(dir) = &review {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    for (kind, rooted, grounded_slide) in [
+        (CreatureModel::Flytrap, true, false),
+        (CreatureModel::Tentacle, true, false),
+        (CreatureModel::Snake, false, true),
+        (CreatureModel::Rattlesnake, false, true),
+        (CreatureModel::Serpent, false, true),
+        (CreatureModel::Human, false, false),
+    ] {
+        for (name, posture, outcome, attacking) in [
+            (
+                "bite",
+                ActivityPosture::Melee,
+                AbilityOutcome::Applied,
+                true,
+            ),
+            (
+                "cast",
+                ActivityPosture::Casting,
+                AbilityOutcome::Applied,
+                true,
+            ),
+            (
+                "reach",
+                ActivityPosture::Other,
+                AbilityOutcome::Applied,
+                true,
+            ),
+            (
+                "hurt",
+                ActivityPosture::Melee,
+                AbilityOutcome::Applied,
+                false,
+            ),
+            ("miss", ActivityPosture::Melee, AbilityOutcome::Miss, false),
+        ] {
+            let mut old = stage();
+            let id = foe(&mut old);
+            old.actors[1].model = kind;
+            let mut v = old.clone();
+            let (caster, target) = if attacking {
+                (id, v.actors[0].id)
+            } else {
+                (v.actors[0].id, id)
+            };
+            if attacking {
+                let mut span = activity(&v, SpanKind::WindUp { posture });
+                span.actor = caster;
+                span.strikes.push(StrikeMark {
+                    tick: 50,
+                    ordinal: Some(0),
+                });
+                v.activity.spans.push((0, span));
+            }
+            v.events.push(Happening::Ability {
+                caster: Some(caster),
+                target: Some(target),
+                id: "basic_melee".into(),
+                name: "Attack".into(),
+                outcome,
+                strike: attacking.then_some(0),
+            });
+            if !attacking && outcome == AbilityOutcome::Applied {
+                v.events.push(Happening::Hurt(id));
+            }
+            let mut b = Board::default();
+            b.update(None, &old, 0);
+            let idle = frame(&mut b, &old, 0);
+            b.update(Some(&old), &v, 1000);
+            let mut moved = false;
+            let mut hopped = false;
+            let mut posed = false;
+            let mut previous_pose = None;
+            let mut flashed = false;
+            let mut changed = false;
+            for age in (20..=400).step_by(20) {
+                let pixels = frame(&mut b, &v, 1000 + age);
+                let figure = b.playback.figure(&v.actors[1], 72, 0);
+                moved |= figure.feet != (0, 0);
+                hopped |= figure.lift != 0;
+                posed |= previous_pose
+                    .as_ref()
+                    .is_some_and(|tile| tile != &figure.tile);
+                previous_pose = Some(figure.tile);
+                flashed |= figure.flash != 0;
+                changed |= changes(&pixels, &idle) > 50;
+                if [40, 120, 160, 220, 320].contains(&age) {
+                    if let Some(dir) = &review {
+                        let mut canvas = Canvas::new(320, 144);
+                        canvas.pixels = pixels;
+                        canvas
+                            .save(&dir.join(format!("{kind:?}-{name}-{age:03}.png")))
+                            .unwrap();
+                    }
+                }
+            }
+            assert!(changed, "{kind:?}/{name}: board should not freeze");
+            if attacking {
+                assert!(posed, "{kind:?}/{name}: action pose should remain animated");
+            } else if name == "hurt" {
+                assert!(flashed, "{kind:?}: hurt feedback should remain");
+            }
+            if (rooted || grounded_slide) && hopped {
+                violations.push(format!("{kind:?}/{name}: grounded support hopped"));
+            }
+            if moved == rooted {
+                violations.push(format!("{kind:?}/{name}: moved={moved}, rooted={rooted}"));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "rooted support translated: {}",
+        violations.join("; ")
+    );
+}
+
+#[test]
+fn rooted_and_sliding_sprite_support_preserves_disclosed_cell_relocation() {
+    use model::CreatureModel;
+    for kind in [
+        CreatureModel::Flytrap,
+        CreatureModel::Tentacle,
+        CreatureModel::Snake,
+        CreatureModel::Rattlesnake,
+        CreatureModel::Serpent,
+    ] {
+        let mut before = stage();
+        let id = foe(&mut before);
+        before.actors[1].model = kind;
+        before.actors[1].position = cell(2, 0).position;
+        let mut after = before.clone();
+        after.actors[1].position = cell(1, 0).position;
+        let mut step = activity(
+            &after,
+            SpanKind::Step {
+                from: Some(before.actors[1].position),
+                to: Some(after.actors[1].position),
+            },
+        );
+        step.actor = id;
+        after.activity.spans.push((0, step));
+        let mut b = Board::default();
+        b.update(None, &before, 0);
+        b.update(Some(&before), &after, 1000);
+        let mut displaced = false;
+        for age in (20..=400).step_by(20) {
+            frame(&mut b, &after, 1000 + age);
+            let figure = b.playback.figure(&after.actors[1], 72, 0);
+            displaced |= figure.feet.0 != 0;
+            assert_eq!(
+                figure.lift, 0,
+                "{kind:?}: actual relocation is not a bouncy walk"
+            );
+        }
+        assert!(
+            displaced,
+            "{kind:?}: actual disclosed movement must remain visible"
+        );
+        frame(&mut b, &after, 1800);
+        assert_eq!(b.playback.figure(&after.actors[1], 72, 0).feet, (0, 0));
+    }
+}
+
+#[test]
+fn ice_monster_falls_then_fades_without_inventing_a_corpse() {
+    let mut old = stage();
+    let id = foe(&mut old);
+    old.actors[1].model = model::CreatureModel::Ice;
+    old.actors[1].appearance_seed = Some(tor_protocol::AppearanceSeed::from_digest([7; 32]));
+    let mut v = stage();
+    v.events.push(Happening::Died(id));
+    let mut b = Board::default();
+    b.update(None, &old, 0);
+    let idle = frame(&mut b, &old, 0);
+    b.update(Some(&old), &v, 1000);
+    let review = std::env::var_os("TOR_SPRITE_ICE_FALL_CAPTURE").map(std::path::PathBuf::from);
+    if let Some(dir) = &review {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let mut changed = false;
+    for age in (0..=1000).step_by(20) {
+        let pixels = frame(&mut b, &v, 1000 + age);
+        changed |= changes(&idle, &pixels) > 90;
+        if [0, 80, 160, 240, 320, 400, 480, 560, 640, 800].contains(&age) {
+            if let Some(dir) = &review {
+                let mut image = Canvas::new(320, 144);
+                image.pixels = pixels;
+                image
+                    .save(&dir.join(format!("ice-fall-{age:03}.png")))
+                    .unwrap();
+            }
+        }
+    }
+    assert!(changed);
+    assert!(v.items.is_empty());
+    assert!(!b.animated(2000));
+}
+
+#[test]
+fn jabberwock_art_remains_readable_during_stride_and_claw_rake() {
+    concept_art_motion(
+        tor_client_3d_model::CreatureModel::Jabberwock,
+        None,
+        "jabberwock",
+    );
+}
+
+#[test]
+fn yeti_art_remains_readable_through_stride_and_claw_strike() {
+    concept_art_motion(tor_client_3d_model::CreatureModel::Yeti, None, "yeti");
+}
+
+#[test]
+fn rattlesnake_art_remains_readable_during_slither_and_venomous_bite() {
+    concept_art_motion_with_posture(
+        tor_client_3d_model::CreatureModel::Rattlesnake,
+        None,
+        "rattlesnake",
+        ActivityPosture::Melee,
+        Some(("rogue.venomous_bite", "Venomous Bite")),
+    );
+}
+
+#[test]
+fn phantom_art_remains_readable_during_glide_and_strike() {
+    concept_art_motion(tor_client_3d_model::CreatureModel::Phantom, None, "phantom");
+}
+
+#[test]
+fn quagga_art_remains_readable_during_trot_and_rearing_strike() {
+    concept_art_motion(tor_client_3d_model::CreatureModel::Quagga, None, "quagga");
+}
+
+#[test]
+fn centaur_art_remains_readable_during_trot_and_armed_or_unarmed_strike() {
+    use tor_client_3d_model::{CreatureModel, ItemModel};
+    concept_art_motion(CreatureModel::Centaur, None, "centaur");
+    concept_art_motion(
+        CreatureModel::Centaur,
+        Some(ItemModel::Spear),
+        "centaur-spear",
+    );
+}
+
+#[test]
+fn disclosed_mounted_spear_is_not_lost_in_the_board_compositor() {
+    use tor_client_3d_model::{CreatureModel, ItemModel};
+    let mut bare = stage();
+    foe(&mut bare);
+    bare.actors[1].model = CreatureModel::Centaur;
+    let mut armed = bare.clone();
+    armed.actors[1].wearing.weapons[0] = Some(ItemModel::Spear);
+    let mut before = Board::default();
+    before.update(None, &bare, 0);
+    let mut after = Board::default();
+    after.update(None, &armed, 0);
+    assert!(
+        changes(&frame(&mut before, &bare, 0), &frame(&mut after, &armed, 0)) >= 20,
+        "a disclosed spear changes the Centaur's rendered pixels"
+    );
+}
+
+#[test]
+fn mounted_equipment_review_preserves_grips_through_movement_and_contact() {
+    use model::{CreatureModel, ItemModel, Wearing};
+    use tor_protocol::livery::Livery;
+    for (name, posture, wearing) in [
+        (
+            "centaur-held-spear",
+            ActivityPosture::Melee,
+            Wearing {
+                weapons: [Some(ItemModel::Spear), None],
+                ..Default::default()
+            },
+        ),
+        (
+            "centaur-dual",
+            ActivityPosture::Melee,
+            Wearing {
+                weapons: [Some(ItemModel::Mace), Some(ItemModel::Dagger)],
+                ..Default::default()
+            },
+        ),
+        (
+            "centaur-shield",
+            ActivityPosture::Melee,
+            Wearing {
+                weapons: [Some(ItemModel::LongSword), None],
+                shield: Some(ItemModel::Shield),
+                shield_livery: Some(Livery::ROYAL),
+                ..Default::default()
+            },
+        ),
+        (
+            "centaur-bow",
+            ActivityPosture::Ranged,
+            Wearing {
+                weapons: [Some(ItemModel::Shortbow), None],
+                ..Default::default()
+            },
+        ),
+    ] {
+        concept_art_motion_review_equipment(
+            CreatureModel::Centaur,
+            name,
+            posture,
+            None,
+            true,
+            480,
+            |who, _| {
+                who.wearing = wearing;
+            },
+        );
+    }
+}
+
+#[test]
+fn dragon_art_remains_readable_in_stride_and_breath() {
+    concept_art_motion(tor_client_3d_model::CreatureModel::Dragon, None, "dragon");
+    concept_art_motion_review(
+        tor_client_3d_model::CreatureModel::Dragon,
+        None,
+        "dragon-breath",
+        ActivityPosture::Ranged,
+        Some(("rogue.breath_weapon", "Breath Weapon")),
+        true,
+    );
+}
+
+#[test]
+fn leprechaun_art_remains_readable_during_stride_and_raised_hand_motion() {
+    use model::CreatureModel;
+    concept_art_motion_with_posture(
+        CreatureModel::Leprechaun,
+        None,
+        "leprechaun",
+        ActivityPosture::Melee,
+        Some(("filch_gold", "Filch Gold")),
+    );
+    concept_art_motion_with_posture(
+        CreatureModel::Leprechaun,
+        None,
+        "leprechaun-cast",
+        ActivityPosture::Casting,
+        None,
+    );
+}
+
+#[test]
+fn vampire_regalia_remains_readable_through_stride_and_draining_strike() {
+    use model::CreatureModel;
+    concept_art_motion_with_posture(
+        CreatureModel::Vampire,
+        None,
+        "vampire",
+        ActivityPosture::Melee,
+        Some(("rogue.drain_vitality", "Drain Vitality")),
+    );
+    concept_art_motion_with_posture(
+        CreatureModel::Vampire,
+        None,
+        "vampire-cast",
+        ActivityPosture::Casting,
+        None,
+    );
+}
+
+#[test]
+fn orc_olive_skin_and_regalia_remain_readable_through_armed_motion() {
+    use model::{CreatureModel, ItemModel};
+    concept_art_motion(CreatureModel::Orc, Some(ItemModel::LongSword), "orc");
+}
+
+#[test]
+fn disclosed_body_variants_in_actual_board_motion() {
+    use model::{CreatureModel, ItemModel};
+    use tor_protocol::AppearanceGender::{Female, Male};
+    for (species, label) in [
+        (CreatureModel::Hobgoblin, "hobgoblin"),
+        (CreatureModel::Vampire, "vampire"),
+    ] {
+        for (name, gender) in [("male", Male), ("female", Female)] {
+            concept_art_motion_review_equipment(
+                species,
+                &format!("{label}-{name}"),
+                ActivityPosture::Melee,
+                None,
+                true,
+                480,
+                |actor, _| {
+                    actor.gender = Some(gender);
+                    actor.wearing.weapons[0] = Some(ItemModel::LongSword);
+                },
+            );
+        }
+        let mut stage_male = stage();
+        foe(&mut stage_male);
+        stage_male.actors[1].model = species;
+        stage_male.actors[1].gender = Some(Male);
+        let mut stage_female = stage_male.clone();
+        stage_female.actors[1].gender = Some(Female);
+        let mut a = Board::default();
+        a.update(None, &stage_male, 0);
+        let mut b = Board::default();
+        b.update(None, &stage_female, 0);
+        assert!(
+            changes(
+                &frame(&mut a, &stage_male, 0),
+                &frame(&mut b, &stage_female, 0)
+            ) >= 20,
+            "{species:?}: explicitly disclosed body must change the board"
+        );
+    }
+    for (name, posture, ability) in [
+        (
+            "vampire-female-drain",
+            ActivityPosture::Melee,
+            Some(("rogue.drain_vitality", "Drain Vitality")),
+        ),
+        ("vampire-female-cast", ActivityPosture::Casting, None),
+    ] {
+        concept_art_motion_review_equipment(
+            CreatureModel::Vampire,
+            name,
+            posture,
+            ability,
+            true,
+            480,
+            |actor, _| actor.gender = Some(Female),
+        );
+    }
+}
+
+#[test]
+fn witnessed_alternate_body_and_retained_corpse_share_disclosed_gender() {
+    for (species, label) in [
+        (model::CreatureModel::Hobgoblin, "hobgoblin"),
+        (model::CreatureModel::Vampire, "vampire"),
+    ] {
+        variant_retained_corpse(species, label, false);
+    }
+    for (species, label) in [
+        (model::CreatureModel::Ghost, "ghost"),
+        (model::CreatureModel::SolidGhost, "solid-ghost"),
+    ] {
+        variant_retained_corpse(species, label, true);
+    }
+}
+
+fn variant_retained_corpse(species: model::CreatureModel, label: &str, male_variant: bool) {
+    use tor_protocol::{
+        AppearanceGender::{Female, Male, Neither},
+        AppearanceSeed, ItemClass, ItemTarget,
+    };
+    let mut old = stage();
+    let target = foe(&mut old);
+    let who = old.actors.last_mut().unwrap();
+    who.model = species;
+    who.gender = Some(Female);
+    let seed = AppearanceSeed::from_digest([71; 32]);
+    who.appearance_seed = Some(seed);
+    let at = who.position;
+    let item = |gender| model::GroundItem {
+        id: ItemTarget::from_digest([71; 32]),
+        position: at,
+        name: "corpse".into(),
+        description: String::new(),
+        model: model::ItemModel::Corpse,
+        surface: Default::default(),
+        corpse_model: species,
+        corpse_seed: Some(seed),
+        corpse_gender: gender,
+        class: ItemClass::Corpse,
+        quantity: 1,
+        reachable: true,
+    };
+    let mut departed = stage();
+    departed.items = vec![item(Some(Female))];
+    departed.events.push(Happening::Died(target));
+    let mut b = Board::default();
+    b.update(None, &old, 0);
+    b.update(Some(&old), &departed, 1000);
+    assert!(b
+        .playback
+        .corpse_replacement_slot(departed.items[0].id)
+        .is_some());
+    let review = std::env::var_os("TOR_SPRITE_CONCEPT_CAPTURE").map(std::path::PathBuf::from);
+    for age in (0..=800).step_by(40) {
+        let pixels = frame(&mut b, &departed, 1000 + age);
+        if let Some(dir) = &review {
+            std::fs::create_dir_all(dir).unwrap();
+            if [0, 80, 160, 240, 320, 480, 800].contains(&age) {
+                let mut image = Canvas::new(320, 144);
+                image.pixels = pixels;
+                image
+                    .save(&dir.join(format!("{label}-female-fall-{age:03}.png")))
+                    .unwrap();
+            }
+        }
+    }
+    assert!(b
+        .playback
+        .corpse_replacement_slot(departed.items[0].id)
+        .is_none());
+    let draw_corpse = |gender| {
+        let mut v = stage();
+        v.items = vec![item(gender)];
+        let mut b = Board::default();
+        b.update(None, &v, 0);
+        frame(&mut b, &v, 0)
+    };
+    let female = draw_corpse(Some(Female));
+    let male = draw_corpse(Some(Male));
+    assert!(changes(&female, &male) >= 12);
+    let neutral = draw_corpse(None);
+    assert_eq!(draw_corpse(Some(Neither)), neutral);
+    if male_variant {
+        assert!(changes(&male, &neutral) >= 12);
+        assert!(changes(&female, &neutral) >= 12);
+    } else {
+        assert_eq!(neutral, male);
+    }
+}
+
+#[test]
+fn disclosed_vampire_bow_poses_preserve_the_grip_in_both_directions() {
+    use model::{CreatureModel, ItemModel};
+    use tor_protocol::AppearanceGender::{Female, Male};
+    for (label, gender) in [("male", Male), ("female", Female)] {
+        for (facing, side) in [("left", 1), ("right", -1)] {
+            concept_art_motion_review_equipment_facing(
+                CreatureModel::Vampire,
+                &format!("vampire-{label}-bow-{facing}"),
+                ActivityPosture::Ranged,
+                None,
+                true,
+                (480, side),
+                |actor, _| {
+                    actor.gender = Some(gender);
+                    actor.wearing.weapons[0] = Some(ItemModel::Shortbow);
+                },
+            );
+        }
+    }
+}
+
+#[test]
+fn disclosed_ghosts_retain_readable_glide_and_reach_in_both_optics() {
+    use model::CreatureModel;
+    use tor_protocol::AppearanceGender::{Female, Male, Neither};
+    let species = [
+        (CreatureModel::Ghost, "ghost"),
+        (CreatureModel::SolidGhost, "solid-ghost"),
+    ];
+    for (kind, label) in species {
+        for (name, gender) in [("male", Male), ("female", Female)] {
+            concept_art_motion_review_equipment(
+                kind,
+                &format!("{label}-{name}"),
+                ActivityPosture::Melee,
+                None,
+                true,
+                480,
+                |actor, _| actor.gender = Some(gender),
+            );
+            // Optional local art review on equally disclosed but unlit
+            // terrain. Do not infer visibility from illumination.
+            if std::env::var_os("TOR_SPRITE_CONCEPT_CAPTURE").is_some() {
+                let mut unlit = stage();
+                for cell in &mut unlit.visible {
+                    if cell.position != unlit.feet {
+                        cell.lit = false;
+                    }
+                }
+                concept_art_motion_review_staged(
+                    kind,
+                    &format!("{label}-{name}-unlit"),
+                    ActivityPosture::Melee,
+                    None,
+                    true,
+                    (480, 1, unlit),
+                    |actor, _| actor.gender = Some(gender),
+                );
+            }
+        }
+    }
+    let draw = |kind, gender| {
+        let mut v = stage();
+        foe(&mut v);
+        v.actors[1].model = kind;
+        v.actors[1].gender = gender;
+        let mut b = Board::default();
+        b.update(None, &v, 0);
+        frame(&mut b, &v, 0)
+    };
+    for (kind, _) in species {
+        let male = draw(kind, Some(Male));
+        let female = draw(kind, Some(Female));
+        let neutral = draw(kind, None);
+        assert_eq!(draw(kind, Some(Neither)), neutral);
+        assert!(changes(&male, &female) >= 20, "{kind:?}: disclosed bodies");
+        assert!(changes(&male, &neutral) >= 20);
+        assert!(changes(&female, &neutral) >= 20);
+    }
+    for gender in [Male, Female] {
+        let spectral = draw(CreatureModel::Ghost, Some(gender));
+        let solid = draw(CreatureModel::SolidGhost, Some(gender));
+        assert!(changes(&spectral, &solid) >= 20);
+    }
+}
+
+#[test]
+fn magic_eye_art_remains_readable_in_hover_and_flash() {
+    use model::CreatureModel;
+    for (label, posture) in [
+        ("magic-eye", ActivityPosture::Melee),
+        ("magic-eye-cast", ActivityPosture::Casting),
+    ] {
+        concept_art_motion_review_equipment(
+            CreatureModel::MagicEye,
+            label,
+            posture,
+            None,
+            true,
+            480,
+            |_, _| {},
+        );
+    }
+}
+
+#[test]
+fn bile_demon_ornaments_remain_readable_in_stride_and_strike() {
+    use model::CreatureModel;
+    concept_art_motion_review_equipment(
+        CreatureModel::BileDemon,
+        "bile-demon",
+        ActivityPosture::Melee,
+        None,
+        true,
+        480,
+        |_, _| {},
+    );
+}
+
+#[test]
+fn drider_native_art_remains_readable_in_stride_and_strike() {
+    use model::CreatureModel;
+    concept_art_motion_review_equipment(
+        CreatureModel::Drider,
+        "drider",
+        ActivityPosture::Melee,
+        None,
+        true,
+        480,
+        |_, _| {},
+    );
+}
+
+#[test]
+fn drider_grip_composition_uses_the_authored_upper_hands() {
+    use model::{CreatureModel, ItemModel, Wearing};
+    use tor_protocol::livery::Livery;
+    for (label, posture, side, wearing) in [
+        (
+            "drider-grip-spear",
+            ActivityPosture::Melee,
+            1,
+            Wearing {
+                weapons: [Some(ItemModel::Spear), None],
+                ..Default::default()
+            },
+        ),
+        (
+            "drider-grip-dual",
+            ActivityPosture::Melee,
+            1,
+            Wearing {
+                weapons: [Some(ItemModel::Mace), Some(ItemModel::Dagger)],
+                ..Default::default()
+            },
+        ),
+        (
+            "drider-grip-shield",
+            ActivityPosture::Melee,
+            1,
+            Wearing {
+                weapons: [Some(ItemModel::LongSword), None],
+                shield: Some(ItemModel::Shield),
+                shield_livery: Some(Livery::ROYAL),
+                ..Default::default()
+            },
+        ),
+        (
+            "drider-grip-bow-left",
+            ActivityPosture::Ranged,
+            1,
+            Wearing {
+                weapons: [Some(ItemModel::Shortbow), None],
+                ..Default::default()
+            },
+        ),
+        (
+            "drider-grip-bow-right",
+            ActivityPosture::Ranged,
+            -1,
+            Wearing {
+                weapons: [Some(ItemModel::Shortbow), None],
+                ..Default::default()
+            },
+        ),
+    ] {
+        concept_art_motion_review_equipment_facing(
+            CreatureModel::Drider,
+            label,
+            posture,
+            None,
+            true,
+            (480, side),
+            |who, _| who.wearing = wearing,
+        );
+    }
+    // A disclosed weapon must change the actual board, not just a socket table.
+    let mut bare = stage();
+    foe(&mut bare);
+    bare.actors[1].model = CreatureModel::Drider;
+    let mut armed = bare.clone();
+    armed.actors[1].wearing.weapons[0] = Some(ItemModel::Spear);
+    let mut a = Board::default();
+    let mut b = Board::default();
+    a.update(None, &bare, 0);
+    b.update(None, &armed, 0);
+    assert!(changes(&frame(&mut a, &bare, 0), &frame(&mut b, &armed, 0)) >= 20);
+}
+
+#[test]
+fn magic_colossus_native_art_remains_readable_in_stride_and_strike() {
+    use model::CreatureModel;
+    concept_art_motion_review_equipment(
+        CreatureModel::MagicColossus,
+        "magic-colossus",
+        ActivityPosture::Melee,
+        None,
+        true,
+        480,
+        |_, _| {},
+    );
+}
+
+#[test]
+fn native_art_followup_remains_readable_in_rooted_and_walking_strikes() {
+    use model::CreatureModel;
+    for (model, label, walking) in [
+        (CreatureModel::Tentacle, "tentacle-native", false),
+        (CreatureModel::Guardian, "guardian-native", true),
+        (CreatureModel::Salamander, "salamander-native", true),
+    ] {
+        concept_art_motion_review_equipment(
+            model,
+            label,
+            ActivityPosture::Melee,
+            None,
+            walking,
+            480,
+            |_, _| {},
+        );
+    }
+}
+
+#[test]
+fn native_hound_arthropods_and_imp_remain_readable_in_motion() {
+    use model::CreatureModel;
+    for (model, label) in [
+        (CreatureModel::Hellhound, "hellhound-native"),
+        (CreatureModel::Beetle, "beetle-native"),
+        (CreatureModel::Spider, "spider-native"),
+        (CreatureModel::Imp, "imp-native"),
+    ] {
+        concept_art_motion_review_equipment(
+            model,
+            label,
+            ActivityPosture::Melee,
+            None,
+            true,
+            480,
+            |_, _| {},
+        );
+    }
+}
+
+/// Compare creature silhouettes at the two ordinary gameplay cell sizes.
+/// The local capture is optional; motion must remain visible at both sizes
+/// on equally disclosed lit and unlit terrain, independently of the enlarged
+/// review boards.
+#[test]
+fn native_art_has_readable_motion_at_gameplay_sizes() {
+    use model::CreatureModel;
+    let output = std::env::var_os("TOR_SPRITE_SMALL_ART_CAPTURE").map(std::path::PathBuf::from);
+    if let Some(dir) = &output {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    for creature in [
+        CreatureModel::Guardian,
+        CreatureModel::MagicColossus,
+        CreatureModel::Hellhound,
+        CreatureModel::Beetle,
+        CreatureModel::Spider,
+        CreatureModel::Imp,
+    ] {
+        for (lit, lighting) in [(true, "lit"), (false, "unlit")] {
+            let mut before = stage();
+            for cell in &mut before.visible {
+                if cell.position != before.feet {
+                    cell.lit = lit;
+                }
+            }
+            let actor = foe(&mut before);
+            before.actors[1].model = creature;
+            let mut armed = before.clone();
+            let mut strike = activity(
+                &armed,
+                SpanKind::WindUp {
+                    posture: ActivityPosture::Melee,
+                },
+            );
+            strike.actor = actor;
+            strike.strikes.push(StrikeMark {
+                tick: 50,
+                ordinal: Some(0),
+            });
+            armed.activity.spans.push((1, strike));
+            for size in [48, 64] {
+                let mut board = Board::default();
+                board.update(None, &before, 0);
+                let draw = |b: &mut Board, view: &View, at, label: &str| {
+                    let width = 7 * size;
+                    let mut canvas = Canvas::new(width, 2 * size);
+                    b.draw(
+                        view,
+                        &mut canvas,
+                        Lens {
+                            x: width / 2,
+                            y: size,
+                            size,
+                        },
+                        at,
+                        None,
+                        false,
+                    );
+                    if let Some(dir) = &output {
+                        canvas
+                            .save(&dir.join(format!("{creature:?}-{size}-{lighting}-{label}.png")))
+                            .unwrap();
+                    }
+                    canvas.pixels
+                };
+                draw(&mut board, &before, 0, "idle");
+                board.update(Some(&before), &armed, 1000);
+                let wind = draw(&mut board, &armed, 1040, "wind");
+                let contact = draw(&mut board, &armed, 1150, "contact");
+                let recovery = draw(&mut board, &armed, 1260, "recovery");
+                assert!(
+                    changes(&wind, &contact) > 40,
+                    "{creature:?} / {size} / {lighting}: contact"
+                );
+                assert!(
+                    changes(&contact, &recovery) > 40,
+                    "{creature:?} / {size} / {lighting}: recovery"
+                );
+            }
+        }
     }
 }

@@ -352,21 +352,21 @@ fn phase5_ally_eligibility_is_explicit_and_cannot_disclose_factions() {
 fn personal_conditions_have_closed_bounded_shapes_without_private_provenance() {
     let mut value = serde_json::to_value(stats()).unwrap();
     let condition = serde_json::json!({"condition":{"id":"fixture_pause","name":"Fixture Pause"},
-        "phase":"active","appearance":"status_indicator","cue":"status","remaining_ticks":"200"});
+        "phase":"active","appearance":"status_indicator","cue":"status","bear_trap":false,"remaining_ticks":"200"});
     value["conditions"] = serde_json::json!([condition]);
     let parsed: OwnStats =
         serde_json::from_value(value.clone()).expect("personal condition projection");
     assert_eq!(serde_json::to_value(parsed).unwrap(), value);
     for invalid in [
         serde_json::json!(["fixture_pause", "active", "200"]),
-        serde_json::json!({"condition":{"id":"fixture_pause","name":"Fixture Pause"},"phase":"active","appearance":"status_indicator","cue":"status","remaining_ticks":"200","source":7}),
-        serde_json::json!({"condition":{"id":"fixture_pause","name":"Fixture Pause"},"phase":"active","appearance":"status_indicator","cue":"status","remaining_ticks":"200","qualification":null}),
-        serde_json::json!({"condition":{"id":"fixture_pause","name":"Fixture Pause"},"appearance":"status_indicator","cue":"status","remaining_ticks":"200"}),
+        serde_json::json!({"condition":{"id":"fixture_pause","name":"Fixture Pause"},"phase":"active","appearance":"status_indicator","cue":"status","bear_trap":false,"remaining_ticks":"200","source":7}),
+        serde_json::json!({"condition":{"id":"fixture_pause","name":"Fixture Pause"},"phase":"active","appearance":"status_indicator","cue":"status","bear_trap":false,"remaining_ticks":"200","qualification":null}),
+        serde_json::json!({"condition":{"id":"fixture_pause","name":"Fixture Pause"},"appearance":"status_indicator","cue":"status","bear_trap":false,"remaining_ticks":"200"}),
     ] {
         value["conditions"] = serde_json::json!([invalid]);
         assert!(serde_json::from_value::<OwnStats>(value.clone()).is_err());
     }
-    for field in ["appearance", "cue"] {
+    for field in ["appearance", "cue", "bear_trap"] {
         let mut invalid = condition.clone();
         invalid.as_object_mut().unwrap().remove(field);
         value["conditions"] = serde_json::json!([invalid]);
@@ -382,6 +382,18 @@ fn personal_conditions_have_closed_bounded_shapes_without_private_provenance() {
         assert!(
             serde_json::from_value::<OwnStats>(value.clone()).is_err(),
             "private status descriptor {field}"
+        );
+    }
+    // A trap's hold is never a protection against it.
+    let mut held = condition.clone();
+    held["bear_trap"] = true.into();
+    for (phase, valid) in [("active", true), ("protection", false)] {
+        held["phase"] = phase.into();
+        value["conditions"] = serde_json::json!([held]);
+        assert_eq!(
+            serde_json::from_value::<OwnStats>(value.clone()).is_ok(),
+            valid,
+            "{phase}"
         );
     }
     value["conditions"] = serde_json::Value::Array(vec![condition; 129]);
@@ -545,7 +557,7 @@ fn projectile_strike_summary_has_closed_delivery_without_fake_strike_rows() {
 #[test]
 fn persistent_personal_conditions_require_null_and_never_disclose_private_identity() {
     use serde_json::json;
-    let condition = json!({"condition":{"id":"fixture_haste","name":"Fixture Haste"},"phase":"active","appearance":"status_indicator","cue":"status","remaining_ticks":null});
+    let condition = json!({"condition":{"id":"fixture_haste","name":"Fixture Haste"},"phase":"active","appearance":"status_indicator","cue":"status","bear_trap":true,"remaining_ticks":null});
     let mut value = serde_json::to_value(stats()).unwrap();
     value["conditions"] = json!([condition]);
     let parsed: OwnStats = serde_json::from_value(value.clone()).unwrap();

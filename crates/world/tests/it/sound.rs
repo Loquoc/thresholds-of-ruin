@@ -140,3 +140,37 @@ fn a_source_outside_the_world_reaches_nothing() {
     let world = World::new(vec![hall(1, 3, 3)], vec![]).unwrap();
     assert!(world.sound_field(cell(9, 0, 0), 6).is_empty());
 }
+
+#[test]
+fn a_sound_s_bearing_is_the_way_it_came_not_the_way_its_source_lies() {
+    let world = walled_hall();
+    let field = world.sound_field(cell(1, 2, 0), 10);
+    // Due east of the source, behind the wall, it comes up from the gap.
+    assert_eq!(
+        world.sound_bearing(&field, cell(1, 4, 0)),
+        [toward(&world, cell(1, 4, 0), cell(1, 4, 1))]
+    );
+    // In the open both shortest ways count.
+    let mut both = world.sound_bearing(&field, cell(1, 1, 1));
+    both.sort();
+    let mut expected = vec![
+        toward(&world, cell(1, 1, 1), cell(1, 2, 1)),
+        toward(&world, cell(1, 1, 1), cell(1, 1, 0)),
+    ];
+    expected.sort();
+    assert_eq!(both, expected);
+    assert_eq!(world.sound_bearing(&field, cell(1, 2, 0)), [], "its source");
+    assert_eq!(world.sound_bearing(&field, cell(1, 3, 0)), [], "a wall");
+}
+
+fn toward(world: &World, from: Location, to: Location) -> Direction {
+    [
+        Direction::North,
+        Direction::East,
+        Direction::South,
+        Direction::West,
+    ]
+    .into_iter()
+    .find(|direction| world.adjacent(from, *direction) == Some(to))
+    .unwrap()
+}

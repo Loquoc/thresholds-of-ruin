@@ -149,7 +149,17 @@ fn drop_onto(slides: bool, below: &[[i32; 3]]) -> (Game, ActorId, ActorId) {
 
 #[test]
 fn a_fall_onto_a_low_creature_ends_on_the_floor_beside_it() {
+    // Only the creature that slides perceives it, once.
+    let slid = |game: &mut Game| -> Vec<ActorId> {
+        game.take_script_report()
+            .perceived
+            .into_iter()
+            .filter(|fact| fact.perceived == crate::perceived::Perceived::SlidOffCreature)
+            .map(|fact| fact.actor)
+            .collect()
+    };
     let (mut game, faller, lower) = drop_onto(true, &[[0, 0, 0]]);
+    assert_eq!(slid(&mut game), [faller]);
     assert_eq!(
         place_of(&game, lower),
         at(2, 3, 1, 0),
@@ -172,6 +182,7 @@ fn a_fall_onto_a_low_creature_ends_on_the_floor_beside_it() {
     assert_eq!(restored, game);
 
     let (mut old, faller, _) = drop_onto(false, &[[0, 0, 0]]);
+    assert!(slid(&mut old).is_empty());
     assert_eq!(place_of(&old, faller), at(2, 3, 1, 1), "held in the shaft");
     until_turn_of(&mut old, faller);
     let refusal = old.act(faller, Action::Move(Direction::East)).unwrap_err();

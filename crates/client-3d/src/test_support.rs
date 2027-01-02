@@ -44,6 +44,7 @@ pub(crate) fn view(revision: u64) -> View {
         abilities: vec![],
         identify: None,
         narration: vec![],
+        perceived: vec![],
         status: Default::default(),
         hud: Default::default(),
         hp: None,

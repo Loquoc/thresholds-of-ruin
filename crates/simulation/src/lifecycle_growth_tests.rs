@@ -789,6 +789,7 @@ fn timed_growth_obstruction_game(obstruct: bool) -> (Game, crate::content_ids::C
         rules.conditions.push(crate::rules::ConditionDef {
             detecting_monsters: false,
             hallucinating: false,
+            sleeping: false,
             id: condition.clone(),
             family: crate::content_ids::ConditionFamilyId::new("growth_health_buffer").unwrap(),
             lifecycle: crate::rules::ConditionLifecycle::Timed,

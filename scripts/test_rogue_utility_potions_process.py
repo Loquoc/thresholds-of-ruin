@@ -17,6 +17,7 @@ import unittest
 from arena_matrix import toml_source
 from checkpoint_payload import read_journal_entries, uncompact_history
 from headless_frames import transcript_frames
+from perceived_facts import perceived, recorded, told
 from process_harness import ProcessTestCase, ROOT
 from rules_draws import actor_stream
 from status_condition_package import actor_creature, checkpoint
@@ -26,15 +27,14 @@ from utility_potions_package import (
 
 from unexamined_item_process_support import place_unexamined_start_items, take_unexamined_start_items
 
-def literal_outcomes(player, start):
-    lines = []
+def told_outcomes(player, start):
+    facts = []
     for frame in transcript_frames(player.transcript, start):
         message = frame.get("message") or {}
         body = (message.get("update") or {}).get("body") or {}
         if body.get("type") == "outcome":
-            lines.extend("".join(part.get("text", "") for part in fact["segments"])
-                         for fact in body["facts"]["facts"] if fact["kind"] == "user_message")
-    return lines
+            facts.extend(told(body["facts"]["facts"]))
+    return facts
 
 
 class RogueUtilityPotionsProcesses(ProcessTestCase):
@@ -121,8 +121,8 @@ class RogueUtilityPotionsProcesses(ProcessTestCase):
         expected_rows = [dict(row) for row in original_rows]
         expected_rows[1]["health_improvement"] += improvement
         self.assertEqual(actor_creature(checkpoint(self, player))["build"]["hd"], expected_rows)
-        live = literal_outcomes(player, healing_start)
-        sight_cue = "Your sight returns."
+        live = told_outcomes(player, healing_start)
+        sight_cue = perceived("sight_returned")
         self.assertEqual(live.count(sight_cue), 1, live)
         blind = self.drink(player, phantom, ids["blind"])
         self.assertIsNotNone(condition(blind, "rogue.blindness"))
@@ -130,12 +130,12 @@ class RogueUtilityPotionsProcesses(ProcessTestCase):
         first = self.drink(player, phantom, ids["sight"])
         assert_sight(self, first, ids["sight"])
         self.assertEqual(inventory_item(first, ids["sight"])["name"], sight_appearance)
-        first_sight_lines = literal_outcomes(player, sight_start)
+        first_sight_lines = told_outcomes(player, sight_start)
         self.assertEqual(first_sight_lines.count(sight_cue), 1, first_sight_lines)
         already_sighted = len(player.transcript)
         second = self.drink(player, phantom, ids["sight"])
         assert_sight(self, second, ids["sight"])
-        self.assertNotIn(sight_cue, literal_outcomes(player, already_sighted))
+        self.assertNotIn(sight_cue, told_outcomes(player, already_sighted))
         self.assertEqual(inventory_item(second, ids["sight"])["quantity"], "1")
         self.assertGreaterEqual(deadline(second) - deadline(first), 80800)
         self.assertLessEqual(deadline(second) - deadline(first), 89200)
@@ -169,7 +169,7 @@ class RogueUtilityPotionsProcesses(ProcessTestCase):
         response = self.frame(player, lambda frame: (frame.get("message") or {}).get("type") == "history")
         entries = response["message"]["page"]["entries"]
         # Extra healing and the first see-invisible dose cured separate episodes.
-        self.assertEqual(sum(row.get("narration", []).count(sight_cue) for row in entries), 2)
+        self.assertEqual(recorded(entries).count(sight_cue), 2)
 
 
     def test_extra_healing_when_sighted_does_not_claim_sight_returned(self):
@@ -184,7 +184,7 @@ class RogueUtilityPotionsProcesses(ProcessTestCase):
         completed = self.drink(player, phantom, extra)
         self.assertEqual(inventory_item(completed, extra)["quantity"], "4")
         self.assertIsNone(condition(completed, "rogue.blindness"))
-        self.assertNotIn("Your sight returns.", literal_outcomes(player, start))
+        self.assertNotIn("Your sight returns.", told_outcomes(player, start))
 
     def test_removing_one_condition_while_sight_stays_blocked_does_not_announce_a_cure(self):
         package = self.package(second_restriction=True)
@@ -206,7 +206,7 @@ class RogueUtilityPotionsProcesses(ProcessTestCase):
         self.assertIsNotNone(condition(after, "fixture.second_sight_block"))
         self.assertIsNotNone(condition(after, "rogue.see_invisible"))
         self.assertFalse(inventory_item(after, ids["sight"])["identified"])
-        self.assertNotIn("Your sight returns.", literal_outcomes(player, start))
+        self.assertNotIn("Your sight returns.", told_outcomes(player, start))
 
 
 if __name__ == "__main__":

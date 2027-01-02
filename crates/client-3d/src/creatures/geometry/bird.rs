@@ -100,7 +100,35 @@ fn animal_eye_lobe(b: &mut Builder, center: Vec3, normal: Vec3, radii: Vec3, col
     );
 }
 
-const PUPIL_RADII: Vec2 = Vec2::new(0.34, 0.62);
+/// Eye presentation is a property of the anatomical plan. Keep the
+/// original hooded animal eye for birds and reptiles; grazing equines
+/// have a broader cornea, horizontal pupil, and lower-profile hood.
+#[derive(Clone, Copy)]
+pub(super) struct AnimalEyeProfile {
+    pupil: Vec2,
+    globe: Vec3,
+    glow_forward: f32,
+    glow_depth: f32,
+    hood_forward: f32,
+}
+
+impl AnimalEyeProfile {
+    const STANDARD: Self = Self {
+        pupil: Vec2::new(0.34, 0.62),
+        globe: Vec3::new(1.08, 0.86, 0.65),
+        glow_forward: 0.54,
+        glow_depth: 0.26,
+        hood_forward: 0.36,
+    };
+
+    pub(super) const EQUINE: Self = Self {
+        pupil: Vec2::new(0.64, 0.32),
+        globe: Vec3::new(1.19, 0.82, 0.46),
+        glow_forward: 0.35,
+        glow_depth: 0.19,
+        hood_forward: 0.23,
+    };
+}
 const PUPIL_FEATHER: f32 = 0.14;
 const IRIS_EDGE: f32 = 0.82;
 const IRIS_FEATHER: f32 = 0.08;
@@ -110,10 +138,10 @@ const PAINTED_EYE_COLUMNS: usize = 24;
 /// Place rings at the pigment boundaries on the forward hemisphere. A
 /// uniform latitude grid blurs a narrow pupil even when the globe itself is
 /// smooth. The enclosed back needs only one intermediate support ring.
-fn painted_eye_sample(row: usize, column: usize) -> Vec3 {
+fn painted_eye_sample(row: usize, column: usize, pupil_radii: Vec2) -> Vec3 {
     let azimuth = column as f32 * TAU / PAINTED_EYE_COLUMNS as f32;
     let ray = Vec2::new(azimuth.cos(), azimuth.sin());
-    let pupil = 1.0 / (ray / PUPIL_RADII).length();
+    let pupil = 1.0 / (ray / pupil_radii).length();
     let (radius, front) = match row {
         0 => (0.0, true),
         1 => (pupil * (1.0 - PUPIL_FEATHER), true),
@@ -133,7 +161,14 @@ fn painted_eye_sample(row: usize, column: usize) -> Vec3 {
     (ray * radius).extend(if front { z } else { -z })
 }
 
-fn emit_painted_eye(b: &mut Builder, center: Vec3, normal: Vec3, radii: Vec3, iris: Vec3) {
+fn emit_painted_eye(
+    b: &mut Builder,
+    center: Vec3,
+    normal: Vec3,
+    radii: Vec3,
+    iris: Vec3,
+    pupil: Vec2,
+) {
     emit_eye_lobe(
         b,
         center,
@@ -141,15 +176,15 @@ fn emit_painted_eye(b: &mut Builder, center: Vec3, normal: Vec3, radii: Vec3, ir
         radii,
         PAINTED_EYE_ROWS,
         PAINTED_EYE_COLUMNS,
-        painted_eye_sample,
-        |local| animal_eye_pigment(local, iris),
+        |row, column| painted_eye_sample(row, column, pupil),
+        |local| animal_eye_pigment(local, iris, pupil),
     );
 }
 
 /// Iris, pupil and catchlight belong to one continuous cornea, rather than
 /// stacked painted balls. The tangent frame lets the same pigment follow
 /// lateral eyes on birds and reptiles without changing their socket.
-fn animal_eye_pigment(local: Vec3, iris: Vec3) -> Vec3 {
+fn animal_eye_pigment(local: Vec3, iris: Vec3, pupil_radii: Vec2) -> Vec3 {
     use super::surface::pigment_edge;
     let dark = DARK * 1.4;
     if local.z <= 0.0 {
@@ -157,7 +192,7 @@ fn animal_eye_pigment(local: Vec3, iris: Vec3) -> Vec3 {
     }
     let xy = local.xy();
     let opening = pigment_edge(IRIS_EDGE - xy.length(), 0.0, IRIS_FEATHER);
-    let pupil = pigment_edge(1.0 - (xy / PUPIL_RADII).length(), 0.0, PUPIL_FEATHER);
+    let pupil = pigment_edge(1.0 - (xy / pupil_radii).length(), 0.0, PUPIL_FEATHER);
     let glint = pigment_edge(1.0 - xy.distance(Vec2::new(0.34, 0.34)) / 0.09, 0.0, 0.22);
     dark.lerp(iris, opening)
         .lerp(DARK, pupil * opening)
@@ -174,32 +209,52 @@ pub(super) fn animal_eyes(
     skin: Vec3,
     accent: Option<Accent>,
 ) {
+    animal_eyes_with_profile(
+        p,
+        frames,
+        size,
+        iris,
+        skin,
+        accent,
+        AnimalEyeProfile::STANDARD,
+    );
+}
+
+pub(super) fn animal_eyes_with_profile(
+    p: &mut Parts,
+    frames: [(Vec3, Vec3); 2],
+    size: f32,
+    iris: Vec3,
+    skin: Vec3,
+    accent: Option<Accent>,
+    profile: AnimalEyeProfile,
+) {
     if let Some(accent) = accent {
         p.accent = Some(accent);
     }
     for (at, normal) in frames {
         let right = Vec3::Y.cross(normal).normalize_or(Vec3::X);
         let up = normal.cross(right).normalize();
-        let radii = Vec3::new(size * 1.08, size * 0.86, size * 0.65);
+        let radii = profile.globe * size;
         if accent.is_some() {
             // Emissive irises retain a dedicated glow material. The dark
             // socket stays opaque and keeps the visible glow face-local.
             animal_eye_lobe(&mut p.matte, at, normal, radii, DARK * 1.4);
             animal_eye_lobe(
                 &mut p.glow,
-                at + normal * size * 0.54,
+                at + normal * size * profile.glow_forward,
                 normal,
-                Vec3::new(size * 0.8, size * 0.73, size * 0.26),
+                Vec3::new(size * 0.8, size * 0.73, size * profile.glow_depth),
                 Vec3::ONE,
             );
         } else {
-            emit_painted_eye(&mut p.satin, at, normal, radii, iris);
+            emit_painted_eye(&mut p.satin, at, normal, radii, iris, profile.pupil);
         }
         tube(
             &mut p.matte,
             &[
                 at - right * size * 1.1 + up * size * 0.12,
-                at + up * size * 0.8 + normal * size * 0.36,
+                at + up * size * 0.8 + normal * size * profile.hood_forward,
                 at + right * size * 1.1 + up * size * 0.12,
             ],
             &[
@@ -578,22 +633,28 @@ mod painted_animal_eye_tests {
     #[test]
     fn eye_pigments_share_one_recessed_cornea() {
         let iris = Vec3::new(0.86, 0.57, 0.1);
+        let pupil = AnimalEyeProfile::STANDARD.pupil;
         let dark = DARK * 1.4;
-        assert_eq!(animal_eye_pigment(Vec3::NEG_Z, iris), dark);
-        assert_eq!(animal_eye_pigment(Vec3::Z, iris), DARK);
-        assert!((animal_eye_pigment(Vec3::new(0.6, 0.0, 0.8), iris) - iris).length() < 0.001);
+        assert_eq!(animal_eye_pigment(Vec3::NEG_Z, iris, pupil), dark);
+        assert_eq!(animal_eye_pigment(Vec3::Z, iris, pupil), DARK);
+        assert!(
+            (animal_eye_pigment(Vec3::new(0.6, 0.0, 0.8), iris, pupil) - iris).length() < 0.001
+        );
         // Verify actual mesh samples, not just the analytic pigment.
-        let glint = painted_eye_sample(2, 3);
-        assert!(animal_eye_pigment(glint, iris).max_element() > 1.2);
+        let glint = painted_eye_sample(2, 3, pupil);
+        assert!(animal_eye_pigment(glint, iris, pupil).max_element() > 1.2);
         for column in 0..PAINTED_EYE_COLUMNS {
             assert!(
-                (animal_eye_pigment(painted_eye_sample(1, column), iris) - DARK).length() < 0.01
+                (animal_eye_pigment(painted_eye_sample(1, column, pupil), iris, pupil) - DARK)
+                    .length()
+                    < 0.01
             );
             // Away from the one painted catchlight, the pupil rim reaches
             // full iris pigment, before interpolating across the feather.
             if column.abs_diff(3) > 2 {
                 assert!(
-                    (animal_eye_pigment(painted_eye_sample(2, column), iris) - iris).length()
+                    (animal_eye_pigment(painted_eye_sample(2, column, pupil), iris, pupil) - iris)
+                        .length()
                         < 0.01
                 );
             }
@@ -601,13 +662,15 @@ mod painted_animal_eye_tests {
         let normal = Vec3::new(0.8, 0.1, 0.6).normalize();
         let mut b = Builder::default();
         let radii = Vec3::new(1.08, 0.86, 0.65) * 0.022;
-        emit_painted_eye(&mut b, Vec3::ZERO, normal, radii, iris);
+        emit_painted_eye(&mut b, Vec3::ZERO, normal, radii, iris, pupil);
         let triangles: Vec<_> = b.surface_triangles().collect();
         assert!(triangles.len() < 4 * 2 * 12 * 7);
-        assert!(triangles
-            .iter()
-            .flatten()
-            .all(|p| p.dot(normal) <= radii.z + 1e-6));
+        assert!(
+            triangles
+                .iter()
+                .flatten()
+                .all(|p| p.dot(normal) <= radii.z + 1e-6)
+        );
         let mut edges = std::collections::BTreeMap::new();
         for tri in triangles {
             let key = tri.map(|p| p.to_array().map(|x| (x * 1_000_000.0).round() as i32));

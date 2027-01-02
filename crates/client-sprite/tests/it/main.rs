@@ -9,3 +9,5 @@ mod shortcuts;
 mod survivor;
 mod training;
 mod usability;
+
+mod live_pickup;

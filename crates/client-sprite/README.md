@@ -276,6 +276,57 @@ To inspect all cosmetic recipes outside a game, run the following command.
 cargo run --locked --manifest-path crates/client-sprite/Cargo.toml --example atlas -- .local/sprite-art
 ```
 
+The gallery includes living, mid-fall and settled creature art. To review
+the retained-player death cue through the same board painter, optionally set
+`TOR_SPRITE_FALL_CAPTURE` to a local output directory and run
+`cargo test --locked --manifest-path crates/client-sprite/Cargo.toml --lib a_retained_dead_player_waits_for_the_authorized_hit`.
+The inspection captures are not pixel-perfect CI references.
+
+For a connected local board review without a desktop display, the ignored
+integration witness starts a fresh loopback server and drives the same
+native-independent Session and Game as the window:
+
+```sh
+TOR_SPRITE_LIVE_PICKUP_CAPTURE=.local/live-pickup \
+  cargo test --locked --manifest-path crates/client-sprite/Cargo.toml --test it actual_auto_pickup_presents_one_transfer -- --ignored
+```
+
+It checks the actual arrival, reach and inventory result; capture files are
+optional local visual evidence, not committed screenshots or a hosted CI gate.
+
+### Sprite art direction
+
+Prioritize a readable silhouette, expressive poses, clear action timing and
+deliberate pixel clusters at actual gameplay scale. Then translate the
+species-defining features of the
+[Bold Storybook references](../../docs/art/rogue-concepts/bold-storybook-2026-10-20/README.md)
+and procedural 3D cast into the sprite palette and proportions. Do not
+reduce a 3D render to a tiny bitmap or sacrifice clarity to exact fidelity.
+
+Keep the identity consistent through the two idle poses and the eight-frame
+walk, melee, bow, spell and reach strips. Maintain the established atlas
+order, dimensions, indexed palettes and gear cutouts. Review equipped
+grips and neighbouring creatures on the board, not just magnified portraits.
+For example, the Hobgoblin uses warm skin, prominent ears, dark topknot,
+leather, olive cloth and a teal accent rather than the older red-plumed
+steel silhouette. This is cosmetic art, not a statement about actual
+equipped armor.
+
+For an explicitly disclosed alternate body, add one compact indexed
+256 × 192 sheet with eight 32-pixel tiles per row: idle (two tiles,
+six transparent cells), walk, melee, bow, spell and reach. Register
+the model and appearance gender in the body-art selection; absent or
+unsupported disclosures keep the base sprite. The authored poses must
+preserve the existing attachment layout, so individual colors, worn
+gear and held grips still compose independently. Retained corpses
+use their own disclosed appearance. Test the full alternate pose
+cycle, equipped motion where supported and death-to-corpse transition at
+board scale. Ghosts with disclosed male or female appearances have pale
+linen, a bearded or veiled face and one tapered, legless train. The male
+and female shapes retain their reach and glide in the cool spectral and
+warmer solid palettes; the shared resolved model selects the optics.
+Unknown and Neither retain the neutral ghost art.
+
 The sprite sheets contain original pixel artwork. See the
 [opening illustration prompt](assets/illustration.txt) and
 [Crimson Pro license](../client-3d/assets/ui/CrimsonPro-OFL.txt).

@@ -90,6 +90,40 @@ impl NostrilPair {
     }
 }
 
+/// A closed lip seam follows the lower muzzle from the cheek's mouth
+/// corner to the rounded front. It is a soft, bounded pigment field on
+/// the owning surface, not a floating strip or a second jaw.
+#[derive(Clone, Copy)]
+pub(super) struct LipCrease {
+    corner: Vec2,
+    front: Vec2,
+    half_width: f32,
+}
+
+impl LipCrease {
+    /// The points use (forward distance, height) in snout-local units.
+    pub(super) fn closed(corner: Vec2, front: Vec2, half_width: f32) -> Self {
+        debug_assert!(front.x > corner.x && half_width > 0.0);
+        Self {
+            corner,
+            front,
+            half_width,
+        }
+    }
+
+    pub(super) fn coverage(self, at: Vec3) -> f32 {
+        let t = ((at.z - self.corner.x) / (self.front.x - self.corner.x)).clamp(0.0, 1.0);
+        let y = self.corner.y + (self.front.y - self.corner.y) * t;
+        let corner = pigment_edge(
+            at.z,
+            self.corner.x + self.half_width * 2.0,
+            self.half_width * 2.0,
+        );
+        let line = 1.0 - pigment_edge((at.y - y).abs(), self.half_width, self.half_width * 0.70);
+        corner * line
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,5 +169,16 @@ mod tests {
         assert!(pair.coverage(after) > 0.8, "recess inherits dark pigment");
         assert!(pair.coverage(after.with_x(0.0)) < 0.01);
         assert!(pair.coverage(after - Vec3::Z * 0.1) < 0.01);
+    }
+
+    #[test]
+    fn closed_lip_crease_tapers_at_corner_and_stays_within_its_height() {
+        let seam = LipCrease::closed(Vec2::new(0.21, -0.087), Vec2::new(0.37, -0.101), 0.007);
+        let at = Vec3::new(0.063, -0.094, 0.29);
+        assert!(seam.coverage(at) > 0.9);
+        assert_eq!(seam.coverage(at.with_z(0.19)), 0.0);
+        assert_eq!(seam.coverage(at + Vec3::Y * 0.025), 0.0);
+        assert_eq!(seam.coverage(at - Vec3::Y * 0.025), 0.0);
+        assert_eq!(seam.coverage(at), seam.coverage(at.with_x(-at.x)));
     }
 }

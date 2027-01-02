@@ -1107,6 +1107,11 @@ ordinary previews expose timing/counts, while privileged authored-source
 inspection and historical observations remain canonical.
 Current save fields are required; omission is not an old-save compatibility path.
 
+An ability may author `sound`, a whole number from 1 to 10: how many steps it is
+[heard](ai.md#sound) from its user's cell each time it goes off, besides any
+attack's own noise. Omission means it makes no sound of its own. Devices that
+use the ability make the same sound.
+
 Actor-target and self-step preparation freezes one bounded ordered strike plan.
 Earlier queue admission stores the request, not the plan. Each ability authors strikes
 or selects the current melee source. Every strike-source variant is a named,
@@ -1266,6 +1271,13 @@ still gate either operation. Repeated application keeps the existing entry and p
 lifetimes require an explicit nullable `remaining`: null means until removed,
 while active finite lifetimes must be positive. The existing private reserved-token
 zero tombstone remains distinct from an active finite or persistent condition.
+
+Set `sleeping = true` on a condition that is sleep. It must restrict
+`voluntary_actions`. Its owner is told when a scroll makes it drowsy and when it
+wakes, that is, when its last active sleeping condition ends. Other conditions
+that stop their owner acting, such as paralysis or fainting, leave the field out
+(it defaults to `false`) and end without those messages. No condition ID has a
+meaning of its own here.
 
 Restrictions are a bounded, unique set of operation kinds: `voluntary_actions`,
 `ordinary_movement` and `movement_abilities`. The required preparation response is

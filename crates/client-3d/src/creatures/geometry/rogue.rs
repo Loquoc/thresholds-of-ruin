@@ -5,7 +5,7 @@
 //! Every recipe composes the same sculpting helpers, joints and Storybook
 //! proportions as the rest of the cast. Nothing here decides what the server
 //! has not disclosed: a bat is drawn on the wing because it is a bat.
-use super::beast_parts::{FangArc, LeafBlade, ShellPlate};
+use super::beast_parts::{FangArc, LeafBlade, ShellFinish, ShellPlate};
 use super::feather_parts::{root_on_support, vane};
 use super::membrane_parts::{ArticulatedFan, MembraneFan, SpokeSkin};
 use super::ornament_parts::leaf;
@@ -2464,10 +2464,20 @@ fn supported_spines(
 
 /// A dorsal attachment sits in its own emitted skin, not in a nominal
 /// skeleton line or a previously composited unrelated mesh.
-fn dorsal_root(support: &Builder, at: Vec3, embed: f32) -> Option<Vec3> {
+fn surface_attachment(
+    support: &Builder,
+    at: Vec3,
+    outward: Vec3,
+    embed: f32,
+) -> Option<Vec3> {
+    let outward = outward.normalize();
     support
-        .outer_surface(at - Vec3::Y, Vec3::Y)
-        .map(|hit| hit - Vec3::Y * embed)
+        .outer_surface(at - outward, outward)
+        .map(|hit| hit - outward * embed)
+}
+
+fn dorsal_root(support: &Builder, at: Vec3, embed: f32) -> Option<Vec3> {
+    surface_attachment(support, at, Vec3::Y, embed)
 }
 
 /// Subtle mottling in local skin coordinates, shared by scaled anatomy.
@@ -2752,13 +2762,16 @@ fn jabberwock_body(p: &mut Parts, l: &Look) {
         l.trim,
         &|at| dorsal_root(&support, at, 0.008),
     );
-    p.matte.absorb(support);
-    p.matte.absorb(crest);
+    // The shoulder frills mount to the same emitted torso as the dorsal
+    // crest. Keep the support isolated until the complete crest is built.
     for side in [-1.0f32, 1.0] {
         for k in 0..5 {
-            let root = Vec3::new(side * 0.27, 0.51 - k as f32 * 0.05, 0.18 - k as f32 * 0.04);
+            let preferred = Vec3::new(side * 0.27, 0.51 - k as f32 * 0.05, 0.18 - k as f32 * 0.04);
+            let Some(root) = surface_attachment(&support, preferred, Vec3::X * side, 0.008) else {
+                continue;
+            };
             leaf(
-                &mut p.matte,
+                &mut crest,
                 root,
                 Vec3::new(side * 0.6, -0.3, -0.7),
                 0.1,
@@ -2767,6 +2780,8 @@ fn jabberwock_body(p: &mut Parts, l: &Look) {
             );
         }
     }
+    p.matte.absorb(support);
+    p.matte.absorb(crest);
 }
 
 fn aquator_hide(teal: Vec3, cream: Vec3, rust: Vec3, at: Vec3, normal: Vec3) -> Vec3 {
@@ -2860,6 +2875,17 @@ fn aquator_body(p: &mut Parts, l: &Look) {
     }
 }
 
+fn xeroc_shell_finish(look: &Look, key: u64) -> ShellFinish {
+    // The rigid scutes are slightly deeper than the soft flesh. A muted
+    // warm bevel retains a rocky edge without washing out the mauve crown.
+    let crown = look.skin * 0.88;
+    ShellFinish {
+        crown,
+        rim: crown.lerp(look.cloth, 0.22),
+        key,
+    }
+}
+
 fn xeroc_body(p: &mut Parts, l: &Look) {
     // The connected under-shell supports a few overlapping, thick scutes.
     // Pigment alone cannot establish the silhouette of an armored creature.
@@ -2891,7 +2917,10 @@ fn xeroc_body(p: &mut Parts, l: &Look) {
                 0.035,
                 0.018,
             )
-            .emit(&mut p.matte, plate * 1.08, row as u64 * 3 + column as u64);
+            .emit(
+                &mut p.matte,
+                xeroc_shell_finish(l, row as u64 * 3 + column as u64),
+            );
         }
     }
     p.matte.blob(
@@ -3331,7 +3360,7 @@ fn dragon_head(p: &mut Parts, l: &Look) {
 fn jabberwock_head(p: &mut Parts, l: &Look) {
     // A compact predatory skull under swept, branching horns. The long neck,
     // rather than an elongated crocodile muzzle, carries the head silhouette.
-    reptile_skull(p, l, ReptileHead::resolve(l.style).muzzle);
+    let skull = reptile_skull(p, l, ReptileHead::resolve(l.style).muzzle);
     let antler = Vec3::new(0.4, 0.26, 0.16);
     for side in [-1.0f32, 1.0] {
         // Branching antler-horns.
@@ -3356,7 +3385,8 @@ fn jabberwock_head(p: &mut Parts, l: &Look) {
         // An orange frill around the face.
         for k in 0..6 {
             let a = k as f32 / 5.0;
-            let root = Vec3::new(side * 0.09, 0.12 - a * 0.14, 0.02 - a * 0.04);
+            let outside = Vec3::new(side * 0.25, 0.12 - a * 0.14, 0.02 - a * 0.04);
+            let root = root_on_support(&skull, outside, Vec3::NEG_X * side, 0.008);
             leaf(
                 &mut p.chitin,
                 root,
@@ -3479,7 +3509,7 @@ fn xeroc_head(p: &mut Parts, l: &Look) {
         count: 11,
     }
     .emit(&mut p.matte, BONE);
-    for angle in [-0.65f32, 0.0, 0.65] {
+    for (i, angle) in [-0.65f32, 0.0, 0.65].into_iter().enumerate() {
         ShellPlate::on_ellipsoid(
             Vec3::new(0.0, 0.07, 0.0),
             Vec3::new(0.265, 0.21, 0.205),
@@ -3488,7 +3518,7 @@ fn xeroc_head(p: &mut Parts, l: &Look) {
             0.025,
             0.012,
         )
-        .emit_seated(&mut p.matte, &skull, plate * 1.08);
+        .emit_seated(&mut p.matte, &skull, xeroc_shell_finish(l, 9 + i as u64));
     }
     animal_eyes(p, frames, 0.036, Vec3::new(0.96, 0.78, 0.12), plate, None);
 }
@@ -4140,7 +4170,7 @@ fn trap_lobe(p: &mut Parts, l: &Look, up: f32) {
             if inside {
                 red
             } else {
-                green * (0.9 + 0.1 * ((at.x * 40.0).sin() * (at.z * 35.0).cos()))
+                super::beast_parts::veined_leaf_pigment(green, at.x / 0.28, (at.z + 0.03) / 0.54)
             }
         },
     );
@@ -4335,6 +4365,74 @@ mod limb_parts_tests {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn jabberwock_frills_attach_to_their_own_surface_and_remain_exposed() {
+        let look = Look::of(CreatureModel::Jabberwock, 42);
+        let mut leaf_mesh = Builder::default();
+        leaf(
+            &mut leaf_mesh,
+            Vec3::ZERO,
+            Vec3::new(0.6, -0.3, -0.7),
+            0.1,
+            0.04,
+            Vec3::ONE,
+        );
+        let leaf_count = leaf_mesh.surface_triangles().count();
+        let mut sample = Builder::default();
+        spines(&mut sample, Vec3::ZERO, Vec3::NEG_Z, 1, 0.10, Vec3::ONE);
+        let spine_count = sample.surface_triangles().count();
+        let mut body = Parts::default();
+        jabberwock_body(&mut body, &look);
+        let faces: Vec<_> = body.matte.surface_triangles().collect();
+        let prefix = faces.len() - 10 * (spine_count + leaf_count);
+        let mut torso = Builder::default();
+        for &face in &faces[..prefix] {
+            torso.tri(face, Vec3::ONE);
+        }
+        let shoulders = &faces[faces.len() - 10 * leaf_count..];
+        let mut skull = Parts::default();
+        reptile_skull(&mut skull, &look, ReptileHead::resolve(look.style).muzzle);
+        let mut head = Parts::default();
+        jabberwock_head(&mut head, &look);
+        let frills: Vec<_> = head.chitin.surface_triangles().collect();
+        assert_eq!(frills.len(), 12 * leaf_count);
+        let mut failures = Vec::new();
+        for (name, surface, ornament) in [
+            ("shoulder", &torso, shoulders),
+            ("head", &skull.matte, frills.as_slice()),
+        ] {
+            let total = ornament.len() / leaf_count;
+            for (index, piece) in ornament.chunks_exact(leaf_count).enumerate() {
+                let side = if index < total / 2 { -1.0 } else { 1.0 };
+                let mut minimum = f32::INFINITY;
+                let mut maximum = f32::NEG_INFINITY;
+                let mut seen = std::collections::HashSet::new();
+                for &at in piece.iter().flatten() {
+                    if !seen.insert(at.to_array().map(f32::to_bits)) {
+                        continue;
+                    }
+                    if let Some(hit) =
+                        surface.outer_surface(Vec3::new(-side * 2.0, at.y, at.z), Vec3::X * side)
+                    {
+                        let gap = (at.x - hit.x) * side;
+                        minimum = minimum.min(gap);
+                        maximum = maximum.max(gap);
+                    }
+                }
+                if !(minimum <= 0.002 && maximum >= 0.025) {
+                    failures.push(format!(
+                        "{name} frill {index}: root {minimum:.4}, exposed {maximum:.4}"
+                    ));
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{}",
+            failures.join("\n")
+        );
     }
 
     #[test]

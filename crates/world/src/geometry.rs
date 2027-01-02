@@ -15,6 +15,9 @@ pub(crate) struct RegionInfo {
     /// step stays in this region, so a scene depends on these regions too.
     pub(crate) neighbours: Vec<RegionId>,
     pub(crate) transparent: Option<crate::Extent>,
+    /// The carved interior, when the region is a chamber.
+    chamber: Option<crate::Extent>,
+    rims: std::cell::OnceCell<Vec<crate::topology::Rim>>,
 }
 
 impl RegionInfo {
@@ -48,6 +51,8 @@ impl RegionInfo {
             exits,
             neighbours,
             transparent: world.transparent_box(id),
+            chamber: world.chamber(id),
+            rims: std::cell::OnceCell::new(),
         })
     }
 
@@ -86,6 +91,42 @@ impl RegionInfo {
                 .exits
                 .iter()
                 .any(|&(a, s, c)| a == axis && s == sign && c == at[axis])
+    }
+}
+
+impl RegionInfo {
+    /// [`World::geometry_step`] from a cell in this region.
+    pub(crate) fn geometry_step(
+        &self,
+        world: &World,
+        from: Location,
+        direction: Direction,
+    ) -> Option<(Location, u8)> {
+        let rims = self.rims.get_or_init(|| world.rims(self.id));
+        world.geometry_step_over(from, direction, rims)
+    }
+
+    /// [`World::terrain`] of a cell in this region.
+    pub(crate) fn terrain(&self, world: &World, at: Location) -> Option<crate::Terrain> {
+        let p = [at.position.x, at.position.y, at.position.z].map(i64::from);
+        (0..3)
+            .all(|axis| p[axis] >= self.lo[axis] && p[axis] <= self.hi[axis])
+            .then(|| world.stored_terrain(at, self.chamber.as_ref()))
+    }
+
+    /// How many steps in a row from `at` are [plain](Self::plain).
+    pub(crate) fn plain_steps(&self, at: [i64; 3], axis: usize, sign: i64) -> i64 {
+        let storage = if sign > 0 {
+            self.hi[axis] - at[axis]
+        } else {
+            at[axis] - self.lo[axis]
+        };
+        self.exits
+            .iter()
+            .filter(|&&(a, s, _)| a == axis && s == sign)
+            .map(|&(_, _, c)| (c - at[axis]) * sign)
+            .filter(|steps| *steps >= 0)
+            .fold(storage.max(0), i64::min)
     }
 }
 

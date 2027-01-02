@@ -321,7 +321,7 @@ fn direct_growth_return_uses_canonical_applied_change_not_pure_placeholder() {
 
 #[test]
 fn paid_restore_strength_reports_a_real_change_and_new_identity_only_to_drinker() {
-    use crate::scripting::{Audience, MessageSegment};
+    use crate::perceived::Perceived;
     let (mut game, item) = dose_fixture(
         4,
         Effect::RestoreAttribute {
@@ -368,14 +368,11 @@ fn paid_restore_strength_reports_a_real_change_and_new_identity_only_to_drinker(
         assert!(!game.knows_item_identity(PEER, &identity));
         let report = game.take_script_report();
         let lines = report
-            .gameplay_narration
+            .perceived
             .into_iter()
             .map(|message| {
-                assert_eq!(message.audience, Audience::Actor(OWNER));
-                let [MessageSegment::Text(line)] = message.segments.as_slice() else {
-                    panic!("expected one literal line");
-                };
-                line.clone()
+                assert_eq!(message.actor, OWNER);
+                message.perceived
             })
             .collect::<Vec<_>>();
         cases.push(lines);
@@ -383,11 +380,13 @@ fn paid_restore_strength_reports_a_real_change_and_new_identity_only_to_drinker(
     assert_eq!(
         cases[1],
         [
-            "You recognize the potion of restore strength.",
-            "You feel your strength return.",
+            Perceived::Recognized {
+                name: "potion of restore strength".into()
+            },
+            Perceived::StrengthReturned,
         ],
         "a real paid restoration and newly discovered identity were silent"
     );
-    assert_eq!(cases[0], ["Nothing seems to happen."]);
-    assert_eq!(cases[2], ["You feel your strength return."]);
+    assert_eq!(cases[0], [Perceived::NothingHappened]);
+    assert_eq!(cases[2], [Perceived::StrengthReturned]);
 }

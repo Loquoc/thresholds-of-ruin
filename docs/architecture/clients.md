@@ -669,7 +669,12 @@ keys, never private region coordinates. See
 Shared narration consumes the server's ordered causal outcome facts, not diffs
 between independently requested pictures. The server captures authorized
 before/after semantic and event-time evidence and sends facts rather than
-sentences. Outcomes also carry current nullable owner status. Repeated portal
+sentences. That includes what a character
+[perceives](../reference/protocol.md#perceptions) without a picture, such as a
+sound, a scroll's glow or a trap giving way; history records the same facts.
+[`perceived.rs`](../../crates/client-common/src/perceived.rs) gives them their
+shared English, and a client may use other words, pictures or sounds. The only
+sentences the server sends are those a scenario's author wrote, and error text. Outcomes also carry current nullable owner status. Repeated portal
 views count once; self-sight is not discovery. A figure leaving perception is not
 assumed dead/moved. Door-change facts never name an unseen cause. Hidden-only
 boundaries can be suppressed; repeated or skipped pictures must neither repeat

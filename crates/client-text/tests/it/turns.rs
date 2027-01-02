@@ -69,7 +69,7 @@ fn branch() -> BranchId {
 
 fn entry(id: String, tick: u64, content: HistoryContent) -> HistoryEntry {
     HistoryEntry {
-        narration: vec![],
+        facts: vec![],
         id: EntryId(id),
         branch: branch(),
         actor: ActorId(1),
@@ -4311,9 +4311,16 @@ async fn ordinary_read_discloses_paid_choice_then_identifies_without_another_scr
             vec![
                 Frame::ViewWithFact(
                     after,
-                    OutcomeFact::UserMessage {
-                        style: UserMessageStyle::Narration,
-                        segments: vec![UserMessageSegment::Text(CUE.into())],
+                    OutcomeFact::Perceived {
+                        perceived: Perceived::Identified {
+                            before: "ivory wand".into(),
+                            item: OutcomeName::physical(
+                                "Wand of sparks".into(),
+                                ItemKnowledge::default(),
+                                None,
+                            ),
+                            unprotected: false,
+                        },
                     },
                 ),
                 Frame::Ack,
@@ -5118,6 +5125,7 @@ async fn initial_and_repeated_descriptions_distinguish_starving_from_active_fain
                 remaining_ticks: Some(17),
                 appearance: EffectAppearance::StatusIndicator,
                 cue: EffectCue::Status,
+                bear_trap: false,
             });
         }
         let mut link = Scripted::new(current, |request, _| {

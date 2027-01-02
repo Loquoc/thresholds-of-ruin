@@ -14,6 +14,7 @@ pub(crate) fn fixture_condition() -> ConditionDef {
     ConditionDef {
         detecting_monsters: false,
         hallucinating: true,
+        sleeping: false,
         id: condition(),
         family: crate::content_ids::ConditionFamilyId::new("fixture_hallucination").unwrap(),
         name: "Disoriented".into(),

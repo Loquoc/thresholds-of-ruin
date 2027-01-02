@@ -23,6 +23,7 @@ fn defensive_ai_admission_replays_the_same_paid_plan_then_stops_reapplying() {
     document.conditions.push(ConditionDef {
         detecting_monsters: false,
         hallucinating: false,
+        sleeping: false,
         id: condition.clone(),
         family: ConditionFamilyId::new("integration_ward").unwrap(),
         lifecycle: ConditionLifecycle::Timed,

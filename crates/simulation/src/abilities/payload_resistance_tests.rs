@@ -996,7 +996,7 @@ fn missed_primary_keeps_its_own_result_when_failure_riders_resist_or_apply() {
         );
         // The retained mechanics are not a disclosure decision. A failed
         // primary without felt contact does not expose either hidden rider.
-        let mut feedback = super::contact_narration::ContactFeedback::default();
+        let mut feedback = super::contact_perception::ContactFeedback::default();
         for (outcome, _, _) in receipts {
             feedback.record(outcome);
         }
@@ -1004,12 +1004,9 @@ fn missed_primary_keeps_its_own_result_when_failure_riders_resist_or_apply() {
         assert!(!feedback.weakened);
         assert!(!game
             .take_script_report()
-            .gameplay_narration
+            .perceived
             .iter()
-            .any(|cue| {
-                matches!(cue.segments.as_slice(), [crate::scripting::MessageSegment::Text(line)]
-                if line == "You resist an effect of the attack.")
-            }));
+            .any(|cue| cue.perceived == crate::perceived::Perceived::Resisted));
         // The sequence helper parks the peer to exercise automatic work.
         // Settle at an ordinary input boundary before testing persistence.
         let tick = game.tick();

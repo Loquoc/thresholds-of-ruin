@@ -21,12 +21,10 @@ pub struct PersonalStatus {
     pub can_break_away: bool,
 }
 
-// Only the active restraint changes the meaning of a step. A ward
-// against the trap can be in this same list.
+// Only the trap's active hold changes the meaning of a step. The server marks
+// it; the condition's own name and identity are scenario content.
 pub(crate) fn bear_trapped(conditions: &[PersonalCondition]) -> bool {
-    conditions.iter().any(|c| {
-        c.condition.id == "rogue.bear_trap" && c.phase == tor_protocol::ConditionPhase::Active
-    })
+    conditions.iter().any(|condition| condition.bear_trap)
 }
 
 impl PersonalStatus {
@@ -192,6 +190,7 @@ mod tests {
             remaining_ticks: Some(25),
             appearance: EffectAppearance::StatusIndicator,
             cue: EffectCue::Status,
+            bear_trap: false,
         };
         status
             .conditions

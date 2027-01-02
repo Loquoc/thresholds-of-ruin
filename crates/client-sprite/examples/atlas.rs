@@ -16,6 +16,12 @@ fn main() -> Result<(), tor_sprite::Error> {
     std::fs::create_dir_all(&dest)?;
     for (title, name, rows) in [
         ("The menagerie", "cast", cast::gallery()),
+        (
+            "Creature fall in progress",
+            "fall-mid",
+            cast::death_gallery(3),
+        ),
+        ("Settled creature poses", "fallen", cast::death_gallery(6)),
         ("Relics and equipment", "items", icons::gallery()),
         ("Walls and floors", "terrain", terrain::gallery()),
     ] {

@@ -1410,23 +1410,7 @@ pub(super) fn emit_dyed_for_crown(
     finish: Option<tor_protocol::livery::Livery>,
     crown: CrownClearance,
 ) {
-    emit_fitted(p, kind, finish, crown, false, None);
-}
-
-pub(super) fn emit_dyed_for_lateral_horns(
-    p: &mut Parts,
-    kind: HeadwearKind,
-    finish: Option<tor_protocol::livery::Livery>,
-    apertures: &[Vec<(Vec3, f32)>; 2],
-) {
-    emit_fitted(
-        p,
-        kind,
-        finish,
-        CrownClearance::LateralHorns,
-        false,
-        Some(apertures),
-    );
+    emit_fitted(p, kind, finish, crown, false);
 }
 
 pub(super) fn emit_open_native_helm(p: &mut Parts, finish: tor_protocol::livery::Livery) {
@@ -1436,7 +1420,6 @@ pub(super) fn emit_open_native_helm(p: &mut Parts, finish: tor_protocol::livery:
         Some(finish),
         CrownClearance::PermanentCrown,
         true,
-        None,
     );
 }
 
@@ -1446,7 +1429,6 @@ fn emit_fitted(
     finish: Option<tor_protocol::livery::Livery>,
     crown: CrownClearance,
     opaque_slit: bool,
-    apertures: Option<&[Vec<(Vec3, f32)>; 2]>,
 ) {
     let mut authored = Parts::default();
     for (source, target) in [
@@ -1505,16 +1487,7 @@ fn emit_fitted(
             }
             clearance.point(fitted)
         };
-        if let Some(apertures) = apertures {
-            let mut fitted = Builder::default();
-            fitted.absorb_fitted(source, fit);
-            for aperture in apertures {
-                fitted = fitted.subtract_convex(aperture);
-            }
-            target.absorb_local(fitted);
-        } else {
-            target.absorb_fitted(source, fit);
-        }
+        target.absorb_fitted(source, fit);
     }
 }
 
@@ -1536,7 +1509,7 @@ fn lateral_horn_apertures_reserve_actual_anatomy_and_keep_headwear() {
                     if !dungeon_parts::head(&mut face, &look, wear) {
                         human_face(&mut face, &look, true);
                     }
-                    for (side, aperture) in [-1.0, 1.0].into_iter().zip(&apertures) {
+                    for side in [-1.0, 1.0] {
                         let horn: Vec<_> = face
                             .chitin
                             .surface_triangles()
@@ -1547,10 +1520,9 @@ fn lateral_horn_apertures_reserve_actual_anatomy_and_keep_headwear() {
                             horn.iter().any(|p| side * p.x > 0.3),
                             "{model:?}/{woman}/{kind:?}: lateral horn missing"
                         );
-                        assert!(
-                            horn.iter()
-                                .all(|p| aperture.iter().all(|(n, d)| n.dot(*p) <= *d + 1e-5))
-                        );
+                        assert!(horn.iter().all(|p| apertures.iter().any(|aperture| {
+                            aperture.iter().all(|(n, d)| n.dot(*p) <= *d + 1e-5)
+                        })));
                     }
                     let builders = |p: &Parts| {
                         [
@@ -1564,7 +1536,9 @@ fn lateral_horn_apertures_reserve_actual_anatomy_and_keep_headwear() {
                         ]
                     };
                     let prefix = builders(&face);
-                    emit_dyed_for_lateral_horns(&mut face, kind, None, &apertures);
+                    face.with_local_apertures(&apertures, |p| {
+                        emit_dyed_for_crown(p, kind, None, CrownClearance::LateralHorns);
+                    });
                     let gear = [
                         &face.matte,
                         &face.metal,
@@ -1610,6 +1584,65 @@ fn lateral_horn_apertures_reserve_actual_anatomy_and_keep_headwear() {
                         "{model:?}/{woman}/{kind:?}: retained {surface_area}/{baseline_area}"
                     );
                 }
+            }
+        }
+    }
+}
+
+/// Local comparison of the actual issued headgear clipping, not frame time.
+#[test]
+#[ignore = "manual construction comparison for coarse and sectioned horn openings"]
+fn measure_sectioned_horn_aperture_fit() {
+    use std::time::Instant;
+    for model in [CreatureModel::HornedReaper, CreatureModel::BileDemon] {
+        for woman in [false, true] {
+            let look = Look::preview_adjusted(model, 42, |v| v.woman = woman);
+            if look.woman() != woman {
+                continue;
+            }
+            for kind in [
+                HeadwearKind::Visored,
+                HeadwearKind::Fedora,
+                HeadwearKind::ConicalHat,
+            ] {
+                let mut areas = [0.; 2];
+                let mut times = [Vec::new(), Vec::new()];
+                for round in 0..6 {
+                    for mode in [round % 2, 1 - round % 2] {
+                        let mut face = Parts::creature(None);
+                        let wear = Headwear::Equipment(kind);
+                        if !dungeon_parts::head(&mut face, &look, wear) {
+                            human_face(&mut face, &look, true);
+                        }
+                        let starts = face.all_builders().map(|b| b.surface_triangles().count());
+                        let start = Instant::now();
+                        let apertures = if mode == 0 {
+                            dungeon_parts::lateral_horn_aperture_sections::<1>(&look, &face)
+                        } else {
+                            dungeon_parts::lateral_horn_apertures(&look, &face)
+                        };
+                        face.with_local_apertures(&apertures, |p| {
+                            emit_dyed_for_crown(p, kind, None, CrownClearance::LateralHorns);
+                        });
+                        times[mode].push(start.elapsed().as_micros());
+                        areas[mode] = face
+                            .all_builders()
+                            .into_iter()
+                            .zip(starts)
+                            .flat_map(|(builder, skip)| builder.surface_triangles().skip(skip))
+                            .map(|[a, b, c]| (b - a).cross(c - a).length() * 0.5)
+                            .sum::<f32>();
+                    }
+                }
+                assert!(areas[1] + 1e-5 >= areas[0]);
+                for timings in &mut times {
+                    timings.sort_unstable();
+                }
+                println!(
+                    "{model:?}/{woman}/{kind:?}: area {:?}; median us {:?}",
+                    areas,
+                    [times[0][3], times[1][3]],
+                );
             }
         }
     }

@@ -27,12 +27,17 @@ fn invalid() -> GameError {
     GameError::Rule(crate::abilities::RuleError::InvalidPlan)
 }
 
-fn standalone_condition_cue(effect: &crate::abilities::ResolvedEffect) -> Option<&ConditionId> {
+fn standalone_condition_cue<'a>(
+    rules: &crate::rules::Ruleset,
+    effect: &'a crate::abilities::ResolvedEffect,
+) -> Option<&'a ConditionId> {
     use crate::abilities::ResolvedEffect;
     match effect {
         ResolvedEffect::ApplyCondition { id, .. } => Some(id),
-        // Rogue's persistent trap should retain the victim-only spring cue.
-        ResolvedEffect::ApplyPersistentCondition { id } if id.as_str() == "rogue.bear_trap" => {
+        // A trap that holds until escaped retains its victim-only spring cue.
+        ResolvedEffect::ApplyPersistentCondition { id }
+            if crate::traps::bear_condition_valid(rules, id, true) =>
+        {
             Some(id)
         }
         _ => None,
@@ -2005,11 +2010,13 @@ impl Game {
                         && outcome.target == observer
                         && outcome.result == crate::abilities::OutcomeStatus::Applied =>
                 {
-                    let id = standalone_condition_cue(outcome.effects.first()?)?;
+                    let id =
+                        standalone_condition_cue(&self.content.rules, outcome.effects.first()?)?;
                     let definition = self.content.rules.condition(id)?;
                     Some(DisclosedCombatEvent::Condition {
                         id: id.clone(),
                         name: definition.name.clone(),
+                        bear_trap: self.held_by_bear_trap(observer, id),
                     })
                 }
                 CombatEvent::Resolved {
@@ -2198,6 +2205,7 @@ impl Game {
         Some(DisclosedCombatEvent::Condition {
             id: id.clone(),
             name: self.content.rules.condition(id)?.name.clone(),
+            bear_trap: false,
         })
     }
 

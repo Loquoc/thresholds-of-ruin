@@ -257,6 +257,8 @@ pub(crate) const SUDDEN_WOUND_FEAR: u32 = 20;
 pub(crate) const WITNESSED_DEATH_FEAR: u32 = 40;
 /// Further fear from seeing a pack-mate it would follow die.
 pub(crate) const LEADER_DEATH_FEAR: u32 = 20;
+/// Fear from seeing a pack-mate it would follow take flight.
+pub(crate) const LEADER_FLIGHT_FEAR: u32 = 20;
 
 /// Whether `part` is at least `percent` of `whole`, exactly.
 pub(crate) fn share_at_least(part: u64, whole: u64, percent: u32) -> bool {
@@ -746,6 +748,41 @@ impl Game {
             if self.led_by(witness, dead) {
                 settled.state.behavior.add_fear(clock, LEADER_DEATH_FEAR);
             }
+            self.apply_outcome(settled)?;
+        }
+        Ok(())
+    }
+
+    /// Pack-mates that would follow `leader` and see it take flight are
+    /// frightened by it. Candidates come from the same region index as sound
+    /// listeners; each then needs the leader's disclosed body in its own view.
+    pub(crate) fn witness_flight(&mut self, leader: ActorId) -> Result<(), GameError> {
+        let actor = self.actors.get(&leader).ok_or(GameError::UnknownActor)?;
+        if actor.behavior.haunt.pack.is_none() {
+            return Ok(());
+        }
+        let seen = std::collections::BTreeSet::from([actor.location.region]);
+        let heard = std::collections::BTreeSet::new();
+        let candidates =
+            self.sound_listeners(crate::affected_observers::Reach::sound(&heard, &seen));
+        for (witness, unreached) in candidates {
+            if unreached
+                || !self.alive(witness)
+                || !self.led_by(witness, leader)
+                || !self.awareness_eligible(witness)
+                || self.naturally_asleep(witness)
+                || !self.allied(witness, leader)
+                || !self.feels_fear(witness)
+                || !self.observe(witness)?.visible_actors.iter().any(|other| {
+                    other.id == leader
+                        && other.disclosure == crate::perception::ActorDisclosure::Creature
+                })
+            {
+                continue;
+            }
+            let clock = self.actor_clock(witness);
+            let mut settled = self.settled_actor_outcome(witness)?;
+            settled.state.behavior.add_fear(clock, LEADER_FLIGHT_FEAR);
             self.apply_outcome(settled)?;
         }
         Ok(())

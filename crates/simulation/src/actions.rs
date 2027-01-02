@@ -556,7 +556,7 @@ impl Game {
             candidate.commit_lair_sleep(id)?;
         }
         candidate.sync_actor_lifecycle(id)?;
-        candidate.emit_action_sounds(id, &prepared.kind, shout)?;
+        candidate.emit_action_sounds(id, &prepared.kind, &additional_outcomes, shout)?;
         let outcome = candidate.finish_action(prepared, &additional_outcomes)?;
         candidate.reconcile_passive_discovery()?;
         candidate.reconcile_awareness()?;
@@ -570,7 +570,7 @@ impl Game {
     }
 
     /// Install a decided AI state and behavior, noting the hooks the change
-    /// means. Returns whether the creature was engaged before.
+    /// means and frightening followers that see their leader take flight. Returns whether the creature was engaged before.
     pub(crate) fn install_ai_decision(
         &mut self,
         id: ActorId,
@@ -599,6 +599,7 @@ impl Game {
                 id,
                 crate::scripting::FactSubject::Fled { at },
             );
+            self.witness_flight(id)?;
         }
         Ok(held.is_some())
     }
@@ -611,12 +612,14 @@ impl Game {
     }
 
     /// The sounds a committed action makes: an alarm shout when the actor
-    /// first engaged a foe, footsteps into the cell it moved to, and a door
-    /// it opened or closed. Attacks make their sound as they resolve.
+    /// first engaged a foe, footsteps into the cell it moved to, a door it
+    /// opened or closed, and an item that crumbled as it picked it up. Attacks
+    /// and abilities make their sound as they resolve.
     fn emit_action_sounds(
         &mut self,
         id: ActorId,
         kind: &OutcomeKind,
+        additional: &[OutcomeKind],
         shout: bool,
     ) -> Result<(), GameError> {
         let Some(actor) = self.actors.get(&id).filter(|actor| actor.alive()) else {
@@ -624,19 +627,24 @@ impl Game {
         };
         let at = actor.location;
         let silent = actor.moves_silently();
+        let loudness = actor.footstep_loudness();
         if shout {
             self.emit_sound(id, at, crate::sound::Sound::Shout)?;
         }
+        let crumbled = |kind: &OutcomeKind| matches!(kind, OutcomeKind::Crumbled { .. });
+        if crumbled(kind) || additional.iter().any(crumbled) {
+            self.emit_sound(id, at, crate::sound::Sound::Crumbling)?;
+        }
         match *kind {
-            OutcomeKind::Moved { to, .. } if to == at && !silent => {
-                self.emit_sound(id, to, crate::sound::Sound::Footsteps)
+            OutcomeKind::Moved { from, to } if to == at && !silent => {
+                self.emit_sound(id, to, crate::sound::Sound::Footsteps { loudness, from })
             }
-            OutcomeKind::DoorChanged { door, .. } => {
+            OutcomeKind::DoorChanged { door, open } => {
                 let door_at = self
                     .world
                     .door_location(door)
                     .ok_or(GameError::DoorUnavailable)?;
-                self.emit_sound(id, door_at, crate::sound::Sound::Door)
+                self.emit_sound(id, door_at, crate::sound::Sound::Door { open })
             }
             _ => Ok(()),
         }

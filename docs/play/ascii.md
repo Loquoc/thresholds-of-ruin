@@ -590,7 +590,7 @@ PPM is written, so concurrent readers see one complete frame. On Windows, live
 readers must share delete access to permit replacement; the test harness's
 `read_capture` helper does this. A capture write or replacement failure is
 reported as an error, rather than as a successfully captured frame.
-Frames include raw observation `narration`, displayed `messages`, `map_tiles`,
+Frames include the client's own `narration` of each observation, displayed `messages`, `map_tiles`,
 full `status_lines`, fitted `rendered_status_lines`, and the modal `screen` (including the pickup selector). These options expose only the connected
 actor’s disclosed state/history, potentially including the user’s private notes.
 They do not bypass authentication, revisions, control or rules.

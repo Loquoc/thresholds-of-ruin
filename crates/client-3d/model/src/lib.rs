@@ -33,6 +33,7 @@ mod map;
 mod observation;
 mod personal;
 pub mod playback;
+pub mod projectile_presentation;
 mod routing;
 mod swap;
 mod wearables;
@@ -49,7 +50,7 @@ pub use aim::{
 };
 pub use appearance::{
     actor_model, creature_model, effect_object_model, item_model, item_surface, object_model,
-    wearing, CreatureModel, ItemModel, ItemSurface, WearFinishes, Wearing,
+    wearing, CreatureModel, ItemModel, ItemSurface, MotionSupport, WearFinishes, Wearing,
 };
 pub use commands::{
     offset, request_from, AbilityTarget, Cmd, Input, ProjectileStep, MAX_PLACE_NAME,
@@ -63,8 +64,8 @@ pub use interaction::{
 pub use inventory::{InventoryBrowser, InventoryFilter, MAX_INVENTORY_SEARCH};
 pub use map::{map_destinations, MapDestination, MapSelection};
 pub use observation::{
-    happenings, observed_harm, outcome_happenings, view, Ability, Activity, Actor, Carried,
-    GroundItem, Happening, HudFacts, ResourcePool, Terrain, View,
+    body_anchor, happenings, observed_harm, outcome_happenings, view, Ability, Activity, Actor,
+    Carried, EffectSource, GroundItem, Happening, HudFacts, ResourcePool, Terrain, View,
 };
 pub use personal::{PersonalAction, PersonalStatus};
 pub use swap::{PendingSwap, SwapStep};

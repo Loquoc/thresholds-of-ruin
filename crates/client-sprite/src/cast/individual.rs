@@ -18,31 +18,40 @@ const CLOTH: [[u32; 4]; 8] = [
 const THREAD: [u32; 4] = [0xffdf89, 0xaeefe4, 0xf8c6bb, 0xdbccff];
 
 pub(super) fn paint(tile: &mut Tile, actor: &Actor) {
-    use CreatureModel::{Human, Humanoid, Placeholder};
     if actor.is_self || actor.wearing.guard_livery.is_some() {
         return;
     }
-    let source = match actor.model {
+    paint_body(tile, actor.model, actor.appearance_seed);
+}
+
+// The same cosmetic hash as the 3D figures. Only the shared appearance
+// participates, so changing observers or allegiance never changes a dye.
+pub(super) fn design(seed: tor_protocol::AppearanceSeed) -> u64 {
+    seed.to_string()
+        .bytes()
+        .fold(1469598103934665603u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(1099511628211)
+        })
+}
+
+pub(super) fn paint_body(
+    tile: &mut Tile,
+    model: CreatureModel,
+    seed: Option<tor_protocol::AppearanceSeed>,
+) {
+    use CreatureModel::{Human, Humanoid, Placeholder};
+    let source = match model {
         Human => TUNIC,
         Humanoid | Placeholder => MANTLE,
         _ => return,
     };
-    let Some(seed) = actor.appearance_seed else {
-        return;
-    };
-    // The same cosmetic hash as the 3D figures. Only the shared appearance
-    // participates, so changing observers or allegiance never changes a dye.
-    let design = seed
-        .to_string()
-        .bytes()
-        .fold(1469598103934665603u64, |h, b| {
-            (h ^ u64::from(b)).wrapping_mul(1099511628211)
-        });
+    let Some(seed) = seed else { return };
+    let design = design(seed);
     let cloth = CLOTH[(design >> 48 & 7) as usize];
     let thread = THREAD[(design >> 32 & 3) as usize];
     // The first gold eye moves with the hood. Anchor the seam to it before
     // mirroring or equipping the figure and only ever stitch on cloth.
-    let eye = if actor.model == Placeholder {
+    let eye = if model == Placeholder {
         tile.0.iter().position(|&p| p == 0xffed98)
     } else {
         None

@@ -1363,10 +1363,11 @@ try:
     snapshot = obs.data()
     assert set(snapshot) == {
         "state", "memory", "cursor", "branch", "readiness", "history", "narration",
-        "user_messages", "outcome", "intentions", "finished_intentions", "combat_updates",
+        "user_messages", "perceived", "outcome", "intentions", "finished_intentions", "combat_updates",
         "travel",
     }
     assert snapshot["user_messages"] == [], snapshot["user_messages"]
+    assert snapshot["perceived"] == [], snapshot["perceived"]
     snapshot["state"]["observation"]["visible_cells"].clear()
     assert obs.data()["state"]["observation"]["visible_cells"]
 finally:

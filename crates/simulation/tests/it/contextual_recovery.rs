@@ -48,6 +48,7 @@ fn game_with_context(hostile_present: bool, contextual: bool) -> Game {
     document.conditions.push(ConditionDef {
         detecting_monsters: false,
         hallucinating: false,
+        sleeping: false,
         id: ConditionId::new("quiet_recovery").unwrap(),
         family: ConditionFamilyId::new("quiet_recovery").unwrap(),
         lifecycle: ConditionLifecycle::Timed,
@@ -73,6 +74,7 @@ fn game_with_context(hostile_present: bool, contextual: bool) -> Game {
         document.conditions.push(ConditionDef {
             detecting_monsters: false,
             hallucinating: false,
+            sleeping: false,
             id: ConditionId::new(id).unwrap(),
             family: ConditionFamilyId::new(id).unwrap(),
             lifecycle: ConditionLifecycle::Timed,

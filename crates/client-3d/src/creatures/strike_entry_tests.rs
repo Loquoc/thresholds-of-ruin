@@ -1,17 +1,46 @@
 use super::rogue_tests::{animate_look, points_under};
 use super::*;
 
+fn support_poses<const N: usize>(app: &App, root: Entity, joints: [J; N]) -> [(Vec3, f32); N] {
+    let world = app.world();
+    let rig = world.get::<Rig>(root).unwrap();
+    joints.map(|joint| {
+        let foot = rig.joint(joint).unwrap();
+        let mut entity = foot;
+        let mut frame = Affine3A::IDENTITY;
+        loop {
+            frame = world.get::<Transform>(entity).unwrap().compute_affine() * frame;
+            if entity == root {
+                break;
+            }
+            entity = world.get::<ChildOf>(entity).unwrap().parent();
+        }
+        let sole = points_under(world, world.resource::<Assets<Mesh>>(), foot)
+            .into_iter()
+            .map(|point| frame.transform_point3(point).y)
+            .reduce(f32::min)
+            .expect("visible foot mesh");
+        (frame.transform_point3(Vec3::ZERO), sole)
+    })
+}
+
+fn foot_poses(app: &App, root: Entity) -> [(Vec3, f32); 2] {
+    support_poses(app, root, [J::FootL, J::FootR])
+}
+
 #[test]
 fn moving_actor_reclaims_footing_on_the_action_expiry_frame() {
     use bevy::time::TimeUpdateStrategy;
     use std::time::Duration;
 
-    // Upper-body cues keep walking support. Full-body actions and
-    // quadrupeds must reacquire it on the exact frame the cue expires.
+    // Upper-body cues keep walking support. Grounded physical attacks
+    // release their legs during late recovery; unrelated full-body cues
+    // reacquire support at expiry.
     for (model, action, during, feet) in [
         (CreatureModel::Human, Move::Gesture, 2, 2),
         (CreatureModel::Human, Move::Focus, 2, 2),
-        (CreatureModel::Human, Move::Heavy, 0, 2),
+        (CreatureModel::Human, Move::Heavy, 2, 2),
+        (CreatureModel::Human, Move::Step, 0, 2),
         (CreatureModel::Aquator, Move::Gesture, 0, 4),
     ] {
         let (mut app, root) = animate_look(Look::of(model, 7), 2, |_| Vec3::ZERO);
@@ -21,7 +50,24 @@ fn moving_actor_reclaims_footing_on_the_action_expiry_frame() {
             let phase_step = dt.as_secs_f32() / action.duration();
             let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
             anim.act(action);
-            anim.action = Some((action, 1.0 - 1.5 * phase_step));
+            if action == Move::Heavy {
+                anim.action = Some((action, 0.5));
+                app.world_mut()
+                    .get_mut::<Transform>(root)
+                    .unwrap()
+                    .translation
+                    .x += dt.as_secs_f32();
+                app.update();
+                assert!(app
+                    .world()
+                    .get::<Anim>(root)
+                    .unwrap()
+                    .contacts
+                    .rig
+                    .is_none());
+            }
+            app.world_mut().get_mut::<Anim>(root).unwrap().action =
+                Some((action, 1.0 - 1.5 * phase_step));
             for expiring in [false, true] {
                 app.world_mut()
                     .get_mut::<Transform>(root)
@@ -55,29 +101,6 @@ fn moving_actor_reclaims_footing_on_the_action_expiry_frame() {
 fn moving_hero_strike_keeps_support_on_first_gameplay_frame() {
     use bevy::time::TimeUpdateStrategy;
     use std::time::Duration;
-
-    fn foot_poses(app: &App, root: Entity) -> [(Vec3, f32); 2] {
-        let world = app.world();
-        let rig = world.get::<Rig>(root).unwrap();
-        [J::FootL, J::FootR].map(|joint| {
-            let foot = rig.joint(joint).unwrap();
-            let mut entity = foot;
-            let mut frame = Affine3A::IDENTITY;
-            loop {
-                frame = world.get::<Transform>(entity).unwrap().compute_affine() * frame;
-                if entity == root {
-                    break;
-                }
-                entity = world.get::<ChildOf>(entity).unwrap().parent();
-            }
-            let sole = points_under(world, world.resource::<Assets<Mesh>>(), foot)
-                .into_iter()
-                .map(|point| frame.transform_point3(point).y)
-                .reduce(f32::min)
-                .expect("visible foot mesh");
-            (frame.transform_point3(Vec3::ZERO), sole)
-        })
-    }
 
     fn walking_hero(stance: usize) -> (App, Entity) {
         let (mut app, root) = animate_look(Look::of(CreatureModel::Human, 9), 45, |f| {
@@ -404,4 +427,700 @@ fn hobgoblin_resumes_walking_during_strike_recovery_without_an_ankle_jump() {
         "restarting during recovery moved an ankle by {:.3} units in 40 ms at tick {}; controls: {ordinary:?} {after_strike:?}",
         overlap.0, overlap.1
     );
+}
+
+#[test]
+fn grounded_bipeds_release_the_planted_foot_without_a_stride_snap() {
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+    // Actual gameplay transforms, not the planned ankle destinations. Human
+    // and Hobgoblin are the established handoff controls; the other styles
+    // use the same grounded contact solver and must not drop their support.
+    let mut failures = Vec::new();
+    for model in [
+        CreatureModel::Human,
+        CreatureModel::Hobgoblin,
+        CreatureModel::Orc,
+        CreatureModel::Vampire,
+        CreatureModel::DarkElf,
+        CreatureModel::Sentinel,
+        CreatureModel::Troll,
+        CreatureModel::Zombie,
+    ] {
+        let mut planted_count = 0;
+        let mut worst = 0.0f32;
+        for cue_frame in [26, 35, 44] {
+            let (mut app, root) = animate_look(Look::of(model, 42), cue_frame, |frame| {
+                Vec3::Z * frame as f32 * 0.025
+            });
+            let scale = app.world().get::<Rig>(root).unwrap().scale;
+            let prior = foot_poses(&app, root);
+            app.world_mut()
+                .get_mut::<Transform>(root)
+                .unwrap()
+                .translation
+                .z += 0.025;
+            app.update();
+            let before = foot_poses(&app, root);
+            let planted = [0, 1].map(|i| prior[i].0.distance(before[i].0) / scale < 0.003);
+            planted_count += planted.into_iter().filter(|p| *p).count();
+            app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+                20,
+            )));
+            app.world_mut()
+                .get_mut::<Anim>(root)
+                .unwrap()
+                .act(Move::Strike);
+            // The moving actor has already arrived at its intended cell;
+            // neither a new step nor an extra pose refresh is required.
+            for frame in 1..=2 {
+                app.update();
+                let current = foot_poses(&app, root);
+                for (i, stable) in planted.into_iter().enumerate() {
+                    if !stable {
+                        continue;
+                    }
+                    let shift = current[i].0.distance(before[i].0) / scale;
+                    worst = worst.max(shift);
+                    if shift > 0.080 {
+                        failures.push(format!("{model:?} cue {cue_frame} {frame} foot {i}: {shift:.3} normalized metres"));
+                    }
+                    if current[i].1 < before[i].1.min(-0.002) - 0.004 {
+                        failures.push(format!(
+                            "{model:?} cue {cue_frame} {frame} foot {i}: sole below floor {:.3}",
+                            current[i].1
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(
+            planted_count >= 2,
+            "{model:?} must exercise actual stationary support"
+        );
+        println!("{model:?}: planted samples {planted_count}, maximum early shift {worst:.3}");
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn grounded_attack_handoff_admits_the_actual_action_not_the_creature_name() {
+    for model in [
+        CreatureModel::Orc,
+        CreatureModel::Vampire,
+        CreatureModel::Emu,
+        CreatureModel::Aquator,
+        CreatureModel::Centaur,
+        CreatureModel::Hellhound,
+    ] {
+        let (mut app, root) = animate_look(Look::of(model, 42), 42, |f| Vec3::Z * f as f32 * 0.025);
+        let seed = app
+            .world()
+            .get::<Anim>(root)
+            .unwrap()
+            .contacts
+            .strike_entry
+            .expect("active grounded contacts");
+        for action in [
+            Move::Strike,
+            Move::Thrust,
+            Move::Bash,
+            Move::Shove,
+            Move::Heavy,
+            Move::Hook,
+            Move::Touch(Accent::Amber),
+            Move::Bite(Accent::Teal),
+            Move::Combo(false),
+        ] {
+            let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+            anim.action = None;
+            anim.contacts.strike_entry = Some(seed);
+            anim.act(action);
+            assert_eq!(
+                anim.strike_entry.map(|transfer| transfer.action),
+                Some(action),
+                "{model:?}/{action:?}"
+            );
+        }
+        for action in [
+            Move::Gesture,
+            Move::Focus,
+            Move::Cast(Accent::Ember),
+            Move::Hex,
+            Move::Jump,
+            Move::Drain,
+            Move::Guard(Accent::Gold),
+            Move::Projectile(ProjectileMotion::Toss),
+        ] {
+            let mut anim = app.world_mut().get_mut::<Anim>(root).unwrap();
+            anim.action = None;
+            anim.contacts.strike_entry = Some(seed);
+            anim.act(action);
+            assert!(
+                anim.strike_entry.is_none(),
+                "{model:?}/{action:?} has a separate support contract"
+            );
+        }
+    }
+}
+
+#[test]
+fn physical_attack_entry_reuses_actual_support_across_gaits() {
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+    // Non-Strike biped actions and actual four-foot bodies traverse the same
+    // fresh contact handoff. Inspect their rendered joints and real soles.
+    let mut failures = Vec::new();
+    for (model, action) in [
+        (CreatureModel::Orc, Move::Thrust),
+        (CreatureModel::Vampire, Move::Heavy),
+        (CreatureModel::Sentinel, Move::Bash),
+        (CreatureModel::DarkElf, Move::Combo(false)),
+        (CreatureModel::Emu, Move::Strike),
+        (CreatureModel::Aquator, Move::Touch(Accent::Amber)),
+        (CreatureModel::Centaur, Move::Strike),
+        (CreatureModel::Hellhound, Move::Strike),
+        (CreatureModel::Equine, Move::Strike),
+        (CreatureModel::DragonWhelp, Move::Bite(Accent::Teal)),
+    ] {
+        let mut count = 0;
+        let mut worst = 0.0f32;
+        for cue_frame in [29, 38, 44] {
+            let (mut app, root) = animate_look(Look::of(model, 42), cue_frame, |f| {
+                Vec3::Z * f as f32 * 0.025
+            });
+            let rig = app.world().get::<Rig>(root).unwrap();
+            let scale = rig.scale;
+            let four = matches!(rig.plan, Plan::Quadruped | Plan::Centaur);
+            let read = |app: &App| -> Vec<(Vec3, f32)> {
+                if four {
+                    support_poses(app, root, [J::HoofFL, J::HoofFR, J::HoofBL, J::HoofBR]).into()
+                } else {
+                    foot_poses(app, root).into()
+                }
+            };
+            let prior = read(&app);
+            app.world_mut()
+                .get_mut::<Transform>(root)
+                .unwrap()
+                .translation
+                .z += 0.025;
+            app.update();
+            let before = read(&app);
+            let planted: Vec<_> = prior
+                .iter()
+                .zip(&before)
+                .map(|(a, b)| a.0.distance(b.0) / scale < 0.003)
+                .collect();
+            count += planted.iter().filter(|p| **p).count();
+            app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+                20,
+            )));
+            app.world_mut().get_mut::<Anim>(root).unwrap().act(action);
+            for frame in 1..=2 {
+                app.update();
+                let now = read(&app);
+                for (i, stable) in planted.iter().enumerate() {
+                    if !stable {
+                        continue;
+                    }
+                    let shift = now[i].0.distance(before[i].0) / scale;
+                    worst = worst.max(shift);
+                    if shift > 0.080 || now[i].1 < before[i].1.min(-0.002) - 0.004 {
+                        failures.push(format!("{model:?}/{action:?} cue {cue_frame} frame {frame} foot {i}: shift {shift:.3}, sole {} from {}",now[i].1,before[i].1));
+                    }
+                }
+            }
+            // The transfer is brief. At the attack's authored contact it
+            // cannot remain in ownership or alter the ordinary contact pose.
+            for _ in 0..10 {
+                app.update();
+            }
+            assert!(
+                app.world()
+                    .get::<Anim>(root)
+                    .unwrap()
+                    .strike_entry
+                    .is_none(),
+                "{model:?}/{action:?} stale entry"
+            );
+        }
+        assert!(
+            count >= 2,
+            "{model:?}/{action:?} must exercise planted supports"
+        );
+        println!("{model:?}/{action:?}: {count} planted, maximum {worst:.3}");
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn swing_clock_transition_retains_the_foot_that_has_not_left_its_anchor() {
+    let (mut app, root) = animate_look(Look::of(CreatureModel::Orc, 42), 35, |frame| {
+        Vec3::Z * frame as f32 * 0.025
+    });
+    app.world_mut()
+        .get_mut::<Transform>(root)
+        .unwrap()
+        .translation
+        .z += 0.025;
+    app.update();
+    let world = app.world();
+    let scale = world.get::<Rig>(root).unwrap().scale;
+    let anim = world.get::<Anim>(root).unwrap();
+    let contact = anim.contacts.feet[1].expect("rear foot just entering swing");
+    let seed = anim.contacts.strike_entry.expect("fresh visible support");
+    let actual = foot_poses(&app, root)[1].0;
+    assert!(
+        contact.phase > contact.lifted && contact.phase - contact.lifted < 0.03,
+        "the gait clock must have just entered swing"
+    );
+    assert!(
+        actual.distance(contact.world) / scale < 0.005,
+        "the posed ankle still sits on its actual world anchor"
+    );
+    assert!(
+        seed.feet[1].planted,
+        "the physical support, not only phase, owns the handoff"
+    );
+}
+
+#[test]
+fn physical_attack_handoff_preserves_contacts_during_braking_across_body_plans() {
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+    for model in [
+        CreatureModel::Orc,
+        CreatureModel::Sentinel,
+        CreatureModel::Troll,
+        CreatureModel::Centaur,
+        CreatureModel::Hellhound,
+    ] {
+        let (mut app, root) = animate_look(Look::of(model, 42), 35, |f| Vec3::Z * f as f32 * 0.025);
+        // One stationary presentation frame begins the ordinary settling path.
+        app.update();
+        let world = app.world();
+        let rig = world.get::<Rig>(root).unwrap();
+        let scale = rig.scale;
+        let four = matches!(rig.plan, Plan::Quadruped | Plan::Centaur);
+        let read = |app: &App| -> Vec<(Vec3, f32)> {
+            if four {
+                support_poses(app, root, [J::HoofFL, J::HoofFR, J::HoofBL, J::HoofBR]).into()
+            } else {
+                foot_poses(app, root).into()
+            }
+        };
+        let anim = world.get::<Anim>(root).unwrap();
+        assert!(
+            anim.contacts.settle.is_some(),
+            "{model:?} must be braking, not idle"
+        );
+        let seed = anim.contacts.strike_entry.expect("fresh settling support");
+        let planted: Vec<_> = seed
+            .feet
+            .into_iter()
+            .chain(seed.rear_feet.into_iter().flatten())
+            .map(|foot| foot.planted)
+            .collect();
+        assert!(
+            planted.iter().any(|flag| *flag),
+            "{model:?} must retain a planted or waiting contact"
+        );
+        let before = read(&app);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            20,
+        )));
+        app.world_mut()
+            .get_mut::<Anim>(root)
+            .unwrap()
+            .act(Move::Strike);
+        for frame in 1..=2 {
+            app.update();
+            let current = read(&app);
+            for (i, stable) in planted.iter().enumerate() {
+                if !stable {
+                    continue;
+                }
+                let shift = current[i].0.distance(before[i].0) / scale;
+                assert!(
+                    shift <= 0.080,
+                    "{model:?} braking frame {frame} foot {i}: {shift:.3} normalized metres"
+                );
+                assert!(
+                    current[i].1 >= before[i].1.min(-0.002) - 0.004,
+                    "{model:?} braking frame {frame} foot {i}: newly buried sole"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn grounded_bipeds_return_to_walking_without_an_expiry_snap() {
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    #[derive(Debug)]
+    struct Recovery {
+        expiry: [f32; 2],
+        overlap_peak: [f32; 2],
+        peak: [f32; 2],
+        acceleration: [f32; 2],
+        prior_planted: [bool; 2],
+    }
+    fn run(
+        model: CreatureModel,
+        action: Move,
+        restart: usize,
+        direction: Vec3,
+        perform: bool,
+    ) -> Recovery {
+        let look = Look::preview_adjusted(model, 42, |variant| {
+            variant.woman = matches!(
+                model,
+                CreatureModel::Human
+                    | CreatureModel::Hobgoblin
+                    | CreatureModel::Orc
+                    | CreatureModel::Vampire
+                    | CreatureModel::DarkElf
+            );
+            variant.build = 1;
+            variant.hair = 0;
+        });
+        let (mut app, root) = animate_look(look, 1, |_| Vec3::ZERO);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1.0 / 60.0,
+        )));
+        let mut initial = Anim::new(42, Vec3::ZERO);
+        initial.yaw = 0.0;
+        initial.target_yaw = Some(0.0);
+        *app.world_mut().get_mut::<Anim>(root).unwrap() = initial;
+        let scale = app.world().get::<Rig>(root).unwrap().scale;
+        const STEP: f32 = 1.45 / 60.0;
+        for _ in 0..36 {
+            app.world_mut()
+                .get_mut::<Transform>(root)
+                .unwrap()
+                .translation
+                .z += STEP;
+            app.update();
+        }
+        if perform {
+            app.world_mut().get_mut::<Anim>(root).unwrap().act(action);
+        }
+        let mut last = ankles(&app, root);
+        let mut prior_planted = [false; 2];
+        let mut peak = [0.0_f32; 2];
+        let mut overlap_peak = [0.0_f32; 2];
+        let mut acceleration = [0.0_f32; 2];
+        let mut old_delta = [Vec3::ZERO; 2];
+        let mut expiry = None;
+        let frames = (action.duration() * 60.0).ceil() as usize;
+        // Slow turning witnesses follow the selected swing to actual touchdown
+        // (distance-driven, not the attack timer) and one subsequent sample.
+        let slow_turn = direction == Vec3::X
+            && action == Move::Strike
+            && restart == 34
+            && matches!(model, CreatureModel::Zombie | CreatureModel::Hobgoblin);
+        let follow_landing = slow_turn && perform;
+        let mut swing = None;
+        let mut landing = None;
+        // Replay a few live frames beyond natural expiry; the contact transfer
+        // must not merely move the discontinuity to the next update.
+        for frame in 0..frames + if follow_landing { 75 } else { 8 } {
+            if frame >= restart {
+                app.world_mut()
+                    .get_mut::<Transform>(root)
+                    .unwrap()
+                    .translation += direction * if slow_turn { 0.7 / 60.0 } else { STEP };
+            }
+            let active = app.world().get::<Anim>(root).unwrap().action.is_some();
+            app.update();
+            let now = ankles(&app, root);
+            if follow_landing && frame >= restart {
+                let anim = app.world().get::<Anim>(root).unwrap();
+                if let [Some(left), Some(right), ..] = anim.contacts.feet {
+                    if swing.is_none() {
+                        let foot =
+                            usize::from(right.phase.rem_euclid(1.0) > left.phase.rem_euclid(1.0));
+                        swing = Some((foot, [left, right][foot].phase.floor()));
+                        let before = (anim.time, anim.walk, anim.action, anim.contacts.rig);
+                        // A same-rig visual refresh may not advance or stop the gait.
+                        let world = app.world_mut();
+                        world.entity_mut(root).insert(animation::PoseRefresh);
+                        let mut refresh = Schedule::default();
+                        refresh.add_systems(animation::refresh_pose);
+                        refresh.run(world);
+                        let anim = world.get::<Anim>(root).unwrap();
+                        assert_eq!(
+                            (anim.time, anim.walk, anim.action, anim.contacts.rig),
+                            before
+                        );
+                        assert!(anim.contacts.settle.is_none());
+                        let refreshed = ankles(&app, root);
+                        assert!(refreshed
+                            .into_iter()
+                            .zip(now)
+                            .all(|(a, b)| a.distance(b) / scale < 0.005));
+                    }
+                    if let Some((foot, cycle)) = swing {
+                        if [left, right][foot].phase.floor() > cycle && landing.is_none() {
+                            landing = Some(frame);
+                            println!("{model:?} slow turn swing {foot} landed at frame {frame}");
+                        }
+                    }
+                }
+            }
+            let dp = [0, 1].map(|i| (now[i] - last[i]) / scale);
+            let delta = dp.map(Vec3::length);
+            if frame + 1 == restart {
+                prior_planted = delta.map(|distance| distance < 0.003);
+            }
+            if frame >= restart {
+                for i in 0..2 {
+                    peak[i] = peak[i].max(delta[i]);
+                    if expiry.is_none() {
+                        overlap_peak[i] = overlap_peak[i].max(delta[i]);
+                    }
+                    acceleration[i] = acceleration[i].max((dp[i] - old_delta[i]).length());
+                }
+            }
+            if active && app.world().get::<Anim>(root).unwrap().action.is_none() {
+                expiry = Some(delta);
+            }
+            if frame + 1 >= frames + 8
+                && (!follow_landing || landing.is_some_and(|land| frame > land))
+            {
+                return Recovery {
+                    expiry: if perform {
+                        expiry.expect("attack finishes")
+                    } else {
+                        [0.0; 2]
+                    },
+                    overlap_peak,
+                    peak,
+                    acceleration,
+                    prior_planted,
+                };
+            }
+            last = now;
+            old_delta = dp;
+        }
+        panic!("{model:?} {action:?} did not complete its recovery/landing");
+    }
+
+    let mut failures = Vec::new();
+    let normal = [
+        CreatureModel::Human,
+        CreatureModel::Hobgoblin,
+        CreatureModel::Orc,
+        CreatureModel::Vampire,
+        CreatureModel::DarkElf,
+        CreatureModel::Sentinel,
+        CreatureModel::Troll,
+        CreatureModel::Zombie,
+    ];
+    let mut cases: Vec<_> = normal
+        .into_iter()
+        .map(|model| (model, Move::Strike, 34))
+        .collect();
+    for (model, action) in [
+        (CreatureModel::Human, Move::Thrust),
+        (CreatureModel::Vampire, Move::Heavy),
+        (CreatureModel::Zombie, Move::Combo(true)),
+        (CreatureModel::DarkElf, Move::Strike),
+    ] {
+        let frames = (action.duration() * 60.0).ceil() as usize;
+        cases.push((model, action, frames.saturating_sub(3)));
+        cases.push((model, action, frames.saturating_sub(1)));
+    }
+    for (model, action, restart) in cases {
+        let stationary = run(model, action, restart, Vec3::ZERO, true);
+        println!("{model:?} {action:?} frame {restart} stationary {stationary:?}");
+        for direction in [Vec3::Z, Vec3::X] {
+            let ordinary = run(model, action, restart, direction, false);
+            let resumed = run(model, action, restart, direction, true);
+            println!("{model:?} {action:?} frame {restart} {direction:?} resumed {resumed:?}");
+            if action == Move::Strike && restart == 34 {
+                assert!(
+                    resumed.prior_planted.iter().any(|flag| *flag),
+                    "{model:?} must exercise a previously stable foot"
+                );
+            }
+            for i in 0..2 {
+                let bound = 0.14f32.max(stationary.peak[i] + 0.055);
+                // The clip handoff has a fixed displacement budget. After
+                // expiry the ordinary gait may take a faster full swing:
+                // compare to the matched no-attack restart, and bound the
+                // vector change in displacement to catch a landing impulse.
+                let travel_bound = bound.max(ordinary.peak[i] + 0.003);
+                let impulse_bound = 0.10f32.max(ordinary.acceleration[i] + 0.005);
+                if resumed.overlap_peak[i] > bound
+                    || resumed.peak[i] > travel_bound
+                    || resumed.acceleration[i] > impulse_bound
+                {
+                    failures.push(format!("{model:?} {action:?} frame {restart} {direction:?} foot {i} (previously planted={}): overlap {:.3} (expiry {:.3}), peak {:.3}, ordinary {:.3}, impulse {:.3} (bound {:.3})",resumed.prior_planted[i], resumed.overlap_peak[i], resumed.expiry[i], resumed.peak[i], ordinary.peak[i], resumed.acceleration[i], impulse_bound));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn alternating_ground_bird_footing_survives_attack_recovery() {
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    #[derive(Debug)]
+    struct Recovery {
+        expiry: [f32; 2],
+        peak: [f32; 2],
+        impulse: [f32; 2],
+        lowest: f32,
+        highest_support: f32,
+    }
+
+    fn run(
+        model: CreatureModel,
+        action: Move,
+        hz: u32,
+        late: bool,
+        direction: Vec3,
+        perform: bool,
+    ) -> Recovery {
+        let dt = 1.0 / hz as f32;
+        let (mut app, root) = animate_look(Look::of(model, 42), 1, |_| Vec3::ZERO);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
+            dt,
+        )));
+        let mut initial = Anim::new(42, Vec3::ZERO);
+        initial.yaw = 0.0;
+        initial.target_yaw = Some(0.0);
+        *app.world_mut().get_mut::<Anim>(root).unwrap() = initial;
+        let rig = app.world().get::<Rig>(root).unwrap();
+        assert_eq!(rig.plan, Plan::Bird);
+        assert!(!rig.style.flies());
+        let scale = rig.scale;
+        let step = 1.45 * dt;
+        for _ in 0..(0.6 * hz as f32).round() as usize {
+            app.world_mut()
+                .get_mut::<Transform>(root)
+                .unwrap()
+                .translation
+                .z += step;
+            app.update();
+        }
+        if perform {
+            app.world_mut().get_mut::<Anim>(root).unwrap().act(action);
+        }
+        let frames = (action.duration() * hz as f32).ceil() as usize;
+        let restart = frames
+            - if late {
+                1
+            } else {
+                (0.0667 * hz as f32).round() as usize
+            };
+        let mut previous = foot_poses(&app, root);
+        let mut old_delta = [Vec3::ZERO; 2];
+        let mut sample = Recovery {
+            expiry: [0.0; 2],
+            peak: [0.0; 2],
+            impulse: [0.0; 2],
+            lowest: f32::INFINITY,
+            highest_support: f32::NEG_INFINITY,
+        };
+        let mut expired = false;
+        for frame in 0..frames + (0.32 * hz as f32).ceil() as usize {
+            if frame >= restart {
+                app.world_mut()
+                    .get_mut::<Transform>(root)
+                    .unwrap()
+                    .translation += direction * step;
+            }
+            let active = app.world().get::<Anim>(root).unwrap().action.is_some();
+            app.update();
+            let now = foot_poses(&app, root);
+            let world = app.world();
+            let anim = world.get::<Anim>(root).unwrap();
+            let ends = active && anim.action.is_none();
+            if ends && direction != Vec3::ZERO {
+                assert_eq!(
+                    anim.contacts.rig,
+                    world.get::<Rig>(root).unwrap().joint(J::Lift)
+                );
+                assert_eq!(anim.contacts.feet.iter().flatten().count(), 2);
+            }
+            expired |= ends;
+            for i in 0..2 {
+                let delta = (now[i].0 - previous[i].0) / scale;
+                if frame >= restart {
+                    sample.peak[i] = sample.peak[i].max(delta.length());
+                    sample.impulse[i] = sample.impulse[i].max((delta - old_delta[i]).length());
+                    sample.lowest = sample.lowest.min(now[i].1 / scale);
+                }
+                if ends {
+                    sample.expiry[i] = delta.length();
+                }
+                old_delta[i] = delta;
+            }
+            if frame >= restart {
+                sample.highest_support = sample.highest_support.max(now[0].1.min(now[1].1) / scale);
+            }
+            previous = now;
+        }
+        assert_eq!(expired, perform);
+        sample
+    }
+
+    let mut failures = Vec::new();
+    // The regular overlap and updates that cross expiry without a
+    // preceding recovery frame must both admit the actual two-foot pose.
+    for (model, action, hz, late, direction) in [
+        (CreatureModel::Emu, Move::Strike, 60, false, Vec3::Z),
+        (CreatureModel::Emu, Move::Strike, 60, false, Vec3::X),
+        (CreatureModel::Emu, Move::Strike, 60, true, Vec3::X),
+        (CreatureModel::Bird, Move::Strike, 30, true, Vec3::Z),
+        (CreatureModel::Bird, Move::Strike, 20, true, Vec3::X),
+        (CreatureModel::Emu, Move::Heavy, 60, false, Vec3::Z),
+        (CreatureModel::Bird, Move::Heavy, 30, true, Vec3::X),
+        (
+            CreatureModel::Emu,
+            Move::Bite(Accent::Teal),
+            60,
+            false,
+            Vec3::X,
+        ),
+    ] {
+        let stationary = run(model, action, hz, late, Vec3::ZERO, true);
+        let ordinary = run(model, action, hz, late, direction, false);
+        let resumed = run(model, action, hz, late, direction, true);
+        println!("{model:?} {action:?} {hz}Hz late={late} {direction:?}: stationary={stationary:?} ordinary={ordinary:?} recovery={resumed:?}");
+        let frame_scale = 60.0 / hz as f32;
+        // A recovery may choose the opposite leading foot. Compare the
+        // same physical roles (largest swing and acceleration of either
+        // foot), not a specific side in the no-action phase clock.
+        let peak = |values: [f32; 2]| values[0].max(values[1]);
+        let travel_bound = (0.14 * frame_scale)
+            .max(peak(ordinary.peak) + 0.015 * frame_scale)
+            .max(peak(stationary.peak) + 0.04 * frame_scale);
+        let impulse_bound = (0.10 * frame_scale)
+            .max(peak(ordinary.impulse) + 0.012 * frame_scale)
+            .max(peak(stationary.impulse) + 0.04 * frame_scale);
+        let handoff_bound = (0.14 * frame_scale).max(peak(stationary.expiry) + 0.04 * frame_scale);
+        if peak(resumed.peak) > travel_bound
+            || peak(resumed.impulse) > impulse_bound
+            || peak(resumed.expiry) > handoff_bound
+        {
+            failures.push(format!("{model:?} {action:?} {hz}Hz late={late} {direction:?}: peak {:.3} (limit {travel_bound:.3}), impulse {:.3} (limit {impulse_bound:.3}), expiry {:.3} (limit {handoff_bound:.3})",
+                peak(resumed.peak), peak(resumed.impulse), peak(resumed.expiry)));
+        }
+        if resumed.lowest < ordinary.lowest.min(stationary.lowest) - 0.008
+            || resumed.highest_support
+                > ordinary.highest_support.max(stationary.highest_support) + 0.008
+        {
+            failures.push(format!("{model:?} {action:?} {hz}Hz late={late} {direction:?}: sole support {:?} vs ordinary {ordinary:?} and stationary {stationary:?}", resumed));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

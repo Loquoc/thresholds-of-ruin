@@ -481,6 +481,8 @@ pub enum DisclosedCombatEvent {
     Condition {
         id: crate::content_ids::ConditionId,
         name: String,
+        /// A bear trap sprang and holds the observer with it.
+        bear_trap: bool,
     },
     Interrupted {
         actor: ActorId,
@@ -809,8 +811,10 @@ impl Game {
             })
             .collect();
         let events = self.disclosed_event_history(id);
+        let mut own_stats = creature.own_stats_facts();
+        own_stats.mark_bear_traps(|condition| self.held_by_bear_trap(id, condition));
         Some(CombatView {
-            own_stats: Some(creature.own_stats_facts()),
+            own_stats: Some(own_stats),
             public_plan: a.public_plan.clone(),
             hp: creature.health().current(),
             max_hp: creature.health().maximum(),

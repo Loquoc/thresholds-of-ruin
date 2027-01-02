@@ -469,7 +469,8 @@ fn project(
         &mut bodies,
         &mut actor_states,
     );
-    game.pending.extend(view.0.events.iter().cloned());
+    let offset = game.offset;
+    game.pending.extend(plan_events(&view.0, offset));
     build_items(&mut commands, &mut game, &mut library, &mut meshes, &view.0);
     game.view = Some(view.0.clone());
 }
@@ -2740,6 +2741,7 @@ fn queued_effect_captures_its_view_translation_before_next_view_moves() {
     use tor_protocol::{EffectAppearance, EffectCue, EffectDelivery, EffectTiming};
     let event = Happening::Effect {
         caster: None,
+        source: None,
         ability: None,
         tick: 3,
         timing: EffectTiming::Instant,
@@ -2774,6 +2776,7 @@ fn ordered_spatial_outcomes_survive_unchanged_picture_revision_without_snapshot_
     use tor_protocol::{EffectAppearance, EffectCue, EffectDelivery, EffectTiming};
     let effect = |tick| Happening::Effect {
         caster: None,
+        source: None,
         ability: None,
         tick,
         timing: EffectTiming::Instant,

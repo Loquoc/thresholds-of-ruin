@@ -280,6 +280,7 @@ fn levitation_drink_fixture() -> (Game, ItemId, crate::content_ids::ConditionId)
         document.conditions.push(crate::rules::ConditionDef {
             detecting_monsters: false,
             hallucinating: false,
+            sleeping: false,
             id: condition.clone(),
             family: crate::content_ids::ConditionFamilyId::new("fixture_hover").unwrap(),
             name: "Test hover".into(),
@@ -833,20 +834,20 @@ fn paid_self_teleport_reads_exact_unit_and_only_successful_displacement_is_disco
             ));
             let report = current.take_script_report();
             let learned: Vec<_> = report
-                .gameplay_narration
+                .perceived
                 .iter()
                 .filter(|message| {
-                    message.segments
-                        == [crate::scripting::MessageSegment::Text(
-                            "You recognize the scroll of escape.".into(),
-                        )]
+                    message.perceived
+                        == crate::perceived::Perceived::Recognized {
+                            name: "scroll of escape".into(),
+                        }
                 })
-                .map(|message| message.audience)
+                .map(|message| message.actor)
                 .collect();
             if blocked {
                 assert!(learned.is_empty());
             } else {
-                assert_eq!(learned, [crate::scripting::Audience::Actor(ActorId(1))]);
+                assert_eq!(learned, [ActorId(1)]);
             }
             assert!(!current.combat_events().iter().any(|event| matches!(
                 event,
@@ -1637,21 +1638,18 @@ fn identify_consumes_before_choice_and_only_selected_instance_reveals_charges() 
     );
     assert!(game.identification_view(ActorId(1)).is_none());
     let report = game.take_script_report();
-    assert_eq!(report.gameplay_narration.len(), 1);
-    let message = &report.gameplay_narration[0];
+    assert_eq!(report.perceived.len(), 1);
+    let message = &report.perceived[0];
+    assert_eq!(message.actor, ActorId(1));
     assert_eq!(
-        message.audience,
-        crate::scripting::Audience::Actor(ActorId(1))
-    );
-    assert_eq!(
-        message.segments,
-        [crate::scripting::MessageSegment::Text(
-            "You identify the plain stick: test elemental device.".into(),
-        )]
-    );
-    assert_eq!(
-        message.private_item_detail.as_deref(),
-        Some("You identify the plain stick: test elemental device [charges: 2].")
+        message.perceived,
+        crate::perceived::Perceived::Identified {
+            before: "plain stick".into(),
+            name: "test elemental device".into(),
+            knowledge: crate::ItemKnowledge::default(),
+            charges: Some(2),
+            unprotected: false,
+        }
     );
     let view = game.observe(ActorId(1)).unwrap();
     assert!(view.inventory.iter().all(|i| i.identified));
@@ -1694,7 +1692,7 @@ fn identify_wrong_owner_category_stale_and_decline_never_refund_or_duplicate() {
         },
     );
     assert_eq!(game.items[&scroll].quantity, 1);
-    assert!(game.take_script_report().gameplay_narration.is_empty());
+    assert!(game.take_script_report().perceived.is_empty());
     let before = game.clone();
     assert!(game
         .resolve_identification(ActorId(1), origin, None)

@@ -1,4 +1,4 @@
-//! Server-authored user messages: tutorial, hint and narration text that can
+//! Messages a scenario's author wrote: tutorial, hint and narration text that can
 //! name player controls. A message names a control only by its closed
 //! [`ControlHint`]; each client decides which key or command it shows, so the
 //! server never claims a binding it does not own.

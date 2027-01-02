@@ -603,6 +603,7 @@ mod tests {
         document.conditions.push(crate::rules::ConditionDef {
             detecting_monsters: false,
             hallucinating: false,
+            sleeping: false,
             id: crate::content_ids::ConditionId::new("fixture_action_rate").unwrap(),
             family: crate::content_ids::ConditionFamilyId::new("fixture_action_rate").unwrap(),
             lifecycle: crate::rules::ConditionLifecycle::Timed,

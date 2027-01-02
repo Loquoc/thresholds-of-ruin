@@ -136,8 +136,13 @@ impl Messages {
         mut projectiles: Option<ProjectileContext<'_>>,
     ) {
         let bear_trap_triggered = lines.iter().any(|line| {
-            matches!(&line.topic, Topic::Combat(tor_protocol::CombatEventView::Condition { condition })
-                if condition.id == "rogue.bear_trap")
+            matches!(
+                line.topic,
+                Topic::Combat(tor_protocol::CombatEventView::Condition {
+                    bear_trap: true,
+                    ..
+                })
+            )
         });
         for line in lines {
             if projectiles
@@ -158,9 +163,9 @@ impl Messages {
                 {
                     continue
                 }
-                Topic::Combat(tor_protocol::CombatEventView::Condition { condition })
-                    if condition.id == "rogue.bear_trap" =>
-                {
+                Topic::Combat(tor_protocol::CombatEventView::Condition {
+                    bear_trap: true, ..
+                }) => {
                     self.push("A bear trap snaps shut on your leg.");
                     continue;
                 }
@@ -275,9 +280,12 @@ impl Messages {
                     }
                 }
                 Topic::LostSight(_) | Topic::Pacing => {}
-                Topic::Combat(_) | Topic::PublicPlan | Topic::WorkChanged | Topic::Activity(_) => {
-                    self.push(&line.text)
-                }
+                Topic::Combat(_)
+                | Topic::PublicPlan
+                | Topic::WorkChanged
+                | Topic::Activity(_)
+                | Topic::Perceived(_)
+                | Topic::Interrupted(_) => self.push(&line.text),
                 Topic::UserMessage { style, segments } => self.push(user_message(*style, segments)),
                 Topic::Status => {
                     if let Some(combat) = view.combat.as_ref() {

@@ -117,18 +117,16 @@ fn read_consumes_without_eligible_gear_and_never_identifies_with_or_without_effe
         let report = game.take_script_report();
         if let Some(armor) = armor {
             assert_eq!(game.items[&armor].condition.armor_enchantment, 1);
-            assert_eq!(report.gameplay_narration.len(), 1);
+            assert_eq!(report.perceived.len(), 1);
             assert_eq!(
-                report.gameplay_narration[0].segments,
-                [crate::scripting::MessageSegment::Text(
-                    "Your armor glows for a moment.".into()
-                )]
+                report.perceived[0].perceived,
+                crate::perceived::Perceived::Reading {
+                    effect: crate::perceived::ReadingEffect::ArmorGlowed,
+                    distorted: false,
+                }
             );
         } else {
-            assert!(
-                report.gameplay_narration.is_empty(),
-                "no false success without gear"
-            );
+            assert!(report.perceived.is_empty(), "no false success without gear");
         }
     }
 }
@@ -478,12 +476,13 @@ fn weapon_scroll_identification_requires_an_applied_visible_glow() {
             game.actors[&ActorId(1)].knowledge.contains(&identity),
             known
         );
-        let cues = game.take_script_report().gameplay_narration;
+        let cues = game.take_script_report().perceived;
         assert_eq!(
-            cues.iter().any(|cue| cue.segments
-                == [crate::scripting::MessageSegment::Text(
-                    "A brief glow runs along your weapon.".into()
-                )]),
+            cues.iter().any(|cue| cue.perceived
+                == crate::perceived::Perceived::Reading {
+                    effect: crate::perceived::ReadingEffect::WeaponGlowed,
+                    distorted: false,
+                }),
             sight && wielded
         );
     }

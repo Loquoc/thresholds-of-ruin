@@ -16,6 +16,7 @@ import tomllib
 from arena_matrix import toml_source
 from checkpoint_payload import decode_checkpoint_payload, read_journal_entries, uncompact_history
 
+from perceived_facts import item_name, perceived, perceptions, recorded, told
 from process_harness import ProcessTestCase, ROOT, SPECTATOR_TOKEN, WIZARD_TOKEN, non_graphical, read_capture
 from headless_frames import completed_state
 from status_condition_package import checkpoint, actor_creature
@@ -58,9 +59,10 @@ def settled(frame):
 
 
 POLYMORPH_CHANGE_CUE = "You see a figure change shape."
+POLYMORPH_CHANGE = perceived("figure_changed")
 
 
-def user_message_outcome_lines(client, start):
+def told_outcomes(client, start):
     for raw in client.transcript[start:]:
         if not raw.startswith("{"):
             continue
@@ -68,9 +70,7 @@ def user_message_outcome_lines(client, start):
         body = (message.get("update") or {}).get("body") or {}
         if body.get("type") != "outcome":
             continue
-        for fact in body["facts"]["facts"]:
-            if fact["kind"] == "user_message":
-                yield "".join(segment.get("text", "") for segment in fact["segments"])
+        yield from told(body["facts"]["facts"])
 
 
 def saved_room_lighting(test, actor):
@@ -585,7 +585,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
                      if (entry["content"].get("event") or {}).get("type") in ("dropped", "taken")]
         last_three = hist_rows[-3:]
         self.assertEqual([entry["content"]["event"]["type"] for entry in last_three], actions)
-        self.assertTrue(all(not entry.get("narration") for entry in last_three))
+        self.assertTrue(all(not entry.get("facts") for entry in last_three))
         text.stop(save=False)
         probe.stop(save=False)
         player, reopened_live = self.client()
@@ -618,17 +618,15 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         owner_lines = []
         for entry in last_three:
             owner_entry = dict(original_entries[entry["id"]])
-            owner_lines.append(owner_entry.pop("narration"))
+            owner_lines.append(owner_entry.pop("facts"))
             self.assertEqual(owner_entry, entry)
         self.assertEqual(owner_lines, [
-            ["You pick up the wand of embers."],
-            ["You drop the wand of embers [last known charges: 3]."],
-            ["You pick up the wand of embers [last known charges: 3]."],
+            [{"kind": kind, "item": item_name("wand of embers", **known_charges), "quantity": "1"}]
+            for kind, known_charges in (("item_taken", {}), ("item_dropped", {"last_known_charges": 3}),
+                                        ("item_taken", {"last_known_charges": 3}))
         ])
-        identified_lines = [line for entry in reopened["history"] for line in entry.get("narration", [])
-                            if "You identify" in line]
-        self.assertEqual(len(identified_lines), 1)
-        self.assertIn("[charges: 3]", identified_lines[0])
+        identification, = perceptions(recorded(reopened["history"]), "identified")
+        self.assertEqual(identification["item"], item_name("wand of embers", last_known_charges=3))
         player.stop(save=False)
         restart.stop(save=False)
         pickup = next(line for line in taken.splitlines() if line.startswith("You pick up "))
@@ -738,7 +736,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         public = begun_wand_rows(self.snapshot(spectator))
         self.assertEqual(len(history), 3)
         self.assertEqual([entry["id"] for entry in history], [entry["id"] for entry in public])
-        self.assertTrue(all("last known charges" not in " ".join(entry.get("narration", []))
+        self.assertTrue(all("last_known_charges" not in str(entry.get("facts", []))
                             for entry in public))
         self.flush_save()
         player.stop(save=False)
@@ -753,7 +751,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertIsNone(charges(reopened, twin["id"]))
         with self.subTest(surface="history"):
             for row, count in zip(history, (3, 2, 1), strict=True):
-                self.assertIn(f"[last known charges: {count}]", " ".join(row.get("narration", [])))
+                self.assertEqual(row["facts"][0]["item"]["last_known_charges"], count)
 
         self.assertEqual([phase for phase, _ in own], ["start", "completion"])
         self.assertEqual([phase for phase, _ in observed], ["start", "completion"])
@@ -842,8 +840,8 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertEqual(started_reads(reopened), history)
         self.assertEqual(items(reopened, "scroll"), [])
 
-        recognition = f"You recognize the {identity}."
-        self.assertEqual(sum(line == recognition for row in history for line in row.get("narration", [])), 1)
+        recognition = perceived("recognized", name=identity)
+        self.assertEqual(recorded(history).count(recognition), 1)
         for ordinal, expected in enumerate((apparent, identity, identity)):
             for audience, observed in (("controller", phases), ("spectator", spectator_phases)):
                 with self.subTest(surface="live", reader=audience, ordinal=ordinal):
@@ -852,8 +850,8 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
                     self.assertEqual((steps[0][1] or {}).get("text"), expected)
                     self.assertEqual(steps[1][1], expected)
             with self.subTest(surface="history", ordinal=ordinal):
-                narration = [line for line in history[ordinal].get("narration", []) if line != recognition]
-                self.assertIn(expected, " ".join(narration))
+                started = history[ordinal]["facts"][0]
+                self.assertEqual((started["kind"], started["item"]["text"]), ("item_started", expected))
 
     @non_graphical
     def test_reader_identity_is_not_used_for_other_pcs_consumed_scroll(self):
@@ -1134,11 +1132,12 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         self.assertEqual(committed["item_presentation"]["last_known_charges"], 0)
         self.assertNotIn("recipient", committed["item_presentation"])
         for client, expected in (
-            (owner, ["You move west. You notice the wand of embers [last known charges: 0]."]),
+            (owner, [{"kind": "item_found", "direction": "west", "quantity": "1",
+                      "item": item_name("wand of embers", last_known_charges=0)}]),
             (spectator, None),
         ):
             entry, = [row for row in self.snapshot(client)["history"] if row["id"] == entry_id]
-            self.assertEqual(entry.get("narration"), expected)
+            self.assertEqual(entry.get("facts"), expected)
 
 
     @non_graphical
@@ -1323,7 +1322,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
                          in ("dropped", "taken") and row["content"]["event"].get("item") == ring["id"]]
             self.assertEqual(len(transfers), 5, "including the initial collection")
             landings = [row for row in history if row["content"].get("event", {}).get("type") == "moved"
-                        and any("You notice" in line for line in row.get("narration", ()))]
+                        and any(fact["kind"] == "item_found" for fact in row.get("facts", ()))]
             self.assertEqual(len(landings), 2)
             return sorted([*transfers[1:], *landings], key=lambda row: int(row["tick"]))
 
@@ -1359,11 +1358,15 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         public = {row["id"]: row for row in self.snapshot(spectator)["history"]}
         for row in replay:
             self.assertIn(row["id"], public)
-            self.assertFalse(public[row["id"]].get("narration"))
-        self.assertTrue(all("agate ring" in str(row.get("narration", ()))
-                            and "cursed" not in str(row.get("narration", ())) for row in replay[:3]))
-        self.assertTrue(all("cursed -1 potency ring of increase damage"
-                            in str(row.get("narration", ())) for row in replay[3:]))
+            self.assertFalse(public[row["id"]].get("facts"))
+        for row in replay[:3]:
+            named = row["facts"][0]["item"]
+            self.assertEqual(named["text"], "agate ring")
+            self.assertNotIn("item.buc.cursed", str(named))
+        for row in replay[3:]:
+            named = row["facts"][0]["item"]
+            self.assertEqual((named["text"], named["knowledge"]["buc"], named["knowledge"]["enchantments"]["potency"]),
+                             ("ring of increase damage", "item.buc.cursed", -1))
 
     @non_graphical
     def test_committed_item_labels_survive_journal_replay(self):
@@ -1434,7 +1437,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
     @non_graphical
     def test_ordinary_directional_visible_change_history(self):
         live, history = self.directional_polymorph_case(lit=True, fits=True)
-        self.assertEqual(live.count(POLYMORPH_CHANGE_CUE), 1, live)
+        self.assertEqual(live.count(POLYMORPH_CHANGE), 1, live)
         self.assertEqual(len(history), 1, history)
 
     @non_graphical
@@ -1442,7 +1445,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         hidden_changed = self.directional_polymorph_case(lit=False, fits=True)
         hidden_blocked = self.directional_polymorph_case(lit=False, fits=False)
         self.assertEqual(hidden_changed, hidden_blocked)
-        self.assertNotIn(POLYMORPH_CHANGE_CUE, hidden_changed[0])
+        self.assertNotIn(POLYMORPH_CHANGE, hidden_changed[0])
         self.assertEqual(hidden_changed[1], [])
 
     def directional_polymorph_case(self, *, lit, fits):
@@ -1480,14 +1483,14 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
                          polymorph.FORM if fits else polymorph.BASE)
         self.assertEqual(items(after, "wand")[0]["identified"], lit and fits)
 
-        live = list(user_message_outcome_lines(owner, mark))
-        self.assertEqual(live.count(POLYMORPH_CHANGE_CUE), int(lit and fits), live)
+        live = list(told_outcomes(owner, mark))
+        self.assertEqual(live.count(POLYMORPH_CHANGE), int(lit and fits), live)
         self.snapshot(caster_viewer)
         self.snapshot(other_viewer)
-        self.assertEqual(list(user_message_outcome_lines(caster_viewer, caster_watch_mark)).count(POLYMORPH_CHANGE_CUE),
+        self.assertEqual(list(told_outcomes(caster_viewer, caster_watch_mark)).count(POLYMORPH_CHANGE),
                          int(lit and fits))
-        self.assertNotIn(POLYMORPH_CHANGE_CUE, list(user_message_outcome_lines(other_viewer, other_watch_mark)))
-        self.assertTrue(all(polymorph.RAY_RECIPIENT_NAME not in line and polymorph.FORM not in line for line in live))
+        self.assertNotIn(POLYMORPH_CHANGE, list(told_outcomes(other_viewer, other_watch_mark)))
+        self.assertTrue(all(polymorph.RAY_RECIPIENT_NAME not in str(line) and polymorph.FORM not in str(line) for line in live))
         owner.stop(save=False)
         caster_viewer.stop(save=False)
         other_viewer.stop(save=False)
@@ -2012,15 +2015,14 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
         start = len(text.transcript)
         said("identify #" + worn, "you identify ")
         cue, = [line for line in text.transcript[start:] if line.startswith("You identify ")]
-        generic = "You identify the ring mail."
+        generic = perceived("identified", before="ring mail", item=item_name("ring mail"), unprotected=False)
         # The read barrier drains earlier outcomes on the same connection.
         self.assertIsNone(self.request(spectator_live, {"type": "observe"})["error"])
-        self.assertEqual([line for line in user_message_outcome_lines(spectator_live, spectator_start)
-                          if line.startswith("You identify ")], [generic])
+        self.assertEqual(perceptions(told_outcomes(spectator_live, spectator_start), "identified"),
+                         [generic["perceived"]])
         spectator_live.stop(save=False)
         self.assertIsNone(self.request(other_live, {"type": "observe"})["error"])
-        self.assertFalse(any(line.startswith("You identify ")
-                             for line in user_message_outcome_lines(other_live, other_mark)))
+        self.assertEqual(perceptions(told_outcomes(other_live, other_mark), "identified"), [])
         other_live.stop(save=False)
         identified = self.snapshot(probe)
         self.assertIsNotNone(row(identified, worn)["known_equipment"])
@@ -2083,13 +2085,15 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
             return frame["message"]
 
         def identify_lines(page):
-            return [(row["id"], line) for row in page["entries"] for line in row.get("narration", [])
-                    if line.startswith("You identify ")]
+            return [(row["id"], fact) for row in page["entries"] for fact in perceptions(recorded([row]), "identified")]
 
         # Current pages, a repair snapshot, and pagination through the named
         # branch all select one rendering of the same frozen journal entry.
         entry_ids = []
-        for client, attached, expected in ((probe, restored, cue), (spectator, hidden, generic)):
+        private = perceived("identified", before="ring mail", unprotected=True,
+                            item=item_name("ring mail", knowledge=knowledge(identified, worn)))
+        for client, attached, fact in ((probe, restored, private), (spectator, hidden, generic)):
+            expected = fact["perceived"]
             self.assertEqual([line for _, line in identify_lines({"entries": attached["history"]})],
                              [expected])
             page = exchange(client, {"type": "history", "before": None, "limit": 100}, "history")["page"]
@@ -2398,14 +2402,13 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
                 "type": "history", "before": None, "limit": 50}}))
             page = self.frame(probe, lambda f: (f.get("message") or {}).get("type") == "history")
             probe.stop(save=False)
-            return [line for row in page["message"]["page"]["entries"]
-                    for line in row.get("narration", [])]
+            return recorded(page["message"]["page"]["entries"])
 
         # The live snapshot need not contain a foreign action's private cue;
         # query the actual History page, as the ASCII History screen does.
         archived = history_cues()
-        self.assertEqual(archived.count(announcement), 1)
-        self.assertEqual(sum(line.startswith("You hear a drawn-out wail") for line in archived), 1)
+        self.assertEqual(archived.count(perceived("recognized", name="scroll of aggravate monster")), 1)
+        self.assertEqual([sound["sound"] for sound in perceptions(archived, "magic_sound")], ["wail"])
 
         # No checkpoint: verify literal narration by replaying the paid journal,
         # then reading it from a newly connected ASCII process.
@@ -3197,7 +3200,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
 
         if not blind:
             self.assertTrue(any(c["lit"] for c in observation(after)["visible_cells"]))
-        lines = list(user_message_outcome_lines(owner, mark))
+        lines = list(told_outcomes(owner, mark))
         cure_lines = []
         if blind:
             later_mark = len(owner.transcript)
@@ -3206,7 +3209,7 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
             self.assertTrue(any(c["lit"] for c in observation(cured)["visible_cells"]))
             self.assertTrue(items(cured, "wand")[0]["identified"])
             self.assertEqual(saved_room_lighting(self, owner), after_world)
-            cure_lines = list(user_message_outcome_lines(owner, later_mark))
+            cure_lines = list(told_outcomes(owner, later_mark))
         owner.stop(save=False)
         server.stop(save=False)
         shutil.rmtree(package)
@@ -3228,8 +3231,8 @@ actors = [{ id = 2, at = [1, 3, 0], turn_ticks = 100, controller = "external", c
                 {c["key"] for c in observation(after)["visible_cells"] if c["lit"]},
                 "the fixture's torch already makes the room's whole optical picture visible")
         expected = int(not lit and not blind and not portable)
-        self.assertNotIn(cue, cure_lines)
-        self.assertEqual((lines.count(cue), history.count(cue)), (expected, expected),
+        self.assertNotIn(perceived("room_lit"), cure_lines)
+        self.assertEqual((lines.count(perceived("room_lit")), history.count(cue)), (expected, expected),
                          "the caster should hear about newly visible room light once, live and after journal replay")
 
     @non_graphical

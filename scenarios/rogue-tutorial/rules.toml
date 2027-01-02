@@ -288,7 +288,7 @@ value = { id = "rogue.see_invisible", family = "rogue.see_invisible", lifecycle 
 [[overrides]]
 op = "add"
 path = ["conditions", "rogue.sleep"]
-value = { id = "rogue.sleep", family = "rogue.sleep", lifecycle = "timed", name = "Asleep", modifiers = [], stacking = { kind = "extend" }, source_scoped = false, descriptors = [], capacity = "reject", timing = { kind = "actor_active", on_expiry = { kind = "remove" } }, restrictions = ["voluntary_actions"], preparation = "pause" }
+value = { id = "rogue.sleep", family = "rogue.sleep", sleeping = true, lifecycle = "timed", name = "Asleep", modifiers = [], stacking = { kind = "extend" }, source_scoped = false, descriptors = [], capacity = "reject", timing = { kind = "actor_active", on_expiry = { kind = "remove" } }, restrictions = ["voluntary_actions"], preparation = "pause" }
 
 # Elemental devices spend a charge to launch. Intellect + Lore sets the frozen
 # attack roll; each target opposes with Speed + Agility. Rank zero is usable,

@@ -1004,7 +1004,7 @@ fn recorded_pickup_refusal_round_trips_as_owner_private_history() {
             page["page"]["entries"]
                 .as_array()?
                 .iter()
-                .find(|row| row["content"]["type"] == "private_narration")
+                .find(|row| row["content"]["type"] == "private_facts")
                 .map(|row| (page, row))
         })
         .expect("recorded pickup refusal after save and reopen");
@@ -1013,9 +1013,7 @@ fn recorded_pickup_refusal_round_trips_as_owner_private_history() {
     assert_eq!(refusal["author"]["component"], "scheduler");
     assert_eq!(refusal["content"]["recipient"], "local");
     assert_eq!(
-        refusal["narration"],
-        serde_json::json!([
-            "The destination stack cannot hold the selected amount. Try a smaller amount."
-        ])
+        refusal["facts"],
+        serde_json::json!([{"kind": "refused", "reason": "pickup_stack_capacity"}])
     );
 }

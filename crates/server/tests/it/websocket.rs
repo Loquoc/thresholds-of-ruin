@@ -133,7 +133,7 @@ async fn completed_action(
     player: &mut Client,
     observer: &mut Client,
     id: &str,
-    player_only_narration: Option<&str>,
+    player_only_fact: Option<HistoryFact>,
 ) -> StreamUpdate {
     let ServerMessage::Update { update: queued } = receive(player).await else {
         panic!("queued lifecycle required")
@@ -175,15 +175,15 @@ async fn completed_action(
     assert_eq!(watched.branch, effect.branch);
     assert_eq!(watched.cursor.tick, effect.cursor.tick);
     let mut expected = effect.body.clone();
-    if let Some(line) = player_only_narration {
+    if let Some(fact) = player_only_fact {
         let UpdateBody::Outcome {
             event: Some(entry), ..
         } = &mut expected
         else {
             panic!("character History entry required")
         };
-        assert_eq!(entry.narration, [line]);
-        entry.narration.clear();
+        assert_eq!(entry.facts, [fact]);
+        entry.facts.clear();
     }
     assert_eq!(watched.body, expected);
     for (client, effect_cursor) in [
@@ -856,10 +856,12 @@ async fn spectators_receive_each_accepted_action_once_with_identical_disclosed_s
             },
         };
         player.request(&id, command.clone()).await;
-        let player_only_narration =
-            matches!(action, Action::Take { .. }).then_some("You pick up the copper token.");
-        let watched =
-            completed_action(&mut player, &mut spectator, &id, player_only_narration).await;
+        let player_only_fact =
+            matches!(action, Action::Take { .. }).then(|| HistoryFact::ItemTaken {
+                item: OutcomeName::physical("copper token".into(), ItemKnowledge::default(), None),
+                quantity: 1,
+            });
+        let watched = completed_action(&mut player, &mut spectator, &id, player_only_fact).await;
         let UpdateBody::Outcome { event, .. } = watched.body else {
             panic!("ordered outcome")
         };

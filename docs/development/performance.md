@@ -3309,6 +3309,100 @@ save round raised save p95 by 20% (n = 5; p50 +3.9%), and saved bytes again
 varied by one 4 KiB page between rounds on both sides. Not in the ledger,
 since it is a behavior change rather than an optimization.
 
+### Footstep loudness, hearing messages and typed perceptions, December 30, 2026
+
+The [follow-ups](../plans/ai-behavior.md#follow-ups-to-the-delivered-steps) to
+the AI behavior plan size footsteps by the walker, let a pack leader's flight
+frighten its pack, and tell player characters what they hear. The server now
+sends every built-in perception as a [typed fact](../reference/protocol.md#perceptions).
+
+`scripts/perf_compare.py 61165f61 --case active-mobs --rounds 4 --order balanced`
+on December 30, 2026 in a Linux cloud container (`r20-ai100-s64`):
+
+| Metric | n | base p50 / p95 | change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| AI command | 50,800 | 0.251 / 0.575 ms | 0.255 / 0.574 ms (+1.4% / -0.2%) |
+| Player command | 256 | 0.909 / 5.530 ms | 0.933 / 5.578 ms (+2.6% / +0.9%) |
+| Player cycle | 256 | 77.5 / 87.8 ms | 77.9 / 91.6 ms (+0.5% / +4.4%) |
+| Workload | 4 | 4,882 / 5,090 ms | 4,902 / 5,179 ms (+0.4% / +1.8%) |
+
+The AI command p50 is within the plan's 5% budget. Every behavior count
+matched except sound fields, which doubled from 15,964 to 31,864 (3.03 million
+cells instead of 1.52 million): the check of what player characters hear floods
+from each sound again instead of sharing the creatures' field. The two could
+share one if hearing ever shows in a profile. Projection p95 rose 10% (0.152 to
+0.168 ms, with an unchanged p50), but the rounds' ranges overlap (base
+0.150–0.156 ms, change 0.145–0.181 ms). Not in the ledger, since it is a
+behavior change rather than an optimization.
+
+### Play in shipped scenarios, January 2, 2027
+
+The `r20-ai100-s64` case is a standing fight: after its opening moves, few
+creatures see from anywhere new. Creatures in shipped scenarios walk, and a
+Sunken Wilds turn cost about nine times one of that case's turns, mostly in
+work the case hardly does. `scenario_play_bench` measures ordinary play: a
+seeded player wanders a package while every creature takes its turns.
+
+```bash
+cargo build --release --locked -p tor-server --example scenario_play_bench
+target/release/examples/scenario_play_bench scenarios/sunken-wilds 4 60
+```
+
+It prints one JSON row with timings, counts and `play_sha256`, a digest of the
+AI turns' order and times and of every loaded actor's state at the end of each
+seed. Two builds that play identically print the same digest. It is a direct
+Engine run, so it leaves out saving and the client.
+
+Instruction profiles of those turns led to these changes. None changes a rule,
+a saved byte or a random draw:
+
+- **Hidden things.** Passive search measured the distance to every visible cell,
+  and looked each one up, whenever a view changed. With a guise anywhere, it did
+  so for every observer whenever any actor moved. It now finds the traps, secret
+  doors and guises in view first, and measures only to those.
+- **Who is in view.** Any actor's move made every observer's list of perceived
+  actors stale, about 55 lists per commit in the Wilds. The actor store now
+  remembers whose visibility changed most recently, so an observer keeps its
+  list when none of them was or is in its scene.
+- **Sight routes.** A route to a cell walked every step. It now jumps to the
+  first step that topology could redirect, and a scene looks up each redirected
+  step, and each region's doorway transforms, once. See
+  [perception](../architecture/perception.md#exact-implementations-and-derived-caches).
+- **Repeated lookups.** World facts read each cell's terrain once instead of
+  three times, and its horizontal passages in one query instead of four.
+  Explored maps and navigation use the unkeyed hasher already used for content.
+
+Base `8582dfdc` against the change, on January 2, 2027 in a Linux cloud
+container. Each figure is the median of three interleaved runs of four seeds:
+
+| Package, steps per seed | Metric | n | p50 | p95 | Total |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `sunken-wilds`, 60 | AI turn | 5,867 | 2.224 → 1.367 ms | 3.771 → 2.257 ms | -33% |
+| | Player command | 240 | 1.963 → 1.308 ms | 3.393 → 1.976 ms | -32% |
+| | Player cycle | 240 | 64.5 → 41.5 ms | 126.2 → 86.8 ms | -33% |
+| `rogue`, 300 | AI turn | 974 | 0.869 → 0.781 ms | 3.649 → 2.236 ms | -35% |
+| | Player command | 747 | 1.281 → 1.044 ms | 3.712 → 2.325 ms | -31% |
+| | Player cycle | 747 | 3.58 → 2.46 ms | 8.51 → 5.25 ms | -33% |
+| `rogue-exploration`, 300 | AI turn | 1,350 | 1.691 → 1.452 ms | 4.758 → 2.729 ms | -36% |
+| | Player cycle | 1,200 | 3.02 → 2.00 ms | 14.87 → 9.49 ms | -34% |
+| `first-dungeon`, 200 | AI turn | 303 | 0.949 → 0.887 ms | 2.563 → 1.806 ms | -23% |
+| | Player cycle | 108 | 3.55 → 2.87 ms | 8.42 → 6.05 ms | -22% |
+
+Every run of a package printed the same digest on both sides. A player cycle is
+the player's command and every creature's turn until the next one.
+
+Four interleaved rounds of `r20-ai100-s64` show no gain in AI commands, as
+expected, and no loss: p50 0.247 ms on both sides, p95 0.597 → 0.602 ms
+(n = 50,800). Player commands went from 0.963 to 0.815 ms at p50 (n = 256).
+Of its 118 counts, perception projections fell from 7,343 to 480 and actor
+candidates from 21,965 to 1,366, saved bytes varied by one 4 KiB page as
+before, and the other 115 matched. Not in the ledger, which needs an uploaded
+raw bundle.
+
+What remains in a Wilds turn is spread out: building new sight scenes is a
+quarter of it, recording the explored map about a tenth, region transitions
+about a tenth, and navigation knowledge 7%.
+
 ### Not yet investigated
 
 These follow-ups remain open after the December 12 and 13 work. None has a

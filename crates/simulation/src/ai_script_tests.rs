@@ -597,6 +597,100 @@ fn a_bound_cell_hears_sounds_that_reach_it() {
     assert_eq!(heard.len(), 1, "{heard:?}");
 }
 
+/// Have a script move the door at (5, 2) of `game`, and return what its
+/// characters perceived.
+fn script_door(game: &mut Game, host: &Host, open: bool) -> Vec<crate::perceived::Perceived> {
+    game.take_script_report();
+    *host.queued.lock().unwrap() = vec![ScriptEffect::SetDoor {
+        at: crate::sound::tests::at(5, 2),
+        open,
+    }];
+    game.note_hook(
+        HookKind::RunStarted,
+        None,
+        |_| Some(Default::default()),
+        |_, _| Some(FactSubject::None),
+    );
+    game.settle_script_hooks().unwrap();
+    let report = game.take_script_report();
+    assert!(report.failures.is_empty(), "{:?}", report.failures);
+    report.perceived.into_iter().map(|p| p.perceived).collect()
+}
+
+#[test]
+fn a_door_a_script_moves_is_heard_by_anyone_near_it() {
+    use crate::perceived::{HeardNoise, Perceived, SoundWay};
+    use crate::sound::tests::{at, begin, room, sleep, spawn};
+    let alert = |game: &Game, id: ActorId| game.actors[&id].awareness.alert.map(|a| a.location);
+    // A pillar hides the door from the hero, who hears it around the corner.
+    let mut game = room(true, 2, Some(false));
+    game.set_wall(at(6, 1), true).unwrap();
+    let hero = spawn(&mut game, 7, 0, "hero", "unit_subject");
+    let guard = spawn(&mut game, 7, 4, "guard", "unit_subject");
+    let neutral = spawn(&mut game, 3, 0, "neutral", "unit_subject");
+    let far = spawn(&mut game, 11, 4, "guard", "unit_subject");
+    begin(&mut game, hero, &[guard, neutral, far]);
+    let host = scripted(
+        &mut game,
+        vec![listen(HookKind::Heard, FilterKey::Cell(at(6, 2)))],
+    );
+    let heard = |sound| {
+        [Perceived::Heard {
+            sound,
+            way: SoundWay::South,
+        }]
+    };
+    assert_eq!(
+        script_door(&mut game, &host, true),
+        heard(HeardNoise::DoorOpening)
+    );
+    assert_eq!(alert(&game, guard), Some(at(5, 2)));
+    assert_eq!(alert(&game, neutral), Some(at(5, 2)), "nobody is to blame");
+    assert_eq!(alert(&game, far), None, "eight steps away");
+    assert_eq!(
+        host.facts(HookKind::Heard),
+        vec![(
+            None,
+            FactSubject::Heard {
+                at: at(6, 2),
+                from: at(5, 2),
+                sound: crate::scripting::HeardSound::Door,
+                volume: crate::sound::DOOR_LOUDNESS - 1,
+            }
+        )]
+    );
+    // A door already standing open makes no sound.
+    assert_eq!(script_door(&mut game, &host, true), []);
+    assert_eq!(
+        script_door(&mut game, &host, false),
+        heard(HeardNoise::DoorClosing)
+    );
+
+    // One that faces the door sees it move and is not told of the noise.
+    let mut game = room(true, 2, Some(false));
+    let hero = spawn(&mut game, 7, 2, "hero", "unit_subject");
+    begin(&mut game, hero, &[]);
+    let host = scripted(&mut game, vec![]);
+    assert_eq!(script_door(&mut game, &host, true), []);
+
+    // A sleeper rolls its own check, as for any other door.
+    let mut game = room(true, 2, Some(false));
+    let hero = spawn(&mut game, 7, 0, "hero", "unit_subject");
+    let sleeper = spawn(&mut game, 7, 2, "neutral", "unit_subject");
+    begin(&mut game, hero, &[sleeper]);
+    sleep(&mut game, sleeper);
+    let host = scripted(&mut game, vec![]);
+    let woken: std::collections::BTreeSet<_> = (0..64)
+        .map(|seed| {
+            let mut trial = game.clone();
+            trial.draws = crate::draws::Draws::new(seed);
+            script_door(&mut trial, &host, true);
+            !trial.naturally_asleep(sleeper)
+        })
+        .collect();
+    assert_eq!(woken, [false, true].into());
+}
+
 #[test]
 fn heard_takes_only_cell_filters() {
     let cell = FilterKey::Cell(at(1, 1));

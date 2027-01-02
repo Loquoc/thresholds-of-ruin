@@ -1371,7 +1371,7 @@ pub fn disclose_entry(
         },
     };
     Some(tor_protocol::HistoryEntry {
-        narration: vec![],
+        facts: vec![],
         id: entry.id.clone(),
         branch: entry.branch.clone(),
         actor: entry.actor,
