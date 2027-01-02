@@ -5026,3 +5026,32 @@ coordinates. Sixteen actual matched views and four stop-only
 views were reviewed locally. Strict Clippy, documentation,
 architecture and CI contract checks passed. These are visual
 witnesses, not pixel-perfect CI gates.
+
+### Retiring ground support when beasts perform noncombat actions
+
+The displayed-pose handoff now follows the actual admitted walking
+support role rather than the creature model or action name. Birds and
+four-foot rigs release their anatomical support chains when a cue
+retires walking. The ordinary destination remains authoritative;
+a short transfer uses the actual previously displayed joints,
+interpolated sole orientations and the same withdrawal arc used
+by bipeds. Shared Lift/body joints blend once. Authored strike and
+death handoffs retain their independent ownership.
+
+A first-red actual-rig test used Dragon, Griffin, Centaur and Emu,
+three gait witnesses each and two refreshes without elapsed time.
+The baseline displaced support by up to 100 normalized mm; the
+revised direct test held every ankle at 0.000 mm displacement.
+In actual offscreen native scenes, stop-plus-cue versus stop-only
+at tick 36 differed by 12.594, 18.275, 39.832 and 3.697 normalized
+mm respectively; all four are now 0.000 mm. Subsequent real time
+withdraws the step progressively, and later authored poses return
+to the original support coordinates. Both stop-only sequences and
+the Human/Sentinel cast/resume controls retained their exact support
+coordinates. The 52 matched local scene views cover both cameras,
+four beast rigs and both biped controls through entry, action,
+release/rest and return to walking. All 341 selected native tests
+passed. The local images are inspection evidence, not pixel gates.
+Strict native Clippy, documentation, architecture, CI registry
+and usage checks passed. All 28 stop-only and biped control images
+also matched their previous output.

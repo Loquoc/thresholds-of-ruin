@@ -80,6 +80,15 @@ pub(super) fn apply(
         }
         return;
     }
+    if !moving
+        && anim.contacts.rig.is_none()
+        && matches!(
+            strike_entry_support(rig),
+            Some(StrikeEntrySupport::Bird | StrikeEntrySupport::FourFoot)
+        )
+    {
+        release_beast_step(rig, anim, pose, weight, joints);
+    }
     if rig.joint(J::Torso).is_none() {
         return;
     }
@@ -190,6 +199,13 @@ pub(super) fn presented_pose(
     Some(old)
 }
 
+/// The free foot makes a short withdrawal arc. A stationary ankle has
+/// no extra lift, and the correction vanishes at both transfer boundaries.
+fn withdrawn_contact(from: Vec3, to: Vec3, weight: f32) -> Vec3 {
+    let travel = (to - from).with_y(0.0).length();
+    from.lerp(to, weight) + Vec3::Y * (0.22 * travel * weight * (1.0 - weight))
+}
+
 /// A grounded interruption may withdraw a full step. Blend the pelvis and
 /// ankle targets together so the stationary foot stays planted. Walking keeps
 /// ownership of its world-space contacts.
@@ -209,10 +225,7 @@ fn release_step(
     let contacts = [left, right].map(|leg| {
         let from = posed_ankle(&old, rig, leg);
         let to = posed_ankle(pose, rig, leg);
-        let travel = (to - from).with_y(0.0).length();
-        // Lift a withdrawing foot slightly. The correction vanishes for a
-        // planted ankle and at both ends of the transfer.
-        from.lerp(to, weight) + Vec3::Y * (0.22 * travel * weight * (1.0 - weight))
+        withdrawn_contact(from, to, weight)
     });
     for joint in LOWER {
         let i = joint as usize;
@@ -224,6 +237,71 @@ fn release_step(
     }
 }
 
+/// Read and release the actual anatomical support chain for grounded
+/// birds and four-foot rigs. The ordinary destination remains authoritative;
+/// only the retiring displayed pose contributes to this short handoff.
+fn release_beast_step(
+    rig: &Rig,
+    anim: &Anim,
+    pose: &mut Pose,
+    weight: f32,
+    joints: &Query<&mut Transform, Without<Rig>>,
+) {
+    let legs = walk_legs(rig, anim);
+    let support = || {
+        std::iter::once(J::Lift).chain(
+            legs.into_iter()
+                .flatten()
+                .flat_map(|leg| [leg.body, leg.thigh, leg.shin, leg.foot]),
+        )
+    };
+    let Some(old) = presented_pose(rig, anim.yaw, joints, support()) else {
+        return;
+    };
+    let targets = legs.map(|leg| {
+        leg.map(|leg| {
+            let from = posed_ankle(&old, rig, leg);
+            let to = posed_ankle(pose, rig, leg);
+            let contact = withdrawn_contact(from, to, weight);
+            let sole =
+                |p: &Pose| sole_parent(p, leg.body, leg.thigh, leg.shin) * p.rot[leg.foot as usize];
+            (contact, sole(&old).slerp(sole(pose), weight))
+        })
+    });
+    // A shared body or Lift must be blended only once.
+    let mut seen = [false; JOINTS];
+    for joint in support() {
+        let i = joint as usize;
+        if std::mem::replace(&mut seen[i], true) {
+            continue;
+        }
+        pose.rot[i] = old.rot[i].slerp(pose.rot[i], weight);
+        pose.off[i] = old.off[i].lerp(pose.off[i], weight);
+    }
+    if weight == 0.0 {
+        return;
+    }
+    for (leg, target) in legs.into_iter().zip(targets) {
+        let (Some(leg), Some((contact, sole))) = (leg, target) else {
+            continue;
+        };
+        beast_limb(
+            pose,
+            leg.thigh,
+            leg.shin,
+            leg.foot,
+            rig.rest[leg.body as usize],
+            rig.rest[leg.thigh as usize],
+            rig.rest[leg.shin as usize],
+            rig.rest[leg.foot as usize],
+            contact,
+            leg.bend,
+            1.0,
+        );
+        let parent = sole_parent(pose, leg.body, leg.thigh, leg.shin);
+        pose.rot[leg.foot as usize] = parent.inverse() * sole;
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1240,3 +1240,127 @@ fn zero_time_action_entry_preserves_the_actual_incoming_foot_pose() {
         violations.join("\n")
     );
 }
+#[test]
+fn grounded_beast_cues_preserve_the_actual_zero_time_support_pose() {
+    let mut violations = Vec::new();
+    for (model, action) in [
+        (CreatureModel::Dragon, Move::Breath(Accent::Ember)),
+        (CreatureModel::Griffin, Move::Fear),
+        (CreatureModel::Centaur, Move::Gesture),
+        (CreatureModel::Emu, Move::Gesture),
+    ] {
+        let (mut app, root) = animate_look(Look::of(model, 42), 29, |f| Vec3::Z * f as f32 * 0.025);
+        let rig = app.world().get::<Rig>(root).unwrap();
+        let scale = rig.scale;
+        let joints: &[J] = if rig.plan == Plan::Bird {
+            &[J::FootL, J::FootR]
+        } else {
+            &[J::HoofFL, J::HoofFR, J::HoofBL, J::HoofBR]
+        };
+        let read = |app: &App| {
+            let world = app.world();
+            let rig = world.get::<Rig>(root).unwrap();
+            joints
+                .iter()
+                .map(|&joint| {
+                    let mut entity = rig.joint(joint).expect("actual support joint");
+                    let mut point = Vec3::ZERO;
+                    loop {
+                        point = world
+                            .get::<Transform>(entity)
+                            .unwrap()
+                            .transform_point(point);
+                        if entity == root {
+                            break point;
+                        }
+                        entity = world.get::<ChildOf>(entity).unwrap().parent();
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        let step = |app: &mut App| {
+            app.world_mut()
+                .get_mut::<Transform>(root)
+                .unwrap()
+                .translation
+                .z += 0.025;
+            app.update();
+        };
+        for stance in 0..3 {
+            // The current pose must actually own world support, with at
+            // least one planted and one swinging foot. Seek by real gait.
+            let has_mixed_support = |s: StrikeEntry| {
+                let feet = s.feet.iter().chain(s.rear_feet.iter().flatten());
+                feet.clone().any(|f| f.planted) && feet.clone().any(|f| !f.planted)
+            };
+            for _ in 0..80 {
+                let a = app.world().get::<Anim>(root).unwrap();
+                if a.contacts.strike_entry.is_some_and(has_mixed_support) {
+                    break;
+                }
+                step(&mut app);
+            }
+            let a = app.world().get::<Anim>(root).unwrap();
+            assert!(
+                a.contacts.strike_entry.is_some_and(has_mixed_support),
+                "{model:?} must have actual planted and swinging support"
+            );
+            assert_eq!(
+                a.contacts.support,
+                a.contacts.strike_entry.map(|s| s.support)
+            );
+            let before = read(&app);
+            app.world_mut().get_mut::<Anim>(root).unwrap().act(action);
+            let a = app.world().get::<Anim>(root).unwrap();
+            let clock = (
+                a.time,
+                a.walk,
+                a.action,
+                a.speed,
+                a.yaw,
+                a.contacts.rig,
+                a.contacts.support,
+            );
+            for repeat in 0..2 {
+                let world = app.world_mut();
+                world.entity_mut(root).insert(animation::PoseRefresh);
+                let mut refresh = Schedule::default();
+                refresh.add_systems(animation::refresh_pose);
+                refresh.run(world);
+                let a = world.get::<Anim>(root).unwrap();
+                assert_eq!(
+                    (
+                        a.time,
+                        a.walk,
+                        a.action,
+                        a.speed,
+                        a.yaw,
+                        a.contacts.rig,
+                        a.contacts.support
+                    ),
+                    clock
+                );
+                let after = read(&app);
+                let shifts: Vec<_> = before
+                    .iter()
+                    .zip(after)
+                    .map(|(a, b)| a.distance(b) / scale)
+                    .collect();
+                eprintln!("{model:?}/{action:?}/{stance}/{repeat}: {shifts:.3?}");
+                if shifts.iter().any(|&shift| shift > 0.005) {
+                    violations.push(format!(
+                        "{model:?}/{action:?}/{stance}/{repeat}: {shifts:.3?}"
+                    ));
+                }
+            }
+            app.world_mut()
+                .get_mut::<Anim>(root)
+                .unwrap()
+                .cancel_action();
+            for _ in 0..27 + stance * 3 {
+                step(&mut app);
+            }
+        }
+    }
+    assert!(violations.is_empty(), "{}", violations.join("\n"));
+}

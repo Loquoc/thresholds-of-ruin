@@ -1913,8 +1913,16 @@ impl Move {
 
     /// Retain the incoming contact memory until the actual rig admits its
     /// stride or a jump gathers. Other cues must transfer or release it.
-    fn retains_walk_at_entry(self) -> bool {
-        self == Self::Jump || self.keeps_biped_stride()
+    fn retains_walk_at_entry(self, support: Option<StrikeEntrySupport>) -> bool {
+        // A gesture can leave a biped's legs alone, but the same cue on
+        // a bird or four-foot body owns a different support choreography.
+        match support {
+            Some(StrikeEntrySupport::Bird) => false,
+            Some(StrikeEntrySupport::FourFoot) => self == Self::Jump,
+            Some(StrikeEntrySupport::Biped) | None => {
+                self == Self::Jump || self.keeps_biped_stride()
+            }
+        }
     }
 
     fn uses_ground_contact_handoff(self) -> bool {
@@ -2063,6 +2071,8 @@ impl StrikeEntryTransfer {
 #[derive(Default)]
 struct WalkContacts {
     rig: Option<Entity>,
+    /// The admitted rig's actual support role, not the next action's guess.
+    support: Option<StrikeEntrySupport>,
     feet: [Option<WalkFoot>; 4],
     blend: f32,
     settle: Option<f32>,
@@ -2341,7 +2351,7 @@ impl Anim {
             self.target_yaw = facing;
         }
         let interrupted = self.action.is_some();
-        let retain_walk = !interrupted && action.retains_walk_at_entry();
+        let retain_walk = !interrupted && action.retains_walk_at_entry(self.contacts.support);
         self.strike_entry = if !interrupted {
             self.contacts
                 .strike_entry

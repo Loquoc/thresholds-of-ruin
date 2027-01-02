@@ -2204,6 +2204,7 @@ fn seed_recovery_walk(
         });
     }
     a.contacts.rig = rig.joint(J::Lift);
+    a.contacts.support = strike_entry_support(rig);
     a.contacts.blend = 1.0;
 }
 
@@ -2247,6 +2248,7 @@ fn grounded_world_walk(p: &mut Pose, rig: &Rig, a: &mut Anim, dt: f32, moving: b
             });
         }
         a.contacts.rig = rig.joint(J::Lift);
+        a.contacts.support = strike_entry_support(rig);
         a.contacts.settle = None;
     } else if !moving && a.contacts.settle.is_none() {
         for (i, leg) in legs
@@ -2676,14 +2678,12 @@ fn recovery_walk_support(rig: &Rig, a: &Anim, moving: bool) -> bool {
 fn uses_walk_support(rig: &Rig, a: &Anim) -> bool {
     match a.action {
         None => true,
-        // These cues leave a moving character free to keep walking.
-        Some((action, _)) if action.keeps_biped_stride() => rig.plan == Plan::Biped,
-        // Keep the incoming foot anchors through the gather. Seed fresh
-        // anchors on landing so they are ready before the knees straighten.
-        Some((Move::Jump, t)) if rig.plan == Plan::Biped || four_foot_support(rig) => {
-            !(ACTION_SUPPORT_IN..JUMP_LANDING).contains(&t)
-        }
-        _ => false,
+        // The same actual support admission used by cue entry governs
+        // the evaluated walk. Jump releases anchors during flight.
+        Some((action, t)) => strike_entry_support(rig).is_some_and(|support| {
+            action.retains_walk_at_entry(Some(support))
+                && (action != Move::Jump || !(ACTION_SUPPORT_IN..JUMP_LANDING).contains(&t))
+        }),
     }
 }
 
