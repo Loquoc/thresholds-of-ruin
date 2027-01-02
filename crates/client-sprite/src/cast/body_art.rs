@@ -75,7 +75,9 @@ pub(super) fn variant(
     phase: usize,
 ) -> Option<Tile> {
     use AppearanceGender::{Female, Male};
-    use CreatureModel::{DarkAngel, Fairy, Ghost, Hobgoblin, HornedReaper, SolidGhost, Vampire};
+    use CreatureModel::{
+        DarkAngel, Fairy, Ghost, Giant, Hobgoblin, HornedReaper, SolidGhost, Vampire,
+    };
 
     static HOBGOBLIN_FEMALE: BodyArt =
         BodyArt::new(include_bytes!("../../assets/hobgoblin-female.png"));
@@ -95,7 +97,11 @@ pub(super) fn variant(
     static FAIRY_FEMALE: BodyArt = BodyArt::new(include_bytes!("../../assets/fairy-female.png"));
     static REAPER_MALE: BodyArt = BodyArt::new(include_bytes!("../../assets/reaper-male.png"));
     static REAPER_FEMALE: BodyArt = BodyArt::new(include_bytes!("../../assets/reaper-female.png"));
+    static GIANT_MALE: BodyArt = BodyArt::new(include_bytes!("../../assets/giant-male.png"));
+    static GIANT_FEMALE: BodyArt = BodyArt::new(include_bytes!("../../assets/giant-female.png"));
     let art = match (model, gender) {
+        (Giant, Some(Male)) => &GIANT_MALE,
+        (Giant, Some(Female)) => &GIANT_FEMALE,
         (HornedReaper, Some(Male)) => &REAPER_MALE,
         (HornedReaper, Some(Female)) => &REAPER_FEMALE,
         (Fairy, Some(Male)) => &FAIRY_MALE,

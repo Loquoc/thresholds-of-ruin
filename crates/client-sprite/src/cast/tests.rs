@@ -2540,3 +2540,22 @@ fn goblin_native_ragged_cloth_follows_the_belt_through_motion() {
         assert!(warm >= 3, "warm ragged cloth below the moving belt: {warm}");
     });
 }
+
+#[test]
+fn giant_native_body_forms_follow_disclosed_appearance() {
+    variant_poses(CreatureModel::Giant, false, true);
+    variant_poses(CreatureModel::Giant, true, true);
+    variant_corpse(CreatureModel::Giant, true);
+}
+
+#[test]
+fn giant_native_pelt_and_russet_panel_remain_readable() {
+    for_each_native_pose(CreatureModel::Giant, |tile| {
+        let cream = tile
+            .0
+            .iter()
+            .filter(|&&p| matches!(p, 0xc5ad89 | 0xeedbc0 | 0xfff3bd | 0xffed98))
+            .count();
+        assert!(cream >= 16, "cream pelt fringe: {cream}");
+    });
+}

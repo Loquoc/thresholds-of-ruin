@@ -5625,3 +5625,24 @@ pixel-perfect CI gate.
 
 All 404 native tests and 72 integrations (one optional live check
 ignored), strict all-target Clippy and scoped formatting passed.
+
+### Native-inspired Giant body art
+
+Cream pelt fringes, copper hair and a russet apron translate the
+native Giant's warm leather outfit into readable 32-pixel poses.
+Disclosed male and female art preserve the large silhouette while
+distinguishing beard, hair, jewelry and the dark bodice; unknown and
+Neither keep neutral art. Equipment stays independently composed.
+
+First-red witnesses found only two cream fringe pixels, no distinct
+male art and identical disclosed retained corpse appearances. All
+42 authored poses, both armed/unarmed variant paths and the retained
+corpse identity checks now pass. Local review compared 42 wide
+sword/bow movement and attack frames, seven retained fall/corpse
+frames and 48 smaller lit/unlit boards. The 666 prior wide, 256 small,
+16 fall and 150 rooted/sliding captures remained unchanged. Visual
+inspection preserves the native motion and does not impose a
+pixel-perfect CI gate.
+
+All 407 native tests and 72 integrations (one optional live check
+ignored), strict all-target Clippy and scoped formatting passed.
