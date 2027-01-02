@@ -507,8 +507,11 @@ pub fn animate(
         let steer = match anim.action {
             None => true,
             Some(_) if walking_during_cue => !anim.action_has_target,
+            // Compatible hand/head cues do not own travel facing, even
+            // on rigs whose locomotion has no biped or quadruped anchors.
+            // Rooted performances and explicit target aim stay distinct.
             Some((action, _)) if action.upper_body_stride_cue() => {
-                rig.plan == Plan::Biped && !anim.action_has_target
+                !matches!(rig.plan, Plan::Rooted | Plan::Marker) && !anim.action_has_target
             }
             _ => false,
         };

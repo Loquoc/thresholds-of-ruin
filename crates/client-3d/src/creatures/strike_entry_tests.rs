@@ -1535,3 +1535,115 @@ fn compatible_ground_beast_cues_admit_travel_without_overriding_explicit_aim() {
         }
     }
 }
+#[test]
+fn mobile_free_support_cues_follow_travel_without_overwriting_aim() {
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    let mut failures = Vec::new();
+    for model in [
+        CreatureModel::Bat,
+        CreatureModel::Kestrel,
+        CreatureModel::MagicEye,
+        CreatureModel::Phantom,
+        CreatureModel::Fly,
+        CreatureModel::Firefly,
+        CreatureModel::Rattlesnake,
+        CreatureModel::Spider,
+    ] {
+        let (mut app, root) = animate_look(Look::of(model, 42), 2, |_| Vec3::ZERO);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1.0 / 60.0,
+        )));
+        let step = |app: &mut App, direction: Vec3| {
+            app.world_mut()
+                .get_mut::<Transform>(root)
+                .unwrap()
+                .translation += direction * 0.025;
+            app.update();
+        };
+        for cue in [
+            Move::Gesture,
+            Move::Focus,
+            Move::Projectile(ProjectileMotion::Toss),
+        ] {
+            for aim in [None, Some(0.0)] {
+                for _ in 0..36 {
+                    step(&mut app, Vec3::Z);
+                }
+                app.world_mut()
+                    .get_mut::<Anim>(root)
+                    .unwrap()
+                    .act_facing(cue, aim);
+                for _ in 0..11 {
+                    app.update();
+                }
+                let phase = app.world().get::<Anim>(root).unwrap().action.unwrap().1;
+                for _ in 0..6 {
+                    step(&mut app, Vec3::X);
+                }
+                let a = app.world().get::<Anim>(root).unwrap();
+                assert!(
+                    a.action
+                        .is_some_and(|(action, t)| action == cue && t > phase)
+                );
+                let expected = aim.unwrap_or(std::f32::consts::FRAC_PI_2);
+                if a.target_yaw != Some(expected)
+                    || (aim.is_none() && a.yaw < 0.6)
+                    || (aim.is_some() && a.yaw.abs() > 0.02)
+                {
+                    failures.push(format!(
+                        "{model:?}/{cue:?}/{aim:?}: yaw={:.3}, target={:?}",
+                        a.yaw, a.target_yaw
+                    ));
+                }
+                app.world_mut()
+                    .get_mut::<Anim>(root)
+                    .unwrap()
+                    .cancel_action();
+                for _ in 0..24 {
+                    app.update();
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+#[test]
+fn rooted_and_physical_action_facing_remain_separate_from_compatible_travel() {
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    for (model, cue) in [
+        (CreatureModel::Flytrap, Move::Gesture),
+        (CreatureModel::MagicEye, Move::Gaze),
+        (CreatureModel::Rattlesnake, Move::Strike),
+        (CreatureModel::Kestrel, Move::Strike),
+    ] {
+        let (mut app, root) = animate_look(Look::of(model, 42), 2, |_| Vec3::ZERO);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1.0 / 60.0,
+        )));
+        let step = |app: &mut App, direction: Vec3| {
+            app.world_mut()
+                .get_mut::<Transform>(root)
+                .unwrap()
+                .translation += direction * 0.025;
+            app.update();
+        };
+        for _ in 0..36 {
+            step(&mut app, Vec3::Z);
+        }
+        app.world_mut().get_mut::<Anim>(root).unwrap().act(cue);
+        for _ in 0..7 {
+            app.update();
+        }
+        for _ in 0..6 {
+            step(&mut app, Vec3::X);
+        }
+        let a = app.world().get::<Anim>(root).unwrap();
+        assert!(a.action.is_some_and(|(action, _)| action == cue));
+        assert_eq!(a.target_yaw, Some(0.0), "{model:?}/{cue:?}");
+        assert!(a.yaw.abs() < 0.02, "{model:?}/{cue:?}: {}", a.yaw);
+    }
+}

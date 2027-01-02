@@ -5092,3 +5092,35 @@ cue-entry and biped control views remained identical. These are
 review evidence, not a hosted visual regression gate. All 343
 selected native tests passed, along with strict Clippy,
 documentation, architecture, CI registry and usage checks.
+
+### Compatible cue facing on mobile body plans
+
+The previous upper-body cue steering branch admitted bipeds,
+and the separate physical contact handoff admitted grounded
+animals. Free-flight, floating, arthropod and sliding bodies
+therefore moved sideways with a stale facing during an
+untargeted gesture, focus or projectile presentation. The
+shared cue contract now allows travel-facing for mobile body
+plans, rather than identifying a biped or listing species.
+Rooted and marker presentations, physical attacks, gaze and
+explicitly targeted cues retain their separate facing rules.
+The existing grounded contact and eased-turn rules stay intact.
+
+The first-red native test exposed 21 untargeted failures:
+Bat, Kestrel, Magic Eye, Fly, Firefly, Rattlesnake and Spider,
+each with gesture, focus and projectile toss; Phantom was the
+positive control. All 48 directed/undirected cases now retain
+the active cue clock and use the intended travel or explicit
+aim heading. Additional native checks protect the rooted Flytrap,
+Magic Eye gaze, Rattlesnake strike and Kestrel strike. Actual
+local rendered lateral travel corroborated the initial issue:
+yaw remained zero through tick 70 even as the actor moved;
+the corrected cue uses the ordinary travel convergence
+(0.285 rad at tick 48 and 1.555 rad at tick 70).
+
+All 48 affected front/angle local captures were inspected; 48
+ordinary travel controls and 76 previously qualified grounded
+and biped controls stayed identical. These are local review
+evidence, not a pixel equality CI gate. All 345 distinct
+selected native tests passed, along with strict Clippy,
+documentation, architecture, CI registry and usage checks.
