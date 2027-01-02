@@ -4930,3 +4930,25 @@ joint and held-object transforms in all 24 matched views. The
 subtle dorsal marking remains visible without changing the
 leg support or body silhouette. Local comparisons are review
 evidence, not pixel-perfect CI gates.
+
+### Skeleton orbits use actual recessed bone
+
+The original skull placed separate dark oval meshes in front of
+the cranium. They projected beyond the brow and even through the
+ordinary helmet slit. The geometry witness measures the actual
+emitted orbital wall and brow on both sides, and rejects a separate
+projecting matte eye. The shared paired-recess sculpt now carves
+the bone and darkens the cavity from the same field; reptile and
+other muzzle nostrils keep their existing recess and pigment.
+
+The first recessed mesh at 6 mm resolution improved the art but
+made cached head construction substantially more expensive. A
+10 mm grid preserves roughly 26 mm of cavity depth, compared to
+the first version's 27 mm, with no separate eye mesh. Local
+matched captures at rest, strike contact and recovery, including
+iron skull cap, visored helmet and ordinary helm, retain the bone
+bridge, expression and gear fit. One cold bare-head sample was
+3.1 ms originally, 35.5 ms for the first sculpt and 11.9 ms for
+the coarser sculpt. The change trades one-time cached mesh
+construction for better anatomy; these samples do not measure
+frame rate or guarantee performance on every device.

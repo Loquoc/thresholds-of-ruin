@@ -314,7 +314,7 @@ pub(super) fn equine_barrel(breadth: f32) -> crate::sdf::Sculpt {
 pub(super) struct EquineHeadForm {
     skull: crate::sdf::Sculpt,
     eye_frames: [(Vec3, Vec3); 2],
-    pub(super) nostrils: super::muzzle_parts::NostrilPair,
+    pub(super) nostrils: super::muzzle_parts::PairedRecess,
 }
 
 pub(super) fn equine_head_form(eye_size: f32) -> EquineHeadForm {
@@ -366,7 +366,7 @@ pub(super) fn equine_head_form(eye_size: f32) -> EquineHeadForm {
         eye_size,
         Vec3::new(0.92, 0.08, 0.38),
     );
-    let nostrils = super::muzzle_parts::NostrilPair::seat(
+    let nostrils = super::muzzle_parts::PairedRecess::seat(
         &mut skull,
         Vec3::new(0.0, -0.045, 0.46),
         0.043,
