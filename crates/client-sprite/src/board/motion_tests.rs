@@ -3191,13 +3191,43 @@ fn uniform_torso_replacement_is_readable_at_normal_sizes_in_native_liveries() {
 }
 #[test]
 fn disclosed_fedora_survives_actual_stride_mirrored_reach_and_removal_at_play_scale() {
-    use model::{CreatureModel, ItemModel, WearableLook, WorkCue};
+    use model::WearableLook;
+    review_delver_hat_motion(
+        "fedora",
+        &[(Direction::East, (1, 0)), (Direction::NorthWest, (-1, -1))],
+        &[WearableLook::Fedora, WearableLook::LeatherHat],
+    );
+}
+
+#[test]
+fn disclosed_conical_hat_survives_directional_stride_and_reach() {
+    use model::WearableLook;
+    review_delver_hat_motion(
+        "conical",
+        &[
+            (Direction::East, (1, 0)),
+            (Direction::SouthEast, (1, 1)),
+            (Direction::South, (0, 1)),
+            (Direction::NorthEast, (1, -1)),
+            (Direction::North, (0, -1)),
+            (Direction::NorthWest, (-1, -1)),
+        ],
+        &[WearableLook::ConicalHat],
+    );
+}
+
+fn review_delver_hat_motion(
+    name: &str,
+    directions: &[(Direction, (i32, i32))],
+    styles: &[model::WearableLook],
+) {
+    use model::{CreatureModel, ItemModel, WorkCue};
     let output = std::env::var_os("TOR_SPRITE_SMALL_ART_CAPTURE").map(std::path::PathBuf::from);
     if let Some(dir) = &output {
         std::fs::create_dir_all(dir).unwrap();
     }
-    for direction in [Direction::East, Direction::NorthWest] {
-        for style in [WearableLook::Fedora, WearableLook::LeatherHat] {
+    for &(direction, (x, y)) in directions {
+        for &style in styles {
             let mut old = stage();
             old.visible = (-2..3)
                 .flat_map(|y| (-2..3).map(move |x| cell(x, y)))
@@ -3227,7 +3257,7 @@ fn disclosed_fedora_survives_actual_stride_mirrored_reach_and_removal_at_play_sc
                 );
                 if let Some(dir) = &output {
                     canvas
-                        .save(&dir.join(format!("fedora-{style:?}-{direction:?}-{label}.png")))
+                        .save(&dir.join(format!("{name}-{style:?}-{direction:?}-{label}.png")))
                         .unwrap();
                 }
                 canvas.pixels
@@ -3244,11 +3274,6 @@ fn disclosed_fedora_survives_actual_stride_mirrored_reach_and_removal_at_play_sc
                 .items
                 .remove(0);
             potion.model = ItemModel::Potion;
-            let (x, y) = if direction == Direction::East {
-                (1, 0)
-            } else {
-                (-1, -1)
-            };
             potion.position = cell(x, y).position;
             let item = potion.id;
             before.items.push(potion);
@@ -3281,6 +3306,34 @@ fn disclosed_fedora_survives_actual_stride_mirrored_reach_and_removal_at_play_sc
 
 #[test]
 fn disclosed_fedora_fits_native_body_slots_through_motion() {
+    use model::WearableLook;
+    review_native_hat_motion(&[
+        (WearableLook::LeatherHat, "ordinary", None),
+        (WearableLook::Fedora, "fedora", None),
+    ]);
+}
+
+#[test]
+fn disclosed_conical_hat_fits_native_body_and_uses_its_finish() {
+    use model::WearableLook;
+    use tor_protocol::livery::Livery;
+    review_native_hat_motion(&[
+        (WearableLook::ConicalHat, "conical", None),
+        (
+            WearableLook::ConicalHat,
+            "conical-crimson",
+            Some(Livery::CRIMSON),
+        ),
+    ]);
+}
+
+fn review_native_hat_motion(
+    styles: &[(
+        model::WearableLook,
+        &str,
+        Option<tor_protocol::livery::Livery>,
+    )],
+) {
     use model::{CreatureModel, ItemModel, WearableLook};
     use tor_protocol::AppearanceGender::{Female, Male};
     for (model, gender, label) in [
@@ -3293,10 +3346,7 @@ fn disclosed_fedora_fits_native_body_slots_through_motion() {
         (CreatureModel::DarkElf, Some(Male), "darkelf-male"),
         (CreatureModel::DarkElf, Some(Female), "darkelf-female"),
     ] {
-        for (style, style_name) in [
-            (WearableLook::LeatherHat, "ordinary"),
-            (WearableLook::Fedora, "fedora"),
-        ] {
+        for &(style, style_name, finish) in styles {
             concept_art_motion_review_equipment(
                 model,
                 &format!("native-hat-{label}-{style_name}"),
@@ -3308,6 +3358,7 @@ fn disclosed_fedora_fits_native_body_slots_through_motion() {
                     actor.gender = gender;
                     actor.wearing.head = Some(ItemModel::LeatherArmor);
                     actor.wearing.head_look = Some(style);
+                    actor.wearing.finishes.head = finish;
                     actor.wearing.weapons[0] = Some(ItemModel::LongSword);
                     if model == CreatureModel::BlueSentinel {
                         actor.wearing.shirt_look = Some(WearableLook::TShirt);

@@ -265,16 +265,14 @@ fn clothes(tile: &mut Tile, worn: &Wearing, frame: Pose, head_base: HeadBase) {
             _ => Piece::Helm,
         };
         let ordinary = frame.gear(piece as usize, false);
-        let mut art = if let Some(form) =
-            headwear::form(worn.head_look, piece, frame, &ordinary, head_base)
-        {
-            form.apply_base(tile, frame);
-            form.art
+        if let Some(form) = headwear::form(worn.head_look, piece, frame, &ordinary, head_base) {
+            form.apply_base(tile, frame, &ordinary);
+            form.finished(piece, finish.head)
         } else {
-            ordinary
-        };
-        finish_gear(&mut art, piece, finish.head);
-        art
+            let mut art = ordinary;
+            finish_gear(&mut art, piece, finish.head);
+            art
+        }
     });
     if worn.back.is_some() {
         layer(tile, Piece::Cloak, frame, finish.back, false);

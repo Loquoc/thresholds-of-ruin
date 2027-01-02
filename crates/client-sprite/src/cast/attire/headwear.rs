@@ -1,10 +1,13 @@
 //! Authored head replacement layers and equipment shapes share the cast's
 //! animation clock. A native decorative helm or cap yields only when an
 //! actual worn head slot is present. Neutral bodies and gear stay native.
-use super::{Piece, Pose, Tile, slot_art::SlotPatch};
+use super::{
+    BLUE, GOLD, Piece, Pose, Tile, dyed_ramp, finish_gear, remap_color, slot_art::SlotPatch,
+};
 use crate::cast::EDGE;
 use std::{io::Cursor, sync::OnceLock};
 use tor_client_3d_model::WearableLook;
+use tor_protocol::livery::Livery;
 
 /// Underlying presentation, independent of gear eligibility and grips.
 #[derive(Clone, Copy)]
@@ -30,7 +33,7 @@ pub(super) fn apply_base(base: HeadBase, target: &mut Tile, frame: Pose) {
 }
 
 const FACINGS: usize = 5;
-const STYLES: usize = 3;
+const STYLES: usize = 4;
 
 /// The rendered adventurer's ornamental hood yields to a narrow hat.
 /// The same authored underlay works across hat forms and motion cues.
@@ -101,13 +104,52 @@ fn anchor(tile: &Tile) -> Option<(i32, i32)> {
 pub(super) struct Form {
     pub art: Tile,
     replace_delver_hood: bool,
+    /// Keep the covered native crown above this fitted brim; the
+    /// existing cutout is the authored slot mask, not a color guess.
+    covered_crown_end: Option<usize>,
+    finish: FormFinish,
+}
+
+#[derive(Clone, Copy)]
+enum FormFinish {
+    Ordinary,
+    BlueCloth,
 }
 
 impl Form {
-    pub(super) fn apply_base(&self, tile: &mut Tile, frame: Pose) {
+    pub(super) fn apply_base(&self, tile: &mut Tile, frame: Pose, ordinary: &Tile) {
         if self.replace_delver_hood {
             apply_delver_base(tile, frame);
         }
+        if let Some(end) = self.covered_crown_end {
+            for (pixel, &covered) in tile.0.iter_mut().zip(&ordinary.0).take(end * EDGE) {
+                if covered != 0 {
+                    *pixel = 0;
+                }
+            }
+        }
+    }
+
+    pub(super) fn finished(mut self, piece: Piece, livery: Option<Livery>) -> Tile {
+        match self.finish {
+            FormFinish::Ordinary => finish_gear(&mut self.art, piece, livery),
+            FormFinish::BlueCloth => {
+                if let Some(finish) = livery {
+                    // The disjoint authored blue and gold ramps are
+                    // primary fabric and trim, not leather or metal.
+                    let fabric = finish.primary.map_or(BLUE, dyed_ramp);
+                    let trim = finish.trim.map_or(GOLD, dyed_ramp);
+                    for pixel in &mut self.art.0 {
+                        *pixel = if BLUE.contains(pixel) {
+                            remap_color(*pixel, BLUE, fabric)
+                        } else {
+                            remap_color(*pixel, GOLD, trim)
+                        };
+                    }
+                }
+            }
+        }
+        self.art
     }
 }
 
@@ -118,10 +160,11 @@ pub(super) fn form(
     ordinary: &Tile,
     base: HeadBase,
 ) -> Option<Form> {
-    let row = match look? {
-        WearableLook::IronSkullCap if piece == Piece::Helm => 0,
-        WearableLook::VisoredHelmet if piece == Piece::Helm => 1,
-        WearableLook::Fedora if piece == Piece::Hat => 2,
+    let (row, crown, finish) = match look? {
+        WearableLook::IronSkullCap if piece == Piece::Helm => (0, None, FormFinish::Ordinary),
+        WearableLook::VisoredHelmet if piece == Piece::Helm => (1, None, FormFinish::Ordinary),
+        WearableLook::Fedora if piece == Piece::Hat => (2, None, FormFinish::Ordinary),
+        WearableLook::ConicalHat if piece == Piece::Hat => (3, Some(9), FormFinish::BlueCloth),
         _ => return None,
     };
     static HELM_ANCHORS: OnceLock<[(i32, i32); FACINGS]> = OnceLock::new();
@@ -162,6 +205,9 @@ pub(super) fn form(
     Some(Form {
         art: result,
         replace_delver_hood: piece == Piece::Hat && matches!(base, HeadBase::Delver),
+        covered_crown_end: crown
+            .map(|height| (source.min.1 + dy + height).clamp(0, EDGE as i32) as usize),
+        finish,
     })
 }
 
@@ -276,6 +322,77 @@ mod tests {
                 )
                 .is_none()
             );
+        });
+    }
+
+    #[test]
+    fn conical_hat_has_its_own_shape_at_every_motion_anchor() {
+        use crate::cast::motion::review_equipment_poses;
+        review_equipment_poses(|frame| {
+            let ordinary = frame.gear(Piece::Hat as usize, false);
+            let cone = form(
+                Some(WearableLook::ConicalHat),
+                Piece::Hat,
+                frame,
+                &ordinary,
+                HeadBase::Native,
+            )
+            .expect("the conical hat must not fall back to the generic leather hat");
+            let fedora = form(
+                Some(WearableLook::Fedora),
+                Piece::Hat,
+                frame,
+                &ordinary,
+                HeadBase::Native,
+            )
+            .expect("authored Fedora control");
+            assert!(cone.art != ordinary && cone.art != fedora.art);
+        });
+    }
+
+    #[test]
+    fn fitted_hat_coverage_and_finish_use_the_authored_slot_and_materials() {
+        use crate::cast::motion::review_equipment_poses;
+        use tor_protocol::livery::Rgb;
+        review_equipment_poses(|frame| {
+            let ordinary = frame.gear(Piece::Hat as usize, false);
+            for base in [HeadBase::Native, HeadBase::HighCrown] {
+                let cone = form(
+                    Some(WearableLook::ConicalHat),
+                    Piece::Hat,
+                    frame,
+                    &ordinary,
+                    base,
+                )
+                .expect("whole conical hat must fit");
+                let end = cone.covered_crown_end.expect("covered crown end") * EDGE;
+                let original = cone.art.clone();
+                let mut body = Tile([0xffffff; EDGE * EDGE]);
+                cone.apply_base(&mut body, frame, &ordinary);
+                for (i, &color) in body.0.iter().enumerate() {
+                    assert_eq!(color == 0, i < end && ordinary.0[i] != 0);
+                }
+                let finish = Livery {
+                    primary: Some(Rgb::hex(GOLD[2])),
+                    trim: Some(Rgb::hex(0x42ac70)),
+                    leather: Some(Rgb::hex(0x9734d2)),
+                    ..Livery::default()
+                };
+                let painted = cone.finished(Piece::Hat, Some(finish));
+                let fabric = dyed_ramp(finish.primary.unwrap());
+                let trim = dyed_ramp(finish.trim.unwrap());
+                for (actual, source) in painted.0.into_iter().zip(original.0) {
+                    let expected = if BLUE.contains(&source) {
+                        remap_color(source, BLUE, fabric)
+                    } else {
+                        remap_color(source, GOLD, trim)
+                    };
+                    assert_eq!(
+                        actual, expected,
+                        "native material must not be painted twice"
+                    );
+                }
+            }
         });
     }
 }

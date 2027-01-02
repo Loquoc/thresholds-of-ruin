@@ -5870,3 +5870,37 @@ All 72 integration checks (one optional live check ignored),
 strict all-target Clippy, and the documentation and architecture
 checks passed. These matched captures are local visual witnesses,
 not a pixel-perfect CI gate.
+
+### Conical hat silhouette, hidden crown and finish ownership
+
+The conical hat had the generic leather hat silhouette. A separate
+blue cloth form uses the existing authored motion anchor and a
+gold trim band. The narrow cone must not reveal a second flattened
+native crown around its sides: its form retains the source hat
+slot's cover above the new fitted brim, using the actual
+motion cutout rather than matching skin/hair colors. The Delver's
+independent hood underlay still follows the actual directional
+body; the high-crown profile retains the Dark Elf's lateral
+ears. On removing the worn head slot, the original body returns.
+
+The conical form's blue fabric and gold trim are independent
+primary and trim channels. Both are evaluated from the original
+source pixel once, so a primary dye equal to an original trim
+color cannot be recolored by a later pass. The existing Fedora,
+helm and generic fallback material paths are unchanged.
+
+The first-red witness failed when the conical form fell back to
+the generic hat. Structural tests exercise the authored anchors,
+coverage bounded by the actual original cutout above the brim,
+and independent finish colors. The native actor and Delver board
+review share the existing hat-motion fixtures. Local inspection
+covers 112 actual native-actor views (eight body/appearance
+variants, default and Crimson finish) and 54 small Delver views
+across six directions, stride, floor pickup, reach/contact and
+headwear removal. Prior 1,358 wide, 660 small, 16 fall and 150
+rooted/sliding captures were unchanged, and all new captures
+matched the final full native run. All 445 native tests passed.
+All 72 integration checks (one optional live check ignored),
+strict all-target Clippy, and documentation, architecture and
+CI contract checks passed. These captures are local witnesses,
+not a pixel-perfect CI gate.
