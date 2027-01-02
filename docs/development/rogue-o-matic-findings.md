@@ -4625,3 +4625,218 @@ measurable cost.
 The first comparison showed 99 changed games. Its baseline came from the old client, whose
 [shifting cell names](#two-games-that-split-without-a-cause) also change routes. Played again on the corrected client,
 74 of those 99 matched the new version exactly.
+
+### Circling whenever one attack could kill
+
+Many early deaths came from trading blows with a hobgoblin at 4–8 Health, although its strongest hit takes 8. Leading such
+a foe around open ground cost about 0.01 Health a step in the recorded games, against 0.69 for a blow. The bot starts
+circling below half Health. A trial also started it whenever the nearby foes' strongest attacks could kill at once.
+
+| Measure, same 480 seeds | Before | Trial |
+| --- | --- | --- |
+| Mean deepest floor (paired difference −0.02 ± 0.05) | 8.6 | 8.6 |
+| Dead by floor 3 | 125 | 127 |
+| Reached floor 12 | 129 | 127 |
+| Victories | 4 | 4 |
+
+None of the four seed sets showed a gain, so the change was dropped. Circling postpones a fight that the bot still has to
+win, and few games reached a position where the two rules differed.
+
+### Preferring edges with more unknown sides
+
+While looking for the stairs, the bot weighs the walk to each unexplored edge against the distance from there to the
+rooms that may hold them. It ignored how much an edge could show. An open square at the end of a hall reveals more than a
+corner with two known walls. Each known side now counts as one extra step.
+
+A floor simulator played the same 1,200 generated floors with each version, without monsters. Exploration took
+715 ± 91 fewer ticks on floor 6 and 713 ± 396 fewer on floor 16.
+
+| Measure, same 480 seeds | Before | After |
+| --- | --- | --- |
+| Mean deepest floor (paired difference +0.45 ± 0.28) | 8.6 | 9.0 |
+| Exploration ticks per floor, floors 1–5 | 22,960 | 22,289 |
+| Floors 6–10 | 32,401 | 30,457 |
+| Floors 11–15 | 34,498 | 31,822 |
+| Floors 16 and deeper | 21,737 | 17,944 |
+| Dead by floor 3 | 125 | 119 |
+| Reached floor 12 | 129 | 143 |
+| Amulets | 4 | 9 |
+| Victories | 4 | 5 |
+
+The four seed sets gave −0.10, −0.12, +1.78 and +0.23 floors, so most of the gain in depth comes from one set and may be
+luck. The time saved is the firmer result, and the change stays for that.
+
+The simulator also rejected another idea. Weighting the nearest likely room more heavily than the average looked better
+on the floors used to choose the setting and gained nothing on new ones.
+
+### Leaving spent arrows after the fight
+
+The bot often won a fight, walked away from the arrows on the floor, and came back for them later. Squares near a foe
+carry a warning for a while, and arrows inside one wait until it expires. The warning outlived the foe. It now ends as
+soon as every foe behind it is seen to die. A warning about an attacker the bot never saw still runs its full time.
+
+A second change was tried on top. A foe met once on the way to the arrows counts as their guard, which sends the bot
+elsewhere. The trial required two meetings.
+
+| Measure, seeds 108001 to 108120 | Before | Dead foes forgotten | Both changes |
+| --- | --- | --- | --- |
+| Arrow pickups after a shot | 1,306 | 1,368 | 1,430 |
+| Went straight to the arrows | 44% | 69% | 70% |
+| Mean steps spent exploring or searching first | 7.4 | 3.4 | 3.5 |
+| After 15 or more such steps | 167 | 79 | 87 |
+| Mean deepest floor | 9.6 | 9.4 | 9.4 |
+
+Neither change moved the results of whole games. Both together gave −0.01 ± 0.31 floors over all 480 seeds, with four
+victories each way. Forgetting dead foes stays because it corrects a visible mistake at no measurable cost. The second
+change was dropped because it made the bot no more direct.
+
+### Exploring past foes that are already dead
+
+Exploration had the same fault as [arrow recovery](#leaving-spent-arrows-after-the-fight). It avoids every square that
+carried a warning since the map last grew, and it kept doing so after the foe was dead. A death now lifts those squares too.
+
+| Measure, same 480 seeds | Before | After |
+| --- | --- | --- |
+| Mean deepest floor (paired difference +0.28 ± 0.26) | 8.9 | 9.1 |
+| Dead by floor 3 | 110 | 112 |
+| Reached floor 12 | 130 | 139 |
+| Amulets | 8 | 10 |
+| Victories | 4 | 5 |
+
+The four seed sets gave +0.68, +0.21, −0.40 and +0.64 floors. Time spent searching for hidden doors fell by 6% to 14% a
+floor, while time spent exploring barely changed. The gain in depth may be luck. The change stays because it corrects a
+mistake at no measurable cost.
+
+The "before" column is the bot with the two previous changes. Against the version without them it gained
++0.28 ± 0.31 floors on the same seeds.
+
+### Finishing a floor from the far side back to the stairs
+
+Once the stairs are known, the bot clears nearby leftover areas first, then walks back to the stairs from wherever it
+ends up. The trial sent it to the areas farthest from the stairs first, so that it would finish close to them. Each step
+between an area and the stairs counted for 0.7 of a step of walking.
+
+On 800 new simulated floors each, without monsters, this saved 1.8% of the time on floor 2, 2.8% on floor 6 and 3.3% on
+floor 12. Planning the whole route through the leftovers saved less than the simple rule.
+
+Real games kept little of that. The table covers the 2,964 floors that both versions finished in 480 pairs of games.
+
+| Mean ticks per floor, of 44,803 | Change |
+| --- | --- |
+| Walking to the stairs | −420 ± 66 |
+| Exploring | +124 ± 188 |
+| Searching | +222 ± 129 |
+| Resting | −243 ± 159 |
+| Total | −428 ± 373 |
+
+The mean deepest floor changed by +0.06 ± 0.28. The four seed sets gave +0.17, −0.44, +1.00 and −0.48. Victories went
+from five to seven and amulets from 10 to 13, while deaths by floor 3 went from 112 to 118. The rule was dropped: a saving
+of about 1%, itself uncertain, does not justify another rule.
+
+### Staying on a floor for food that is probably there
+
+When food runs short the bot stops exploring and takes the stairs. Yet the dungeon always places food on the fourth new
+floor in a row without any, so some floors are much likelier than others to hold it. In the 480 games of the current bot,
+fully explored floors gave food 41% of the time, but 80% after three floors without. About 140 floors were left early
+with at least a 40% chance of unseen food.
+
+The trial estimated that chance from the floors seen so far. A bot short of food kept exploring while the chance was at
+least 35% and 150 units of food remained. The estimate itself was sound: floors rated at 70% or more gave food 62–89% of
+the time.
+
+| 480 pairs of games | Before | After |
+| --- | --- | --- |
+| Mean deepest floor (paired difference +0.01 ± 0.06) | 9.1 | 9.2 |
+| Games that ended with 150 units of food or less | 28 | 25 |
+| Victories | 5 | 5 |
+| Amulets | 10 | 10 |
+| Dead by floor 3 | 112 | 112 |
+
+Few games changed, and most of those that starved before still did. They typically reached the likely floor with too little
+food left to search it, or explored it almost fully and found nothing. The rule was dropped.
+
+### Known scrolls and wands left unused at death
+
+In dozens of the 480 games the bot died with a known scroll, potion or wand that might have helped. Two rules were tried on
+12 such games, so these replays show how the rules act but cannot measure their value.
+
+The first used a known slow or polymorph wand before trading another losing blow, and a teleportation or hold-monster
+scroll before a healing potion. It acted in four games and came too late: reading takes about as long as the strongest
+monsters need for one burst, and their next burst killed the player.
+
+The second escaped as soon as two full bursts from a centaur or anything stronger could kill. One game then went deeper,
+nine ended less deep and two on the same floor. Both rules were dropped without a full trial.
+
+Hold-monster helps less than its name suggests. Each monster gets a resistance roll, and hitting a held monster frees it.
+Both are intended server behavior.
+
+### Armor, forgotten items and long searches
+
+Inventory and floor records from replays of the current bot were checked for four suspected losses. None justified a rule.
+
+- **Trying unknown armor pays.** In 204 games the bot changed armor 195 times. Twelve suits (6%) turned out to be cursed
+  and averaged a third of a point less protection than the suit they replaced. The other 183 averaged two points more.
+  Most armor is lost later: on floors 9–12 it loses almost a point per floor to rust.
+- **Little is left behind.** The bot returns for food and arrows it remembers, but not for other items. In 64 descents it
+  left no armor and eight scrolls, potions or rings, six of them with a monster in view.
+- **Arrows do not waste the last food.** In the 28 games that ended with 150 units of food or less, recovering arrows took
+  1% of the time after food fell to 300 units. Exploring took 62% and searching 15%.
+- **Long searches are rare.** Searching takes 5% of all time. Only 36 of 4,363 floors needed more than 40,000 ticks of it,
+  and the player got off 33 of those.
+
+### Fresh games and repeated early deaths
+
+Recent rules were all judged on the same 480 games, so the bot was also run on 120 dungeons never used before. Its
+results held:
+
+| | 480 tuning games | 120 fresh games |
+| --- | --- | --- |
+| Mean deepest floor | 9.1 | 9.2 |
+| Victories | 5 | 2 |
+| Amulets | 10 | 2 |
+| Dead by floor 3 | 112 (23%) | 33 (28%) |
+
+Early deaths depend partly on the dungeon. Earlier trials replayed the 480 dungeons with small differences in play. Counting
+only replays that ended at different times, 30% died by floor 4. Where one replay did, another of the same dungeon did so 57%
+of the time. Some of this is overstated, because two replays can share most of their play before they part.
+
+The repeated deaths were not mainly ambushes at the stairs. Of about 2,300 arrivals on floors 2–6, 28 met four or more
+monsters within eight squares, and 12 of those ended in death within 12,000 ticks. In 150 of the 195 deaths by floor 4, no
+more than two monsters were within eight squares at any time in the last 6,000 ticks. In the eight repeated deaths read in
+full, a rattlesnake was adjacent in six. Earlier trials of ways to fight or avoid rattlesnakes did not help, so no new rule
+follows from this.
+
+### Diving after floor 8
+
+The bot explores floors 1–14 fully and then takes the first stairs it finds. Floors 9–14 cost about as many deaths per
+visit as the floors below them, so a trial explored only floors 1–8. It ran on all four sets of 120 games:
+
+| 480 games | Explore 1–14 | Explore 1–8 |
+| --- | --- | --- |
+| Mean deepest floor | 9.1 | 9.3 |
+| Reached floor 12 | 139 | 160 |
+| Reached floor 20 | 43 | 43 |
+| Reached floor 26 | 11 | 5 |
+| Amulets | 10 | 5 |
+| Victories | 5 | 3 |
+
+The paired change in depth was +0.15±0.12. The first two sets gained a third of a floor or more and the last two lost a
+little. Diving carried more games past floor 12, but that lead was gone by floor 20. Amulets and victories are too few to
+show a loss, and none of the results show a gain, so the change was dropped. With the earlier trials that dove from
+floor 3 and explored to floor 20, no tested cutoff has beaten floor 14.
+
+No group of games suggested a conditional version either. Splitting the 218 games that reached floor 9 into thirds by
+maximum Health, food, current Health or arrival time gave no third a change larger than two standard errors.
+
+### Interrupted rests, phantoms and fainting
+
+Replays of the current bot (600 games) were searched for losses on the deeper floors. None pointed to a new rule.
+
+- **Interrupted rests.** On floors 8 and below, 790 rests were interrupted and 128 were followed by death within 6,000
+  ticks. Neither the resting place nor the warning explains it. Deaths followed 20% of interruptions on stairs and 15%
+  elsewhere. A monster first seen six or more squares away was about as deadly as one first seen adjacent. Low Health
+  matters most, and resting is the cure for that.
+- **Phantoms.** On floors 12 and below, 15 of 281 fights with an unseen body ended in death. Twelve of those began with
+  30–49 Health. Breaking off such fights was the older rule and did worse.
+- **Fainting.** A starving player loses about half its time to fainting, so a floor that looks stuck is often only slow.
+  One game showed no new squares for 16,000 ticks while it walked an ordinary 30-square route between faints.

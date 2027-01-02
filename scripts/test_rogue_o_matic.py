@@ -1500,6 +1500,19 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         player.maps[player.depth].visited.add("unknown-east")
         self.assertEqual(player.choose(turn), (Move(Direction.WEST), "explore"))
 
+    def test_exploration_prefers_the_open_end_of_a_hall_to_a_walled_one(self):
+        hall = [tile(x, 0) for x in range(-3, 4)]
+        walls = [{**tile(x, y), "wall": True} for x, y in ((-3, 1), (-3, -1))]
+        for cells, direction in ((hall, Direction.WEST), (hall + walls, Direction.EAST)):
+            turn = player_turn(cells)
+            player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+            player.observe(turn)
+            memory = player.maps[player.depth]
+            memory.visited.update(memory.cells.keys() - {"-3,0", "3,0"})
+            # Both ends are as far away and as likely to lead to the stairs.
+            with unittest.mock.patch("rogue_player.frontier_scores", return_value={"-3,0": 9.0, "3,0": 9.0}):
+                self.assertEqual(player._toward_useful_unexplored(turn, memory), Move(direction))
+
     def test_position_study_drains_world_writes_during_long_campaigns(self):
         from tempfile import TemporaryDirectory
         from unittest.mock import call
@@ -2930,6 +2943,45 @@ class RogueOMaticPolicyTests(unittest.TestCase):
         close = [cell(str(i), i - 7) for i in range(6, 10)]
         sighting = player_turn(close, inventory=[bow], ground=[{**close[-2], "item": arrow, "reachable": False}])
         self.assertEqual(choose(player, sighting), (Move(Direction.EAST), "recover_arrows"))
+
+    def test_spent_arrows_are_collected_as_soon_as_their_last_guard_is_seen_to_die(self):
+        from tor_client_bot import CombatReport
+        hall = [cell(str(x), x, down=x == 0) for x in range(6)]
+        bow = {"id": "bow", "identity": "item.weapon.shortbow", "name": "bow", "class": "weapon",
+               "quantity": 1, "identified": True}
+        ground = [{**hall[3], "reachable": False, "item": {**bow, "id": "spent", "identity": "item.weapon.arrow"}}]
+        guards = [{"id": name, "name": "bat", "position": hall[x]["position"]} for name, x in (("near", 2), ("far", 4))]
+        fetch = Move(Direction.EAST), "recover_arrows"
+        for met, died, expected in (
+            (1, [], "waits"), (1, ["near"], "fetches"), (1, ["stranger"], "waits"),
+            (2, ["near"], "waits"), (2, ["near", "far"], "fetches"),
+        ):
+            with self.subTest(met=met, died=died):
+                player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+                player.observe(player_turn(hall, inventory=[bow], ground=ground, actors=guards[:met],
+                                           hostiles=[guard["id"] for guard in guards[:met]]))
+                quiet = player_turn(hall, inventory=[bow], ground=ground, tick=100)
+                player.observe(quiet, CombatReport("player", tuple({"type": "died", "actor": name} for name in died)))
+                self.assertEqual(player.choose(quiet) == fetch, expected == "fetches")
+
+    def test_a_death_lifts_only_the_dangers_that_foe_caused(self):
+        from tor_client_bot import CombatReport
+        hall = [cell(str(x), x) for x in range(5)]
+        foes = [{"id": name, "name": "bat", "position": hall[x]["position"]} for name, x in (("near", 2), ("far", 4))]
+        bat_died = CombatReport("player", ({"type": "died", "actor": "near"},))
+        player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY)
+        fight = player_turn(hall, actors=foes, hostiles=["near", "far"])
+        player.observe(fight)
+        player.step_refused(fight, Move(Direction.EAST))
+        self.assertEqual(set(player.hostile_cells_until), {"2", "4"})
+        player.observe(player_turn(hall, tick=100), bat_died)
+        self.assertEqual(set(player.hostile_cells_until), {"4"})
+        # The other bat still threatens the square the player fought on. Nobody's death explains the refused step.
+        self.assertEqual(set(player.danger_until), {"0", "1"})
+        player.observe(player_turn(hall, tick=200), CombatReport("player", ({"type": "died", "actor": "far"},)))
+        self.assertEqual((set(player.hostile_cells_until), set(player.danger_until)), (set(), {"1"}))
+        # Exploration keeps avoiding only what is still unexplained, without waiting for the map to grow.
+        self.assertEqual(player.dangers_since_growth, {"1"})
 
     def test_returning_archer_remembers_which_of_two_piles_was_interrupted(self):
         player = Adventurer(26, DEFAULT_OBJECTIVE_IDENTITY, depth=2)
