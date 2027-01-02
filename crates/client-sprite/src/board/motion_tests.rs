@@ -4590,3 +4590,33 @@ fn orc_torso_removal_reveals_the_independent_shirt_and_native_vest() {
         false,
     );
 }
+
+#[test]
+fn fitted_troll_torso_is_readable_in_native_board_motion() {
+    use tor_protocol::AppearanceGender::{Female, Male};
+    fitted_creature_torso_board_motion(
+        model::CreatureModel::Troll,
+        "troll",
+        &[
+            (None, "undisclosed"),
+            (Some(Male), "male"),
+            (Some(Female), "female"),
+        ],
+        false,
+    );
+}
+
+#[test]
+fn troll_torso_removal_reveals_the_independent_shirt_and_native_vest() {
+    use tor_protocol::AppearanceGender::{Female, Male};
+    fitted_creature_torso_removal(
+        model::CreatureModel::Troll,
+        "troll",
+        &[
+            (None, "undisclosed"),
+            (Some(Male), "male"),
+            (Some(Female), "female"),
+        ],
+        false,
+    );
+}

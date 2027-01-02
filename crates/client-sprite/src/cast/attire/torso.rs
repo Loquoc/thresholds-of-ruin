@@ -17,6 +17,8 @@ pub(super) enum TorsoBase {
     Hobgoblin,
     /// Disclosed and legacy Orc body art share the compact garment seat.
     Orc,
+    /// Broader Troll native body art uses a wider tapered garment fit.
+    Troll,
 }
 
 pub(super) fn replace_base(
@@ -135,6 +137,14 @@ fn fitted_art(base: TorsoBase) -> Option<FittedTorso> {
     static ORC_MAIL: PoseArt = PoseArt::new(include_bytes!("../../../assets/orc-torso-mail.png"));
     static ORC_PLATE: PoseArt = PoseArt::new(include_bytes!("../../../assets/orc-torso-plate.png"));
     static ORC_SHIRT: PoseArt = PoseArt::new(include_bytes!("../../../assets/orc-torso-shirt.png"));
+    static TROLL_LEATHER: PoseArt =
+        PoseArt::new(include_bytes!("../../../assets/troll-torso-leather.png"));
+    static TROLL_MAIL: PoseArt =
+        PoseArt::new(include_bytes!("../../../assets/troll-torso-mail.png"));
+    static TROLL_PLATE: PoseArt =
+        PoseArt::new(include_bytes!("../../../assets/troll-torso-plate.png"));
+    static TROLL_SHIRT: PoseArt =
+        PoseArt::new(include_bytes!("../../../assets/troll-torso-shirt.png"));
     Some(match base {
         TorsoBase::Robe => FittedTorso {
             leather: &ROBE_LEATHER,
@@ -153,6 +163,12 @@ fn fitted_art(base: TorsoBase) -> Option<FittedTorso> {
             mail: &ORC_MAIL,
             plate: &ORC_PLATE,
             shirt: &ORC_SHIRT,
+        },
+        TorsoBase::Troll => FittedTorso {
+            leather: &TROLL_LEATHER,
+            mail: &TROLL_MAIL,
+            plate: &TROLL_PLATE,
+            shirt: &TROLL_SHIRT,
         },
         _ => return None,
     })

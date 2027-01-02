@@ -6254,3 +6254,25 @@ architecture, CI registry and usage checks. Reviewed 441 wide and
 21 small local Board views; all prior 3,773 wide, 1,328 small,
 16 fall and 150 rooted views are unchanged. Local visual
 inspection is not a CI pixel gate.
+
+### Troll fitted torso gear
+
+The equipment-enabled Rogue Troll now has a tapered, broad fitted
+torso seat in the shared animated slot path. The three disclosed
+body presentations retain their native face, skin, forearms and
+lower garments. Leather, mail, plate and shirts (including dyed
+and bronze finishes) use the same declared slot ownership and
+foreground grip compositing as the Orc. Equipping and removing
+armor reveals the independently worn shirt, then the native outfit.
+
+The first-red survey found 7,380 ignored or indistinguishable
+torso comparisons across the real held poses. The corrected
+shared fixture distinguishes visible materials without treating
+a genuinely occluding held prop as a failure. All 498 native
+and 72 integration tests passed (one optional ignored), including
+actual mace, bow and staff motion and corpse controls. Strict
+all-target Clippy, documentation, architecture, CI registry and
+usage checks passed. Reviewed 441 wide and 21 small local Board
+views; all previous 4,214 wide, 1,349 small, 16 fall and 150 rooted
+views remained unchanged. Local visual inspection is not a CI
+pixel gate.

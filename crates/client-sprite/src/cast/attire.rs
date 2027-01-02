@@ -181,8 +181,14 @@ fn presentation(actor: &Actor) -> Option<Presentation> {
             HeadBase::Native,
             TorsoBase::Orc,
         ),
-        Goblin | Troll | Giant | HornedReaper | Skeleton | Zombie | Vampire | Leprechaun
-        | Nymph | Medusa | DarkAngel => (
+        Troll => (
+            ClothingLayout::TorsoOnly,
+            GripLayout::STANDARD,
+            HeadBase::Native,
+            TorsoBase::Troll,
+        ),
+        Goblin | Giant | HornedReaper | Skeleton | Zombie | Vampire | Leprechaun | Nymph
+        | Medusa | DarkAngel => (
             ClothingLayout::None,
             GripLayout::STANDARD,
             HeadBase::Native,

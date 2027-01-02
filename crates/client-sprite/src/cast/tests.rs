@@ -3684,15 +3684,14 @@ fn orc_fitted_torso_changes_only_its_authored_slot_including_real_bows() {
         false,
     );
 }
-#[test]
-fn orc_real_torso_gear_replaces_native_outfit_without_owning_other_slots() {
+fn fitted_real_torso_gear_replaces_native_outfit_without_owning_other_slots(model: CreatureModel) {
     use tor_client_3d_model::WearableLook;
     use tor_protocol::AppearanceGender::{Female, Male};
     use tor_protocol::livery::{Livery, Rgb};
     let mut missing = Vec::new();
     for gender in [None, Some(Male), Some(Female)] {
         for grip in [ItemModel::Mace, ItemModel::Shortbow] {
-            let mut native = figure(CreatureModel::Orc);
+            let mut native = figure(model);
             native.gender = gender;
             native.wearing.weapons[0] = Some(grip);
             let mut shirt = native.clone();
@@ -3787,6 +3786,28 @@ fn orc_real_torso_gear_replaces_native_outfit_without_owning_other_slots() {
         missing.iter().take(8).collect::<Vec<_>>()
     );
 }
+#[test]
+fn troll_fitted_torso_changes_only_its_authored_slot_including_real_bows() {
+    use tor_protocol::AppearanceGender::{Female, Male};
+    static FIT: body_art::PoseArt =
+        body_art::PoseArt::new(include_bytes!("../../assets/troll-torso-plate.png"));
+    fitted_torso_changes_only_its_authored_slot(
+        CreatureModel::Troll,
+        &[None, Some(Male), Some(Female)],
+        &FIT,
+        false,
+    );
+}
+#[test]
+fn orc_real_torso_gear_replaces_native_outfit_without_owning_other_slots() {
+    fitted_real_torso_gear_replaces_native_outfit_without_owning_other_slots(CreatureModel::Orc);
+}
+
+#[test]
+fn troll_real_torso_gear_replaces_native_outfit_without_owning_other_slots() {
+    fitted_real_torso_gear_replaces_native_outfit_without_owning_other_slots(CreatureModel::Troll);
+}
+
 #[test]
 fn torso_only_fit_does_not_prepare_an_unfitted_head_slot() {
     use tor_client_3d_model::WearableLook;
