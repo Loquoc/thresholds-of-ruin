@@ -2557,6 +2557,7 @@ fn native_art_has_readable_motion_at_gameplay_sizes() {
         (CreatureModel::Skeleton, None, "Skeleton"),
         (CreatureModel::Firefly, None, "Firefly"),
         (CreatureModel::Fly, None, "Fly"),
+        (CreatureModel::DragonWhelp, None, "DragonWhelp"),
     ] {
         for (lit, lighting) in [(true, "lit"), (false, "unlit")] {
             let mut before = stage();
@@ -3021,4 +3022,18 @@ fn held_focus_materials_remain_distinct_on_disclosed_small_boards() {
             }
         }
     }
+}
+
+#[test]
+fn dragon_whelp_native_horns_remain_clear_in_stride_bite_and_breath() {
+    use model::CreatureModel;
+    concept_art_motion(CreatureModel::DragonWhelp, None, "dragon-whelp");
+    concept_art_motion_review(
+        CreatureModel::DragonWhelp,
+        None,
+        "dragon-whelp-breath",
+        ActivityPosture::Ranged,
+        Some(("rogue.breath_weapon", "Breath Weapon")),
+        true,
+    );
 }

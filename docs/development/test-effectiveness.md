@@ -5735,3 +5735,23 @@ Local review also compared 64 smaller lit/unlit board frames; all
 were unchanged. All 421 native tests, 72 integrations (one optional
 live check ignored), strict all-target Clippy and scoped formatting
 passed. These local images are not a pixel-perfect CI gate.
+
+### Native-inspired Dragon Whelp horns and scale colors
+
+The Whelp's existing animated head, wing, leg and tail silhouette
+now carries the native copper-orange scales and paired tapered ivory
+horns, rather than duplicating the mature Dragon's dark red body
+palette. The original eye, mouth and underside remain readable.
+
+The first-red palette witness found zero ivory horn pixels in the
+original head. The revised art is checked across all 42 authored
+poses, with actual stride, bite, breath and smaller lit/unlit board
+fixtures. Only the Whelp's atlas cells are edited; its parent
+Dragon and other creature art are unchanged.
+
+Local review compared fourteen stride/bite/breath frames and sixteen
+smaller lit/unlit frames. All 852 earlier wide, 464 small, 16 fall and
+150 rooted/sliding controls were unchanged. All 423 native tests,
+72 integrations (one optional live check ignored), strict all-target
+Clippy and scoped formatting passed. The images are local visual
+review, not a pixel-perfect CI gate.

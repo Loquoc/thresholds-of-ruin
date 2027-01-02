@@ -2721,3 +2721,26 @@ fn held_focus_material_follows_the_disclosed_surface_across_grips_and_poses() {
         );
     }
 }
+
+#[test]
+fn dragon_whelp_native_ivory_horns_and_copper_scales_follow_every_pose() {
+    for_each_native_pose(CreatureModel::DragonWhelp, |tile| {
+        let top = (0..EDGE)
+            .find(|&y| (14..EDGE).any(|x| tile.0[y * EDGE + x] != 0))
+            .expect("whelp head");
+        let ivory = (top..(top + 6).min(EDGE))
+            .flat_map(|y| (15..30).map(move |x| y * EDGE + x))
+            .filter(|&i| matches!(tile.0[i], 0xfff7da | 0xeedbc0 | 0xc5ad89 | 0xfff3bd))
+            .count();
+        let copper = tile
+            .0
+            .iter()
+            .filter(|&&p| matches!(p, 0x6e3437 | 0xc96c4d | 0xf6874b))
+            .count();
+        assert!(
+            ivory >= 10,
+            "whelp head must have readable ivory horns: {ivory}"
+        );
+        assert!(copper >= 120, "native copper body scales: {copper}");
+    });
+}
