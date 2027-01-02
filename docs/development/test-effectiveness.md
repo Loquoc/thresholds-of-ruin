@@ -5180,3 +5180,24 @@ views match the prior renderer. Local software-render readback
 required a split control capture; all twelve requested control
 frames were recovered. The art remains legless and trailing in both
 optical styles. Local review is not a pixel-perfect CI gate.
+
+### Winged action release and signature articulation
+
+Winged biped and quadruped pose plans use the actual last published
+pose during airborne action interruption. Grounded wing articulation
+and secondary head, neck, snout and jaw release reuse the same
+transition clock without disturbing grounded contact support or
+procedural bird motion. This also prevents a grounded signature
+cue from snapping its head or jaw closed on cancellation.
+
+First-red tests reproduced 428 discontinuities across Fairy,
+Dark Angel, Griffin and Dragon Whelp, plus 12 grounded Griffin
+Fear and Dragon Whelp Breath head/jaw discontinuities. Expanded
+tests cover repeated zero-time refresh, cancellation, replacement,
+ordinary grounded and airborne movement, landing and Kestrel
+controls. All 478 selected native tests passed, plus strict Clippy,
+documentation, architecture, CI registry and usage checks. Reviewed
+48 matched local views, including all eight pre-interruption and
+four uninterrupted controls that remain identical. A split local
+capture recovered the final grounded view after software rendering
+timed out. This is local visual qualification, not a CI pixel gate.

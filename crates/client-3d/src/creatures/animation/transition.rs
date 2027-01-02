@@ -83,11 +83,15 @@ pub(super) fn apply(
         }
         return None;
     }
-    // The trailing ghost has a flying root rather than planted feet,
-    // but its complete joint pose is evaluated before the fitted linen
-    // consumes those landmarks. Transfer that pose here, not after the
-    // cloth has been fitted or via a ground-contact release.
-    if rig.plan == Plan::Biped && rig.style.trailing_ghost() {
+    // These articulated poses have no planted foot support while flying.
+    // Unlike procedural free-support paths below, their complete joint pose
+    // is evaluated before fitted cloth and other attached surfaces consume
+    // those landmarks. Transfer that pose here, not through a ground solve.
+    let winged = rig.joint(J::WingL).is_some() && rig.joint(J::WingR).is_some();
+    let airborne_pose = matches!(rig.plan, Plan::Biped | Plan::Quadruped)
+        && winged
+        && (anim.airborne || anim.flight > 0.0);
+    if airborne_pose || (rig.plan == Plan::Biped && rig.style.trailing_ghost()) {
         blend_published_pose(rig, previous_yaw, pose, weight, joints);
         return None;
     }
@@ -129,6 +133,21 @@ pub(super) fn apply(
     {
         release_beast_step(rig, anim, pose, weight, joints);
     }
+    // Independent head and wing articulation belongs to the action, not
+    // planted-foot support. Transfer each available motion joint once,
+    // including a quadruped whose upper body has no humanoid Torso socket.
+    for joint in [
+        J::Head,
+        J::Neck,
+        J::Snout,
+        J::Jaw,
+        J::WingL,
+        J::WingR,
+        J::WingTipL,
+        J::WingTipR,
+    ] {
+        blend_published_local_joint(rig, pose, joint, weight, joints);
+    }
     rig.joint(J::Torso)?;
     if rig.plan == Plan::Biped
         && !moving
@@ -139,7 +158,6 @@ pub(super) fn apply(
     }
     for joint in [
         J::Torso,
-        J::Head,
         J::ArmL,
         J::ForeL,
         J::HandL,
@@ -151,14 +169,24 @@ pub(super) fn apply(
         J::Lids,
         J::CentaurSpear,
     ] {
-        let Some(previous) = rig.joint(joint).and_then(|id| joints.get(id).ok()) else {
-            continue;
-        };
-        let i = joint as usize;
-        pose.rot[i] = previous.rotation.slerp(pose.rot[i], weight);
-        pose.off[i] = (previous.translation - rig.rest[i]).lerp(pose.off[i], weight);
+        blend_published_local_joint(rig, pose, joint, weight, joints);
     }
     None
+}
+
+fn blend_published_local_joint(
+    rig: &Rig,
+    pose: &mut Pose,
+    joint: J,
+    weight: f32,
+    joints: &Query<&mut Transform, Without<Rig>>,
+) {
+    let Some(previous) = rig.joint(joint).and_then(|id| joints.get(id).ok()) else {
+        return;
+    };
+    let i = joint as usize;
+    pose.rot[i] = previous.rotation.slerp(pose.rot[i], weight);
+    pose.off[i] = (previous.translation - rig.rest[i]).lerp(pose.off[i], weight);
 }
 
 /// Blend the completed procedural display rather than an intermediate Pose.
