@@ -2554,6 +2554,7 @@ fn native_art_has_readable_motion_at_gameplay_sizes() {
         (CreatureModel::DarkElf, None, "DarkElf-neutral"),
         (CreatureModel::DarkElf, Some(Male), "DarkElf-male"),
         (CreatureModel::DarkElf, Some(Female), "DarkElf-female"),
+        (CreatureModel::Skeleton, None, "Skeleton"),
     ] {
         for (lit, lighting) in [(true, "lit"), (false, "unlit")] {
             let mut before = stage();
@@ -2766,4 +2767,27 @@ fn darkelf_disclosed_forms_preserve_armed_motion_and_corpse_art() {
         }
     }
     variant_retained_corpse(CreatureModel::DarkElf, "darkelf", true);
+}
+
+#[test]
+fn skeleton_native_bone_is_readable_through_armed_motion() {
+    use model::{CreatureModel, ItemModel};
+    for (name, posture, held) in [
+        (
+            "skeleton-sword",
+            ActivityPosture::Melee,
+            ItemModel::LongSword,
+        ),
+        ("skeleton-bow", ActivityPosture::Ranged, ItemModel::Shortbow),
+    ] {
+        concept_art_motion_review_equipment(
+            CreatureModel::Skeleton,
+            name,
+            posture,
+            None,
+            true,
+            480,
+            |actor, _| actor.wearing.weapons[0] = Some(held),
+        );
+    }
 }

@@ -5667,3 +5667,21 @@ pixel-perfect CI gate.
 
 All 410 native tests and 72 integrations (one optional live check
 ignored), strict all-target Clippy and scoped formatting passed.
+
+### Native-inspired Skeleton bone art
+
+The native 3D skull and bones are warm ivory with deep recessed
+orbits. The Sprite art now uses a warm bone ramp and subdued dark
+eye sockets instead of icy blue bones and a bright red eye glow.
+The original rib openings, silhouettes, and authored motion remain
+intact; wielded gear is still composited independently.
+
+The palette witness failed against the original atlas (zero warm
+bone pixels) and now covers all 42 authored poses. Actual local
+gameplay review compared 14 sword/bow stride and attack frames
+and 16 smaller lit/unlit board frames. All 764 earlier wide, 352
+small, 16 fall, and 150 rooted/sliding controls remained unchanged.
+These captures are visual review, not a pixel-perfect CI gate.
+
+All 412 native tests and 72 integrations (one optional live check
+ignored), strict all-target Clippy and scoped formatting passed.

@@ -2578,3 +2578,18 @@ fn darkelf_native_olive_attire_remains_readable() {
         assert!(cloth >= 16, "native olive cloth: {cloth}");
     });
 }
+
+#[test]
+fn skeleton_native_bone_and_recessed_eye_palette_remain_readable() {
+    assert_native_art_landmarks(
+        CreatureModel::Skeleton,
+        &[
+            (
+                &[0x574a40, 0x8c7863, 0xc5ad89, 0xeedbc0, 0xfff3bd],
+                220,
+                usize::MAX,
+            ),
+            (&[0xf36e3b, 0x95203e], 0, 0),
+        ],
+    );
+}
