@@ -2593,3 +2593,52 @@ fn skeleton_native_bone_and_recessed_eye_palette_remain_readable() {
         ],
     );
 }
+
+#[test]
+fn firefly_native_amber_wings_and_luminous_abdomen_remain_readable() {
+    assert_native_art_landmarks(
+        CreatureModel::Firefly,
+        &[
+            (
+                &[0x6e3437, 0x96513a, 0xc27342, 0xe69858, 0xffd58e],
+                70,
+                usize::MAX,
+            ),
+            (&[0xf36e3b], 2, usize::MAX),
+            (&[0xffa641, 0xffcf54, 0xffed98, 0xfff7da], 40, usize::MAX),
+        ],
+    );
+}
+
+#[test]
+fn fly_native_pale_wings_blue_chitin_and_red_eyes_remain_readable() {
+    assert_native_art_landmarks(
+        CreatureModel::Fly,
+        &[
+            (&[0x8c7863, 0xc5ad89, 0xeedbc0], 20, usize::MAX),
+            (&[0x163552, 0x12606d, 0x1b9291, 0x53d5b7], 30, usize::MAX),
+            (&[0x95203e, 0xcf333d, 0xf36e3b], 12, usize::MAX),
+        ],
+    );
+}
+
+#[test]
+fn resting_atlas_uses_transparency_for_clear_pixels() {
+    let mut reader = png::Decoder::new(std::io::Cursor::new(include_bytes!(
+        "../../assets/cast.png"
+    )))
+    .read_info()
+    .expect("resting atlas");
+    let mut bytes = vec![0; reader.output_buffer_size().expect("resting pixels")];
+    let info = reader.next_frame(&mut bytes).expect("resting pixels");
+    assert_eq!(info.color_type, png::ColorType::Rgba);
+    // The Tile representation reserves zero RGB for clear pixels. Keep
+    // the source atlas's explicit alpha consistent with that contract.
+    assert!(
+        bytes[..info.buffer_size()]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|rgba| rgba[..3] != [0, 0, 0] || rgba[3] == 0)
+    );
+}

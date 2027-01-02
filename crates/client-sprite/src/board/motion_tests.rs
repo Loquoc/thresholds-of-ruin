@@ -2555,6 +2555,8 @@ fn native_art_has_readable_motion_at_gameplay_sizes() {
         (CreatureModel::DarkElf, Some(Male), "DarkElf-male"),
         (CreatureModel::DarkElf, Some(Female), "DarkElf-female"),
         (CreatureModel::Skeleton, None, "Skeleton"),
+        (CreatureModel::Firefly, None, "Firefly"),
+        (CreatureModel::Fly, None, "Fly"),
     ] {
         for (lit, lighting) in [(true, "lit"), (false, "unlit")] {
             let mut before = stage();
@@ -2789,5 +2791,98 @@ fn skeleton_native_bone_is_readable_through_armed_motion() {
             480,
             |actor, _| actor.wearing.weapons[0] = Some(held),
         );
+    }
+}
+
+#[test]
+fn native_airborne_insects_remain_readable_in_motion() {
+    use model::CreatureModel;
+    for (model, name) in [
+        (CreatureModel::Firefly, "firefly-native"),
+        (CreatureModel::Fly, "fly-native"),
+    ] {
+        concept_art_motion_review_equipment(
+            model,
+            name,
+            ActivityPosture::Melee,
+            None,
+            true,
+            480,
+            |actor, _| actor.airborne = true,
+        );
+    }
+}
+
+#[test]
+fn native_airborne_insects_land_then_fade_or_reveal_disclosed_corpse() {
+    use model::{CreatureModel, ItemModel};
+    use tor_protocol::{AppearanceSeed, ItemClass, ItemTarget};
+    for (model, name) in [
+        (CreatureModel::Firefly, "firefly-native"),
+        (CreatureModel::Fly, "fly-native"),
+    ] {
+        for retained in [false, true] {
+            let mut old = stage();
+            let id = foe(&mut old);
+            let a = &mut old.actors[1];
+            a.model = model;
+            a.airborne = true;
+            let seed = AppearanceSeed::from_digest([7; 32]);
+            a.appearance_seed = Some(seed);
+            let at = a.position;
+            let gender = a.gender;
+            let mut v = stage();
+            let item = ItemTarget::from_digest([42; 32]);
+            if retained {
+                v.items.push(model::GroundItem {
+                    id: item,
+                    position: at,
+                    name: "corpse".into(),
+                    description: String::new(),
+                    model: ItemModel::Corpse,
+                    surface: Default::default(),
+                    corpse_model: model,
+                    corpse_seed: Some(seed),
+                    corpse_gender: gender,
+                    class: ItemClass::Corpse,
+                    quantity: 1,
+                    reachable: true,
+                });
+            }
+            v.events.push(Happening::Died(id));
+            let mut b = Board::default();
+            b.update(None, &old, 0);
+            let idle = frame(&mut b, &old, 0);
+            b.update(Some(&old), &v, 1000);
+            assert_eq!(
+                b.playback.corpse_replacement_slot(item),
+                retained.then_some(0)
+            );
+            let mut changed = false;
+            for age in (0..=800).step_by(20) {
+                let pixels = frame(&mut b, &v, 1000 + age);
+                changed |= changes(&idle, &pixels) > 90;
+                if [0, 80, 160, 200, 240, 280, 320, 480].contains(&age) {
+                    if let Some(dir) = std::env::var_os("TOR_SPRITE_CONCEPT_CAPTURE") {
+                        let dir = std::path::PathBuf::from(dir);
+                        std::fs::create_dir_all(&dir).unwrap();
+                        let mut image = Canvas::new(320, 144);
+                        image.pixels = pixels;
+                        let kind = if retained { "retained" } else { "fade" };
+                        image
+                            .save(&dir.join(format!("{name}-{kind}-{age:03}.png")))
+                            .unwrap();
+                    }
+                }
+            }
+            assert!(changed);
+            assert_eq!(v.items.len(), usize::from(retained));
+            assert!(!b.animated(1800));
+            assert!(b.playback.corpse_replacement_slot(item).is_none());
+            assert_eq!(
+                cast::falling(&old.actors[1], cast::FALL_SETTLED),
+                cast::corpse(model, Some(seed), gender)
+            );
+        }
     }
 }

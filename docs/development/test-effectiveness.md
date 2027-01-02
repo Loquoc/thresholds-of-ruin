@@ -5685,3 +5685,28 @@ These captures are visual review, not a pixel-perfect CI gate.
 
 All 412 native tests and 72 integrations (one optional live check
 ignored), strict all-target Clippy and scoped formatting passed.
+
+### Native-inspired Firefly and Fly sprite surfaces
+
+The native Firefly's amber wings, dark wine chitin and small red
+eyes distinguish its luminous abdomen from a generic winged lantern.
+The Fly retains its paired red eyes and gains pale golden wing
+membranes over blue-teal chitin. The two authored wing motions and
+original silhouettes remain independently readable.
+
+The original atlas failed the respective warm-wing and pale-wing
+landmark witnesses; the revised art preserves those landmarks
+across all 42 poses for each insect. Actual local review covered
+14 airborne stride/strike frames, 32 fall and corpse-handoff
+frames, and 32 smaller lit/unlit board frames. The departed
+insect settles before fading when no corpse is disclosed, while
+a retained item supplies its same seeded settled body. All 778
+prior wide, 368 small, 16 fall and 150 rooted/sliding captures
+remain unchanged. These visuals are local review, not a new CI gate.
+
+The resting RGBA atlas also has an explicit clear-pixel contract:
+zero RGB, which the runtime reserves for clear pixels, must carry
+zero alpha. This caught an intermediate encoder that produced
+opaque black background pixels despite identical decoded board
+art. Correcting alpha preserves every RGB sample and all unrelated
+atlas pixels.
