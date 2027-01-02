@@ -94,6 +94,9 @@ struct Pose {
     /// An active lower-body solve owns the posed legs even without travel.
     /// Fitted clothing must follow those already-interpolated landmarks.
     posed_leg_support: bool,
+    /// An authored death handoff owns its complete contact choreography.
+    /// The generic interpolator is a fallback, never a second handoff.
+    death_entry_authored: bool,
 }
 
 impl Pose {
@@ -103,8 +106,10 @@ impl Pose {
             off: [Vec3::ZERO; JOINTS],
             idle_hand_claim: [0.; 2],
             posed_leg_support: false,
+            death_entry_authored: false,
         }
     }
+
     /// A gesture may move the legs without going through a locomotion or
     /// action solve. Keep its already-eased contact for fitted clothing, but
     /// leave an upper-body-only gesture on the ordinary idle/travel blend.
@@ -444,6 +449,7 @@ pub fn animate(
         // A recovering physical attack can return its grounded legs to live
         // travel before the remaining upper-body cue expires.
         let walking_out_of_strike = recovery_walk_support(&rig, &anim, moving);
+        let walking_during_cue = beast_cue_walk_support(&rig, &anim, moving);
         let recovered = previous_action.is_some_and(|(action, _)| {
             action.uses_ground_contact_handoff()
                 && match strike_entry_support(&rig) {
@@ -471,7 +477,7 @@ pub fn animate(
             && !placed
             && delta.y.abs() <= 0.001
             && !anim.quiet
-            && (uses_walk_support(&rig, &anim) || walking_out_of_strike)
+            && (uses_walk_support(&rig, &anim) || walking_out_of_strike || walking_during_cue)
             && anim.dead.is_none();
         // A flinch or a sidestep keeps the feet where they stand: dropping
         // their support would snap them from the floor in a single frame.
@@ -490,8 +496,8 @@ pub fn animate(
             && moving
             && !parked
             && anim.contacts.rig.is_none()
-            && (walking_out_of_strike || recovered)
-            && two_foot_recovery_cadence(&rig).is_some()
+            && (walking_out_of_strike || recovered || walking_during_cue)
+            && (walking_during_cue || two_foot_recovery_cadence(&rig).is_some())
             && anim.hurt.is_none_or(|phase| phase < 0.0)
             && anim.dodge.is_none_or(|phase| phase < 0.0)
             && anim.fallen == 0.0
@@ -500,8 +506,12 @@ pub fn animate(
         }
         let steer = match anim.action {
             None => true,
-            Some((Move::Gesture | Move::Focus | Move::Projectile(_), _)) => {
-                rig.plan == Plan::Biped && !anim.action_has_target
+            Some(_) if walking_during_cue => !anim.action_has_target,
+            // Compatible hand/head cues do not own travel facing, even
+            // on rigs whose locomotion has no biped or quadruped anchors.
+            // Rooted performances and explicit target aim stay distinct.
+            Some((action, _)) if action.upper_body_stride_cue() => {
+                !matches!(rig.plan, Plan::Rooted | Plan::Marker) && !anim.action_has_target
             }
             _ => false,
         };
@@ -521,7 +531,17 @@ pub fn animate(
             } else if d < -PI {
                 d += TAU;
             }
-            anim.yaw += d * (1.0 - (-elapsed * 12.0).exp());
+            // A cue resuming real travel starts with the locomotion
+            // speed already used to blend the gait. Ease movement-driven
+            // steering with that same physical blend, rather than
+            // pivoting a newly captured display stance at full speed.
+            // Explicit target aim retains its separate facing contract.
+            let turn_speed = if moving && walking_during_cue && !anim.action_has_target {
+                ease(anim.speed * 4.0)
+            } else {
+                1.0
+            };
+            anim.yaw += d * (1.0 - (-elapsed * 12.0 * turn_speed).exp());
             d
         } else {
             0.0
@@ -915,7 +935,9 @@ pub(crate) fn refresh_pose(
             anim.contacts = WalkContacts::default();
         }
         let supported = anim.contacts.rig.is_some()
-            && (uses_walk_support(&rig, &anim) || recovery_walk_support(&rig, &anim, false))
+            && (uses_walk_support(&rig, &anim)
+                || recovery_walk_support(&rig, &anim, false)
+                || beast_cue_walk_support(&rig, &anim, false))
             && anim.dead.is_none();
         // A zero-time refresh must not turn a live stride into a stop.
         let moving = supported && anim.contacts.settle.is_none();
@@ -978,7 +1000,7 @@ fn present_pose(
     }
     let started = profile.as_ref().map(|_| std::time::Instant::now());
     let mut pose = pose(rig, anim, fun, dt, supported, moving);
-    transition::apply(anim, moving, rig, &mut pose, elapsed, joints);
+    let mobile_transfer = transition::apply(anim, moving, rig, &mut pose, elapsed, joints);
     if dt > 0.0 {
         let braking = anim.contacts.settle.is_some();
         anim.contacts.strike_entry = if supported && (moving || braking) {
@@ -1038,6 +1060,9 @@ fn present_pose(
     // before the robe/outer-panel contact solver consumes them.
     let started = profile.as_ref().map(|_| std::time::Instant::now());
     place_segments(rig, anim, &pose, joints);
+    if let Some(weight) = mobile_transfer {
+        transition::publish_mobile(rig, anim, weight, joints);
+    }
     if let Some(drive) = drape_drive {
         swing_drapes(rig, drive, dt, joints);
     }
@@ -2149,44 +2174,77 @@ fn seed_recovery_walk(
     moved: Vec3,
     joints: &Query<&mut Transform, Without<Rig>>,
 ) {
-    let Some(cadence) = two_foot_recovery_cadence(rig) else {
+    let Some(support) = strike_entry_support(rig) else {
         return;
     };
-    let [Some(left), Some(right), None, None] = walk_legs(rig, a) else {
-        return;
+    let cadence = match support {
+        StrikeEntrySupport::Biped => travel_gait(rig).cadence,
+        StrikeEntrySupport::Bird => BIRD_GAIT_CADENCE,
+        StrikeEntrySupport::FourFoot => quadruped_cadence(rig.style),
     };
+    let legs = walk_legs(rig, a);
     let Some(old) = transition::presented_pose(
         rig,
         a.yaw,
         joints,
         std::iter::once(J::Lift).chain(
-            [left, right]
-                .into_iter()
+            legs.into_iter()
+                .flatten()
                 .flat_map(|leg| [leg.body, leg.thigh, leg.shin, leg.foot]),
         ),
     ) else {
         return;
     };
     let facing = Quat::from_rotation_y(a.yaw);
-    let ankles = [left, right].map(|leg| posed_ankle(&old, rig, leg));
-    let height = [ankles[0].y - left.floor, ankles[1].y - right.floor];
-    // Resume on the foot that is already free, or bring the trailing foot
-    // forward if both are near the floor. Restart its *whole* swing rather
-    // than inheriting a nearly completed phase from the pre-attack gait.
-    let swing = if (height[0] - height[1]).abs() > 0.02 {
-        usize::from(height[1] > height[0])
-    } else {
-        usize::from((facing * (ankles[1] - ankles[0])).dot(moved) < 0.0)
-    };
+    let ankles = legs.map(|leg| leg.map(|leg| posed_ankle(&old, rig, leg)));
     let phase = a.walk * cadence / TAU;
-    let start = [left, right][swing].stance - swing as f32 * 0.5;
+    // Resume on the foot that is already free, or bring the trailing
+    // foot forward if they are near the floor. Existing two-foot
+    // selection retains its height tolerance and tie-breaking.
+    let (start, two_foot_swing) = if let [Some(left), Some(right), None, None] = legs {
+        let ankles = [ankles[0].unwrap(), ankles[1].unwrap()];
+        let height = [ankles[0].y - left.floor, ankles[1].y - right.floor];
+        let swing = if (height[0] - height[1]).abs() > 0.02 {
+            usize::from(height[1] > height[0])
+        } else {
+            usize::from((facing * (ankles[1] - ankles[0])).dot(moved) < 0.0)
+        };
+        (
+            [left, right][swing].stance - swing as f32 * 0.5,
+            Some(swing),
+        )
+    } else {
+        // A four-foot gait supplies its actual offsets and stance spans.
+        // Restart a whole swing at the highest free/trailing support,
+        // without inventing a biped phase for the other three feet.
+        let direction = moved.normalize_or_zero();
+        let Some((leg, _)) = legs
+            .into_iter()
+            .zip(ankles)
+            .filter_map(|(leg, ankle)| Some((leg?, ankle?)))
+            .max_by(|(a, p), (b, q)| {
+                let score = |leg: &WalkLeg, ankle: &Vec3| {
+                    (ankle.y - leg.floor).max(0.0)
+                        - 0.05 * (facing * (*ankle - leg.rest)).dot(direction)
+                };
+                score(a, p).total_cmp(&score(b, q))
+            })
+        else {
+            return;
+        };
+        (leg.stance - (leg.phase - phase), None)
+    };
     a.walk = (start + (phase - start).round()) * TAU / cadence;
     let legs = walk_legs(rig, a);
-    for (i, leg) in legs.into_iter().flatten().enumerate() {
-        let mut ankle = ankles[i];
+    for (i, (leg, ankle)) in legs.into_iter().zip(ankles).enumerate() {
+        let (Some(leg), Some(mut ankle)) = (leg, ankle) else {
+            continue;
+        };
         // A swing starts at its actual height. A new ground contact lands
         // at the authored floor rather than retaining an airborne anchor.
-        if i != swing {
+        if two_foot_swing.map_or(leg.phase.rem_euclid(1.0) < leg.stance - 1.0e-5, |swing| {
+            i != swing
+        }) {
             ankle.y = leg.floor;
         }
         a.contacts.feet[i] = Some(WalkFoot {
@@ -2199,6 +2257,7 @@ fn seed_recovery_walk(
         });
     }
     a.contacts.rig = rig.joint(J::Lift);
+    a.contacts.support = strike_entry_support(rig);
     a.contacts.blend = 1.0;
 }
 
@@ -2242,6 +2301,7 @@ fn grounded_world_walk(p: &mut Pose, rig: &Rig, a: &mut Anim, dt: f32, moving: b
             });
         }
         a.contacts.rig = rig.joint(J::Lift);
+        a.contacts.support = strike_entry_support(rig);
         a.contacts.settle = None;
     } else if !moving && a.contacts.settle.is_none() {
         for (i, leg) in legs
@@ -2668,17 +2728,31 @@ fn recovery_walk_support(rig: &Rig, a: &Anim, moving: bool) -> bool {
         })
 }
 
+/// A live step can overlap a cue whose beast recipe leaves foot
+/// choreography to the ground solver. Stationary performances keep
+/// their authored presentation, while contact memory carries a resumed
+/// step through a stop or an explicit zero-time refresh.
+fn beast_cue_walk_support(rig: &Rig, a: &Anim, moving: bool) -> bool {
+    (moving || a.contacts.rig.is_some())
+        && a.action.is_some_and(|(action, _)| {
+            action.upper_body_stride_cue()
+                || (rig.style.rogue_beast() && matches!(action, Move::Breath(_) | Move::Fear))
+        })
+        && matches!(
+            strike_entry_support(rig),
+            Some(StrikeEntrySupport::Bird | StrikeEntrySupport::FourFoot)
+        )
+}
+
 fn uses_walk_support(rig: &Rig, a: &Anim) -> bool {
     match a.action {
         None => true,
-        // These cues leave a moving character free to keep walking.
-        Some((Move::Gesture | Move::Focus | Move::Projectile(_), _)) => rig.plan == Plan::Biped,
-        // Keep the incoming foot anchors through the gather. Seed fresh
-        // anchors on landing so they are ready before the knees straighten.
-        Some((Move::Jump, t)) if rig.plan == Plan::Biped || four_foot_support(rig) => {
-            !(ACTION_SUPPORT_IN..JUMP_LANDING).contains(&t)
-        }
-        _ => false,
+        // The same actual support admission used by cue entry governs
+        // the evaluated walk. Jump releases anchors during flight.
+        Some((action, t)) => strike_entry_support(rig).is_some_and(|support| {
+            action.retains_walk_at_entry(Some(support))
+                && (action != Move::Jump || !(ACTION_SUPPORT_IN..JUMP_LANDING).contains(&t))
+        }),
     }
 }
 
@@ -4766,6 +4840,7 @@ fn release_quadruped_lunge(p: &mut Pose, rig: &Rig, a: &Anim) {
         *rot = live.rot[index].slerp(*rot, fall);
         p.off[index] = live.off[index].lerp(p.off[index], fall);
     }
+    p.death_entry_authored = true;
 }
 
 fn death_pose(p: &mut Pose, rig: &Rig, d: f32, seed: f32) {

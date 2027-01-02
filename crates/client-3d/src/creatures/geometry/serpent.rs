@@ -264,7 +264,7 @@ pub(super) fn serpent_skull(p: &mut Parts, l: &Look) {
         0.022,
         Vec3::new(0.84, 0.10, 0.54),
     );
-    let nostrils = super::muzzle_parts::NostrilPair::seat(
+    let nostrils = super::muzzle_parts::PairedRecess::seat(
         &mut skull,
         Vec3::new(0.0, 0.014, 0.26),
         0.032,

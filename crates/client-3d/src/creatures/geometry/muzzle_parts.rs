@@ -1,6 +1,6 @@
-//! Recessed paired nostrils on a sculpted muzzle. The same
+//! Recessed paired features on sculpted faces and muzzles. The same
 //! cavity field owns the inset geometry and its pigment, not a dark blob
-//! sitting in front of the nose.
+//! sitting in front of the anatomy.
 use super::{surface::pigment_edge, *};
 use crate::sdf::{Sculpt, Shape::Ellipsoid};
 
@@ -33,15 +33,15 @@ impl Facing {
     }
 }
 
-pub(super) struct NostrilPair {
+pub(super) struct PairedRecess {
     centers: [Vec3; 2],
     radii: Vec3,
     facing: Facing,
 }
 
-impl NostrilPair {
-    /// Cast from in front of the muzzle toward its actual surface. Radii are
-    /// measured in the same snout-local XYZ frame as the sculpt.
+impl PairedRecess {
+    /// Cast from in front of the face toward its actual surface. Radii are
+    /// measured in the same local XYZ frame as the sculpt.
     pub(super) fn seat(skull: &mut Sculpt, hint: Vec3, spread: f32, radii: Vec3) -> Self {
         Self::seat_facing(skull, hint, spread, radii, Facing::Forward)
     }
@@ -136,7 +136,7 @@ mod tests {
         );
         let hint = Vec3::new(0.043, 0.20, 0.29);
         let before = skull.onto(hint, Vec3::NEG_Y);
-        let pair = NostrilPair::seat_above(
+        let pair = PairedRecess::seat_above(
             &mut skull,
             hint.with_x(0.0),
             hint.x,
@@ -158,7 +158,7 @@ mod tests {
         );
         let hint = Vec3::new(0.043, -0.045, 0.46);
         let before = skull.onto(hint, Vec3::NEG_Z);
-        let pair = NostrilPair::seat(
+        let pair = PairedRecess::seat(
             &mut skull,
             hint.with_x(0.0),
             hint.x,

@@ -342,6 +342,7 @@ pub(super) fn release_biped_action(p: &mut Pose, rig: &Rig, a: &Anim) {
         a.carriage,
         a.hands(rig),
     );
+    p.death_entry_authored = true;
     for joint in [J::Torso, J::Head, J::ArmL, J::ArmR, J::ForeL, J::ForeR]
         .into_iter()
         .chain(gesturing_hands.iter().copied())
@@ -365,6 +366,7 @@ pub(super) fn release_flier_pose(p: &mut Pose, style: Style, a: &Anim) {
         entry.speed,
         entry.action,
     );
+    p.death_entry_authored = true;
     for j in [
         J::Lift,
         J::Body,
@@ -476,6 +478,7 @@ pub(super) fn release_rooted_pose(p: &mut Pose, a: &Anim) {
     });
     let mut live = Pose::new();
     rooted_pose(&mut live, entry.started_at + alive_for, a.seed, action);
+    p.death_entry_authored = true;
     for j in [J::Neck, J::Torso, J::Head, J::Jaw] {
         p.rot[j as usize] = live.rot[j as usize].slerp(p.rot[j as usize], fall);
     }
@@ -654,6 +657,7 @@ pub(super) fn release_winged_display(p: &mut Pose, rig: &Rig, a: &Anim) {
     let mut display = Pose::new();
     beast_pose(&mut neutral, rig, 0.0, None, 0.0, 0.0, 0.0);
     beast_pose(&mut display, rig, 0.0, Some(motion), phase, 0.0, 0.0);
+    p.death_entry_authored = true;
     for joint in [
         J::Neck,
         J::Head,

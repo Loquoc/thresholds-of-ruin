@@ -5974,3 +5974,1092 @@ art review is not a pixel-perfect CI gate.
 All 394 native tests and 72 integrations (one optional live check
 ignored), strict all-target Clippy, formatting, documentation,
 architecture, CI contract registry and usage review passed.
+
+### Native-inspired Dark Angel body art
+
+The neutral body, disclosed male body and disclosed female body
+share the animated wing and lower-body silhouette. The plum and
+wine-red feather treatment, copper diadem, lavender skin and red
+waist panel echo the native 3D regalia. A harness and a dark
+cuirass with distinct hair framing differentiate the disclosed
+forms. Unknown and Neither remain the neutral appearance. Held
+swords and bows retain their previously authored grip paths.
+
+First-red witnesses covered the missing wine-red wing pigment,
+the missing disclosed body distinction, and the retained corpse
+handoff. The initial revision left one composed pose with only
+10 differing pixels between the two disclosed forms; refining
+the female face and hair framing satisfied the original 12-pixel
+witness without changing the equipment path. Actual local review
+covered 42 matched wide stride and armed strike frames, seven
+lit retained-corpse frames including the settled item, and 48
+small lit/unlit frames of the three body forms. All 512 unrelated
+wide, 96 small, 16 fall and 150 rooted/sliding captures were
+unchanged. These are local art comparisons, not pixel-perfect CI
+gates.
+
+All 397 native tests and 72 integrations (one optional live check
+ignored), strict all-target Clippy and scoped formatting passed.
+
+### Native-inspired Fairy body art
+
+The Fairy keeps the original bright, expressive flutter and
+sparkles. Sparse pale gold veins follow the teal wing silhouette
+in each authored pose, recalling the native model's gossamer
+wings. The disclosed male leaf tunic and dark leggings/boots
+and disclosed female auburn hair and leaf attire distinguish the
+body forms without changing grips, inventing equipment, or
+assigning a gender to an unknown or Neither appearance.
+
+The original had no peripheral gold wing vein pixels, no distinct
+disclosed male body, and identical male/female retained corpse
+boards. All three witnesses passed after the art update. The
+shared variant tests cover all 42 poses and exact settled corpse
+identity. Actual local review covered 42 matched flight, melee
+and casting frames, seven lit retained-corpse frames, plus 48
+small lit/unlit frames of the three forms. All 561 prior wide,
+144 small, 16 fall and 150 rooted/sliding control captures were
+unchanged. The artwork remains readable through flight and
+casting effects; local visual inspection is not a pixel-perfect
+CI gate.
+
+All 400 native tests and 72 integrations (one optional live check
+ignored), strict all-target Clippy and scoped formatting passed.
+
+### Native-inspired Horned Reaper body art
+
+Pale ivory horns, gold-edged bronze shoulder trim, a violet jewel
+and red waist panel bring the Horned Reaper closer to its native
+model while retaining the original cool armor shadows and authored
+silhouette. The disclosed male harness and female burgundy hair
+and bodice are distinct without changing the equipment grip path;
+unknown and Neither use neutral art.
+
+First-red witnesses identified absent pale horns, a missing male
+variant, and identical disclosed retained corpses. All 42 authored
+poses and the retained corpse identity now pass. Local visual review
+covered 42 matched wide sword/bow movement and strike frames, seven
+retained fall/corpse frames and 48 small lit/unlit views of all three
+forms. All 610 unrelated wide, 192 small, 16 prior fall and 150
+rooted/sliding controls remained unchanged. The new trim remains
+readable at gameplay scale and the moving weapon silhouette is
+preserved; the appearance review is not a pixel-perfect CI gate.
+
+All 403 native tests and 72 integrations (one optional live check
+ignored), strict all-target Clippy and scoped formatting passed.
+
+### Native-inspired Goblin ragged cloth
+
+The Goblin's bright green skin, pointed ears and compact expressive
+silhouette stay intact. Warm leather and a terracotta ragged panel
+follow the existing moving belt rather than adding a separate item or
+permanent hat. The brown wraps leave the green foot tips readable.
+
+The first-red witness found only one warm pixel below the moving belt
+in the old composed art; all 42 authored poses now satisfy the same
+three-pixel minimum. Local visual review compared seven wide motion
+frames and 16 small lit/unlit views with the baseline. All 659 prior
+wide, 240 small, 16 fall and 150 rooted/sliding control frames were
+unchanged. The warm lower-cloth contrast remains visible during
+movement and strike recovery; these are local art checks, not a
+pixel-perfect CI gate.
+
+All 404 native tests and 72 integrations (one optional live check
+ignored), strict all-target Clippy and scoped formatting passed.
+
+### Native-inspired Giant body art
+
+Cream pelt fringes, copper hair and a russet apron translate the
+native Giant's warm leather outfit into readable 32-pixel poses.
+Disclosed male and female art preserve the large silhouette while
+distinguishing beard, hair, jewelry and the dark bodice; unknown and
+Neither keep neutral art. Equipment stays independently composed.
+
+First-red witnesses found only two cream fringe pixels, no distinct
+male art and identical disclosed retained corpse appearances. All
+42 authored poses, both armed/unarmed variant paths and the retained
+corpse identity checks now pass. Local review compared 42 wide
+sword/bow movement and attack frames, seven retained fall/corpse
+frames and 48 smaller lit/unlit boards. The 666 prior wide, 256 small,
+16 fall and 150 rooted/sliding captures remained unchanged. Visual
+inspection preserves the native motion and does not impose a
+pixel-perfect CI gate.
+
+All 407 native tests and 72 integrations (one optional live check
+ignored), strict all-target Clippy and scoped formatting passed.
+
+### Native-inspired Dark Elf body art
+
+Olive fabric, copper-brown leather and ash-lavender complexion
+bring the original violet Dark Elf sprite closer to the native
+model. The pointed ears, expressive eyes and dark cloak silhouette
+remain distinct. Disclosed body art adapts the male's pale hair and
+female's violet hair and dark, gold-trimmed bodice; unknown and
+Neither keep neutral art. Held equipment remains independent.
+
+First-red witnesses found no olive cloth, identical male and neutral
+art, and indistinguishable disclosed retained corpses. All 42 authored
+poses, both armed/unarmed paths and retained corpse identity now pass.
+Local review compared 42 matched wide sword/bow stride and strike
+frames, seven retained fall/corpse frames, and 48 smaller lit/unlit
+boards. All 715 previously reviewed wide, 304 small, 16 fall and 150
+rooted/sliding controls were unchanged. Local visual review is not a
+pixel-perfect CI gate.
+
+All 410 native tests and 72 integrations (one optional live check
+ignored), strict all-target Clippy and scoped formatting passed.
+
+### Native-inspired Skeleton bone art
+
+The native 3D skull and bones are warm ivory with deep recessed
+orbits. The Sprite art now uses a warm bone ramp and subdued dark
+eye sockets instead of icy blue bones and a bright red eye glow.
+The original rib openings, silhouettes, and authored motion remain
+intact; wielded gear is still composited independently.
+
+The palette witness failed against the original atlas (zero warm
+bone pixels) and now covers all 42 authored poses. Actual local
+gameplay review compared 14 sword/bow stride and attack frames
+and 16 smaller lit/unlit board frames. All 764 earlier wide, 352
+small, 16 fall, and 150 rooted/sliding controls remained unchanged.
+These captures are visual review, not a pixel-perfect CI gate.
+
+All 412 native tests and 72 integrations (one optional live check
+ignored), strict all-target Clippy and scoped formatting passed.
+
+### Native-inspired Firefly and Fly sprite surfaces
+
+The native Firefly's amber wings, dark wine chitin and small red
+eyes distinguish its luminous abdomen from a generic winged lantern.
+The Fly retains its paired red eyes and gains pale golden wing
+membranes over blue-teal chitin. The two authored wing motions and
+original silhouettes remain independently readable.
+
+The original atlas failed the respective warm-wing and pale-wing
+landmark witnesses; the revised art preserves those landmarks
+across all 42 poses for each insect. Actual local review covered
+14 airborne stride/strike frames, 32 fall and corpse-handoff
+frames, and 32 smaller lit/unlit board frames. The departed
+insect settles before fading when no corpse is disclosed, while
+a retained item supplies its same seeded settled body. All 778
+prior wide, 368 small, 16 fall and 150 rooted/sliding captures
+remain unchanged. These visuals are local review, not a new CI gate.
+
+The resting RGBA atlas also has an explicit clear-pixel contract:
+zero RGB, which the runtime reserves for clear pixels, must carry
+zero alpha. This caught an intermediate encoder that produced
+opaque black background pixels despite identical decoded board
+art. Correcting alpha preserves every RGB sample and all unrelated
+atlas pixels.
+
+### Disclosed held wand and staff materials
+
+The held Sprite cutout previously received only the optional livery,
+losing the actual disclosed wand metal or staff wood. The shared grip
+composition now retains the entire surface descriptor. It derives
+bounded, cached material shade ramps through the existing floor and
+inventory icon resolver, reuses the authored animated cutout, and
+leaves the grip and remaining finish details intact. Invalid and
+mismatched appearances retain the neutral cutout.
+
+The first-red witness reproduced identical bronze and silver wands
+in the Human's main hand. Focused checks cover both grips, ordinary,
+mounted, and arachnid-upper layouts, resting, stride and casting
+poses, finish details, and all fourteen materials in each family.
+The atlas contract verifies every corresponding painted shade slot
+against the actual finished icon. Local board images show the warm
+bronze and pale silver, pale birch and red-brown mahogany in the same
+seven held poses without changing the silhouettes or casting cues.
+
+Local review also compared 64 smaller lit/unlit board frames; all
+824 earlier wide, 400 small, 16 fall and 150 rooted/sliding captures
+were unchanged. All 421 native tests, 72 integrations (one optional
+live check ignored), strict all-target Clippy and scoped formatting
+passed. These local images are not a pixel-perfect CI gate.
+
+### Native-inspired Dragon Whelp horns and scale colors
+
+The Whelp's existing animated head, wing, leg and tail silhouette
+now carries the native copper-orange scales and paired tapered ivory
+horns, rather than duplicating the mature Dragon's dark red body
+palette. The original eye, mouth and underside remain readable.
+
+The first-red palette witness found zero ivory horn pixels in the
+original head. The revised art is checked across all 42 authored
+poses, with actual stride, bite, breath and smaller lit/unlit board
+fixtures. Only the Whelp's atlas cells are edited; its parent
+Dragon and other creature art are unchanged.
+
+Local review compared fourteen stride/bite/breath frames and sixteen
+smaller lit/unlit frames. All 852 earlier wide, 464 small, 16 fall and
+150 rooted/sliding controls were unchanged. All 423 native tests,
+72 integrations (one optional live check ignored), strict all-target
+Clippy and scoped formatting passed. The images are local visual
+review, not a pixel-perfect CI gate.
+
+### Native-inspired disclosed Orc and Troll body forms
+
+The original neutral sprites remain available when body appearance
+is unknown or explicitly Neither. Disclosed male and female Orc
+art retains the olive complexion, tusks, red waist panel and
+expressive face, with native scarf, hairstyle and tunic differences.
+The Troll uses an ochre-gold skin palette, ragged olive clothing and
+distinctive native leather harness details for its disclosed forms.
+
+Both use the existing compact body-variant atlas and the same
+independent held equipment/animation layers. The first-red tests
+found identical disclosed Orc and Troll living and retained corpse
+presentations. The revised body art is checked across all authored
+poses, armed and unarmed, and matching disclosed corpse identity.
+The shared board fixture exercises stride, sword/bow actions,
+retained fall and smaller lit/unlit views without interpreting an
+undisclosed form as either body.
+
+Local review compared 84 armed stride/strike frames, fourteen retained
+fall frames and 96 smaller lit/unlit views. Neutral controls and all
+866 prior wide, 480 small, 16 fall and 150 rooted/sliding controls
+remained unchanged. All 427 native tests, 72 integrations (one
+optional live check ignored), strict all-target Clippy and scoped
+formatting passed. Local visual review remains separate from CI.
+
+### Motion-anchored headwear and native head replacement
+
+The Sprite compositor distinguishes an equipped head slot from a
+decorative native cap or helm. Sentinel livery variants share an
+authored underlying head layer, and the Scout has its own compatible
+underlying head. These sparse per-pose layers remove the replaced
+decorations while preserving the face, limbs and wardrobe colors.
+Unknown and unequipped presentations retain their original art.
+The iron skullcap and visored helmet now have distinct directional
+silhouettes drawn with the existing authored equipment motion anchor;
+the other styles keep their generic cutouts.
+
+First-red tests found identical skullcap and visor art and surviving
+decorative crest pixels on an equipped Sentinel. Focused coverage
+checks the distinct forms, all directional motion anchors (including
+mirrors and aimed bow motion), replacement of native head layers,
+and actual controlled-character stride. Local review inspected 84
+NPC board frames across three Sentinel liveries and Scout, and 30
+controlled-character frames across five directions. The previous 964
+wide, 576 small, 16 fall and 150 rooted/sliding captures were unchanged.
+All 432 native tests, 72 integrations (one optional live check
+ignored), strict all-target Clippy and scoped formatting passed.
+Captures are local visual review, not a pixel-perfect CI gate.
+
+### Equipped torso ownership replaces the native uniform breastplate
+
+The three Sentinel designs shared a decorative breastplate and
+shoulders that remained visible around an equipped shirt. A native
+uniform now supplies one authored underlying cloth torso, selected
+only when an actual shirt or armor is disclosed. The separate
+native head layer remains when no real head slot replaces it;
+the trousers, footwear, head materials, and real shirt fabric
+keep independent color ownership. A real worn armor still takes
+precedence over the shirt. The original unequipped uniform, other
+body eligibility, and held equipment remain intact.
+
+Both first-red witnesses failed: decorative steel still occupied
+the shirt shoulders, and its own finish never reached the sleeves.
+The revised tests check the actual shoulder artwork, real armor
+priority, original crest colors, independent shirt dye and native
+head/boot controls, and motion through equipped silhouettes.
+The shared sparse slot patch decoder uses the same authored pose
+clock as the body and headwear atlas; there is no runtime pixel
+region guess or model-specific collision workaround.
+
+Local review inspected 168 actual board captures across the three
+Sentinel variants with an explicit Royal livery, four wardrobe
+combinations and melee/casting. Another 48 smaller lit/unlit
+captures show the distinct native crests with a separately
+finished green shirt, at both gameplay sizes. The previous 1,078
+wide, 576 small, 16 fall and 150 rooted/sliding captures were
+unchanged. All 436 native tests, 72 integrations (one optional
+live check ignored), and strict all-target Clippy passed. Local
+captures support visual review, not a pixel-perfect CI gate.
+
+### Authored hat silhouette and native head fit
+
+The Fedora previously used the generic leather hat cutout. Its
+distinct pinched crown, dark band, and swept brim now share the
+actual hat motion anchor in five directions, independently of the
+helmet anchor. A disclosed narrow hat may replace the Delver's
+ornamental hood with an authored underlying head. The two legacy
+idle cells are independent of the 210 directional poses; no native
+head layer changes when the authored form is unavailable or the
+headwear is removed. The high-crown native head profile gives the
+Dark Elf a slightly higher, rearward seat while retaining lateral
+ears and the whole brim at the tile edge. The same layer and fit
+selection is independent of gear eligibility and held props.
+
+The first-red witness showed the Fedora still had the generic hat
+shape. The replacement tests exercise all authored motion anchors,
+the high crown with no lost pixels, and the separate legacy idle
+cells. Sparse slot patches use a 16-bit tile pixel index and an
+exact-length boxed slice per decoded frame. Their entries are
+bounded, ordered, and unique; the index is sufficient for a
+32-by-32 tile. This reduces cached entry storage on a 64-bit host,
+not a claim about rendering throughput.
+
+Local review inspected 36 actual small Delver views through idle,
+stride, mirrored reach, contact, recovery, and headwear removal,
+and 112 actual native actor board captures across ordinary hat and
+Fedora, including the three disclosed/neutral Dark Elf bodies.
+The previous 1,246 wide, 660 small, 16 fall, and 150 rooted/sliding
+captures were unchanged by the final shared fit refinement.
+All 441 native tests passed.
+All 72 integration checks (one optional live check ignored),
+strict all-target Clippy, and the documentation and architecture
+checks passed. These matched captures are local visual witnesses,
+not a pixel-perfect CI gate.
+
+### Conical hat silhouette, hidden crown and finish ownership
+
+The conical hat had the generic leather hat silhouette. A separate
+blue cloth form uses the existing authored motion anchor and a
+gold trim band. The narrow cone must not reveal a second flattened
+native crown around its sides: its form retains the source hat
+slot's cover above the new fitted brim, using the actual
+motion cutout rather than matching skin/hair colors. The Delver's
+independent hood underlay still follows the actual directional
+body; the high-crown profile retains the Dark Elf's lateral
+ears. On removing the worn head slot, the original body returns.
+
+The conical form's blue fabric and gold trim are independent
+primary and trim channels. Both are evaluated from the original
+source pixel once, so a primary dye equal to an original trim
+color cannot be recolored by a later pass. The existing Fedora,
+helm and generic fallback material paths are unchanged.
+
+The first-red witness failed when the conical form fell back to
+the generic hat. Structural tests exercise the authored anchors,
+coverage bounded by the actual original cutout above the brim,
+and independent finish colors. The native actor and Delver board
+review share the existing hat-motion fixtures. Local inspection
+covers 112 actual native-actor views (eight body/appearance
+variants, default and Crimson finish) and 54 small Delver views
+across six directions, stride, floor pickup, reach/contact and
+headwear removal. Prior 1,358 wide, 660 small, 16 fall and 150
+rooted/sliding captures were unchanged, and all new captures
+matched the final full native run. All 445 native tests passed.
+All 72 integration checks (one optional live check ignored),
+strict all-target Clippy, and documentation, architecture and
+CI contract checks passed. These captures are local witnesses,
+not a pixel-perfect CI gate.
+
+### Authored Fedora fabric and band finish
+
+The 3D Fedora uses independent primary fabric and secondary band
+colors, while the Sprite Fedora initially used the generic
+leather paint. Its authored band now has a distinct source ramp
+without changing the silhouette or animation anchors. A shared
+fabric finish descriptor selects the primary ramp, accent ramp,
+and accent channel. The Fedora uses secondary; the conical hat
+uses trim. Both channels map the original pixel once, even if a
+target dye equals the other source ramp. Generic fallback and
+ordinary helmets keep their prior paint.
+
+The first-red tests showed primary and secondary were ignored
+and leather affected the Fedora. The final witness checks each
+source pixel's channel, the neutral and leather-only controls,
+and the crossed source-color alias. Local review examined 168
+native-actor board views (neutral, Crimson and Royal; eight
+body/appearance variants) and 36 small Delver frames. Only 56
+prior wide and 16 prior small views with actual worn Fedora
+art changed (the intended band); other 1,414 wide, 698 small,
+16 fall and 150 rooted/sliding views were unchanged. All newly
+captured candidate frames matched the final full native run.
+All 447 native tests passed.
+All 72 integrations passed (one optional ignored), as did strict
+all-target Clippy, documentation, architecture, CI registry and
+usage checks. The visual comparisons are local review evidence,
+not a new pixel-perfect CI gate.
+
+### Authored dented-pot headwear
+
+The generic helmet silhouette did not distinguish the native
+dented pot. Its Sprite form now has a shallow rounded iron
+crown, visible rim, small handles and a dent/tarnish detail.
+The existing direction/motion helmet anchors, covered-crown
+mask and Delver underlay fit it without obscuring the face,
+ears or scarf. The material descriptor now maps each of two
+authored source ramps to a selected finish channel exactly
+once: the pot uses metal and leather, the Fedora uses
+primary and secondary, and the conical hat uses primary and
+trim. Ordinary equipment retains its prior fallback.
+
+The first-red test failed on the absent form. The final tests
+check all authored motion anchors, the independent form, material
+color assignment (including an input that aliases another
+source ramp), crown ownership, and the Delver head underlay.
+Local visual review compared 168 actual native actor pairs
+(eight body/appearance variants, three finishes, seven poses)
+and 54 Delver board pairs (six directions, walk, reach, pickup,
+and removal) against the ordinary helmet. All 1,582 previous
+wide, 714 small, 16 fall and 150 rooted/sliding captures
+remained identical; all 222 initial candidate captures also
+matched the final full native run. The comparisons are local
+inspection evidence rather than pixel-perfect CI requirements.
+All 450 native tests passed.
+All 72 integrations passed (one optional ignored). Strict
+all-target Clippy, documentation, architecture, CI registry
+and usage passed.
+
+### Authored hard-hat headwear
+
+The native hard hat's iron dome, annular brim, central ridge,
+brass fittings and front lamp now have an independent Sprite
+form in five authored directions. The fitted helmet anchors,
+covered crown and existing Delver underlay keep the face, ears
+and scarf visible. Metal and trim use their declared finish
+channels; the lamp's warm lens is not recolored by either.
+The rear art keeps the ridge but does not show the front lamp.
+
+A first-red test witnessed the missing form. The final checks
+cover every motion anchor and native, high-crown and Delver
+head bases, directional lamp visibility, and exact single-pass
+material assignment. Local visual review compared 168 matched
+native actor views (eight apparent bodies, three finishes,
+seven poses) and 54 matched small Delver views through
+directional walking, reaching, pickup and removal. All previous
+1,918 wide, 822 small, 16 fall and 150 rooted/sliding captures
+remained identical (54 renamed ordinary helmet controls now
+use the still-generic CrestedHelmet). All 222 focused candidate
+captures match the final full native run. These are local
+inspection evidence, not an image equality CI gate.
+All 453 native tests passed.
+All 72 integration tests passed (one optional ignored), as
+did strict all-target Clippy, documentation, architecture,
+CI registry and usage checks.
+
+### Shared Sprite material channel ownership
+
+Ordinary equipment and native uniform paint previously classified
+already recolored pixels again in subsequent material passes.
+A custom primary equal to an original steel ink could therefore
+be repainted as bronze. The same problem affected trim/leather
+and replacement-shirt sleeves. A shared single traversal now
+classifies each original nontransparent pixel once against the
+declared active channels, preserving historical first-enabled
+precedence where legacy indexed palettes share an ink. Authored
+headwear, ordinary gear, uniform cloth and its independent
+replacement torso use that path; the separately applied shield
+emblem and held focus material remain independent.
+
+First-red tests on actual ordinary equipment and native uniform
+body art reproduced the crossed-color error. Final tests cover
+five representative gear forms in all five views, native and
+replacement-shirt material ownership, and all ten built-in
+presets across 24 gear forms and five views (1,200 comparisons
+against the previous sequential paint). Local actual board
+inspection covered 21 custom finish views through idle, travel
+and armed motion. An isolated optimized paint-loop comparison
+using 240 actual gear cutouts, ten standard finishes and five
+alternating passes of 50 repeats preserved every output and
+checksum. Median time was 1.167 s previously and 0.198 s for the
+new copied-tile paint/checksum workload (about 83% less); this is
+not a whole-client FPS measurement.
+
+All prior 2,086 wide, 876 small, 16 fall and 150 rooted/sliding
+board captures stayed identical; the 21 focused crossed-material
+views match the final full native run. All 457 native tests and
+72 integration tests passed (one optional ignored), with strict
+all-target Clippy, documentation, architecture, CI registry and
+usage checks.
+
+### Authored etched helmet
+
+The native patinated green helmet and brass ornament now have
+one independent Sprite form in each of the five authored views.
+The helmet follows the existing full-cover headwear seat, with
+disjoint metal and ornament ramps and the shared single-pass
+material finish. It retains the original face opening and cheek
+coverage rather than merely changing the generic gold stripe.
+
+A first-red test reproduced the missing form and now verifies its
+material ownership on every motion anchor, including crossed
+custom tint inputs and the native, high-crown and Delver heads.
+Local review compared 168 matched native body/finish/pose frames
+and 54 small Delver board frames through travel, reaching,
+pickup and removal. All prior 2,107 wide, 876 small, 16 fall and
+150 rooted/sliding board captures remained identical; the 222
+focused renders match the full native run. These comparisons
+are local review evidence, not an image equality CI gate.
+All 460 native and 72 integration tests passed (one optional
+ignored), plus strict all-target Clippy, documentation,
+architecture, CI registry and usage checks.
+
+### Authored crested helmet and declared finish channels
+
+The crested helmet now keeps its narrow directional brush above
+the iron shell, with independent brush, metal and trim ramps.
+Headwear forms declare the channels they actually use and
+resolve them into the existing allocation-free single-pass
+paint. Forms with two channels retain their output; the third
+channel permits the native brush color without recoloring the
+shell or ornaments.
+
+The first candidate reproduced a real one-pixel upward anchor
+overflow in the second idle pose and selected walk, bow and
+spell frames. The final authored fringe fits the existing
+headwear seat rather than moving the helmet, and the regression
+verifies it on all motion anchors with crossed custom finishes
+and the native, high-crown and Delver heads. Reviewed 168
+matched native actor/finish/pose views and 54 small Delver
+frames through travel, reach, pickup and removal. All previous
+2,275 wide, 930 small, 16 fall and 150 rooted/sliding views stay
+identical (54 generic helmet control filenames now identify
+the still-generic PlumedHelmet). All 222 focused frames match
+the full native run; local visual review is not a CI pixel gate.
+All 463 native and 72 integration tests passed (one optional
+ignored), plus strict all-target Clippy, documentation,
+architecture, CI registry and usage checks.
+
+### Authored plumed helmet and explicit generic control
+
+The plumed helmet uses broad directional feather art, with the
+red upper plume, cream coverts, iron shell and trim assigned to
+four independent material channels. The compact authored
+silhouette fits all motion anchors without changing the helmet's
+face opening or the wearer's body pose. The generic helmet
+review now explicitly supplies no appearance look instead of
+using a named look that happens not to have authored art yet.
+
+The first-red test witnessed the absent form. The final test
+checks all four source ramps, including crossed primary,
+secondary, metal and trim finishes, on every motion anchor
+and native, high-crown and Delver bases. Reviewed 168 matched
+native body/finish/pose frames and 54 small board frames through
+directional movement, reaching, pickup and removal. All previous
+2,443 wide, 984 small, 16 fall and 150 rooted/sliding views
+remain identical (54 generic control filenames now say
+GenericHelm); all 222 focused views equal the full native
+run. These are local review evidence, not a CI pixel gate.
+All 466 native and 72 integration tests passed (one optional
+ignored), plus strict all-target Clippy, documentation,
+architecture, CI registry and usage checks.
+
+### Native robed headwear ownership
+
+Mage and Red Mage share an authored head replacement and seat,
+independent of their native robe. Equipping headwear removes the
+decorative pointed hat, exposes the fitted crown beneath it and
+uses the same finished headwear forms as other supported bodies.
+The beard, face, hands and robe remain native; removal restores
+the original hat. Unsupported head layouts still do not acquire
+a generic helmet.
+
+The first-red test found missing headwear differences on both
+native mages across 240 motion/appearance comparisons. Reviewed
+168 actual directional casting and melee views and 10 small
+board movement/removal views. All previous 2,611 wide, 1,038
+small, 16 fall and 150 rooted/sliding captures remain identical;
+all 178 new views match the full native run. Local visual
+inspection is not a CI pixel gate. All 469 native and 72
+integration tests passed (one optional ignored), plus strict
+all-target Clippy, documentation, architecture, CI registry
+and usage checks.
+
+### Fitted robed torso ownership
+
+Mage and Red Mage share four authored, pose-specific torso
+layers rather than the ordinary Delver cutout. Leather, mail,
+plate and shirt use the same real torso-slot precedence and
+material finishing as other supported outfits. They preserve the
+native beard, hands, robe hem and independent head and grip
+layers. The robe pigments differ, but each active pose has the
+same authored equipment footprint; no runtime color guess
+decides which body pixels to cover.
+
+The first-red test found 19,320 absent or indistinguishable
+slot comparisons. It now verifies the two native pigments,
+equipped headwear, custom shirt material and plate precedence
+in motion. Reviewed 196 actual board casting/melee/travel
+views and 14 small movement/removal views. Removal exposes the
+shirt underneath actual armor, then restores the native robe.
+All previous 2,779 wide, 1,048 small, 16 fall and 150 rooted
+views remain identical. This is local visual evidence, not
+a CI pixel gate. All 472 native and 72 integration tests
+passed (one optional ignored), plus strict all-target Clippy,
+documentation, architecture, CI registry and usage checks.
+
+### Fitted robed footwear ownership
+
+The clothing layout declares ordered independent slots for ordinary
+clothes, uniforms and robes. Mage and Red Mage now use one authored
+visible-foot layer that follows each native pose. The robe covers
+boot shafts and may conceal the whole foot during reach; concealed
+poses do not acquire a floating or displaced shoe. Both robes use
+ordinary footwear material finishing and preserve their separate
+head, torso and grip slots. Removing footwear restores native art.
+
+The first-red test found 1,224 ignored visible footwear and finish
+comparisons. Across both mages, all eight directions and actual
+motion cycles it now verifies the visible native toes, hidden reach
+poses and independent equipment. Reviewed 84 new wide gameplay
+views and 72 small movement/pickup/removal views locally. All
+previous 2,975 wide, 1,062 small, 16 fall and 150 rooted captures
+remain identical; local visual inspection is not a CI pixel gate.
+All 475 native and 72 integration tests passed (one optional
+ignored), plus strict all-target Clippy, documentation, architecture,
+CI registry and usage checks.
+
+### Disclosed named footwear forms and finishes
+
+Walking shoes and riding boots select fit-specific authored forms
+within the existing footwear slot. The low brown leather shoe and
+dark riding cuff follow the same directional pose clock as the
+wearer. Leather color belongs to the leather, and the riding cuff
+can receive its separate trim; a metal finish no longer recolors
+these leather forms. Robes reveal only the visible named toe
+material, preserving the covered hem and concealed reach poses.
+All unauthored footwear looks retain the existing generic fit.
+
+The first-red test found 1,032 identical shoe and riding form
+comparisons for the same disclosed finish. Native checks cover
+actual motion, mirroring, material owners, independent head/body
+layers, and removal across supported bodies. Reviewed 210 local
+wide and 72 small board views, including actual delver travel,
+pickup and removal. All prior 3,059 wide, 1,134 small, 16 fall and
+150 rooted captures are unchanged; the 282 additional final views
+match the inspected candidate. All 480 native and 72 integration
+tests passed (one optional ignored), strict all-target Clippy,
+documentation, architecture, CI registry and usage checks. Local
+visual inspection is not a pixel-perfect CI gate.
+
+### Hobgoblin disclosed headwear fit
+
+Hobgoblins now use the shared headwear slot, independently of
+torso and grip capabilities. The authored per-pose crown masks
+preserve each native head and face outside the occupied crown.
+Compact fitted headwear retains the common form and material
+owners; an open face stays readable and a closed visor covers
+it deliberately. Removing the hat restores the native hair.
+
+First-red tests found 1,296 ignored headwear form and finish
+comparisons. The focused checks cover both sexes, all directions,
+moving and attacking poses, dye, material ownership, and removal.
+All 485 native and 72 integration tests passed (one optional
+ignored), strict all-target Clippy, documentation, architecture,
+CI registry and usage checks. Reviewed 210 wide and 108 small
+additional local captures; all prior 3,269 wide, 1,206 small,
+16 fall and 150 rooted views remain identical. The new captures
+show the crown, ears, face, visible grip and headwear replacement
+at gameplay scale. Local visual review is not a CI pixel gate.
+
+### Hobgoblin disclosed torso armor and shirts
+
+The Hobgoblin's visible torso is an independent fitted slot with
+the same form and finish selection as the robed bodies. Both
+authored silhouettes share four compact pose overlays, including
+actual bow movement; forearms and held props stay in front, the
+lower outfit and native face remain independent, and removing
+outer armor reveals the real shirt before the native vest.
+Uniform livery alone still does not recolor the native body.
+
+The first-red check found 4,920 missing or indistinguishable
+torso comparisons. Native tests check both sexes, actual grip
+and directional pose selection, finish/armor priority, and
+the exact torso ownership boundary. The earlier head isolation
+check now compares against the independently equipped torso,
+not against an intentionally unsupported armor slot. Reviewed
+294 wide and 14 small actual board captures; all 3,479 wide,
+1,314 small, 16 fall and 150 rooted prior views remain unchanged,
+and final native captures match the inspected candidate. All
+489 native and 72 integration tests passed (one optional ignored).
+Local visual inspection is not a CI pixel gate.
+Strict all-target Clippy, documentation, architecture, CI registry
+and usage checks passed.
+
+### Orc fitted torso and declared slot ownership
+
+The equipment-enabled Rogue Orc now renders disclosed armor and
+shirts against its authored torso seat, using the same four-form
+fitting and finish path as the Hobgoblin and mage. The legacy
+undisclosed presentation and both authored body variants share the
+same visible torso geometry. Foreground arms and real grips remain
+independent; the native lower garment returns when clothing is
+removed, without changing the face or lower outfit.
+
+First-red tests found 7,380 missing or indistinguishable comparisons.
+Six mail/plate comparisons at one walking phase were further proven
+to be legitimate: the visible bow overwrites every distinguishing
+pixel, while that same unarmed pose shows distinct garments.
+A separate first-red test exposed crown erasure from preparing an
+unfitted head slot. Preparation now uses the declared layer
+capabilities, so equipment can neither erase nor paint an unrelated
+body region. The shared Board fixtures exercise actual mace, bow and
+staff motion, dye/metal, armor-over-shirt and removal in all three
+disclosure states. All 494 native and 72 integration tests passed
+(one optional ignored), strict all-target Clippy, documentation,
+architecture, CI registry and usage checks. Reviewed 441 wide and
+21 small local Board views; all prior 3,773 wide, 1,328 small,
+16 fall and 150 rooted views are unchanged. Local visual
+inspection is not a CI pixel gate.
+
+### Troll fitted torso gear
+
+The equipment-enabled Rogue Troll now has a tapered, broad fitted
+torso seat in the shared animated slot path. The three disclosed
+body presentations retain their native face, skin, forearms and
+lower garments. Leather, mail, plate and shirts (including dyed
+and bronze finishes) use the same declared slot ownership and
+foreground grip compositing as the Orc. Equipping and removing
+armor reveals the independently worn shirt, then the native outfit.
+
+The first-red survey found 7,380 ignored or indistinguishable
+torso comparisons across the real held poses. The corrected
+shared fixture distinguishes visible materials without treating
+a genuinely occluding held prop as a failure. All 498 native
+and 72 integration tests passed (one optional ignored), including
+actual mace, bow and staff motion and corpse controls. Strict
+all-target Clippy, documentation, architecture, CI registry and
+usage checks passed. Reviewed 441 wide and 21 small local Board
+views; all previous 4,214 wide, 1,349 small, 16 fall and 150 rooted
+views remained unchanged. Local visual inspection is not a CI
+pixel gate.
+
+### Dorsal pigment on the native Spider abdomen
+
+The smooth Spider abdomen previously contributed only its original
+pigment. A shared branching dorsal motif now uses the Spider's
+wine-red palette while retaining its own ellipsoid and the
+Drider's existing shell geometry and palette. The ventral surface
+remains unmarked; no geometry or per-frame work is added.
+
+The emitted-mesh witness samples the actual storybook-scaled body
+in its normalized recipe coordinates. All six sex/build variants
+initially had zero painted and 30 plain dorsal samples; the
+revision has 18 painted, 12 plain, and the same 45 unmarked
+ventral samples in every variant. Exact original triangles are
+preserved at both abdomen sizes and four blob resolutions,
+including the actual 9-by-16 creature resolution.
+
+Both focused tests and the broader 988 related native tests
+(12 intentionally ignored) passed, along with strict Clippy.
+Fourteen matched local front/elevated views of resting, walking,
+attacking, falling and settled Hellhound, Beetle and Spider
+showed the altered area confined to the Spider's abdomen. Ten
+Drider control views were unchanged, as were the recorded actor,
+joint and held-object transforms in all 24 matched views. The
+subtle dorsal marking remains visible without changing the
+leg support or body silhouette. Local comparisons are review
+evidence, not pixel-perfect CI gates.
+
+### Skeleton orbits use actual recessed bone
+
+The original skull placed separate dark oval meshes in front of
+the cranium. They projected beyond the brow and even through the
+ordinary helmet slit. The geometry witness measures the actual
+emitted orbital wall and brow on both sides, and rejects a separate
+projecting matte eye. The shared paired-recess sculpt now carves
+the bone and darkens the cavity from the same field; reptile and
+other muzzle nostrils keep their existing recess and pigment.
+
+The first recessed mesh at 6 mm resolution improved the art but
+made cached head construction substantially more expensive. A
+10 mm grid preserves roughly 26 mm of cavity depth, compared to
+the first version's 27 mm, with no separate eye mesh. Local
+matched captures at rest, strike contact and recovery, including
+iron skull cap, visored helmet and ordinary helm, retain the bone
+bridge, expression and gear fit. One cold bare-head sample was
+3.1 ms originally, 35.5 ms for the first sculpt and 11.9 ms for
+the coarser sculpt. The change trades one-time cached mesh
+construction for better anatomy; these samples do not measure
+frame rate or guarantee performance on every device.
+
+### Actual pose handoff for interrupted ordinary actions on death
+
+An ordinary strike formerly snapped the head, arms or root
+into the new fall pose as soon as the action was cancelled.
+The existing transition now carries the last published transforms
+into the authored death over a short eased interval, using the
+actual previous yaw for the root. The death clock, delayed impact,
+corridor-facing pre-roll, and settled corpse are unchanged.
+An explicit signature handoff owns its complete choreography:
+the generic fallback is retired as soon as an authored handoff
+claims the entry, so it cannot change planted support or recapture
+the last few frames of that release.
+
+The first-red test reproduced the snap in all 54 actual joint
+cases over six creature rigs, three death variants and ordinary,
+pre-roll and delayed-impact entries. The worst entry angle and
+displacement went from 1.510 radians and 0.183 m to 0.019 radians
+and 0.002 m. A separate live delayed-impact witness checks the
+death clock and corridor facing, and twelve actual mesh-floor
+and settled-pose cases cover quadruped, bird and biped support.
+The broad death replay initially caught four existing signature
+release regressions with partial ownership; all four pass with
+the final exclusive authored-versus-generic handoff.
+
+Local review compared 30 matched frames across Quagga, Black
+Unicorn, Jabberwock, Yeti, Emu and Kestrel. Twelve entry/early
+samples changed to retain the previous strike, while eighteen
+pre-entry, later fall and settled samples were unchanged. Eight
+additional Medusa gaze and Vampire drain samples show the authored
+upper-body release and final corpse positions. The local captures
+are visual review, not pixel-perfect CI gates.
+
+The final 154 related death/transition tests and 467 additional
+support, contact, garment and motion tests passed (one optional
+CPU diagnostic ignored), with strict Clippy and the exact native
+renderer build. These results assess the motion and support
+contracts; they do not claim a frame-rate improvement.
+
+### Preserve the displayed walk pose when a cue releases support
+
+A full-body cue could clear the incoming world-walk contacts before
+the ordinary action's first displayed pose. The existing shared
+interruption transfer only started when another action was active,
+so the new cue snapped a visible foot while its own clock was
+still at zero. Preserve the incoming support for stride-compatible
+upper-body cues and jump entry, or admit the authored physical
+attack handoff. Otherwise a retiring world-walk owner enters the
+same short displayed-pose transfer used for interrupted actions.
+The shared stride contract also defines support admission and
+untargeted steering; no separate per-cue pose or timer is needed.
+
+The regression uses two actual rigs through successive real
+walking, cue, zero-time refresh and cancellation cycles. Fourteen
+cue classes exercise both planted stances, including targeted
+and untargeted cues, stride-preserving controls and the authored
+strike entry. Repeating the refresh does not advance clocks or
+change the incoming foot positions. The earlier first-red
+fixture measured up to 39.1 normalized mm of discontinuity;
+the final 56-case fixture measures zero. All 340 selected native
+motion, support, death, recovery and presentation checks passed.
+
+Local 60 Hz renderer captures compare the same walking Human and
+Sentinel changing into a cast. The elapsed frame before the cue
+moves the swinging ankle by 87.7 and 63.7 normalized mm, instead
+of the earlier 199.6 and 138.4; the planted ankles no longer
+move. A separate stop-only control has the same foot positions
+to within 0.001 mm, confirming that the remaining motion belongs
+to the elapsed walk frame, not the zero-time cue. The final
+action expiry and resumed gait match the original support
+coordinates. Sixteen actual matched views and four stop-only
+views were reviewed locally. Strict Clippy, documentation,
+architecture and CI contract checks passed. These are visual
+witnesses, not pixel-perfect CI gates.
+
+### Retiring ground support when beasts perform noncombat actions
+
+The displayed-pose handoff now follows the actual admitted walking
+support role rather than the creature model or action name. Birds and
+four-foot rigs release their anatomical support chains when a cue
+retires walking. The ordinary destination remains authoritative;
+a short transfer uses the actual previously displayed joints,
+interpolated sole orientations and the same withdrawal arc used
+by bipeds. Shared Lift/body joints blend once. Authored strike and
+death handoffs retain their independent ownership.
+
+A first-red actual-rig test used Dragon, Griffin, Centaur and Emu,
+three gait witnesses each and two refreshes without elapsed time.
+The baseline displaced support by up to 100 normalized mm; the
+revised direct test held every ankle at 0.000 mm displacement.
+In actual offscreen native scenes, stop-plus-cue versus stop-only
+at tick 36 differed by 12.594, 18.275, 39.832 and 3.697 normalized
+mm respectively; all four are now 0.000 mm. Subsequent real time
+withdraws the step progressively, and later authored poses return
+to the original support coordinates. Both stop-only sequences and
+the Human/Sentinel cast/resume controls retained their exact support
+coordinates. The 52 matched local scene views cover both cameras,
+four beast rigs and both biped controls through entry, action,
+release/rest and return to walking. All 341 selected native tests
+passed. The local images are inspection evidence, not pixel gates.
+Strict native Clippy, documentation, architecture, CI registry
+and usage checks passed. All 28 stop-only and biped control images
+also matched their previous output.
+
+### Resuming travel while compatible grounded cues finish
+
+When travel resumed during a stationary non-melee bird or
+four-foot cue, the remaining clip previously continued to own
+the feet and untargeted facing. The root moved without its
+ordinary planted support until the cue expired. Live compatible
+cue recipes now release the physical support roles to travel;
+the authored stationary clip remains unchanged. The shared
+recovery handoff captures the actual presented ankles, uses the
+rig's real cadence and leg phase offsets, and restarts a complete
+swing with the other grounded contacts retained. A stopped
+resumed step and a zero-time refresh keep contact memory.
+Targeted cues retain aim ownership, while untargeted resumed
+turning eases with the ordinary locomotion blend.
+
+First-red tests cover Dragon ember breath, Griffin fear, Centaur
+gesture and Emu gesture, including resumption, floor support,
+zero-time refresh, cue clock, directed and undirected movement.
+In actual local headless captures the straight first resumed
+step previously moved every foot, with maximum individual
+normalized movements of 69.93, 70.00, 125.04 and 104.32 mm.
+The new first step preserves ground contacts (at least two
+for four-foot actors and one for the Emu), with maximum shifts
+43.04, 0, 0 and 0.99 mm respectively. A right-angle resumed
+step now turns toward travel rather than holding the stale
+facing; the Dragon's free forefoot moves 101.11 mm instead of
+143.59 mm in the initial full-rate steering experiment, and
+the retained rear contacts remain planted. This is not a claim
+that all free swing movement is identical to ordinary walking.
+
+All 84 affected matched views were inspected locally from both
+cameras. The 136 ordinary-resume/turn, stationary, previous
+cue-entry and biped control views remained identical. These are
+review evidence, not a hosted visual regression gate. All 343
+selected native tests passed, along with strict Clippy,
+documentation, architecture, CI registry and usage checks.
+
+### Compatible cue facing on mobile body plans
+
+The previous upper-body cue steering branch admitted bipeds,
+and the separate physical contact handoff admitted grounded
+animals. Free-flight, floating, arthropod and sliding bodies
+therefore moved sideways with a stale facing during an
+untargeted gesture, focus or projectile presentation. The
+shared cue contract now allows travel-facing for mobile body
+plans, rather than identifying a biped or listing species.
+Rooted and marker presentations, physical attacks, gaze and
+explicitly targeted cues retain their separate facing rules.
+The existing grounded contact and eased-turn rules stay intact.
+
+The first-red native test exposed 21 untargeted failures:
+Bat, Kestrel, Magic Eye, Fly, Firefly, Rattlesnake and Spider,
+each with gesture, focus and projectile toss; Phantom was the
+positive control. All 48 directed/undirected cases now retain
+the active cue clock and use the intended travel or explicit
+aim heading. Additional native checks protect the rooted Flytrap,
+Magic Eye gaze, Rattlesnake strike and Kestrel strike. Actual
+local rendered lateral travel corroborated the initial issue:
+yaw remained zero through tick 70 even as the actor moved;
+the corrected cue uses the ordinary travel convergence
+(0.285 rad at tick 48 and 1.555 rad at tick 70).
+
+All 48 affected front/angle local captures were inspected; 48
+ordinary travel controls and 76 previously qualified grounded
+and biped controls stayed identical. These are local review
+evidence, not a pixel equality CI gate. All 345 distinct
+selected native tests passed, along with strict Clippy,
+documentation, architecture, CI registry and usage checks.
+
+### Actual free-support action interruptions
+
+The existing short interruption window now also transfers the
+last displayed pose for free-support flying, floating, sliding
+and arthropod body plans. Their procedural paths publish the
+whole pose, including segments and scale, before the transfer.
+The action, travel, aim and effect clocks remain independent.
+A segmented path preserves its native link length and blended
+height, rather than shortening the body by blending separate
+centers. Grounded biped contacts and authored death releases
+retain their existing ownership.
+
+The first-red test found repeatable zero-time pose snaps in six
+of eight sampled bodies. Expanded actual tests cover eleven
+models, including procedural attachments and repeated refreshes,
+both cancel and replacement, and the first timed release.
+A separate actual snake/rattlesnake test caught up to 6.4 mm
+of link shortening over twelve interrupted strike cases; the
+length-preserving path now stays within 1 mm. All 426 selected
+native checks passed, followed by ten focused checks on the
+final source, strict Clippy and governance checks.
+
+Reviewed 110 matched scene frames across five paired model
+groups and 32 further unobscured support/hover views. All
+30 uninterrupted controls and 20 pre-interruption views match
+the prior renderer. Actual first-frame joint displacement
+decreased substantially on the affected models; for example
+the bat's maximum movement was 367 to 22 mm and the Kestrel's
+424 to 40 mm in the review scene. The Phantom remains an
+unchanged grounded biped control. This is local visual review
+and timing evidence, not a CI pixel gate or an FPS claim.
+
+### Trailing humanoid action interruption
+
+Ghost and SolidGhost are biped pose plans with a hovering root and
+no planted lower-body support. They now reuse the actual published
+joint-pose transfer before the fitted linen consumes those landmarks,
+rather than applying the grounded contact release. This shares the
+existing transition clock and actual-pose blend, without changing
+action, travel, effect, or death timing.
+
+The first-red stationary survey found 203–285 mm normalized
+first-frame movement at interrupted impact/recovery in the two
+trailing ghost styles. The expanded native check covers physical
+strike and spectral touch, cancellation and replacement, repeated
+zero-time refreshes within 5 mm, first timed release within 120 mm,
+and five ordinary biped controls. All 378 related native tests,
+strict Clippy, documentation, architecture, CI registry and usage
+checks passed. Reviewed 60 matched local male, female and armed
+spectral/solid views at native scale; six pre-interruption views,
+12 Human/Phantom interrupted controls and six uninterrupted ghost
+views match the prior renderer. Local software-render readback
+required a split control capture; all twelve requested control
+frames were recovered. The art remains legless and trailing in both
+optical styles. Local review is not a pixel-perfect CI gate.
+
+### Winged action release and signature articulation
+
+Winged biped and quadruped pose plans use the actual last published
+pose during airborne action interruption. Grounded wing articulation
+and secondary head, neck, snout and jaw release reuse the same
+transition clock without disturbing grounded contact support or
+procedural bird motion. This also prevents a grounded signature
+cue from snapping its head or jaw closed on cancellation.
+
+First-red tests reproduced 428 discontinuities across Fairy,
+Dark Angel, Griffin and Dragon Whelp, plus 12 grounded Griffin
+Fear and Dragon Whelp Breath head/jaw discontinuities. Expanded
+tests cover repeated zero-time refresh, cancellation, replacement,
+ordinary grounded and airborne movement, landing and Kestrel
+controls. All 478 selected native tests passed, plus strict Clippy,
+documentation, architecture, CI registry and usage checks. Reviewed
+48 matched local views, including all eight pre-interruption and
+four uninterrupted controls that remain identical. A split local
+capture recovered the final grounded view after software rendering
+timed out. This is local visual qualification, not a CI pixel gate.
+
+### Secondary articulation during interrupted ground actions
+
+The same published-pose release now covers independent tails,
+second heads/jaws, facial articulation and hanging ornaments
+without requiring a humanoid torso socket. These local joints
+do not own planted support; the existing contact solve and
+action/travel clocks remain independent of secondary motion.
+
+First-red native checks found 78 jumps on stationary Unicorn,
+Hellhound, Salamander and Bile Demon strike cancellations or
+replacements (including up to 0.764 radians at the Salamander
+tail tip and 0.838 radians at a Bile Demon ornament). The final
+check verifies repeated zero-time refreshes and a bounded
+first timed release, including Griffin, Dragon Whelp and
+Centaur controls. Reviewed 36 paired local captures: six
+pre-interruption and six uninterrupted views remain identical;
+six of ten Griffin/Centaur control views are identical, and
+the four timed release views retain support and show only
+minor secondary motion. In the Salamander's rear view, the
+tail now keeps its interrupted lash and eases toward rest
+instead of immediately snapping to the neutral arc. Local
+visual inspection is not a CI pixel gate.
+All 547 selected native tests, strict Clippy, documentation,
+architecture, CI registry and usage checks passed.
+
+### Release the actual stride into death
+
+A native pose-continuity survey found 449 abrupt first-frame
+joint changes when moving grounded bipeds, birds and quadrupeds
+entered a death animation, including immediate, delayed and
+corridor starts of all three death variants. The largest observed
+joint change exceeded 1.3 radians. The same release from the
+actual presentation used for an interrupted action now also
+applies when physical walking or settling support is active.
+It preserves the current lower-chain and secondary articulation
+until the existing death pose takes over, without changing the
+authoritative death timing or its completed corpse pose.
+
+The focused regression and 579 selected native animation,
+geometry and support tests passed; strict Clippy, documentation,
+architecture, registry and usage checks passed. Reviewed 36
+matched local renderer views covering Human, Orc, Emu, Centaur,
+Quagga, Hellhound and stationary controls. All eight pre-entry
+and eight late comparison views, and the stationary entry
+controls, remained identical. The moving first-frame views now
+retain the actual stride rather than snapping into straight legs.
+Local inspection is not a pixel-perfect CI gate.

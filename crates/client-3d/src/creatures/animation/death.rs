@@ -147,6 +147,7 @@ fn ghost_descent(p: &mut Pose, rig: &Rig, anim: &Anim, phase: f32, fall: f32) {
                 entry.ghost_bank,
                 ghost_arms_free(entry.action.map(|(motion, _)| motion)),
             );
+            p.death_entry_authored = true;
             let lift = J::Lift as usize;
             p.off[lift] = live.off[lift].lerp(p.off[lift], release);
             p.rot[lift] = live.rot[lift].slerp(p.rot[lift], release);
