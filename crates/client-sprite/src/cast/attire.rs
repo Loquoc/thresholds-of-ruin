@@ -113,7 +113,7 @@ fn presentation(actor: &Actor) -> Option<Presentation> {
         Mage | RedMage => (
             ClothingLayout::Robe,
             GripLayout::STANDARD,
-            HeadBase::Native,
+            HeadBase::Robe,
             TorsoBase::Native,
         ),
         Goblin | Hobgoblin | Orc | Troll | Giant | HornedReaper | Skeleton | Zombie | Vampire
@@ -235,11 +235,17 @@ pub(super) fn dress(tile: &mut Tile, actor: &Actor, frame: Pose) {
                     [(cloth, livery.primary), (STEEL, metal), (GOLD, trim)],
                 );
             }
-            if clothing != ClothingLayout::Robe && wearing.head.is_some() {
+            if wearing.head.is_some() {
                 headwear::apply_base(head_base, tile, frame);
             }
         }
-        if clothing != ClothingLayout::Robe {
+        if clothing == ClothingLayout::Robe {
+            // The native robe declares a replaceable head slot, not the
+            // Delver's separate torso/footwear art.
+            if let Some(art) = head_art(tile, wearing, frame, head_base) {
+                stamp(tile, &art);
+            }
+        } else {
             clothes(tile, wearing, frame, head_base);
         }
     }
@@ -257,18 +263,17 @@ pub(super) fn dress(tile: &mut Tile, actor: &Actor, frame: Pose) {
     }
 }
 
-fn clothes(tile: &mut Tile, worn: &Wearing, frame: Pose, head_base: HeadBase) {
+fn head_art(tile: &mut Tile, worn: &Wearing, frame: Pose, head_base: HeadBase) -> Option<Tile> {
     let finish = &worn.finishes;
-    // Select the actual authored hat before applying any other gear. If
-    // the form cannot be used, preserve the original generic hood/hat.
-    let head = worn.head.map(|_| {
+    // Select the head's actual authored fit before any outer gear.
+    worn.head.map(|_| {
         let piece = match worn.head_look {
             Some(WearableLook::LeatherHat | WearableLook::Fedora | WearableLook::ConicalHat) => {
                 Piece::Hat
             }
             _ => Piece::Helm,
         };
-        let ordinary = frame.gear(piece as usize, false);
+        let ordinary = headwear::ordinary_at_seat(head_base, frame, piece);
         if let Some(form) = headwear::form(worn.head_look, piece, frame, &ordinary, head_base) {
             form.apply_base(tile, frame, &ordinary);
             form.finished(piece, finish.head)
@@ -277,7 +282,12 @@ fn clothes(tile: &mut Tile, worn: &Wearing, frame: Pose, head_base: HeadBase) {
             finish_gear(&mut art, piece, finish.head);
             art
         }
-    });
+    })
+}
+
+fn clothes(tile: &mut Tile, worn: &Wearing, frame: Pose, head_base: HeadBase) {
+    let finish = &worn.finishes;
+    let head = head_art(tile, worn, frame, head_base);
     if worn.back.is_some() {
         layer(tile, Piece::Cloak, frame, finish.back, false);
     }

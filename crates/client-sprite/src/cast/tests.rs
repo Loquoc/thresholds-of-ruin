@@ -2804,14 +2804,19 @@ fn disclosed_helm_shapes_are_distinct_without_losing_directional_motion() {
     }
     a.wearing.weapons[0] = None;
     b.wearing.weapons[0] = None;
-    // Bodies that do not accept ordinary clothing must not gain a generic
-    // human helmet just because the wearable appearance is recognized.
-    for model in [CreatureModel::Mage, CreatureModel::Drider] {
+    // A robe can own its decorative hat independently of the head slot.
+    // Bodies without supported headwear art must not gain a generic human
+    // helmet just because the wearable appearance is recognized.
+    a.is_self = false;
+    b.is_self = false;
+    for (model, supports_headwear) in [
+        (CreatureModel::Mage, true),
+        (CreatureModel::RedMage, true),
+        (CreatureModel::Drider, false),
+    ] {
         a.model = model;
-        a.is_self = false;
         b.model = model;
-        b.is_self = false;
-        assert!(actor(&a, 0) == actor(&b, 0));
+        assert_eq!(actor(&a, 0) != actor(&b, 0), supports_headwear);
     }
 }
 // Stage: verify the equipped head slot owns the visible crown, not just

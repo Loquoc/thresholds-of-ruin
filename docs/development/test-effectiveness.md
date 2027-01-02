@@ -6096,3 +6096,24 @@ run. These are local review evidence, not a CI pixel gate.
 All 466 native and 72 integration tests passed (one optional
 ignored), plus strict all-target Clippy, documentation,
 architecture, CI registry and usage checks.
+
+### Native robed headwear ownership
+
+Mage and Red Mage share an authored head replacement and seat,
+independent of their native robe. Equipping headwear removes the
+decorative pointed hat, exposes the fitted crown beneath it and
+uses the same finished headwear forms as other supported bodies.
+The beard, face, hands and robe remain native; removal restores
+the original hat. Unsupported head layouts still do not acquire
+a generic helmet.
+
+The first-red test found missing headwear differences on both
+native mages across 240 motion/appearance comparisons. Reviewed
+168 actual directional casting and melee views and 10 small
+board movement/removal views. All previous 2,611 wide, 1,038
+small, 16 fall and 150 rooted/sliding captures remain identical;
+all 178 new views match the full native run. Local visual
+inspection is not a CI pixel gate. All 469 native and 72
+integration tests passed (one optional ignored), plus strict
+all-target Clippy, documentation, architecture, CI registry
+and usage checks.

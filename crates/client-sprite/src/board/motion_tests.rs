@@ -3610,3 +3610,158 @@ fn crossed_material_channels_remain_readable_on_native_and_replacement_outfits()
         );
     }
 }
+
+#[test]
+fn disclosed_robe_headwear_replaces_native_hat_without_discarding_the_robe() {
+    use model::{CreatureModel, ItemModel, WearableLook};
+
+    let mut failures = Vec::new();
+    for model in [CreatureModel::Mage, CreatureModel::RedMage] {
+        let mut actor = stage().actors.remove(0);
+        actor.model = model;
+        actor.wearing = Default::default();
+        for style in [WearableLook::Fedora, WearableLook::IronSkullCap, WearableLook::CrestedHelmet] {
+            let mut equipped = actor.clone();
+            equipped.wearing.head = Some(ItemModel::LeatherArmor);
+            equipped.wearing.head_look = Some(style);
+            let review = |a: &model::Actor, phase| {
+                [
+                    cast::actor(a, phase),
+                    cast::walking(a, phase, 1, 0),
+                    cast::action(a, cast::Motion::Cast, phase, 1, 0),
+                    cast::action(a, cast::Motion::Melee, phase, 1, 0),
+                    cast::action(a, cast::Motion::Reach, phase, 1, 0),
+                ]
+            };
+            for phase in 0..8 {
+                for (pose, (native, worn)) in review(&actor, phase)
+                    .into_iter()
+                    .zip(review(&equipped, phase))
+                    .enumerate()
+                {
+                    if native == worn {
+                        failures.push(format!("{model:?}/{style:?}/{phase}/{pose}: invisible headwear"));
+                    }
+                    assert_eq!(&native.0[22 * 32..], &worn.0[22 * 32..], "{model:?}/{style:?}/{phase}/{pose}: lower robe changed");
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+#[test]
+fn disclosed_robe_headwear_remains_readable_in_native_board_motion() {
+    use model::{CreatureModel, ItemModel, WearableLook};
+    use tor_protocol::livery::Livery;
+    for (model, name) in [
+        (CreatureModel::Mage, "mage"),
+        (CreatureModel::RedMage, "red-mage"),
+    ] {
+        for (style, finish, label) in [
+            (None, None, "native"),
+            (Some(WearableLook::Fedora), None, "fedora"),
+            (Some(WearableLook::IronSkullCap), None, "skull-cap"),
+            (
+                Some(WearableLook::CrestedHelmet),
+                Some(Livery::ROYAL),
+                "crested-royal",
+            ),
+            (
+                Some(WearableLook::VisoredHelmet),
+                Some(Livery::CRIMSON),
+                "visor-crimson",
+            ),
+            (Some(WearableLook::PlumedHelmet), None, "plumed"),
+        ] {
+            for (posture, motion) in [
+                (ActivityPosture::Casting, "cast"),
+                (ActivityPosture::Melee, "melee"),
+            ] {
+                concept_art_motion_review_equipment(
+                    model,
+                    &format!("robe-headwear-{name}-{label}-{motion}"),
+                    posture,
+                    None,
+                    true,
+                    480,
+                    |actor, _| {
+                        actor.wearing.head = style.map(|_| ItemModel::LeatherArmor);
+                        actor.wearing.head_look = style;
+                        actor.wearing.finishes.head = finish;
+                        actor.wearing.weapons[0] = Some(ItemModel::Staff);
+                    },
+                );
+            }
+        }
+    }
+}
+#[test]
+fn robed_headwear_removal_restores_native_hat_after_actual_motion() {
+    use model::{CreatureModel, ItemModel, WearableLook};
+    let output = std::env::var_os("TOR_SPRITE_SMALL_ART_CAPTURE").map(std::path::PathBuf::from);
+    if let Some(dir) = &output {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    for (model, name) in [
+        (CreatureModel::Mage, "mage"),
+        (CreatureModel::RedMage, "red-mage"),
+    ] {
+        let mut before = stage();
+        before.actors[0].model = model;
+        before.actors[0].wearing = Default::default();
+        let mut equipped = before.clone();
+        equipped.actors[0].wearing.head = Some(ItemModel::LeatherArmor);
+        equipped.actors[0].wearing.head_look = Some(WearableLook::Fedora);
+        let mut board = Board::default();
+        board.update(None, &before, 0);
+        let draw = |board: &mut Board, v: &View, at, label: &str| {
+            let mut canvas = Canvas::new(336, 144);
+            board.draw(
+                v,
+                &mut canvas,
+                Lens {
+                    x: 168,
+                    y: 72,
+                    size: 48,
+                },
+                at,
+                None,
+                false,
+            );
+            if let Some(dir) = &output {
+                canvas
+                    .save(&dir.join(format!("robe-headwear-{name}-{label}.png")))
+                    .unwrap();
+            }
+            canvas.pixels
+        };
+        let native = draw(&mut board, &before, 0, "native");
+        board.update(Some(&before), &equipped, 1000);
+        let worn = draw(&mut board, &equipped, 1000, "equipped");
+        assert!(changes(&native, &worn) > 10);
+        let mut moved = equipped.clone();
+        moved.activity.spans.push((
+            0,
+            activity(
+                &moved,
+                SpanKind::OwnStep {
+                    direction: Direction::East,
+                },
+            ),
+        ));
+        board.update(Some(&equipped), &moved, 1100);
+        draw(&mut board, &moved, 1150, "stride");
+        draw(&mut board, &moved, 1500, "settled");
+        let mut removed = moved.clone();
+        removed.activity.spans.clear();
+        removed.actors[0].wearing.head = None;
+        removed.actors[0].wearing.head_look = None;
+        board.update(Some(&moved), &removed, 1600);
+        let reverted = draw(&mut board, &removed, 2000, "removed");
+        assert_ne!(worn, reverted);
+        assert_eq!(
+            cast::actor(&removed.actors[0], 0),
+            cast::actor(&before.actors[0], 0)
+        );
+    }
+}

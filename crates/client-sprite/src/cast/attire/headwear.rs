@@ -16,6 +16,8 @@ pub(super) enum HeadBase {
     Native,
     Uniform,
     Scout,
+    /// The authored robed humanoids share a separate tracked cranium.
+    Robe,
     /// Tall native hair and lateral ears use a higher, slightly rearward hat seat.
     HighCrown,
     /// The rendered delver has a removable ornamental hood.
@@ -26,11 +28,42 @@ pub(super) fn apply_base(base: HeadBase, target: &mut Tile, frame: Pose) {
     static UNIFORM: SlotPatch =
         SlotPatch::new(include_bytes!("../../../assets/head-base-uniform.png"));
     static SCOUT: SlotPatch = SlotPatch::new(include_bytes!("../../../assets/head-base-scout.png"));
+    static ROBE: SlotPatch =
+        SlotPatch::new(include_bytes!("../../../assets/head-base-robe.png"));
     match base {
+        HeadBase::Robe => ROBE.apply(target, frame),
         HeadBase::Native | HeadBase::HighCrown | HeadBase::Delver => {}
         HeadBase::Uniform => UNIFORM.apply(target, frame),
         HeadBase::Scout => SCOUT.apply(target, frame),
     }
+}
+
+/// Each headwear cut follows the body's actual head seat. The robed
+/// humanoids have a different authored carriage than the Delver, shared
+/// across both robe pigments and each motion cycle. These are measured
+/// reference-head translations, not guesses from live garment colors.
+pub(super) fn ordinary_at_seat(base: HeadBase, frame: Pose, piece: Piece) -> Tile {
+    if !matches!(base, HeadBase::Robe) {
+        return frame.gear(piece as usize, false);
+    }
+    const ROBE_SEATS: [(i32, i32); 48] = [
+    (-2, 0), (-2, 1), (-2, 0), (-2, 1), (-2, 0), (-2, 1), (-2, 0), (-2, 1),
+    (-1, 0), (-1, 1), (-1, 0), (-1, -1), (-1, 0), (-1, 1), (-1, 0), (-1, -1),
+    (-1, 0), (-2, 1), (-3, 0), (-1, 0), (-1, 1), (0, 2), (0, 1), (-1, 0),
+    (-1, 0), (-2, 0), (-2, -1), (-1, 0), (0, 0), (0, 0), (-1, 1), (-1, 0),
+    (-1, 1), (-1, 0), (-2, -1), (-1, -1), (0, 0), (0, 1), (-1, 1), (-1, 0),
+    (-1, 0), (0, 2), (0, 4), (1, 4), (1, 4), (0, 4), (0, 2), (-1, 0),
+    ];
+    let (cycle, phase) = frame.cycle_phase();
+    let (dx, dy) = ROBE_SEATS[cycle.atlas_index(phase)];
+    let source = Pose::reference_gear(piece as usize, frame.facing_index());
+    let mut seated = Tile::default();
+    for (i, &color) in source.0.iter().enumerate() {
+        if color != 0 {
+            seated.put((i % EDGE) as i32 + dx, (i / EDGE) as i32 + dy, color);
+        }
+    }
+    seated
 }
 
 const FACINGS: usize = 5;
