@@ -4709,3 +4709,26 @@ mistake at no measurable cost.
 
 The "before" column is the bot with the two previous changes. Against the version without them it gained
 +0.28 ± 0.31 floors on the same seeds.
+
+### Finishing a floor from the far side back to the stairs
+
+Once the stairs are known, the bot clears nearby leftover areas first, then walks back to the stairs from wherever it
+ends up. The trial sent it to the areas farthest from the stairs first, so that it would finish close to them. Each step
+between an area and the stairs counted for 0.7 of a step of walking.
+
+On 800 new simulated floors each, without monsters, this saved 1.8% of the time on floor 2, 2.8% on floor 6 and 3.3% on
+floor 12. Planning the whole route through the leftovers saved less than the simple rule.
+
+Real games kept little of that. The table covers the 2,964 floors that both versions finished in 480 pairs of games.
+
+| Mean ticks per floor, of 44,803 | Change |
+| --- | --- |
+| Walking to the stairs | −420 ± 66 |
+| Exploring | +124 ± 188 |
+| Searching | +222 ± 129 |
+| Resting | −243 ± 159 |
+| Total | −428 ± 373 |
+
+The mean deepest floor changed by +0.06 ± 0.28. The four seed sets gave +0.17, −0.44, +1.00 and −0.48. Victories went
+from five to seven and amulets from 10 to 13, while deaths by floor 3 went from 112 to 118. The rule was dropped: a saving
+of about 1%, itself uncertain, does not justify another rule.
