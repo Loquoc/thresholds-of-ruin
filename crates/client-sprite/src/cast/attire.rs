@@ -80,10 +80,16 @@ struct Presentation {
 fn presentation(actor: &Actor) -> Option<Presentation> {
     use CreatureModel::*;
     let (clothing, grips, head_base, torso_base) = match actor.model {
-        Human | Humanoid | DarkElf => (
+        Human | Humanoid => (
             ClothingLayout::Clothes,
             GripLayout::STANDARD,
             HeadBase::Native,
+            TorsoBase::Native,
+        ),
+        DarkElf => (
+            ClothingLayout::Clothes,
+            GripLayout::STANDARD,
+            HeadBase::HighCrown,
             TorsoBase::Native,
         ),
         Scout => (
@@ -132,6 +138,11 @@ fn presentation(actor: &Actor) -> Option<Presentation> {
         // Do not draw a grasping attachment where the body art does not
         // yet declare one (e.g. a snake's head).
         _ => return None,
+    };
+    let head_base = if super::body(actor.model, actor.is_self) == super::DELVER {
+        HeadBase::Delver
+    } else {
+        head_base
     };
     Some(Presentation {
         clothing,
@@ -225,7 +236,7 @@ pub(super) fn dress(tile: &mut Tile, actor: &Actor, frame: Pose) {
             }
         }
         if clothing != ClothingLayout::Robe {
-            clothes(tile, wearing, frame);
+            clothes(tile, wearing, frame, head_base);
         }
     }
 
@@ -242,12 +253,11 @@ pub(super) fn dress(tile: &mut Tile, actor: &Actor, frame: Pose) {
     }
 }
 
-fn clothes(tile: &mut Tile, worn: &Wearing, frame: Pose) {
+fn clothes(tile: &mut Tile, worn: &Wearing, frame: Pose, head_base: HeadBase) {
     let finish = &worn.finishes;
-    if worn.back.is_some() {
-        layer(tile, Piece::Cloak, frame, finish.back, false);
-    }
-    if worn.head.is_some() {
+    // Select the actual authored hat before applying any other gear. If
+    // the form cannot be used, preserve the original generic hood/hat.
+    let head = worn.head.map(|_| {
         let piece = match worn.head_look {
             Some(WearableLook::LeatherHat | WearableLook::Fedora | WearableLook::ConicalHat) => {
                 Piece::Hat
@@ -255,8 +265,21 @@ fn clothes(tile: &mut Tile, worn: &Wearing, frame: Pose) {
             _ => Piece::Helm,
         };
         let ordinary = frame.gear(piece as usize, false);
-        let mut art = headwear::form(worn.head_look, piece, frame, &ordinary).unwrap_or(ordinary);
+        let mut art = if let Some(form) =
+            headwear::form(worn.head_look, piece, frame, &ordinary, head_base)
+        {
+            form.apply_base(tile, frame);
+            form.art
+        } else {
+            ordinary
+        };
         finish_gear(&mut art, piece, finish.head);
+        art
+    });
+    if worn.back.is_some() {
+        layer(tile, Piece::Cloak, frame, finish.back, false);
+    }
+    if let Some(art) = head {
         stamp(tile, &art);
     }
     if let Some(body) = worn.body {

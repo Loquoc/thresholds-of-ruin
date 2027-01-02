@@ -2972,3 +2972,69 @@ fn uniform_torso_uses_equipped_shirt_material_without_tinting_native_head_or_boo
         }
     }
 }
+#[test]
+fn disclosed_fedora_has_its_own_shape_and_a_reversible_delver_head_layer() {
+    use tor_client_3d_model::WearableLook::{Fedora, LeatherHat, VisoredHelmet};
+    let mut hero = figure(CreatureModel::Human);
+    hero.is_self = true;
+    let mut fedora = hero.clone();
+    fedora.wearing.head = Some(ItemModel::LeatherArmor);
+    fedora.wearing.head_look = Some(Fedora);
+    let mut leather = fedora.clone();
+    leather.wearing.head_look = Some(LeatherHat);
+    let mut visor = fedora.clone();
+    visor.wearing.head_look = Some(VisoredHelmet);
+    // A narrow hat may replace the decorative hood only where its real
+    // worn slot and underlying rendered Delver body both exist.
+    let hood_pixels = |tile: &Tile| {
+        tile.0[..EDGE * 10]
+            .iter()
+            .filter(|&&p| matches!(p, 0x163552 | 0x12606d | 0x1b9291 | 0x53d5b7 | 0xaff4d1))
+            .count()
+    };
+    let native = actor(&hero, 0);
+    assert!(hood_pixels(&native) > 10);
+    assert!(
+        actor(&fedora, 0) != actor(&leather, 0),
+        "Fedora still has the generic hat shape"
+    );
+    assert_eq!(
+        hood_pixels(&actor(&fedora, 0)),
+        0,
+        "decorative hood still peeks through the worn crown"
+    );
+    for (dx, dy) in [
+        (1, 0),
+        (1, 1),
+        (0, 1),
+        (1, -1),
+        (0, -1),
+        (-1, 0),
+        (-1, 1),
+        (-1, -1),
+    ] {
+        assert!(resting(&fedora, 0, dx, dy) != resting(&leather, 0, dx, dy));
+        for phase in 0..8 {
+            assert!(walking(&fedora, phase, dx, dy) != walking(&leather, phase, dx, dy));
+            for pose in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+                assert!(
+                    action(&fedora, pose, phase, dx, dy) != action(&leather, pose, phase, dx, dy)
+                );
+            }
+        }
+    }
+    let helmet_after_hat = actor(&visor, 0);
+    let hat_after_helmet = actor(&fedora, 0);
+    assert_eq!(helmet_after_hat, actor(&visor, 0));
+    assert_eq!(hat_after_helmet, actor(&fedora, 0));
+    fedora.wearing.head = None;
+    fedora.wearing.head_look = None;
+    assert_eq!(actor(&fedora, 0), native);
+    // A transformed self uses the actual native Sentinel body recipe.
+    // It must not inherit the controlled Delver's directional slots.
+    leather.model = CreatureModel::Sentinel;
+    leather.wearing.head_look = Some(Fedora);
+    let transformed = actor(&leather, 0);
+    leather.is_self = false;
+    assert_eq!(transformed, actor(&leather, 0));
+}

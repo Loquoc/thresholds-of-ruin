@@ -5835,3 +5835,38 @@ wide, 576 small, 16 fall and 150 rooted/sliding captures were
 unchanged. All 436 native tests, 72 integrations (one optional
 live check ignored), and strict all-target Clippy passed. Local
 captures support visual review, not a pixel-perfect CI gate.
+
+### Authored hat silhouette and native head fit
+
+The Fedora previously used the generic leather hat cutout. Its
+distinct pinched crown, dark band, and swept brim now share the
+actual hat motion anchor in five directions, independently of the
+helmet anchor. A disclosed narrow hat may replace the Delver's
+ornamental hood with an authored underlying head. The two legacy
+idle cells are independent of the 210 directional poses; no native
+head layer changes when the authored form is unavailable or the
+headwear is removed. The high-crown native head profile gives the
+Dark Elf a slightly higher, rearward seat while retaining lateral
+ears and the whole brim at the tile edge. The same layer and fit
+selection is independent of gear eligibility and held props.
+
+The first-red witness showed the Fedora still had the generic hat
+shape. The replacement tests exercise all authored motion anchors,
+the high crown with no lost pixels, and the separate legacy idle
+cells. Sparse slot patches use a 16-bit tile pixel index and an
+exact-length boxed slice per decoded frame. Their entries are
+bounded, ordered, and unique; the index is sufficient for a
+32-by-32 tile. This reduces cached entry storage on a 64-bit host,
+not a claim about rendering throughput.
+
+Local review inspected 36 actual small Delver views through idle,
+stride, mirrored reach, contact, recovery, and headwear removal,
+and 112 actual native actor board captures across ordinary hat and
+Fedora, including the three disclosed/neutral Dark Elf bodies.
+The previous 1,246 wide, 660 small, 16 fall, and 150 rooted/sliding
+captures were unchanged by the final shared fit refinement.
+All 441 native tests passed.
+All 72 integration checks (one optional live check ignored),
+strict all-target Clippy, and the documentation and architecture
+checks passed. These matched captures are local visual witnesses,
+not a pixel-perfect CI gate.

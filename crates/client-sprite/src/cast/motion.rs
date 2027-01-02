@@ -131,6 +131,16 @@ impl Pose {
         }
     }
 
+    /// Unlike a helmet's translated anchor, a replacement body patch
+    /// depends on its source raster. Plain idle and directional east rest
+    /// share an orientation but are independently authored.
+    pub(super) fn underlay_view(self) -> usize {
+        match self {
+            Self::Idle(_) => FACINGS,
+            Self::Directional { facing, .. } => facing,
+        }
+    }
+
     pub(super) fn facing_index(self) -> usize {
         match self {
             Self::Idle(_) => 0,

@@ -3189,3 +3189,131 @@ fn uniform_torso_replacement_is_readable_at_normal_sizes_in_native_liveries() {
         }
     }
 }
+#[test]
+fn disclosed_fedora_survives_actual_stride_mirrored_reach_and_removal_at_play_scale() {
+    use model::{CreatureModel, ItemModel, WearableLook, WorkCue};
+    let output = std::env::var_os("TOR_SPRITE_SMALL_ART_CAPTURE").map(std::path::PathBuf::from);
+    if let Some(dir) = &output {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    for direction in [Direction::East, Direction::NorthWest] {
+        for style in [WearableLook::Fedora, WearableLook::LeatherHat] {
+            let mut old = stage();
+            old.visible = (-2..3)
+                .flat_map(|y| (-2..3).map(move |x| cell(x, y)))
+                .collect();
+            old.actors[0].model = CreatureModel::Human;
+            old.actors[0].wearing.head = Some(ItemModel::LeatherArmor);
+            old.actors[0].wearing.head_look = Some(style);
+            let mut next = old.clone();
+            next.activity
+                .spans
+                .push((0, activity(&next, SpanKind::OwnStep { direction })));
+            let mut board = Board::default();
+            board.update(None, &old, 0);
+            let draw = |board: &mut Board, v: &View, at, label: &str| {
+                let mut canvas = Canvas::new(336, 144);
+                board.draw(
+                    v,
+                    &mut canvas,
+                    Lens {
+                        x: 168,
+                        y: 72,
+                        size: 48,
+                    },
+                    at,
+                    None,
+                    false,
+                );
+                if let Some(dir) = &output {
+                    canvas
+                        .save(&dir.join(format!("fedora-{style:?}-{direction:?}-{label}.png")))
+                        .unwrap();
+                }
+                canvas.pixels
+            };
+            draw(&mut board, &old, 0, "idle");
+            board.update(Some(&old), &next, 1000);
+            let walk = draw(&mut board, &next, 1040, "walk");
+            let stride = draw(&mut board, &next, 1130, "stride");
+            draw(&mut board, &next, 1500, "rest");
+            assert!(changes(&walk, &stride) > 40);
+            let mut before = next.clone();
+            before.activity.spans.clear();
+            let mut potion = crate::tests::observed_view(crate::tests::skills::aid())
+                .items
+                .remove(0);
+            potion.model = ItemModel::Potion;
+            let (x, y) = if direction == Direction::East {
+                (1, 0)
+            } else {
+                (-1, -1)
+            };
+            potion.position = cell(x, y).position;
+            let item = potion.id;
+            before.items.push(potion);
+            before.picture_sequence += 1;
+            board.update(Some(&next), &before, 1600);
+            draw(&mut board, &before, 1600, "floor");
+            let mut after = before.clone();
+            after.picture_sequence += 1;
+            after.items.clear();
+            after.work.push(WorkCue::Took {
+                item,
+                result: item,
+                quantity: 1,
+                sequence: after.picture_sequence,
+            });
+            board.update(Some(&before), &after, 2000);
+            let reach = draw(&mut board, &after, 2040, "reach");
+            let contact = draw(&mut board, &after, 2120, "contact");
+            draw(&mut board, &after, 2500, "recovered");
+            assert!(changes(&reach, &contact) > 20);
+            let mut removed = after.clone();
+            removed.work.clear();
+            removed.actors[0].wearing.head = None;
+            removed.actors[0].wearing.head_look = None;
+            board.update(Some(&after), &removed, 2600);
+            draw(&mut board, &removed, 2700, "removed");
+        }
+    }
+}
+
+#[test]
+fn disclosed_fedora_fits_native_body_slots_through_motion() {
+    use model::{CreatureModel, ItemModel, WearableLook};
+    use tor_protocol::AppearanceGender::{Female, Male};
+    for (model, gender, label) in [
+        (CreatureModel::Human, None, "human"),
+        (CreatureModel::Humanoid, None, "humanoid"),
+        (CreatureModel::Scout, None, "scout"),
+        (CreatureModel::Sentinel, None, "sentinel"),
+        (CreatureModel::BlueSentinel, None, "shirt-blue-sentinel"),
+        (CreatureModel::DarkElf, None, "darkelf-neutral"),
+        (CreatureModel::DarkElf, Some(Male), "darkelf-male"),
+        (CreatureModel::DarkElf, Some(Female), "darkelf-female"),
+    ] {
+        for (style, style_name) in [
+            (WearableLook::LeatherHat, "ordinary"),
+            (WearableLook::Fedora, "fedora"),
+        ] {
+            concept_art_motion_review_equipment(
+                model,
+                &format!("native-hat-{label}-{style_name}"),
+                ActivityPosture::Melee,
+                None,
+                true,
+                480,
+                |actor, _| {
+                    actor.gender = gender;
+                    actor.wearing.head = Some(ItemModel::LeatherArmor);
+                    actor.wearing.head_look = Some(style);
+                    actor.wearing.weapons[0] = Some(ItemModel::LongSword);
+                    if model == CreatureModel::BlueSentinel {
+                        actor.wearing.shirt_look = Some(WearableLook::TShirt);
+                    }
+                },
+            );
+        }
+    }
+}
