@@ -3153,3 +3153,93 @@ fn robed_torso_slot_is_visible_without_replacing_beard_or_other_slots() {
         hidden.iter().take(12).collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn fitted_robe_footwear_owns_only_the_visible_toes_during_native_motion() {
+    use tor_client_3d_model::WearableLook;
+    use tor_protocol::livery::{Livery, Metal};
+    const NATIVE_SHOES: [u32; 5] = [0x3f2230, 0x6e3437, 0x96513a, 0xc27342, 0xe69858];
+    let mut failures = Vec::new();
+    for model in [CreatureModel::Mage, CreatureModel::RedMage] {
+        for other_slots in [false, true] {
+            let mut native = figure(model);
+            if other_slots {
+                native.wearing.body = Some(ItemModel::PlateMail);
+                native.wearing.head = Some(ItemModel::RingMail);
+                native.wearing.head_look = Some(WearableLook::IronSkullCap);
+            }
+            native.wearing.weapons[0] = Some(ItemModel::Shortbow);
+            let mut fitted = native.clone();
+            fitted.wearing.feet = Some(ItemModel::LeatherArmor);
+            fitted.wearing.feet_look = Some(WearableLook::HardShoes);
+            let mut dyed = fitted.clone();
+            dyed.wearing.finishes.feet = Some(Livery {
+                metal: Some(Metal::Bronze),
+                ..Default::default()
+            });
+            let fixtures = [&native, &fitted, &dyed];
+            let mut check = |tiles: [Tile; 3], visible: bool, label: &str| {
+                let [old, new, finished] = tiles;
+                if visible {
+                    if old == new || new == finished {
+                        failures.push(format!(
+                            "{model:?}/{other_slots}/{label}: visible boot or finish ignored"
+                        ));
+                    }
+                } else {
+                    assert_eq!(old, new, "{model:?}/{label}: robe hides the feet");
+                    assert_eq!(new, finished);
+                }
+                for ((&a, &b), &c) in old.0.iter().zip(&new.0).zip(&finished.0) {
+                    if a != b || a != c {
+                        assert!(NATIVE_SHOES.contains(&a), "{model:?}/{label}: footwear covered another slot or extended the silhouette ({a:06x})");
+                    }
+                    assert_eq!(
+                        a == b,
+                        a == c,
+                        "footwear finish must keep its authored footprint"
+                    );
+                }
+            };
+            for phase in 0..2 {
+                check(
+                    fixtures.map(|a| actor(a, phase)),
+                    true,
+                    &format!("idle/{phase}"),
+                );
+            }
+            for (dx, dy) in [
+                (1, 0),
+                (1, 1),
+                (0, 1),
+                (1, -1),
+                (0, -1),
+                (-1, 0),
+                (-1, 1),
+                (-1, -1),
+            ] {
+                for phase in 0..8 {
+                    check(
+                        fixtures.map(|a| walking(a, phase, dx, dy)),
+                        true,
+                        &format!("walk/{dx}/{dy}/{phase}"),
+                    );
+                    for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+                        let visible = motion != Motion::Reach || ![1, 6].contains(&phase);
+                        check(
+                            fixtures.map(|a| action(a, motion, phase, dx, dy)),
+                            visible,
+                            &format!("{motion:?}/{dx}/{dy}/{phase}"),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} ignored visible footwear/finish cases: {:?}",
+        failures.len(),
+        failures.iter().take(12).collect::<Vec<_>>()
+    );
+}

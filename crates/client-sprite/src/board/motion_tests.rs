@@ -3909,3 +3909,155 @@ fn robe_torso_removal_reveals_the_independent_shirt_and_native_robe() {
         );
     }
 }
+
+#[test]
+fn fitted_robed_footwear_remains_readable_at_native_board_motion_scale() {
+    use model::{CreatureModel, ItemModel, WearableLook};
+    use tor_protocol::livery::{Livery, Metal};
+    let bronze = Livery {
+        metal: Some(Metal::Bronze),
+        ..Livery::default()
+    };
+    for (model, name) in [
+        (CreatureModel::Mage, "mage"),
+        (CreatureModel::RedMage, "red-mage"),
+    ] {
+        for (feet, finish, gear, label) in [
+            (false, None, false, "native"),
+            (true, None, false, "generic"),
+            (true, Some(bronze), true, "bronze-full-gear"),
+        ] {
+            for (posture, motion) in [
+                (ActivityPosture::Casting, "cast"),
+                (ActivityPosture::Melee, "melee"),
+            ] {
+                concept_art_motion_review_equipment(
+                    model,
+                    &format!("robe-footwear-{name}-{label}-{motion}"),
+                    posture,
+                    None,
+                    true,
+                    480,
+                    |actor, _| {
+                        actor.wearing.feet = feet.then_some(ItemModel::LeatherArmor);
+                        actor.wearing.feet_look = gear.then_some(WearableLook::HardShoes);
+                        actor.wearing.finishes.feet = finish;
+                        actor.wearing.body = gear.then_some(ItemModel::PlateMail);
+                        actor.wearing.head = gear.then_some(ItemModel::RingMail);
+                        actor.wearing.head_look = gear.then_some(WearableLook::IronSkullCap);
+                        actor.wearing.weapons[0] = Some(ItemModel::Staff);
+                    },
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn fitted_robed_footwear_follows_mirrored_travel_pickup_and_removal() {
+    use model::{CreatureModel, ItemModel, WearableLook, WorkCue};
+    use tor_protocol::livery::{Livery, Metal};
+    let output = std::env::var_os("TOR_SPRITE_SMALL_ART_CAPTURE").map(std::path::PathBuf::from);
+    if let Some(dir) = &output {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    for (model, name) in [
+        (CreatureModel::Mage, "mage"),
+        (CreatureModel::RedMage, "red-mage"),
+    ] {
+        for (direction, x) in [(Direction::East, 1), (Direction::West, -1)] {
+            for (finish, label) in [
+                (None, "generic"),
+                (
+                    Some(Livery {
+                        metal: Some(Metal::Bronze),
+                        ..Livery::default()
+                    }),
+                    "bronze",
+                ),
+            ] {
+                let mut old = stage();
+                old.visible = (-2..3)
+                    .flat_map(|y| (-2..3).map(move |x| cell(x, y)))
+                    .collect();
+                old.actors[0].model = model;
+                old.actors[0].wearing.feet = Some(ItemModel::LeatherArmor);
+                old.actors[0].wearing.feet_look = finish.map(|_| WearableLook::HardShoes);
+                old.actors[0].wearing.finishes.feet = finish;
+                let mut next = old.clone();
+                next.activity
+                    .spans
+                    .push((0, activity(&next, SpanKind::OwnStep { direction })));
+                let mut board = Board::default();
+                board.update(None, &old, 0);
+                let draw = |board: &mut Board, v: &View, at, phase: &str| {
+                    let mut canvas = Canvas::new(336, 144);
+                    board.draw(
+                        v,
+                        &mut canvas,
+                        Lens {
+                            x: 168,
+                            y: 72,
+                            size: 48,
+                        },
+                        at,
+                        None,
+                        false,
+                    );
+                    if let Some(dir) = &output {
+                        canvas
+                            .save(&dir.join(format!(
+                                "robe-footwear-{name}-{label}-{direction:?}-{phase}.png"
+                            )))
+                            .unwrap();
+                    }
+                    canvas.pixels
+                };
+                draw(&mut board, &old, 0, "idle");
+                board.update(Some(&old), &next, 1000);
+                let walk = draw(&mut board, &next, 1040, "walk");
+                let stride = draw(&mut board, &next, 1130, "stride");
+                draw(&mut board, &next, 1500, "rest");
+                assert!(changes(&walk, &stride) > 40);
+                let mut before = next.clone();
+                before.activity.spans.clear();
+                let mut potion = crate::tests::observed_view(crate::tests::skills::aid())
+                    .items
+                    .remove(0);
+                potion.model = ItemModel::Potion;
+                potion.position = cell(x, 0).position;
+                let item = potion.id;
+                before.items.push(potion);
+                before.picture_sequence += 1;
+                board.update(Some(&next), &before, 1600);
+                draw(&mut board, &before, 1600, "floor");
+                let mut after = before.clone();
+                after.picture_sequence += 1;
+                after.items.clear();
+                after.work.push(WorkCue::Took {
+                    item,
+                    result: item,
+                    quantity: 1,
+                    sequence: after.picture_sequence,
+                });
+                board.update(Some(&before), &after, 2000);
+                let reach = draw(&mut board, &after, 2040, "reach");
+                let contact = draw(&mut board, &after, 2120, "contact");
+                draw(&mut board, &after, 2500, "recovered");
+                assert!(changes(&reach, &contact) > 20);
+                let mut removed = after.clone();
+                removed.work.clear();
+                removed.actors[0].wearing.feet = None;
+                removed.actors[0].wearing.feet_look = None;
+                removed.actors[0].wearing.finishes.feet = None;
+                board.update(Some(&after), &removed, 2600);
+                draw(&mut board, &removed, 2700, "removed");
+                let mut native = old.actors[0].clone();
+                native.wearing.feet = None;
+                native.wearing.feet_look = None;
+                native.wearing.finishes.feet = None;
+                assert_eq!(cast::actor(&removed.actors[0], 0), cast::actor(&native, 0));
+            }
+        }
+    }
+}

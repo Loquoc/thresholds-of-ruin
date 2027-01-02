@@ -6140,3 +6140,24 @@ views remain identical. This is local visual evidence, not
 a CI pixel gate. All 472 native and 72 integration tests
 passed (one optional ignored), plus strict all-target Clippy,
 documentation, architecture, CI registry and usage checks.
+
+### Fitted robed footwear ownership
+
+The clothing layout declares ordered independent slots for ordinary
+clothes, uniforms and robes. Mage and Red Mage now use one authored
+visible-foot layer that follows each native pose. The robe covers
+boot shafts and may conceal the whole foot during reach; concealed
+poses do not acquire a floating or displaced shoe. Both robes use
+ordinary footwear material finishing and preserve their separate
+head, torso and grip slots. Removing footwear restores native art.
+
+The first-red test found 1,224 ignored visible footwear and finish
+comparisons. Across both mages, all eight directions and actual
+motion cycles it now verifies the visible native toes, hidden reach
+poses and independent equipment. Reviewed 84 new wide gameplay
+views and 72 small movement/pickup/removal views locally. All
+previous 2,975 wide, 1,062 small, 16 fall and 150 rooted captures
+remain identical; local visual inspection is not a CI pixel gate.
+All 475 native and 72 integration tests passed (one optional
+ignored), plus strict all-target Clippy, documentation, architecture,
+CI registry and usage checks.

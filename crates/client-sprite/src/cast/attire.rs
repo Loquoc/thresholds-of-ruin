@@ -66,6 +66,40 @@ enum ClothingLayout {
     None,
 }
 
+/// Each compatible outfit declares its visible slots and their compositing
+/// order. Fitted silhouettes are slot-specific, not a separate dressing path.
+#[derive(Clone, Copy)]
+enum ClothingLayer {
+    Back,
+    Head,
+    Torso,
+    Feet(FootwearFit),
+    Hands,
+}
+
+#[derive(Clone, Copy)]
+enum FootwearFit {
+    Ordinary,
+    Robe,
+}
+
+impl ClothingLayout {
+    fn layers(self) -> &'static [ClothingLayer] {
+        use ClothingLayer::*;
+        match self {
+            Self::Clothes | Self::Uniform => &[
+                Back,
+                Head,
+                Torso,
+                Feet(FootwearFit::Ordinary),
+                Hands,
+            ],
+            Self::Robe => &[Torso, Head, Feet(FootwearFit::Robe)],
+            Self::None => &[],
+        }
+    }
+}
+
 /// Clothing coverage and grasping attachments are independent. A
 /// creature with a non-biped lower body can have two visible grips even
 /// though the delver's trousers, boots and armor do not fit it.
@@ -239,16 +273,7 @@ pub(super) fn dress(tile: &mut Tile, actor: &Actor, frame: Pose) {
                 headwear::apply_base(head_base, tile, frame);
             }
         }
-        if clothing == ClothingLayout::Robe {
-            // The robe declares its own fitted torso and head, not the
-            // Delver's separate footwear or outer layers.
-            torso::apply_layer(torso_base, tile, wearing, frame);
-            if let Some(art) = head_art(tile, wearing, frame, head_base) {
-                stamp(tile, &art);
-            }
-        } else {
-            clothes(tile, wearing, frame, head_base, torso_base);
-        }
+        clothes(tile, wearing, frame, head_base, torso_base, clothing);
     }
 
     for (hand, held) in grip_pieces(wearing).into_iter().enumerate() {
@@ -292,22 +317,50 @@ fn clothes(
     frame: Pose,
     head_base: HeadBase,
     torso_base: TorsoBase,
+    clothing: ClothingLayout,
 ) {
     let finish = &worn.finishes;
+    // Prepare the native crown before stamping any outer slots. The
+    // layout controls the order in which independently owned art is drawn.
     let head = head_art(tile, worn, frame, head_base);
-    if worn.back.is_some() {
-        layer(tile, Piece::Cloak, frame, finish.back, false);
+    for &slot in clothing.layers() {
+        match slot {
+            ClothingLayer::Back if worn.back.is_some() => {
+                layer(tile, Piece::Cloak, frame, finish.back, false);
+            }
+            ClothingLayer::Head => {
+                if let Some(art) = &head {
+                    stamp(tile, art);
+                }
+            }
+            ClothingLayer::Torso => torso::apply_layer(torso_base, tile, worn, frame),
+            ClothingLayer::Feet(fit) if worn.feet.is_some() => {
+                footwear(tile, fit, frame, finish.feet);
+            }
+            ClothingLayer::Hands if worn.hands.is_some() => {
+                layer(tile, Piece::Gloves, frame, finish.hands, false);
+            }
+            _ => {}
+        }
     }
-    if let Some(art) = head {
-        stamp(tile, &art);
-    }
-    torso::apply_layer(torso_base, tile, worn, frame);
-    if worn.feet.is_some() {
-        layer(tile, Piece::Boots, frame, finish.feet, false);
-    }
-    if worn.hands.is_some() {
-        layer(tile, Piece::Gloves, frame, finish.hands, false);
-    }
+}
+
+fn footwear(target: &mut Tile, fit: FootwearFit, frame: Pose, finish: Option<Livery>) {
+    let mut art = match fit {
+        FootwearFit::Ordinary => frame.gear(Piece::Boots as usize, false),
+        FootwearFit::Robe => {
+            // The native skirt covers the boot shafts and sometimes the
+            // whole foot. The authored visible toe follows the native pose
+            // without painting footwear through the hem or beside it.
+            use super::body_art::PoseArt;
+            static COVERED: PoseArt =
+                PoseArt::new(include_bytes!("../../assets/robe-footwear.png"));
+            let (cycle, phase) = frame.cycle_phase();
+            COVERED.frame(cycle, phase)
+        }
+    };
+    finish_gear(&mut art, Piece::Boots, finish);
+    stamp(target, &art);
 }
 
 fn layer(target: &mut Tile, piece: Piece, frame: Pose, livery: Option<Livery>, offhand: bool) {
