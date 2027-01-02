@@ -2385,7 +2385,7 @@ impl Anim {
             ghost_bank: self.ghost_bank,
             action: self.action,
         });
-        self.transition = Default::default();
+        self.transition.begin_death(self.action.is_some());
         self.death_motion = motion;
         self.dead = Some(if face_corridor { -0.35 } else { 0.0 });
         self.action = None;

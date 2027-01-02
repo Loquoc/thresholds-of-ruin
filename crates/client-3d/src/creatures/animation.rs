@@ -94,6 +94,9 @@ struct Pose {
     /// An active lower-body solve owns the posed legs even without travel.
     /// Fitted clothing must follow those already-interpolated landmarks.
     posed_leg_support: bool,
+    /// An authored death handoff owns its complete contact choreography.
+    /// The generic interpolator is a fallback, never a second handoff.
+    death_entry_authored: bool,
 }
 
 impl Pose {
@@ -103,8 +106,10 @@ impl Pose {
             off: [Vec3::ZERO; JOINTS],
             idle_hand_claim: [0.; 2],
             posed_leg_support: false,
+            death_entry_authored: false,
         }
     }
+
     /// A gesture may move the legs without going through a locomotion or
     /// action solve. Keep its already-eased contact for fitted clothing, but
     /// leave an upper-body-only gesture on the ordinary idle/travel blend.
@@ -4766,6 +4771,7 @@ fn release_quadruped_lunge(p: &mut Pose, rig: &Rig, a: &Anim) {
         *rot = live.rot[index].slerp(*rot, fall);
         p.off[index] = live.off[index].lerp(p.off[index], fall);
     }
+    p.death_entry_authored = true;
 }
 
 fn death_pose(p: &mut Pose, rig: &Rig, d: f32, seed: f32) {

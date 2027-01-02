@@ -4952,3 +4952,41 @@ bridge, expression and gear fit. One cold bare-head sample was
 the coarser sculpt. The change trades one-time cached mesh
 construction for better anatomy; these samples do not measure
 frame rate or guarantee performance on every device.
+
+### Actual pose handoff for interrupted ordinary actions on death
+
+An ordinary strike formerly snapped the head, arms or root
+into the new fall pose as soon as the action was cancelled.
+The existing transition now carries the last published transforms
+into the authored death over a short eased interval, using the
+actual previous yaw for the root. The death clock, delayed impact,
+corridor-facing pre-roll, and settled corpse are unchanged.
+An explicit signature handoff owns its complete choreography:
+the generic fallback is retired as soon as an authored handoff
+claims the entry, so it cannot change planted support or recapture
+the last few frames of that release.
+
+The first-red test reproduced the snap in all 54 actual joint
+cases over six creature rigs, three death variants and ordinary,
+pre-roll and delayed-impact entries. The worst entry angle and
+displacement went from 1.510 radians and 0.183 m to 0.019 radians
+and 0.002 m. A separate live delayed-impact witness checks the
+death clock and corridor facing, and twelve actual mesh-floor
+and settled-pose cases cover quadruped, bird and biped support.
+The broad death replay initially caught four existing signature
+release regressions with partial ownership; all four pass with
+the final exclusive authored-versus-generic handoff.
+
+Local review compared 30 matched frames across Quagga, Black
+Unicorn, Jabberwock, Yeti, Emu and Kestrel. Twelve entry/early
+samples changed to retain the previous strike, while eighteen
+pre-entry, later fall and settled samples were unchanged. Eight
+additional Medusa gaze and Vampire drain samples show the authored
+upper-body release and final corpse positions. The local captures
+are visual review, not pixel-perfect CI gates.
+
+The final 154 related death/transition tests and 467 additional
+support, contact, garment and motion tests passed (one optional
+CPU diagnostic ignored), with strict Clippy and the exact native
+renderer build. These results assess the motion and support
+contracts; they do not claim a frame-rate improvement.
