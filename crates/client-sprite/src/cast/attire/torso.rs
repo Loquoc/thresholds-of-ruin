@@ -2,7 +2,7 @@
 //! A native decorative breastplate yields to either an actual shirt or
 //! armor, without removing the separately owned native head and footwear.
 use super::{
-    GOLD, Pose, Ramp, STEEL, TEAL, Tile, Wearing, dye, dyed_ramp, metal, remap, remap_color,
+    GOLD, Pose, Ramp, STEEL, TEAL, Tile, Wearing, dyed_ramp, metal, paint_ramps, remap_color,
     slot_art::SlotPatch,
 };
 use crate::cast::body_art::BodyArt;
@@ -40,10 +40,15 @@ pub(super) fn replace_base(
     } else {
         native
     };
-    remap(tile, TEAL, fabric);
     // The authored steel here belongs to the native footwear; skin and
     // trousers have independent colors and cannot acquire this metal.
-    dye(tile, STEEL, guard.metal.map(metal));
+    paint_ramps(
+        tile,
+        [
+            (TEAL, Some(fabric)),
+            (STEEL, guard.metal.map(metal).map(dyed_ramp)),
+        ],
+    );
     if worn.head.is_none() {
         let trim = guard.trim.map_or(GOLD, dyed_ramp);
         let steel = guard.metal.map(metal).map_or(STEEL, dyed_ramp);

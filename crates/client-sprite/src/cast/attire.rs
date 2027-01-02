@@ -225,11 +225,15 @@ pub(super) fn dress(tile: &mut Tile, actor: &Actor, frame: Pose) {
         // material channels, rather than tinting the flattened result.
         if !torso::replace_base(torso_base, tile, wearing, frame, cloth) {
             if let Some(livery) = wearing.guard_livery {
-                dye(tile, cloth, livery.primary);
-                if clothing == ClothingLayout::Uniform {
-                    dye(tile, STEEL, livery.metal.map(metal));
-                    dye(tile, GOLD, livery.trim);
-                }
+                let (metal, trim) = if clothing == ClothingLayout::Uniform {
+                    (livery.metal.map(metal), livery.trim)
+                } else {
+                    (None, None)
+                };
+                paint_dyes(
+                    tile,
+                    [(cloth, livery.primary), (STEEL, metal), (GOLD, trim)],
+                );
             }
             if clothing != ClothingLayout::Robe && wearing.head.is_some() {
                 headwear::apply_base(head_base, tile, frame);
@@ -310,15 +314,27 @@ fn gear_art(piece: Piece, frame: Pose, livery: Option<Livery>, offhand: bool) ->
 
 fn finish_gear(art: &mut Tile, piece: Piece, livery: Option<Livery>) {
     if let Some(finish) = livery {
-        dye(art, TEAL, finish.primary);
-        dye(art, STEEL, finish.metal.map(metal));
-        dye(art, GOLD, finish.trim);
+        // Indexed legacy equipment shares one trim/leather ink. Keep its
+        // existing first-enabled material order, but never classify a
+        // freshly dyed result as an original pixel in another channel.
+        let leather = if piece == Piece::Shield {
+            None
+        } else {
+            finish.leather
+        };
+        paint_dyes(
+            art,
+            [
+                (TEAL, finish.primary),
+                (STEEL, finish.metal.map(metal)),
+                (GOLD, finish.trim),
+                (HIDE, leather),
+            ],
+        );
         if piece == Piece::Shield {
             if let Some(mark) = finish.emblem {
                 emblem(art, mark, finish);
             }
-        } else {
-            dye(art, HIDE, finish.leather);
         }
     }
 }
@@ -410,10 +426,32 @@ fn dyed_ramp(base: Rgb) -> Ramp {
     ]
 }
 
-fn remap(tile: &mut Tile, source: Ramp, target: Ramp) {
-    for pixel in &mut tile.0 {
-        *pixel = remap_color(*pixel, source, target);
+/// Each original pixel belongs to at most one enabled source ramp.
+/// Earlier enabled channels resolve shared inks in legacy indexed art;
+/// explicit authored channels can instead use disjoint source ramps.
+fn paint_ramps<const N: usize>(tile: &mut Tile, channels: [(Ramp, Option<Ramp>); N]) {
+    let channels = channels.map(|(source, target)| target.map(|target| (source, target)));
+    if channels.iter().all(Option::is_none) {
+        return;
     }
+    for pixel in &mut tile.0 {
+        if *pixel == 0 {
+            continue;
+        }
+        for (source, target) in channels.iter().flatten() {
+            if let Some(step) = source.iter().position(|&ink| ink == *pixel) {
+                *pixel = target[step];
+                break;
+            }
+        }
+    }
+}
+
+fn paint_dyes<const N: usize>(tile: &mut Tile, channels: [(Ramp, Option<Rgb>); N]) {
+    paint_ramps(
+        tile,
+        channels.map(|(source, color)| (source, color.map(dyed_ramp))),
+    );
 }
 
 fn remap_color(color: u32, source: Ramp, target: Ramp) -> u32 {
@@ -421,12 +459,6 @@ fn remap_color(color: u32, source: Ramp, target: Ramp) -> u32 {
         .iter()
         .position(|&ink| ink == color)
         .map_or(color, |i| target[i])
-}
-
-fn dye(tile: &mut Tile, source: Ramp, color: Option<Rgb>) {
-    if let Some(base) = color {
-        remap(tile, source, dyed_ramp(base));
-    }
 }
 
 fn emblem(tile: &mut Tile, mark: Emblem, finish: Livery) {
@@ -461,4 +493,191 @@ fn emblem(tile: &mut Tile, mark: Emblem, finish: Livery) {
             );
         }
     }
+}
+
+#[cfg(test)]
+mod material_tests {
+    use super::*;
+
+    #[test]
+    fn ordinary_gear_finish_reads_only_original_material_channels() {
+        let finish = Livery {
+            primary: Some(Rgb::hex(STEEL[2])),
+            metal: Some(Metal::Bronze),
+            trim: Some(Rgb::hex(HIDE[2])),
+            leather: Some(Rgb::hex(0x684ca0)),
+            ..Livery::default()
+        };
+        let palette = [
+            (TEAL, dyed_ramp(finish.primary.unwrap())),
+            (STEEL, dyed_ramp(metal(finish.metal.unwrap()))),
+            (GOLD, dyed_ramp(finish.trim.unwrap())),
+            (HIDE, dyed_ramp(finish.leather.unwrap())),
+        ];
+        for facing in 0..5 {
+            for piece in [
+                Piece::Shield,
+                Piece::Blade,
+                Piece::Leather,
+                Piece::Book,
+                Piece::Hat,
+            ] {
+                let original = Pose::reference_gear(piece as usize, facing);
+                let mut finished = original.clone();
+                finish_gear(&mut finished, piece, Some(finish));
+                let count = if piece == Piece::Shield { 3 } else { 4 };
+                for (&actual, &source) in finished.0.iter().zip(&original.0) {
+                    let expected = palette[..count]
+                        .iter()
+                        .find_map(|(from, to)| {
+                            from.iter().position(|&p| p == source).map(|i| to[i])
+                        })
+                        .unwrap_or(source);
+                    assert_eq!(
+                        actual, expected,
+                        "piece {} facing {facing}, source {source:06x}",
+                        piece as usize
+                    );
+                }
+            }
+        }
+        // Historical indexed assets share one leather midtone and trim shade.
+        // Keep precedence when trim is explicit, but let leather-only finishes
+        // still paint the source when the trim channel was not supplied.
+        let mut overlap = Tile::default();
+        overlap.0[0] = GOLD[0];
+        finish_gear(
+            &mut overlap,
+            Piece::Leather,
+            Some(Livery {
+                leather: finish.leather,
+                ..Livery::default()
+            }),
+        );
+        assert_eq!(overlap.0[0], palette[3].1[3]);
+    }
+
+    #[test]
+    fn native_uniform_and_replacement_shirt_do_not_repaint_custom_cloth_as_metal() {
+        use crate::cast::{actor, tests::figure};
+        let custom = Livery {
+            primary: Some(Rgb::hex(STEEL[2])),
+            metal: Some(Metal::Bronze),
+            ..Livery::default()
+        };
+        let mut guard = figure(CreatureModel::Sentinel);
+        let neutral = actor(&guard, 0);
+        guard.wearing.guard_livery = Some(custom);
+        let painted = actor(&guard, 0);
+        let cloth = dyed_ramp(custom.primary.unwrap());
+        let steel = dyed_ramp(metal(custom.metal.unwrap()));
+        let mut witness = 0;
+        for (&source, &actual) in neutral.0.iter().zip(&painted.0) {
+            if let Some(i) = TEAL.iter().position(|&p| p == source) {
+                assert_eq!(actual, cloth[i], "native cloth reinterpreted as metal");
+                witness += 1;
+            } else if let Some(i) = STEEL.iter().position(|&p| p == source) {
+                assert_eq!(actual, steel[i], "native metal channel changed");
+            }
+        }
+        assert!(witness > 12);
+
+        guard.wearing.guard_livery = None;
+        guard.wearing.shirt_look = Some(WearableLook::TShirt);
+        let neutral = actor(&guard, 0);
+        guard.wearing.guard_livery = Some(Livery {
+            metal: custom.metal,
+            ..Livery::default()
+        });
+        guard.wearing.finishes.shirt = Some(Livery {
+            primary: custom.primary,
+            ..Livery::default()
+        });
+        let painted = actor(&guard, 0);
+        let side = (18..22).flat_map(|y| (5..10).chain(23..27).map(move |x| y * EDGE + x));
+        let mut witness = 0;
+        for i in side {
+            if let Some(step) = TEAL.iter().position(|&p| p == neutral.0[i]) {
+                assert_eq!(
+                    painted.0[i], cloth[step],
+                    "shirt sleeve reinterpreted as metal"
+                );
+                witness += 1;
+            }
+        }
+        assert!(
+            witness > 3,
+            "fixture must sample independently owned shirt sleeves"
+        );
+    }
+
+    #[test]
+    fn ordinary_material_pass_preserves_every_built_in_finish_on_authored_gear() {
+        for (_, finish) in Livery::PRESETS {
+            for facing in 0..5 {
+                for piece in [
+                    Piece::Helm,
+                    Piece::Leather,
+                    Piece::Mail,
+                    Piece::Plate,
+                    Piece::Shield,
+                    Piece::Cloak,
+                    Piece::Gloves,
+                    Piece::Boots,
+                    Piece::Mace,
+                    Piece::Blade,
+                    Piece::Dagger,
+                    Piece::Greatsword,
+                    Piece::Spear,
+                    Piece::Bow,
+                    Piece::Crossbow,
+                    Piece::Wand,
+                    Piece::Staff,
+                    Piece::Torch,
+                    Piece::Scythe,
+                    Piece::Pick,
+                    Piece::Book,
+                    Piece::Shirt,
+                    Piece::Pouch,
+                    Piece::Hat,
+                ] {
+                    let source = Pose::reference_gear(piece as usize, facing);
+                    let mut old = source.clone();
+                    for (from, color) in [
+                        (TEAL, finish.primary),
+                        (STEEL, finish.metal.map(metal)),
+                        (GOLD, finish.trim),
+                        (
+                            HIDE,
+                            if piece == Piece::Shield {
+                                None
+                            } else {
+                                finish.leather
+                            },
+                        ),
+                    ] {
+                        if let Some(color) = color {
+                            let to = dyed_ramp(color);
+                            for pixel in &mut old.0 {
+                                *pixel = remap_color(*pixel, from, to);
+                            }
+                        }
+                    }
+                    if piece == Piece::Shield {
+                        if let Some(mark) = finish.emblem {
+                            emblem(&mut old, mark, finish);
+                        }
+                    }
+                    let mut painted = source;
+                    finish_gear(&mut painted, piece, Some(finish));
+                    assert_eq!(
+                        painted, old,
+                        "piece {} facing {facing} finish {finish:?}",
+                        piece as usize
+                    );
+                }
+            }
+        }
+    }
+
 }

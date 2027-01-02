@@ -5989,3 +5989,38 @@ All 453 native tests passed.
 All 72 integration tests passed (one optional ignored), as
 did strict all-target Clippy, documentation, architecture,
 CI registry and usage checks.
+
+### Shared Sprite material channel ownership
+
+Ordinary equipment and native uniform paint previously classified
+already recolored pixels again in subsequent material passes.
+A custom primary equal to an original steel ink could therefore
+be repainted as bronze. The same problem affected trim/leather
+and replacement-shirt sleeves. A shared single traversal now
+classifies each original nontransparent pixel once against the
+declared active channels, preserving historical first-enabled
+precedence where legacy indexed palettes share an ink. Authored
+headwear, ordinary gear, uniform cloth and its independent
+replacement torso use that path; the separately applied shield
+emblem and held focus material remain independent.
+
+First-red tests on actual ordinary equipment and native uniform
+body art reproduced the crossed-color error. Final tests cover
+five representative gear forms in all five views, native and
+replacement-shirt material ownership, and all ten built-in
+presets across 24 gear forms and five views (1,200 comparisons
+against the previous sequential paint). Local actual board
+inspection covered 21 custom finish views through idle, travel
+and armed motion. An isolated optimized paint-loop comparison
+using 240 actual gear cutouts, ten standard finishes and five
+alternating passes of 50 repeats preserved every output and
+checksum. Median time was 1.167 s previously and 0.198 s for the
+new copied-tile paint/checksum workload (about 83% less); this is
+not a whole-client FPS measurement.
+
+All prior 2,086 wide, 876 small, 16 fall and 150 rooted/sliding
+board captures stayed identical; the 21 focused crossed-material
+views match the final full native run. All 457 native tests and
+72 integration tests passed (one optional ignored), with strict
+all-target Clippy, documentation, architecture, CI registry and
+usage checks.

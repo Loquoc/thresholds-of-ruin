@@ -2,7 +2,7 @@
 //! animation clock. A native decorative helm or cap yields only when an
 //! actual worn head slot is present. Neutral bodies and gear stay native.
 use super::{
-    BLUE, GOLD, HIDE, Piece, Pose, Ramp, STEEL, Tile, dyed_ramp, finish_gear, metal, remap_color,
+    BLUE, GOLD, HIDE, Piece, Pose, Ramp, STEEL, Tile, finish_gear, metal, paint_dyes,
     slot_art::SlotPatch,
 };
 use crate::cast::EDGE;
@@ -159,19 +159,10 @@ impl Form {
             FormFinish::Ordinary => finish_gear(&mut self.art, piece, livery),
             FormFinish::Channels(channels) => {
                 if let Some(finish) = livery {
-                    let [(first, first_finish), (second, second_finish)] =
-                        channels.map(|(source, channel)| {
-                            (source, channel.color(finish).map_or(source, dyed_ramp))
-                        });
-                    // Apply the two disjoint authored source ramps once.
-                    // A target dye can equal the other source ramp.
-                    for pixel in &mut self.art.0 {
-                        *pixel = if first.contains(pixel) {
-                            remap_color(*pixel, first, first_finish)
-                        } else {
-                            remap_color(*pixel, second, second_finish)
-                        };
-                    }
+                    paint_dyes(
+                        &mut self.art,
+                        channels.map(|(source, channel)| (source, channel.color(finish))),
+                    );
                 }
             }
         }
@@ -268,6 +259,7 @@ pub(super) fn form(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::{dyed_ramp, remap_color};
     #[test]
     fn hard_hat_has_directional_brim_lamp_and_native_finish_channels() {
         use crate::cast::motion::review_equipment_poses;

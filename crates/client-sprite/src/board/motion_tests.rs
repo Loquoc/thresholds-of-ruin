@@ -3461,3 +3461,42 @@ fn review_native_hat_motion(
         }
     }
 }
+
+
+#[test]
+fn crossed_material_channels_remain_readable_on_native_and_replacement_outfits() {
+    use model::{CreatureModel, ItemModel, ItemSurface, WearableLook};
+    use tor_protocol::livery::{Livery, Metal, Rgb};
+    let finish = Livery {
+        primary: Some(Rgb::hex(0x748cb2)),
+        metal: Some(Metal::Bronze),
+        trim: Some(Rgb::hex(0x96513a)),
+        leather: Some(Rgb::hex(0x684ca0)),
+        ..Livery::default()
+    };
+    for (model, shirt, label) in [
+        (CreatureModel::Sentinel, false, "native-uniform"),
+        (CreatureModel::BlueSentinel, true, "replacement-shirt"),
+        (CreatureModel::Human, false, "delver-gear"),
+    ] {
+        concept_art_motion_review_equipment(
+            model,
+            &format!("crossed-material-{label}"),
+            ActivityPosture::Melee,
+            None,
+            true,
+            480,
+            |actor, _| {
+                actor.wearing.guard_livery = Some(finish);
+                if shirt {
+                    actor.wearing.shirt_look = Some(WearableLook::TShirt);
+                    actor.wearing.finishes.shirt = Some(finish);
+                }
+                actor.wearing.shield = Some(ItemModel::Shield);
+                actor.wearing.shield_livery = Some(finish);
+                actor.wearing.weapons[0] = Some(ItemModel::LongSword);
+                actor.wearing.weapon_surfaces[0] = ItemSurface::Gear(finish);
+            },
+        );
+    }
+}
