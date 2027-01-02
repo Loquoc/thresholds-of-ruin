@@ -114,7 +114,7 @@ fn presentation(actor: &Actor) -> Option<Presentation> {
             ClothingLayout::Robe,
             GripLayout::STANDARD,
             HeadBase::Robe,
-            TorsoBase::Native,
+            TorsoBase::Robe,
         ),
         Goblin | Hobgoblin | Orc | Troll | Giant | HornedReaper | Skeleton | Zombie | Vampire
         | Leprechaun | Nymph | Medusa | DarkAngel => (
@@ -240,13 +240,14 @@ pub(super) fn dress(tile: &mut Tile, actor: &Actor, frame: Pose) {
             }
         }
         if clothing == ClothingLayout::Robe {
-            // The native robe declares a replaceable head slot, not the
-            // Delver's separate torso/footwear art.
+            // The robe declares its own fitted torso and head, not the
+            // Delver's separate footwear or outer layers.
+            torso::apply_layer(torso_base, tile, wearing, frame);
             if let Some(art) = head_art(tile, wearing, frame, head_base) {
                 stamp(tile, &art);
             }
         } else {
-            clothes(tile, wearing, frame, head_base);
+            clothes(tile, wearing, frame, head_base, torso_base);
         }
     }
 
@@ -285,7 +286,13 @@ fn head_art(tile: &mut Tile, worn: &Wearing, frame: Pose, head_base: HeadBase) -
     })
 }
 
-fn clothes(tile: &mut Tile, worn: &Wearing, frame: Pose, head_base: HeadBase) {
+fn clothes(
+    tile: &mut Tile,
+    worn: &Wearing,
+    frame: Pose,
+    head_base: HeadBase,
+    torso_base: TorsoBase,
+) {
     let finish = &worn.finishes;
     let head = head_art(tile, worn, frame, head_base);
     if worn.back.is_some() {
@@ -294,16 +301,7 @@ fn clothes(tile: &mut Tile, worn: &Wearing, frame: Pose, head_base: HeadBase) {
     if let Some(art) = head {
         stamp(tile, &art);
     }
-    if let Some(body) = worn.body {
-        let piece = match body {
-            ItemModel::LeatherArmor | ItemModel::StuddedLeather => Piece::Leather,
-            ItemModel::PlateMail | ItemModel::BandedMail | ItemModel::SplintMail => Piece::Plate,
-            _ => Piece::Mail,
-        };
-        layer(tile, piece, frame, finish.body, false);
-    } else if worn.shirt_look.is_some() {
-        layer(tile, Piece::Shirt, frame, finish.shirt, false);
-    }
+    torso::apply_layer(torso_base, tile, worn, frame);
     if worn.feet.is_some() {
         layer(tile, Piece::Boots, frame, finish.feet, false);
     }

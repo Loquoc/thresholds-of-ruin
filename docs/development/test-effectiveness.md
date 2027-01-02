@@ -6117,3 +6117,26 @@ inspection is not a CI pixel gate. All 469 native and 72
 integration tests passed (one optional ignored), plus strict
 all-target Clippy, documentation, architecture, CI registry
 and usage checks.
+
+### Fitted robed torso ownership
+
+Mage and Red Mage share four authored, pose-specific torso
+layers rather than the ordinary Delver cutout. Leather, mail,
+plate and shirt use the same real torso-slot precedence and
+material finishing as other supported outfits. They preserve the
+native beard, hands, robe hem and independent head and grip
+layers. The robe pigments differ, but each active pose has the
+same authored equipment footprint; no runtime color guess
+decides which body pixels to cover.
+
+The first-red test found 19,320 absent or indistinguishable
+slot comparisons. It now verifies the two native pigments,
+equipped headwear, custom shirt material and plate precedence
+in motion. Reviewed 196 actual board casting/melee/travel
+views and 14 small movement/removal views. Removal exposes the
+shirt underneath actual armor, then restores the native robe.
+All previous 2,779 wide, 1,048 small, 16 fall and 150 rooted
+views remain identical. This is local visual evidence, not
+a CI pixel gate. All 472 native and 72 integration tests
+passed (one optional ignored), plus strict all-target Clippy,
+documentation, architecture, CI registry and usage checks.

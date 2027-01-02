@@ -3043,3 +3043,113 @@ fn disclosed_fedora_has_its_own_shape_and_a_reversible_delver_head_layer() {
     leather.is_self = false;
     assert_eq!(transformed, actor(&leather, 0));
 }
+
+#[test]
+fn robed_torso_slot_is_visible_without_replacing_beard_or_other_slots() {
+    use tor_client_3d_model::WearableLook;
+    use tor_protocol::livery::{Livery, Rgb};
+    let mut hidden = Vec::new();
+    for (model, native_cloth) in [
+        (
+            CreatureModel::Mage,
+            &[0x21203a, 0x412765, 0x7346a3, 0xab71dc, 0xd59bfb][..],
+        ),
+        (
+            CreatureModel::RedMage,
+            &[0x541937, 0x95203e, 0xcf333d, 0xf36e3b][..],
+        ),
+    ] {
+        let mut native = figure(model);
+        for head in [None, Some(WearableLook::IronSkullCap)] {
+            native.wearing.head = head.map(|_| ItemModel::RingMail);
+            native.wearing.head_look = head;
+            let mut shirt = native.clone();
+            shirt.wearing.shirt_look = Some(WearableLook::TShirt);
+            let mut dyed = shirt.clone();
+            dyed.wearing.finishes.shirt = Some(Livery {
+                primary: Some(Rgb::hex(0x819427)),
+                ..Default::default()
+            });
+            let mut leather = native.clone();
+            leather.wearing.body = Some(ItemModel::LeatherArmor);
+            let mut mail = native.clone();
+            mail.wearing.body = Some(ItemModel::RingMail);
+            let mut plate = native.clone();
+            plate.wearing.body = Some(ItemModel::PlateMail);
+            let mut layered = plate.clone();
+            layered.wearing.shirt_look = shirt.wearing.shirt_look;
+            layered.wearing.finishes.shirt = dyed.wearing.finishes.shirt;
+            let figures = [&native, &shirt, &dyed, &leather, &mail, &plate, &layered];
+            let mut check = |tiles: [Tile; 7], label: &str| {
+                let original = &tiles[0];
+                for (i, tile) in tiles.iter().enumerate().take(6).skip(1) {
+                    let changed = original
+                        .0
+                        .iter()
+                        .zip(tile.0.iter())
+                        .filter(|(a, b)| a != b)
+                        .count();
+                    if changed < 6 {
+                        hidden.push(format!(
+                            "{model:?}/{head:?}/{label}/slot {i}: {changed} pixels"
+                        ));
+                    }
+                    for (a, b) in original.0.iter().zip(tile.0.iter()) {
+                        assert!(
+                            a == b || native_cloth.contains(a),
+                            "{model:?}/{head:?}/{label}: changed native non-torso ink {a:06x}"
+                        );
+                    }
+                }
+                for i in 1..6 {
+                    for j in i + 1..6 {
+                        if tiles[i] == tiles[j] {
+                            hidden.push(format!(
+                                "{model:?}/{head:?}/{label}: slots {i}/{j} indistinguishable"
+                            ));
+                        }
+                    }
+                }
+                assert_eq!(
+                    tiles[5], tiles[6],
+                    "a decorative shirt cannot paint over actually worn plate"
+                );
+            };
+            for phase in 0..2 {
+                check(
+                    figures.map(|who| actor(who, phase)),
+                    &format!("idle {phase}"),
+                );
+            }
+            for (dx, dy) in [
+                (1, 0),
+                (1, 1),
+                (0, 1),
+                (1, -1),
+                (0, -1),
+                (-1, 0),
+                (-1, 1),
+                (-1, -1),
+            ] {
+                for phase in 0..8 {
+                    check(
+                        figures.map(|who| walking(who, phase, dx, dy)),
+                        &format!("walk {dx}/{dy}/{phase}"),
+                    );
+                    for motion in [Motion::Melee, Motion::Bow, Motion::Cast, Motion::Reach] {
+                        check(
+                            figures.map(|who| action(who, motion, phase, dx, dy)),
+                            &format!("{motion:?} {dx}/{dy}/{phase}"),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        hidden.is_empty(),
+        "{} missing or indistinguishable torso slots: {:?}",
+        hidden.len(),
+        hidden.iter().take(12).collect::<Vec<_>>()
+    );
+}
