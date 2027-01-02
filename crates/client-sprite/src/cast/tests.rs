@@ -3243,3 +3243,142 @@ fn fitted_robe_footwear_owns_only_the_visible_toes_during_native_motion() {
         failures.iter().take(12).collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn disclosed_footwear_form_is_independent_of_finish_and_pose() {
+    use tor_client_3d_model::WearableLook;
+    use tor_protocol::livery::Rgb;
+    use tor_protocol::livery::{Livery, Metal};
+    let mut differences = Vec::new();
+    for all_slots in [false, true] {
+        let mut native = figure(CreatureModel::Human);
+        native.is_self = true;
+        if all_slots {
+            native.wearing.body = Some(ItemModel::ChainMail);
+            native.wearing.head = Some(ItemModel::RingMail);
+            native.wearing.head_look = Some(WearableLook::IronSkullCap);
+            native.wearing.weapons[0] = Some(ItemModel::Shortbow);
+        }
+        for finish in [
+            None,
+            Some(Livery {
+                metal: Some(Metal::Bronze),
+                leather: Some(Rgb([94, 52, 30])),
+                ..Livery::default()
+            }),
+        ] {
+            let mut generic = native.clone();
+            generic.wearing.feet = Some(ItemModel::LeatherArmor);
+            generic.wearing.finishes.feet = finish;
+            let mut shoe = generic.clone();
+            shoe.wearing.feet_look = Some(WearableLook::WalkingShoes);
+            let mut boot = generic.clone();
+            boot.wearing.feet_look = Some(WearableLook::RidingBoots);
+            let mut removed = boot.clone();
+            removed.wearing.feet = None;
+            let check = |tiles: [Tile; 5], label: &str, differences: &mut Vec<String>| {
+                assert_eq!(tiles[0], tiles[4], "removal restores native: {label}");
+                if tiles[2] == tiles[3] {
+                    differences.push(format!("{all_slots}/{finish:?}/{label}"));
+                }
+            };
+            for phase in 0..2 {
+                check(
+                    [&native, &generic, &shoe, &boot, &removed].map(|who| actor(who, phase)),
+                    &format!("idle/{phase}"),
+                    &mut differences,
+                );
+            }
+            for (dx, dy) in [
+                (1, 0),
+                (1, 1),
+                (0, 1),
+                (1, -1),
+                (0, -1),
+                (-1, 0),
+                (-1, 1),
+                (-1, -1),
+            ] {
+                for phase in 0..8 {
+                    check(
+                        [&native, &generic, &shoe, &boot, &removed]
+                            .map(|who| walking(who, phase, dx, dy)),
+                        &format!("walk/{dx}/{dy}/{phase}"),
+                        &mut differences,
+                    );
+                    for motion in [Motion::Melee, Motion::Bow, Motion::Cast] {
+                        check(
+                            [&native, &generic, &shoe, &boot, &removed]
+                                .map(|who| action(who, motion, phase, dx, dy)),
+                            &format!("{motion:?}/{dx}/{dy}/{phase}"),
+                            &mut differences,
+                        );
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        differences.is_empty(),
+        "{} indistinguishable footwear poses: {:?}",
+        differences.len(),
+        differences.iter().take(8).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn disclosed_footwear_respects_supported_body_layers_and_mirrors() {
+    use tor_client_3d_model::WearableLook;
+    use tor_protocol::livery::{Livery, Rgb};
+    let finish = Livery {
+        leather: Some(Rgb([95, 62, 38])),
+        ..Livery::default()
+    };
+    for model in [
+        CreatureModel::Human,
+        CreatureModel::Scout,
+        CreatureModel::Sentinel,
+        CreatureModel::DarkElf,
+        CreatureModel::Mage,
+        CreatureModel::RedMage,
+    ] {
+        let mut native = figure(model);
+        native.wearing.body = Some(ItemModel::RingMail);
+        native.wearing.head = Some(ItemModel::LeatherArmor);
+        native.wearing.head_look = Some(WearableLook::Fedora);
+        native.wearing.weapons[0] = Some(ItemModel::Mace);
+        let mut worn = native.clone();
+        worn.wearing.feet = Some(ItemModel::LeatherArmor);
+        worn.wearing.finishes.feet = Some(finish);
+        for look in [WearableLook::WalkingShoes, WearableLook::RidingBoots] {
+            worn.wearing.feet_look = Some(look);
+            for phase in 0..8 {
+                let east = walking(&worn, phase, 1, 0);
+                let mut flipped = east.clone();
+                for row in flipped.0.as_chunks_mut::<EDGE>().0 {
+                    row.reverse();
+                }
+                assert_eq!(
+                    walking(&worn, phase, -1, 0),
+                    flipped,
+                    "{model:?}/{look:?}/{phase}"
+                );
+                assert_ne!(east, walking(&native, phase, 1, 0));
+                let mut removed = worn.clone();
+                removed.wearing.feet = None;
+                assert_eq!(
+                    walking(&removed, phase, 1, 0),
+                    walking(&native, phase, 1, 0)
+                );
+                if matches!(model, CreatureModel::Mage | CreatureModel::RedMage)
+                    && [1, 6].contains(&phase)
+                {
+                    assert_eq!(
+                        action(&worn, Motion::Reach, phase, 1, 0),
+                        action(&native, Motion::Reach, phase, 1, 0)
+                    );
+                }
+            }
+        }
+    }
+}

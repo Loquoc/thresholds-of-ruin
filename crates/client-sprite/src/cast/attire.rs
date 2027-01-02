@@ -3,6 +3,7 @@
 use super::{Actor, CreatureModel, EDGE, Tile, grip_layout::GripLayout, motion::Pose};
 use tor_client_3d_model::{ItemModel, ItemSurface, WearableLook, Wearing};
 use tor_protocol::livery::{Emblem, Livery, Metal, Rgb};
+mod footwear;
 mod headwear;
 mod slot_art;
 mod torso;
@@ -335,7 +336,7 @@ fn clothes(
             }
             ClothingLayer::Torso => torso::apply_layer(torso_base, tile, worn, frame),
             ClothingLayer::Feet(fit) if worn.feet.is_some() => {
-                footwear(tile, fit, frame, finish.feet);
+                footwear::apply(tile, fit, frame, worn.feet_look, finish.feet);
             }
             ClothingLayer::Hands if worn.hands.is_some() => {
                 layer(tile, Piece::Gloves, frame, finish.hands, false);
@@ -343,24 +344,6 @@ fn clothes(
             _ => {}
         }
     }
-}
-
-fn footwear(target: &mut Tile, fit: FootwearFit, frame: Pose, finish: Option<Livery>) {
-    let mut art = match fit {
-        FootwearFit::Ordinary => frame.gear(Piece::Boots as usize, false),
-        FootwearFit::Robe => {
-            // The native skirt covers the boot shafts and sometimes the
-            // whole foot. The authored visible toe follows the native pose
-            // without painting footwear through the hem or beside it.
-            use super::body_art::PoseArt;
-            static COVERED: PoseArt =
-                PoseArt::new(include_bytes!("../../assets/robe-footwear.png"));
-            let (cycle, phase) = frame.cycle_phase();
-            COVERED.frame(cycle, phase)
-        }
-    };
-    finish_gear(&mut art, Piece::Boots, finish);
-    stamp(target, &art);
 }
 
 fn layer(target: &mut Tile, piece: Piece, frame: Pose, livery: Option<Livery>, offhand: bool) {

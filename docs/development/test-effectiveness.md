@@ -6161,3 +6161,26 @@ remain identical; local visual inspection is not a CI pixel gate.
 All 475 native and 72 integration tests passed (one optional
 ignored), plus strict all-target Clippy, documentation, architecture,
 CI registry and usage checks.
+
+### Disclosed named footwear forms and finishes
+
+Walking shoes and riding boots select fit-specific authored forms
+within the existing footwear slot. The low brown leather shoe and
+dark riding cuff follow the same directional pose clock as the
+wearer. Leather color belongs to the leather, and the riding cuff
+can receive its separate trim; a metal finish no longer recolors
+these leather forms. Robes reveal only the visible named toe
+material, preserving the covered hem and concealed reach poses.
+All unauthored footwear looks retain the existing generic fit.
+
+The first-red test found 1,032 identical shoe and riding form
+comparisons for the same disclosed finish. Native checks cover
+actual motion, mirroring, material owners, independent head/body
+layers, and removal across supported bodies. Reviewed 210 local
+wide and 72 small board views, including actual delver travel,
+pickup and removal. All prior 3,059 wide, 1,134 small, 16 fall and
+150 rooted captures are unchanged; the 282 additional final views
+match the inspected candidate. All 480 native and 72 integration
+tests passed (one optional ignored), strict all-target Clippy,
+documentation, architecture, CI registry and usage checks. Local
+visual inspection is not a pixel-perfect CI gate.
