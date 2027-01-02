@@ -3314,6 +3314,16 @@ fn disclosed_fedora_fits_native_body_slots_through_motion() {
 }
 
 #[test]
+fn disclosed_fedora_uses_native_crown_and_band_finishes() {
+    use model::WearableLook;
+    use tor_protocol::livery::Livery;
+    review_native_hat_motion(&[
+        (WearableLook::Fedora, "fedora-crimson", Some(Livery::CRIMSON)),
+        (WearableLook::Fedora, "fedora-royal", Some(Livery::ROYAL)),
+    ]);
+}
+
+#[test]
 fn disclosed_conical_hat_fits_native_body_and_uses_its_finish() {
     use model::WearableLook;
     use tor_protocol::livery::Livery;

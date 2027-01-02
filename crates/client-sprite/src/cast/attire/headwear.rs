@@ -2,7 +2,8 @@
 //! animation clock. A native decorative helm or cap yields only when an
 //! actual worn head slot is present. Neutral bodies and gear stay native.
 use super::{
-    BLUE, GOLD, Piece, Pose, Tile, dyed_ramp, finish_gear, remap_color, slot_art::SlotPatch,
+    BLUE, GOLD, HIDE, Piece, Pose, Ramp, Tile, dyed_ramp, finish_gear, remap_color,
+    slot_art::SlotPatch,
 };
 use crate::cast::EDGE;
 use std::{io::Cursor, sync::OnceLock};
@@ -113,8 +114,20 @@ pub(super) struct Form {
 #[derive(Clone, Copy)]
 enum FormFinish {
     Ordinary,
-    BlueCloth,
+    Fabric {
+        primary: Ramp,
+        accent: Ramp,
+        channel: AccentChannel,
+    },
 }
+
+#[derive(Clone, Copy)]
+enum AccentChannel {
+    Secondary,
+    Trim,
+}
+
+const FEDORA_BAND: Ramp = [0x25202c, 0x41323b, 0x5b454e, 0x78606a, 0xa0828c];
 
 impl Form {
     pub(super) fn apply_base(&self, tile: &mut Tile, frame: Pose, ordinary: &Tile) {
@@ -133,17 +146,25 @@ impl Form {
     pub(super) fn finished(mut self, piece: Piece, livery: Option<Livery>) -> Tile {
         match self.finish {
             FormFinish::Ordinary => finish_gear(&mut self.art, piece, livery),
-            FormFinish::BlueCloth => {
+            FormFinish::Fabric {
+                primary,
+                accent,
+                channel,
+            } => {
                 if let Some(finish) = livery {
-                    // The disjoint authored blue and gold ramps are
-                    // primary fabric and trim, not leather or metal.
-                    let fabric = finish.primary.map_or(BLUE, dyed_ramp);
-                    let trim = finish.trim.map_or(GOLD, dyed_ramp);
+                    let fabric = finish.primary.map_or(primary, dyed_ramp);
+                    let accent_color = match channel {
+                        AccentChannel::Secondary => finish.secondary,
+                        AccentChannel::Trim => finish.trim,
+                    };
+                    let accent_finish = accent_color.map_or(accent, dyed_ramp);
+                    // Apply the two disjoint authored source ramps once.
+                    // A target dye can equal the other source ramp.
                     for pixel in &mut self.art.0 {
-                        *pixel = if BLUE.contains(pixel) {
-                            remap_color(*pixel, BLUE, fabric)
+                        *pixel = if primary.contains(pixel) {
+                            remap_color(*pixel, primary, fabric)
                         } else {
-                            remap_color(*pixel, GOLD, trim)
+                            remap_color(*pixel, accent, accent_finish)
                         };
                     }
                 }
@@ -163,8 +184,24 @@ pub(super) fn form(
     let (row, crown, finish) = match look? {
         WearableLook::IronSkullCap if piece == Piece::Helm => (0, None, FormFinish::Ordinary),
         WearableLook::VisoredHelmet if piece == Piece::Helm => (1, None, FormFinish::Ordinary),
-        WearableLook::Fedora if piece == Piece::Hat => (2, None, FormFinish::Ordinary),
-        WearableLook::ConicalHat if piece == Piece::Hat => (3, Some(9), FormFinish::BlueCloth),
+        WearableLook::Fedora if piece == Piece::Hat => (
+            2,
+            None,
+            FormFinish::Fabric {
+                primary: HIDE,
+                accent: FEDORA_BAND,
+                channel: AccentChannel::Secondary,
+            },
+        ),
+        WearableLook::ConicalHat if piece == Piece::Hat => (
+            3,
+            Some(9),
+            FormFinish::Fabric {
+                primary: BLUE,
+                accent: GOLD,
+                channel: AccentChannel::Trim,
+            },
+        ),
         _ => return None,
     };
     static HELM_ANCHORS: OnceLock<[(i32, i32); FACINGS]> = OnceLock::new();
@@ -392,6 +429,78 @@ mod tests {
                         "native material must not be painted twice"
                     );
                 }
+            }
+        });
+    }
+
+    #[test]
+    fn fedora_uses_primary_and_secondary_instead_of_the_generic_leather_finish() {
+        use crate::cast::motion::review_equipment_poses;
+        use tor_protocol::livery::Rgb;
+        review_equipment_poses(|frame| {
+            let ordinary = frame.gear(Piece::Hat as usize, false);
+            let make = || {
+                form(
+                    Some(WearableLook::Fedora),
+                    Piece::Hat,
+                    frame,
+                    &ordinary,
+                    HeadBase::Native,
+                )
+                .unwrap()
+            };
+            let neutral = make().art;
+            let primary = make().finished(
+                Piece::Hat,
+                Some(Livery {
+                    primary: Some(Rgb::hex(0x3269b8)),
+                    ..Livery::default()
+                }),
+            );
+            let secondary = make().finished(
+                Piece::Hat,
+                Some(Livery {
+                    secondary: Some(Rgb::hex(0xc3b491)),
+                    ..Livery::default()
+                }),
+            );
+            let leather = make().finished(
+                Piece::Hat,
+                Some(Livery {
+                    leather: Some(Rgb::hex(0xb13999)),
+                    ..Livery::default()
+                }),
+            );
+            assert!(
+                neutral != primary && neutral != secondary && neutral == leather,
+                "Fedora crown and band must follow their actual source channels"
+            );
+            let accent_alias = Rgb::hex(FEDORA_BAND[2]);
+            let fabric_alias = Rgb::hex(HIDE[2]);
+            let crossed = make().finished(
+                Piece::Hat,
+                Some(Livery {
+                    primary: Some(accent_alias),
+                    secondary: Some(fabric_alias),
+                    ..Livery::default()
+                }),
+            );
+            let primary_ramp = dyed_ramp(Rgb::hex(0x3269b8));
+            let secondary_ramp = dyed_ramp(Rgb::hex(0xc3b491));
+            let alias_primary_ramp = dyed_ramp(accent_alias);
+            let alias_secondary_ramp = dyed_ramp(fabric_alias);
+            for (i, &pixel) in neutral.0.iter().enumerate() {
+                assert_eq!(primary.0[i], remap_color(pixel, HIDE, primary_ramp));
+                assert_eq!(
+                    secondary.0[i],
+                    remap_color(pixel, FEDORA_BAND, secondary_ramp)
+                );
+                let expected = if HIDE.contains(&pixel) {
+                    remap_color(pixel, HIDE, alias_primary_ramp)
+                } else {
+                    remap_color(pixel, FEDORA_BAND, alias_secondary_ramp)
+                };
+                assert_eq!(crossed.0[i], expected, "finish channels must not cascade");
             }
         });
     }

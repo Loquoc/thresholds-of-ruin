@@ -5904,3 +5904,31 @@ All 72 integration checks (one optional live check ignored),
 strict all-target Clippy, and documentation, architecture and
 CI contract checks passed. These captures are local witnesses,
 not a pixel-perfect CI gate.
+
+### Authored Fedora fabric and band finish
+
+The 3D Fedora uses independent primary fabric and secondary band
+colors, while the Sprite Fedora initially used the generic
+leather paint. Its authored band now has a distinct source ramp
+without changing the silhouette or animation anchors. A shared
+fabric finish descriptor selects the primary ramp, accent ramp,
+and accent channel. The Fedora uses secondary; the conical hat
+uses trim. Both channels map the original pixel once, even if a
+target dye equals the other source ramp. Generic fallback and
+ordinary helmets keep their prior paint.
+
+The first-red tests showed primary and secondary were ignored
+and leather affected the Fedora. The final witness checks each
+source pixel's channel, the neutral and leather-only controls,
+and the crossed source-color alias. Local review examined 168
+native-actor board views (neutral, Crimson and Royal; eight
+body/appearance variants) and 36 small Delver frames. Only 56
+prior wide and 16 prior small views with actual worn Fedora
+art changed (the intended band); other 1,414 wide, 698 small,
+16 fall and 150 rooted/sliding views were unchanged. All newly
+captured candidate frames matched the final full native run.
+All 447 native tests passed.
+All 72 integrations passed (one optional ignored), as did strict
+all-target Clippy, documentation, architecture, CI registry and
+usage checks. The visual comparisons are local review evidence,
+not a new pixel-perfect CI gate.
