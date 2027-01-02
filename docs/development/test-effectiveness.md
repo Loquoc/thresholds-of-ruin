@@ -5606,3 +5606,22 @@ preserved; the appearance review is not a pixel-perfect CI gate.
 
 All 403 native tests and 72 integrations (one optional live check
 ignored), strict all-target Clippy and scoped formatting passed.
+
+### Native-inspired Goblin ragged cloth
+
+The Goblin's bright green skin, pointed ears and compact expressive
+silhouette stay intact. Warm leather and a terracotta ragged panel
+follow the existing moving belt rather than adding a separate item or
+permanent hat. The brown wraps leave the green foot tips readable.
+
+The first-red witness found only one warm pixel below the moving belt
+in the old composed art; all 42 authored poses now satisfy the same
+three-pixel minimum. Local visual review compared seven wide motion
+frames and 16 small lit/unlit views with the baseline. All 659 prior
+wide, 240 small, 16 fall and 150 rooted/sliding control frames were
+unchanged. The warm lower-cloth contrast remains visible during
+movement and strike recovery; these are local art checks, not a
+pixel-perfect CI gate.
+
+All 404 native tests and 72 integrations (one optional live check
+ignored), strict all-target Clippy and scoped formatting passed.

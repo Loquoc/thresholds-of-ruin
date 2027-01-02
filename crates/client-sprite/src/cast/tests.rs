@@ -2526,3 +2526,17 @@ fn horned_reaper_native_pale_horns_remain_distinct_from_gold_regalia() {
         assert!(horns >= 25, "pale native horn pigment: {horns}");
     });
 }
+
+#[test]
+fn goblin_native_ragged_cloth_follows_the_belt_through_motion() {
+    for_each_native_pose(CreatureModel::Goblin, |tile| {
+        let bottom = tile.0.iter().rposition(|&p| p != 0).unwrap() / EDGE;
+        let belt = tile.0.iter().rposition(|&p| p == 0xffcf54).unwrap() / EDGE;
+        assert!(belt >= bottom.saturating_sub(10));
+        let warm = tile.0[(belt + 1) * EDGE..((belt + 4).min(bottom)) * EDGE]
+            .iter()
+            .filter(|&&p| matches!(p, 0x96513a | 0xc27342 | 0xc96c4d | 0xf6874b))
+            .count();
+        assert!(warm >= 3, "warm ragged cloth below the moving belt: {warm}");
+    });
+}

@@ -2505,6 +2505,7 @@ fn native_hound_arthropods_and_imp_remain_readable_in_motion() {
         (CreatureModel::Beetle, "beetle-native"),
         (CreatureModel::Spider, "spider-native"),
         (CreatureModel::Imp, "imp-native"),
+        (CreatureModel::Goblin, "goblin-native"),
     ] {
         concept_art_motion_review_equipment(
             model,
@@ -2537,6 +2538,7 @@ fn native_art_has_readable_motion_at_gameplay_sizes() {
         (CreatureModel::Beetle, None, "Beetle"),
         (CreatureModel::Spider, None, "Spider"),
         (CreatureModel::Imp, None, "Imp"),
+        (CreatureModel::Goblin, None, "Goblin"),
         (CreatureModel::DarkAngel, None, "DarkAngel-neutral"),
         (CreatureModel::DarkAngel, Some(Male), "DarkAngel-male"),
         (CreatureModel::DarkAngel, Some(Female), "DarkAngel-female"),
