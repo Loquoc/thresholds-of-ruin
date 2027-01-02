@@ -5932,3 +5932,33 @@ All 72 integrations passed (one optional ignored), as did strict
 all-target Clippy, documentation, architecture, CI registry and
 usage checks. The visual comparisons are local review evidence,
 not a new pixel-perfect CI gate.
+
+### Authored dented-pot headwear
+
+The generic helmet silhouette did not distinguish the native
+dented pot. Its Sprite form now has a shallow rounded iron
+crown, visible rim, small handles and a dent/tarnish detail.
+The existing direction/motion helmet anchors, covered-crown
+mask and Delver underlay fit it without obscuring the face,
+ears or scarf. The material descriptor now maps each of two
+authored source ramps to a selected finish channel exactly
+once: the pot uses metal and leather, the Fedora uses
+primary and secondary, and the conical hat uses primary and
+trim. Ordinary equipment retains its prior fallback.
+
+The first-red test failed on the absent form. The final tests
+check all authored motion anchors, the independent form, material
+color assignment (including an input that aliases another
+source ramp), crown ownership, and the Delver head underlay.
+Local visual review compared 168 actual native actor pairs
+(eight body/appearance variants, three finishes, seven poses)
+and 54 Delver board pairs (six directions, walk, reach, pickup,
+and removal) against the ordinary helmet. All 1,582 previous
+wide, 714 small, 16 fall and 150 rooted/sliding captures
+remained identical; all 222 initial candidate captures also
+matched the final full native run. The comparisons are local
+inspection evidence rather than pixel-perfect CI requirements.
+All 450 native tests passed.
+All 72 integrations passed (one optional ignored). Strict
+all-target Clippy, documentation, architecture, CI registry
+and usage passed.

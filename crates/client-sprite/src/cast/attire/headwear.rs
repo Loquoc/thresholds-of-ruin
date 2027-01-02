@@ -2,7 +2,7 @@
 //! animation clock. A native decorative helm or cap yields only when an
 //! actual worn head slot is present. Neutral bodies and gear stay native.
 use super::{
-    BLUE, GOLD, HIDE, Piece, Pose, Ramp, Tile, dyed_ramp, finish_gear, remap_color,
+    BLUE, GOLD, HIDE, Piece, Pose, Ramp, STEEL, Tile, dyed_ramp, finish_gear, metal, remap_color,
     slot_art::SlotPatch,
 };
 use crate::cast::EDGE;
@@ -34,7 +34,7 @@ pub(super) fn apply_base(base: HeadBase, target: &mut Tile, frame: Pose) {
 }
 
 const FACINGS: usize = 5;
-const STYLES: usize = 4;
+const STYLES: usize = 5;
 
 /// The rendered adventurer's ornamental hood yields to a narrow hat.
 /// The same authored underlay works across hat forms and motion cues.
@@ -114,17 +114,28 @@ pub(super) struct Form {
 #[derive(Clone, Copy)]
 enum FormFinish {
     Ordinary,
-    Fabric {
-        primary: Ramp,
-        accent: Ramp,
-        channel: AccentChannel,
-    },
+    Channels([(Ramp, FinishChannel); 2]),
 }
 
 #[derive(Clone, Copy)]
-enum AccentChannel {
+enum FinishChannel {
+    Primary,
     Secondary,
     Trim,
+    Metal,
+    Leather,
+}
+
+impl FinishChannel {
+    fn color(self, finish: Livery) -> Option<tor_protocol::livery::Rgb> {
+        match self {
+            Self::Primary => finish.primary,
+            Self::Secondary => finish.secondary,
+            Self::Trim => finish.trim,
+            Self::Metal => finish.metal.map(metal),
+            Self::Leather => finish.leather,
+        }
+    }
 }
 
 const FEDORA_BAND: Ramp = [0x25202c, 0x41323b, 0x5b454e, 0x78606a, 0xa0828c];
@@ -146,25 +157,19 @@ impl Form {
     pub(super) fn finished(mut self, piece: Piece, livery: Option<Livery>) -> Tile {
         match self.finish {
             FormFinish::Ordinary => finish_gear(&mut self.art, piece, livery),
-            FormFinish::Fabric {
-                primary,
-                accent,
-                channel,
-            } => {
+            FormFinish::Channels(channels) => {
                 if let Some(finish) = livery {
-                    let fabric = finish.primary.map_or(primary, dyed_ramp);
-                    let accent_color = match channel {
-                        AccentChannel::Secondary => finish.secondary,
-                        AccentChannel::Trim => finish.trim,
-                    };
-                    let accent_finish = accent_color.map_or(accent, dyed_ramp);
+                    let [(first, first_finish), (second, second_finish)] =
+                        channels.map(|(source, channel)| {
+                            (source, channel.color(finish).map_or(source, dyed_ramp))
+                        });
                     // Apply the two disjoint authored source ramps once.
                     // A target dye can equal the other source ramp.
                     for pixel in &mut self.art.0 {
-                        *pixel = if primary.contains(pixel) {
-                            remap_color(*pixel, primary, fabric)
+                        *pixel = if first.contains(pixel) {
+                            remap_color(*pixel, first, first_finish)
                         } else {
-                            remap_color(*pixel, accent, accent_finish)
+                            remap_color(*pixel, second, second_finish)
                         };
                     }
                 }
@@ -187,20 +192,23 @@ pub(super) fn form(
         WearableLook::Fedora if piece == Piece::Hat => (
             2,
             None,
-            FormFinish::Fabric {
-                primary: HIDE,
-                accent: FEDORA_BAND,
-                channel: AccentChannel::Secondary,
-            },
+            FormFinish::Channels([
+                (HIDE, FinishChannel::Primary),
+                (FEDORA_BAND, FinishChannel::Secondary),
+            ]),
         ),
         WearableLook::ConicalHat if piece == Piece::Hat => (
             3,
             Some(9),
-            FormFinish::Fabric {
-                primary: BLUE,
-                accent: GOLD,
-                channel: AccentChannel::Trim,
-            },
+            FormFinish::Channels([(BLUE, FinishChannel::Primary), (GOLD, FinishChannel::Trim)]),
+        ),
+        WearableLook::DentedPot if piece == Piece::Helm => (
+            4,
+            Some(10),
+            FormFinish::Channels([
+                (STEEL, FinishChannel::Metal),
+                (HIDE, FinishChannel::Leather),
+            ]),
         ),
         _ => return None,
     };
@@ -221,7 +229,7 @@ pub(super) fn form(
     let (reference_x, reference_y) = references[facing];
     let (mut dx, mut dy) = (x - reference_x, y - reference_y);
     let source = &forms()[row * FACINGS + facing];
-    if piece == Piece::Hat && matches!(base, HeadBase::HighCrown) {
+    if (piece == Piece::Hat || crown.is_some()) && matches!(base, HeadBase::HighCrown) {
         // The broad crown sits higher and farther back. Keep the entire
         // authored brim, even when a tall motion reaches the tile edge.
         dx += (-1).max(-source.min.0 - dx);
@@ -241,7 +249,8 @@ pub(super) fn form(
     }
     Some(Form {
         art: result,
-        replace_delver_hood: piece == Piece::Hat && matches!(base, HeadBase::Delver),
+        replace_delver_hood: (piece == Piece::Hat || crown.is_some())
+            && matches!(base, HeadBase::Delver),
         covered_crown_end: crown
             .map(|height| (source.min.1 + dy + height).clamp(0, EDGE as i32) as usize),
         finish,
@@ -251,6 +260,57 @@ pub(super) fn form(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dented_pot_has_its_own_shallow_metal_form_at_every_motion_anchor() {
+        use crate::cast::motion::review_equipment_poses;
+        use tor_protocol::livery::{Metal, Rgb};
+        review_equipment_poses(|frame| {
+            let ordinary = frame.gear(Piece::Helm as usize, false);
+            let pot = form(
+                Some(WearableLook::DentedPot),
+                Piece::Helm,
+                frame,
+                &ordinary,
+                HeadBase::Native,
+            )
+            .expect("the dented pot has an independent authored form");
+            let original = pot.art.clone();
+            assert_ne!(original, ordinary);
+            assert!(pot.covered_crown_end.is_some());
+            assert!(original.0.iter().any(|p| HIDE.contains(p)));
+            assert!(original.0.iter().any(|p| STEEL.contains(p)));
+            let finish = Livery {
+                metal: Some(Metal::Bronze),
+                leather: Some(Rgb::hex(STEEL[2])),
+                primary: Some(Rgb::hex(0x56aa8f)),
+                trim: Some(Rgb::hex(HIDE[2])),
+                ..Livery::default()
+            };
+            let painted = pot.finished(Piece::Helm, Some(finish));
+            let steel = dyed_ramp(metal(finish.metal.unwrap()));
+            let leather = dyed_ramp(finish.leather.unwrap());
+            for (actual, source) in painted.0.into_iter().zip(original.0) {
+                let expected = if STEEL.contains(&source) {
+                    remap_color(source, STEEL, steel)
+                } else {
+                    remap_color(source, HIDE, leather)
+                };
+                assert_eq!(actual, expected, "paint original material exactly once");
+            }
+            assert!(
+                form(
+                    Some(WearableLook::DentedPot),
+                    Piece::Helm,
+                    frame,
+                    &ordinary,
+                    HeadBase::Delver,
+                )
+                .unwrap()
+                .replace_delver_hood
+            );
+        });
+    }
+
     #[test]
     fn authored_headwear_forms_fit_every_directional_motion_anchor() {
         use crate::cast::motion::review_equipment_poses;

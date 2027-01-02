@@ -3337,6 +3337,53 @@ fn disclosed_conical_hat_fits_native_body_and_uses_its_finish() {
     ]);
 }
 
+#[test]
+fn disclosed_dented_pot_fits_native_head_and_materials_through_motion() {
+    use model::WearableLook;
+    use tor_protocol::livery::Livery;
+    review_native_hat_motion(&[
+        (WearableLook::HardHat, "pot-control", None),
+        (
+            WearableLook::HardHat,
+            "pot-control-crimson",
+            Some(Livery::CRIMSON),
+        ),
+        (
+            WearableLook::HardHat,
+            "pot-control-royal",
+            Some(Livery::ROYAL),
+        ),
+        (WearableLook::DentedPot, "dented-pot", None),
+        (
+            WearableLook::DentedPot,
+            "dented-pot-crimson",
+            Some(Livery::CRIMSON),
+        ),
+        (
+            WearableLook::DentedPot,
+            "dented-pot-royal",
+            Some(Livery::ROYAL),
+        ),
+    ]);
+}
+
+#[test]
+fn disclosed_dented_pot_follows_delver_stride_reach_and_removal() {
+    use model::WearableLook;
+    review_delver_hat_motion(
+        "dented-pot",
+        &[
+            (Direction::East, (1, 0)),
+            (Direction::SouthEast, (1, 1)),
+            (Direction::South, (0, 1)),
+            (Direction::NorthEast, (1, -1)),
+            (Direction::North, (0, -1)),
+            (Direction::NorthWest, (-1, -1)),
+        ],
+        &[WearableLook::HardHat, WearableLook::DentedPot],
+    );
+}
+
 fn review_native_hat_motion(
     styles: &[(
         model::WearableLook,
